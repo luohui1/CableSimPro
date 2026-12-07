@@ -18,6 +18,9 @@ services:
     # and configure GATEWAY_TRUSTED_PROXIES in .env when forwarding client IPs.
     # Dedicated gateway SSH keys and upstream configs are stored inside the
     # isolated cablesim-gateway-data volume (never mount host user SSH folders).
+    # Upgrading from an older host bind-mounted directory: stop the old container and
+    # copy existing SQLite files, upstream configs and jobs/ into cablesim-gateway-data
+    # (see docs/architecture/cloud-gateway.md section 3.2 for exact commands).
     # Manage enterprise accounts:
     # docker compose exec cablesim-gateway python scripts/gateway_admin.py create-user --username engineer01 --password "<strong-password>" --days 30 --hpc-hours 50 --ai-calls 200
 

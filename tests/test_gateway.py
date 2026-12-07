@@ -99,14 +99,16 @@ class FakeSlurmBackend:
 
     def poll(self, directory: Path, token: str) -> dict:
         plan = read(directory / 'plan.json')
+        sub_file = directory / 'submissions' / token / 'submission.json'
+        job_id = str(read(sub_file).get('job_id') or '908100') if sub_file.is_file() else '908100'
         is_cancelled = token in self.cancelled
         return {
-            'job_id': '908100',
+            'job_id': job_id,
             'terminal': True,
             'actual_cpu_seconds': 180 if is_cancelled else 720,
             'updated': '2026-12-06T12:00:00+00:00',
             'request': {'indices': [0], 'task_groups': [[0]], 'retry': False},
-            'accounting': [{'JobID': '908100_0', 'State': 'CANCELLED' if is_cancelled else 'COMPLETED', 'CPUTimeRAW': '720'}],
+            'accounting': [{'JobID': f'{job_id}_0', 'State': 'CANCELLED' if is_cancelled else 'COMPLETED', 'CPUTimeRAW': '720'}],
             'plan_id': plan['id'],
             'token': token,
         }
@@ -1046,6 +1048,8 @@ def test_gateway_hpc_account_isolation_presubmit_rollback_and_scoped_collect(tmp
     if sys.platform == 'win32':
         monkeypatch.setitem(sys.modules, 'fcntl', SimpleNamespace(flock=lambda *_a, **_kw: None, LOCK_EX=2))
     from backend.kernel import batch_remote_agent
+    if sys.platform == 'win32':
+        monkeypatch.setattr(batch_remote_agent, 'fcntl', SimpleNamespace(flock=lambda *_a, **_kw: None, LOCK_EX=2), raising=False)
     remote_job_dir = tmp_path / 'remote-scoped-job'
     tok_a = str(uuid4())
     tok_b = str(uuid4())
@@ -1623,3 +1627,1186 @@ def test_gateway_web_admin_trusted_proxy_rate_limit_and_deploy_hygiene(tmp_path:
 
     monkeypatch.setenv('GATEWAY_ADMIN_PASSWORD', 'RotatedAdminSecret#2027')
     assert proxy_client.get('/api/gateway/v1/admin/overview', headers=admin_headers).status_code == 401
+
+
+def test_review2_issue1_concurrent_duplicate_hpc_submit_never_rolls_back_inflight_owner(tmp_path: Path):
+    """Issue 1: duplicate concurrent submission returns in-progress/existing status and never rolls back owner's reservation or directory."""
+    import threading
+    from backend.kernel.batch_budget import BudgetLedger
+    from backend.kernel.batch_slurm import SlurmBackend
+
+    hpc_profile_path = tmp_path / 'hpc-profile.json'
+    atomic(hpc_profile_path, {
+        'cluster_name': '测试超算',
+        'ssh_alias': 'dg83',
+        'partition': 'dg83',
+        'remote_root': '/work/cablesim/jobs',
+        'python': '/opt/py/bin/python',
+        'remote_plugins': ['cablesim.simulation'],
+        'maximum_array_tasks': 8,
+        'maximum_pending_tasks': 4,
+        'accounting_cpus_per_task': 1,
+        'max_memory_per_cpu_mb': 6500,
+    })
+
+    in_remote_submit = threading.Event()
+    release_remote_submit = threading.Event()
+    remote_submit_calls = 0
+
+    def make_real_slurm(scoped_profile: dict, ledger_path: Path):
+        backend = SlurmBackend(scoped_profile, BudgetLedger(ledger_path))
+        backend.stage = lambda d: scoped_profile['remote_root'] + '/' + read(Path(d) / 'plan.json')['id']
+        backend.ssh = lambda *_a, **_kw: ''
+        backend.upload = lambda *_a, **_kw: 'ok'
+
+        def controlled_call(action: str, _remote: str, req_or_tok: str, *_extra):
+            nonlocal remote_submit_calls
+            if action == 'submit':
+                remote_submit_calls += 1
+                sub_tok = req_or_tok.split('/')[-2]
+                in_remote_submit.set()
+                assert release_remote_submit.wait(timeout=10.0)
+                return {'token': sub_tok, 'state': 'submitted', 'job_id': '910001', 'outcome': 'accepted'}
+            raise AssertionError(f'unexpected action {action}')
+
+        backend.call = controlled_call
+        return backend
+
+    staged_root = tmp_path / 'gw-jobs'
+    gw_app = create_gateway_app(
+        tmp_path / 'gw-dir/gateway.sqlite',
+        hpc_profile=hpc_profile_path,
+        jobs_root=staged_root,
+        slurm_factory=make_real_slurm,
+    )
+    gw_app.state.store.create_account('dupuser1', 'StrongPass123', hpc_core_hours=20.0)
+    gw_app.state.store.create_account('dupuser2', 'StrongPass123', hpc_core_hours=20.0)
+    tok_u1 = gw_app.state.store.authenticate('dupuser1', 'StrongPass123')['token']
+    tok_u2 = gw_app.state.store.authenticate('dupuser2', 'StrongPass123')['token']
+
+    plan, plan_sha = _build_remote_research_plan()
+    first_holder: dict[str, httpx.Response] = {}
+
+    def run_first_submit():
+        with TestClient(gw_app) as c1:
+            first_holder['resp'] = c1.post(
+                '/api/gateway/v1/hpc/jobs/submit',
+                headers={'Authorization': f'Bearer {tok_u1}'},
+                json={'plan': plan, 'plan_sha256': plan_sha, 'indices': [0]},
+            )
+
+    t1 = threading.Thread(target=run_first_submit)
+    t1.start()
+    assert in_remote_submit.wait(timeout=15.0)
+
+    # While t1 holds token lock + client.lock in remote submit:
+    with TestClient(gw_app) as c2:
+        # 1) Same account duplicate request returns 'submitting' without rolling back t1!
+        dup_resp = c2.post(
+            '/api/gateway/v1/hpc/jobs/submit',
+            headers={'Authorization': f'Bearer {tok_u1}'},
+            json={'plan': plan, 'plan_sha256': plan_sha, 'indices': [0]},
+        )
+        assert dup_resp.status_code == 200, dup_resp.text
+        assert dup_resp.json()['submission']['state'] == 'submitting'
+        assert dup_resp.json()['submission']['job_id'] is None
+
+        # Reservation and staged directory of t1 MUST remain untouched!
+        assert gw_app.state.store.account_summary('dupuser1')['hpc_used_core_hours'] > 0.0
+        assert (staged_root / 'accounts/dupuser1' / plan['id'] / 'plan.json').is_file()
+
+        # 2) Different account probing same plan_id concurrently still gets 403 PLAN_OWNER_CONFLICT!
+        other_resp = c2.post(
+            '/api/gateway/v1/hpc/jobs/submit',
+            headers={'Authorization': f'Bearer {tok_u2}'},
+            json={'plan': plan, 'plan_sha256': plan_sha, 'indices': [0]},
+        )
+        assert other_resp.status_code == 403 and other_resp.json()['detail']['code'] == 'PLAN_OWNER_CONFLICT'
+
+    release_remote_submit.set()
+    t1.join(timeout=15.0)
+    r1 = first_holder['resp']
+    assert r1.status_code == 200, r1.text
+    assert r1.json()['submission']['job_id'] == '910001'
+    assert remote_submit_calls == 1
+    assert (staged_root / 'accounts/dupuser1' / plan['id'] / 'plan.json').is_file()
+
+    # Post-completion duplicate request returns existing submitted status without invoking remote submit again!
+    with TestClient(gw_app) as c3:
+        replay = c3.post(
+            '/api/gateway/v1/hpc/jobs/submit',
+            headers={'Authorization': f'Bearer {tok_u1}'},
+            json={'plan': plan, 'plan_sha256': plan_sha, 'indices': [0]},
+        )
+        assert replay.status_code == 200
+        assert replay.json()['submission']['job_id'] == '910001'
+        assert remote_submit_calls == 1
+
+
+def test_review2_issue2_three_state_hpc_submission_syncs_both_ledgers_on_timeout_parse_and_disk_failures(
+    tmp_path: Path, monkeypatch
+):
+    """Issue 2: 3-state outcome (not_submitted, accepted, reconcile_required) keeps GatewayStore and BudgetLedger consistent."""
+    if sys.platform == 'win32':
+        monkeypatch.setitem(sys.modules, 'fcntl', SimpleNamespace(flock=lambda *_a, **_kw: None, LOCK_EX=2))
+    from backend.kernel import batch_remote_agent, batch_slurm
+    if sys.platform == 'win32':
+        monkeypatch.setattr(batch_remote_agent, 'fcntl', SimpleNamespace(flock=lambda *_a, **_kw: None, LOCK_EX=2), raising=False)
+    from backend.kernel.batch_budget import BudgetLedger
+    from backend.kernel.batch_slurm import SlurmBackend
+
+    # Verify batch_remote_agent.submit converts sbatch TimeoutExpired into submission_unknown / reconcile_required.
+    agent_root = tmp_path / 'remote-agent-test'
+    tok_timeout = str(uuid4())
+    atomic(agent_root / 'plan.json', {
+        'id': str(uuid4()),
+        'samples': [{'case_id': 'c1'}],
+        'execution': {'slurm_parallelism': 1, 'slurm_wall_seconds': 60, 'slurm_memory_mb': 1024, 'slurm_cpus_per_task': 1},
+    })
+    req_path = agent_root / 'req.json'
+    atomic(req_path, {
+        'token': tok_timeout,
+        'indices': [0],
+        'task_groups': [[0]],
+        'retry': False,
+        'profile': {'python': '/opt/py/bin/python', 'partition': 'dg83'},
+    })
+
+    def raise_sbatch_timeout(*_a, **_kw):
+        raise subprocess.TimeoutExpired(cmd=['sbatch'], timeout=45)
+
+    monkeypatch.setattr(batch_remote_agent.subprocess, 'run', raise_sbatch_timeout)
+    agent_timeout_res = batch_remote_agent.submit(agent_root, req_path)
+    assert agent_timeout_res['state'] == 'submission_unknown'
+    assert agent_timeout_res['outcome'] == 'reconcile_required'
+
+    # Now wire real SlurmBackend + BudgetLedger into Gateway!
+    hpc_profile_path = tmp_path / 'gw-dir/hpc-config.json'
+    atomic(hpc_profile_path, {
+        'cluster_name': '测试超算',
+        'ssh_alias': 'dg83',
+        'partition': 'dg83',
+        'remote_root': '/work/cablesim/jobs',
+        'python': '/opt/py/bin/python',
+        'remote_plugins': ['cablesim.simulation'],
+        'maximum_array_tasks': 8,
+        'maximum_pending_tasks': 4,
+        'accounting_cpus_per_task': 1,
+        'max_memory_per_cpu_mb': 6500,
+    })
+
+    mode = {'kind': 'normal'}
+
+    def make_slurm(scoped_profile: dict, ledger_path: Path):
+        backend = SlurmBackend(scoped_profile, BudgetLedger(ledger_path))
+        backend.stage = lambda d: scoped_profile['remote_root'] + '/' + read(Path(d) / 'plan.json')['id']
+        backend.ssh = lambda *_a, **_kw: ''
+        backend.upload = lambda *_a, **_kw: 'ok'
+
+        def fake_call(action: str, _remote: str, value: str, *_extra):
+            if action == 'accounting':
+                return {
+                    'job_id': '920077',
+                    'terminal': True,
+                    'actual_cpu_seconds': 360,
+                    'request': {'indices': [0], 'task_groups': [[0]], 'retry': False},
+                    'accounting': [{'JobID': '920077_0', 'State': 'COMPLETED', 'CPUTimeRAW': '360'}],
+                }
+            sub_tok = value.split('/')[-2]
+            if mode['kind'] == 'sbatch_timeout':
+                return {'token': sub_tok, 'state': 'submission_unknown', 'job_id': None, 'outcome': 'reconcile_required'}
+            if mode['kind'] == 'json_parse_error':
+                raise json.JSONDecodeError('corrupt stdout after sbatch', 'bad', 0)
+            return {'token': sub_tok, 'state': 'submitted', 'job_id': '920077', 'outcome': 'accepted'}
+
+        backend.call = fake_call
+        return backend
+
+    staged_root = tmp_path / 'gw-dir/jobs'
+    ledger_file = tmp_path / 'gw-dir/slurm-budget.sqlite'
+    gw_app = create_gateway_app(
+        tmp_path / 'gw-dir/gateway.sqlite',
+        hpc_profile=hpc_profile_path,
+        jobs_root=staged_root,
+        slurm_factory=make_slurm,
+    )
+    gw_app.state.store.create_account('ledgeruser', 'StrongPass123', hpc_core_hours=30.0)
+    user_token = gw_app.state.store.authenticate('ledgeruser', 'StrongPass123')['token']
+    client = TestClient(gw_app)
+
+    orig_atomic = batch_slurm.atomic
+
+    # Case A: Failure writing request.json right after BudgetLedger.reserve() -> BOTH ledgers release!
+    plan_a, sha_a = _build_remote_research_plan()
+
+    def fail_request_json(path, val):
+        if Path(path).name == 'request.json':
+            raise OSError('disk error writing request.json')
+        return orig_atomic(path, val)
+
+    monkeypatch.setattr(batch_slurm, 'atomic', fail_request_json)
+    res_a = client.post(
+        '/api/gateway/v1/hpc/jobs/submit',
+        headers={'Authorization': f'Bearer {user_token}'},
+        json={'plan': plan_a, 'plan_sha256': sha_a, 'indices': [0]},
+    )
+    monkeypatch.setattr(batch_slurm, 'atomic', orig_atomic)
+    assert res_a.status_code == 502
+    assert gw_app.state.store.account_summary('ledgeruser')['hpc_used_core_hours'] == 0.0
+    assert BudgetLedger(ledger_file).summary()['reservations'] == []
+    assert not (staged_root / 'accounts/ledgeruser' / plan_a['id']).exists()
+
+    # Case B: Remote JSONDecodeError (a ValueError subclass!) after submit_invoked=True -> BOTH ledgers retain reservation!
+    plan_b, sha_b = _build_remote_research_plan()
+    mode['kind'] = 'json_parse_error'
+    res_b = client.post(
+        '/api/gateway/v1/hpc/jobs/submit',
+        headers={'Authorization': f'Bearer {user_token}'},
+        json={'plan': plan_b, 'plan_sha256': sha_b, 'indices': [0]},
+    )
+    assert res_b.status_code == 503 and res_b.json()['detail']['code'] == 'HPC_SUBMISSION_UNKNOWN'
+    assert gw_app.state.store.account_summary('ledgeruser')['hpc_used_core_hours'] > 0.0
+    assert len(BudgetLedger(ledger_file).summary()['reservations']) == 1
+    assert (staged_root / 'accounts/ledgeruser' / plan_b['id'] / 'plan.json').is_file()
+
+    # Case C: Remote sbatch ACCEPTED job_id='920077', then local submission.json write raises OSError!
+    plan_c, sha_c = _build_remote_research_plan()
+    mode['kind'] = 'normal'
+
+    def fail_submission_json(path, val):
+        if Path(path).name == 'submission.json':
+            raise OSError('local disk write failed after sbatch accepted')
+        return orig_atomic(path, val)
+
+    monkeypatch.setattr(batch_slurm, 'atomic', fail_submission_json)
+    res_c = client.post(
+        '/api/gateway/v1/hpc/jobs/submit',
+        headers={'Authorization': f'Bearer {user_token}'},
+        json={'plan': plan_c, 'plan_sha256': sha_c, 'indices': [0]},
+    )
+    monkeypatch.setattr(batch_slurm, 'atomic', orig_atomic)
+    assert res_c.status_code == 503 and res_c.json()['detail']['code'] == 'HPC_LOCAL_PERSISTENCE_FAILED'
+
+    # Both GatewayStore AND BudgetLedger MUST record job_id='920077' in 'submitted' state, and plan.json stays intact!
+    usage_c = gw_app.state.store.account_usage('ledgeruser')['hpc_jobs']
+    row_c = next(j for j in usage_c if j['plan_id'] == plan_c['id'])
+    assert row_c['job_id'] == '920077' and row_c['state'] == 'submitted'
+    ledger_row_c = next(r for r in BudgetLedger(ledger_file).summary()['reservations'] if r['token'] == row_c['token'])
+    assert ledger_row_c['jobs'] == ['920077'] and ledger_row_c['state'] == 'submitted'
+    assert (staged_root / 'accounts/ledgeruser' / plan_c['id'] / 'plan.json').is_file()
+
+    # Subsequent poll reconciles and settles actual_cpu_seconds=360 across BOTH ledgers!
+    polled = client.get(
+        f"/api/gateway/v1/hpc/jobs/{plan_c['id']}/submissions/{row_c['token']}/poll",
+        headers={'Authorization': f'Bearer {user_token}'},
+    )
+    assert polled.status_code == 200 and polled.json()['accounting']['actual_cpu_seconds'] == 360
+    settled_c = next(j for j in gw_app.state.store.account_usage('ledgeruser')['hpc_jobs'] if j['plan_id'] == plan_c['id'])
+    assert settled_c['state'] == 'accounted' and settled_c['actual_core_hours'] == 0.1
+
+
+def test_review2_issue3_upgrade_from_dfd5d91f_legacy_hpc_layout_and_conflict_quarantine(tmp_path: Path, monkeypatch):
+    """Issue 3 & Non-blocking 2: upgrade from dfd5d91f schema + shared jobs/<plan_id> preserves poll/cancel/collect & quarantines conflicts."""
+    import sqlite3
+    from backend.gateway.store import hash_password, iso_utc
+
+    monkeypatch.setenv('GATEWAY_ADMIN_PASSWORD', 'UpgradeAdmin#2026')
+    gw_dir = tmp_path / 'legacy-gateway-data'
+    gw_dir.mkdir(parents=True)
+    db_path = gw_dir / 'gateway.sqlite'
+    jobs_dir = gw_dir / 'jobs'
+    jobs_dir.mkdir()
+    hpc_profile_path = gw_dir / 'hpc-config.json'
+    atomic(hpc_profile_path, {
+        'cluster_name': '东方超算云',
+        'ssh_alias': 'dg83',
+        'partition': 'dg83',
+        'remote_root': '/work/cablesim/jobs',
+        'python': '/opt/py/bin/python',
+        'remote_plugins': ['cablesim.simulation'],
+    })
+
+    # 1. Create exact dfd5d91f SQLite tables (NO hpc_plans, NO hpc_plan_conflicts, NO reservation_id, old ai_usages columns).
+    now_str = iso_utc()
+    expiry_str = '2028-12-31T00:00:00+00:00'
+    salt = '11' * 16
+    pw_hash = hash_password('LegacyPass123', salt)
+    plan_owned, sha_owned = _build_remote_research_plan()
+    plan_conflict, sha_conflict = _build_remote_research_plan()
+    tok_owned = str(uuid4())
+    tok_conf_a = str(uuid4())
+    tok_conf_b = str(uuid4())
+
+    raw_db = sqlite3.connect(db_path)
+    try:
+        raw_db.executescript('''
+            CREATE TABLE accounts(
+                username TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                password_salt TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                disabled INTEGER NOT NULL DEFAULT 0,
+                expires_at TEXT NOT NULL,
+                hpc_limit_seconds INTEGER NOT NULL,
+                ai_limit_calls INTEGER NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE sessions(
+                token_sha256 TEXT PRIMARY KEY,
+                username TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                revoked INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE hpc_allocations(
+                token TEXT PRIMARY KEY,
+                username TEXT NOT NULL,
+                plan_id TEXT NOT NULL,
+                estimate_seconds INTEGER NOT NULL,
+                actual_seconds INTEGER,
+                state TEXT NOT NULL,
+                job_id TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE ai_usages(
+                id TEXT PRIMARY KEY,
+                username TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                operation TEXT NOT NULL,
+                units INTEGER NOT NULL,
+                prompt_tokens INTEGER NOT NULL,
+                completion_tokens INTEGER NOT NULL,
+                response_json TEXT NOT NULL,
+                telemetry_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(username, idempotency_key)
+            );
+            CREATE TABLE admin_sessions(
+                token_sha256 TEXT PRIMARY KEY,
+                password_sha256 TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                revoked INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+        ''')
+        for uname in ('eng_a', 'eng_b', 'eng_c'):
+            raw_db.execute(
+                'INSERT INTO accounts VALUES(?,?,?,?,0,?,?,?, "", ?, ?)',
+                (uname, uname, salt, pw_hash, expiry_str, 360000, 100, now_str, now_str),
+            )
+        # Unique owner legacy allocation for eng_a:
+        raw_db.execute(
+            'INSERT INTO hpc_allocations VALUES(?,?,?,?,NULL,?,?,?,?)',
+            (tok_owned, 'eng_a', plan_owned['id'], 1800, 'submitted', '770001', now_str, now_str),
+        )
+        # Conflicted shared plan_id in legacy DB between eng_a and eng_b:
+        raw_db.execute(
+            'INSERT INTO hpc_allocations VALUES(?,?,?,?,NULL,?,?,?,?)',
+            (tok_conf_a, 'eng_a', plan_conflict['id'], 1800, 'submitted', '770002', now_str, now_str),
+        )
+        raw_db.execute(
+            'INSERT INTO hpc_allocations VALUES(?,?,?,?,NULL,?,?,?,?)',
+            (tok_conf_b, 'eng_b', plan_conflict['id'], 1800, 'submitted', '770003', now_str, now_str),
+        )
+        raw_db.commit()
+    finally:
+        raw_db.close()
+
+    # 2. Populate dfd5d91f shared local directories: jobs/<plan_id>/plan.json
+    legacy_owned_dir = jobs_dir / plan_owned['id']
+    atomic(legacy_owned_dir / 'plan.json', plan_owned)
+    atomic(legacy_owned_dir / 'integrity.json', {'plan_sha256': sha_owned})
+    atomic(legacy_owned_dir / 'submissions' / tok_owned / 'submission.json', {
+        'state': 'submitted',
+        'token': tok_owned,
+        'job_id': '770001',
+    })
+
+    legacy_conflict_dir = jobs_dir / plan_conflict['id']
+    atomic(legacy_conflict_dir / 'plan.json', plan_conflict)
+    atomic(legacy_conflict_dir / 'integrity.json', {'plan_sha256': sha_conflict})
+
+    observed_remote_roots: list[tuple[str, str]] = []
+    backends: dict[str, FakeSlurmBackend] = {}
+
+    def slurm_factory(scoped_profile: dict, ledger_path: Path):
+        rroot = scoped_profile['remote_root']
+        if rroot not in backends:
+            inst = FakeSlurmBackend(scoped_profile, ledger_path)
+            inst.build_valid_research_archive(plan_owned, tok_owned)
+            backends[rroot] = inst
+        observed_remote_roots.append(('build', rroot))
+        return backends[rroot]
+
+    # 3. Boot upgraded gateway app on the dfd5d91f data directory!
+    gw_app = create_gateway_app(
+        db_path,
+        hpc_profile=hpc_profile_path,
+        jobs_root=jobs_dir,
+        slurm_factory=slurm_factory,
+    )
+    client = TestClient(gw_app)
+    tok_a = gw_app.state.store.authenticate('eng_a', 'LegacyPass123')['token']
+    tok_b = gw_app.state.store.authenticate('eng_b', 'LegacyPass123')['token']
+    tok_c = gw_app.state.store.authenticate('eng_c', 'LegacyPass123')['token']
+
+    # Verify directory migration & conflict quarantine:
+    assert not legacy_owned_dir.exists()
+    assert (jobs_dir / 'accounts/eng_a' / plan_owned['id'] / 'plan.json').is_file()
+    assert read(jobs_dir / 'accounts/eng_a' / plan_owned['id'] / 'integrity.json')['owner'] == 'eng_a'
+    assert not legacy_conflict_dir.exists()
+    assert (jobs_dir / 'quarantine-conflicts' / plan_conflict['id'] / 'plan.json').is_file()
+    assert not (jobs_dir / 'accounts/eng_a' / plan_conflict['id']).exists()
+    assert not (jobs_dir / 'accounts/eng_b' / plan_conflict['id']).exists()
+
+    # Verify owner eng_a can poll, cancel, AND collect the legacy job using legacy remote_root '/work/cablesim/jobs'!
+    poll_res = client.get(
+        f"/api/gateway/v1/hpc/jobs/{plan_owned['id']}/submissions/{tok_owned}/poll",
+        headers={'Authorization': f'Bearer {tok_a}'},
+    )
+    assert poll_res.status_code == 200, poll_res.text
+    assert observed_remote_roots[-1] == ('build', '/work/cablesim/jobs')
+
+    cancel_res = client.post(
+        f"/api/gateway/v1/hpc/jobs/{plan_owned['id']}/submissions/{tok_owned}/cancel",
+        headers={'Authorization': f'Bearer {tok_a}'},
+    )
+    assert cancel_res.status_code == 200
+
+    collect_res = client.post(
+        f"/api/gateway/v1/hpc/jobs/{plan_owned['id']}/submissions/{tok_owned}/collect",
+        headers={'Authorization': f'Bearer {tok_a}'},
+    )
+    assert collect_res.status_code == 200 and len(collect_res.headers.get('x-artifact-sha256', '')) == 64
+
+    # Other user eng_b cannot access eng_a's migrated legacy job (404):
+    assert client.get(
+        f"/api/gateway/v1/hpc/jobs/{plan_owned['id']}/submissions/{tok_owned}/poll",
+        headers={'Authorization': f'Bearer {tok_b}'},
+    ).status_code == 404
+
+    # Conflicted legacy plan returns 409 HPC_PLAN_CONFLICT_RECONCILE for eng_a/eng_b, 404 for unrelated eng_c:
+    conf_a = client.get(
+        f"/api/gateway/v1/hpc/jobs/{plan_conflict['id']}/submissions/{tok_conf_a}/poll",
+        headers={'Authorization': f'Bearer {tok_a}'},
+    )
+    assert conf_a.status_code == 409 and conf_a.json()['detail']['code'] == 'HPC_PLAN_CONFLICT_RECONCILE'
+    assert client.get(
+        f"/api/gateway/v1/hpc/jobs/{plan_conflict['id']}/submissions/{tok_conf_a}/poll",
+        headers={'Authorization': f'Bearer {tok_c}'},
+    ).status_code == 404
+
+    # Admin overview surfaces conflicted legacy plans for reconciliation:
+    assert client.post('/api/gateway/v1/admin/login', json={'password': 'UpgradeAdmin#2026'}).status_code == 200
+    overview = client.get('/api/gateway/v1/admin/overview', headers={'X-CableSim-Admin': '1'}).json()
+    assert overview['totals']['hpc_conflict_plans_count'] == 1
+    assert overview['hpc_conflict_plans'][0]['plan_id'] == plan_conflict['id']
+
+
+def test_review2_issue4_ocr_single_image_forces_page_zero_and_unknown_usage_stays_reconcilable(tmp_path: Path, monkeypatch):
+    """Issue 4 & Non-blocking 1: single-image OCR sends pages=[0], excess OCR pages & bad token usage stay reconcilable, outbound Idempotency-Key derived per account+op."""
+    monkeypatch.setenv('GATEWAY_AI_BASE_URL', 'https://ai.provider.example/v1')
+    monkeypatch.setenv('GATEWAY_AI_API_KEY', 'sk-ai-key-4444')
+    monkeypatch.setenv('GATEWAY_AI_MODEL', 'deepseek-v4.1-flash')
+    monkeypatch.setenv('GATEWAY_OCR_BASE_URL', 'https://ocr.provider.example/v1')
+    monkeypatch.setenv('GATEWAY_OCR_API_KEY', 'sk-ocr-key-4444')
+    monkeypatch.setenv('GATEWAY_OCR_MODEL', 'mistral-ocr-4-1')
+
+    observed_requests: list[tuple[str, str, dict]] = []
+    behavior = {'ocr_reported_pages': 1, 'ai_usage': {'prompt_tokens': 12, 'completion_tokens': 4}}
+
+    def mock_upstream(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode('utf-8'))
+        observed_requests.append((str(req.url), req.headers.get('Idempotency-Key', ''), body))
+        if str(req.url).endswith('/ocr'):
+            count = behavior['ocr_reported_pages']
+            return httpx.Response(200, json={
+                'model': body['model'],
+                'pages': [{'blocks': []} for _ in range(count)],
+                'usage_info': {'pages_processed': count},
+            })
+        return httpx.Response(200, json={
+            'model': body['model'],
+            'choices': [{'message': {'content': 'ok'}}],
+            'usage': behavior['ai_usage'],
+        })
+
+    gw_app = create_gateway_app(
+        tmp_path / 'gw-i4.sqlite',
+        hpc_profile=tmp_path / 'no-hpc.json',
+        jobs_root=tmp_path / 'jobs',
+        ai_transport=httpx.MockTransport(mock_upstream),
+    )
+    gw_app.state.store.create_account('acct_one', 'StrongPass123', ai_calls=10)
+    gw_app.state.store.create_account('acct_two', 'StrongPass123', ai_calls=10)
+    gw_app.state.store.create_account('acct_three', 'StrongPass123', ai_calls=10)
+    tok1 = gw_app.state.store.authenticate('acct_one', 'StrongPass123')['token']
+    tok2 = gw_app.state.store.authenticate('acct_two', 'StrongPass123')['token']
+    tok3 = gw_app.state.store.authenticate('acct_three', 'StrongPass123')['token']
+    client = TestClient(gw_app)
+
+    # 1. Single-image OCR without pages explicitly forwards pages=[0] to upstream!
+    ok_single = client.post(
+        '/api/gateway/v1/ai/v1/ocr',
+        headers={'Authorization': f'Bearer {tok1}', 'Idempotency-Key': 'shared-idem-1'},
+        json={'document': {'type': 'image_url', 'image_url': 'https://files.example.com/disguised.png'}},
+    )
+    assert ok_single.status_code == 200
+    assert observed_requests[-1][2]['pages'] == [0]
+    idem_acct1_ocr = observed_requests[-1][1]
+    assert idem_acct1_ocr.startswith('csp-') and idem_acct1_ocr != 'shared-idem-1'
+
+    # Non-blocking 1: Same client Idempotency-Key across different accounts / operations derives distinct outbound keys!
+    assert client.post(
+        '/api/gateway/v1/ai/v1/ocr',
+        headers={'Authorization': f'Bearer {tok2}', 'Idempotency-Key': 'shared-idem-1'},
+        json={'document': {'type': 'image_url', 'image_url': 'https://files.example.com/disguised.png'}},
+    ).status_code == 200
+    idem_acct2_ocr = observed_requests[-1][1]
+    assert client.post(
+        '/api/gateway/v1/ai/v1/chat/completions',
+        headers={'Authorization': f'Bearer {tok3}', 'Idempotency-Key': 'shared-idem-1'},
+        json={'messages': [{'role': 'user', 'content': 'hi'}]},
+    ).status_code == 200
+    idem_acct3_chat = observed_requests[-1][1]
+    assert len({idem_acct1_ocr, idem_acct2_ocr, idem_acct3_chat}) == 3
+
+    # 2. If upstream OCR ignores pages=[0] and reports 4 processed pages: record is NOT deleted; all 4 units are charged as reconcile_required!
+    behavior['ocr_reported_pages'] = 4
+    used_before = gw_app.state.store.account_summary('acct_one')['ai_used_calls']
+    exceeded = client.post(
+        '/api/gateway/v1/ai/v1/ocr',
+        headers={'Authorization': f'Bearer {tok1}', 'Idempotency-Key': 'ocr-overrun-key'},
+        json={'document': {'type': 'image_url', 'image_url': 'https://files.example.com/multipage.png'}},
+    )
+    assert exceeded.status_code == 502 and exceeded.json()['detail']['code'] == 'UPSTREAM_OCR_PAGES_EXCEEDED'
+    after_overrun = gw_app.state.store.account_usage('acct_one')
+    assert after_overrun['account']['ai_used_calls'] == used_before + 4
+    overrun_row = next(c for c in after_overrun['ai_calls'] if c['idempotency_key'] == 'ocr-overrun-key')
+    assert overrun_row['state'] == 'reconcile_required' and overrun_row['units'] == 4
+
+    # 3. Malformed token count (e.g. non-integer string or bool) transitions to reconcile_required (never crashes into permanent 'reserved'!).
+    behavior['ai_usage'] = {'prompt_tokens': 'corrupt-token-count', 'completion_tokens': True}
+    bad_usage = client.post(
+        '/api/gateway/v1/ai/v1/chat/completions',
+        headers={'Authorization': f'Bearer {tok1}', 'Idempotency-Key': 'bad-tokens-key'},
+        json={'messages': [{'role': 'user', 'content': 'check'}]},
+    )
+    assert bad_usage.status_code == 502 and bad_usage.json()['detail']['code'] == 'UPSTREAM_INVALID_USAGE'
+    bad_row = next(c for c in gw_app.state.store.account_usage('acct_one')['ai_calls'] if c['idempotency_key'] == 'bad-tokens-key')
+    assert bad_row['state'] == 'reconcile_required' and bad_row['units'] == 1
+
+    # Retrying the same Idempotency-Key returns 409 IDEMPOTENCY_RECONCILE_REQUIRED (NOT stuck in IDEMPOTENCY_IN_PROGRESS) without hitting upstream!
+    hits_before = len(observed_requests)
+    retry_reconcile = client.post(
+        '/api/gateway/v1/ai/v1/chat/completions',
+        headers={'Authorization': f'Bearer {tok1}', 'Idempotency-Key': 'bad-tokens-key'},
+        json={'messages': [{'role': 'user', 'content': 'check'}]},
+    )
+    assert retry_reconcile.status_code == 409
+    assert retry_reconcile.json()['detail']['code'] == 'IDEMPOTENCY_RECONCILE_REQUIRED'
+    assert len(observed_requests) == hits_before
+
+
+def test_review2_issue5_legacy_upstream_keys_without_origin_paused_independently_until_rebound(tmp_path: Path, monkeypatch):
+    """Issue 5: legacy upstream-ai.json without api_key_origin/ocr_key_origin pauses AI & OCR independently until re-entered or confirmed."""
+    monkeypatch.setenv('GATEWAY_ADMIN_PASSWORD', 'RebindAdmin#2026')
+    for env_key in ('MISTRAL_API_KEY', 'GATEWAY_AI_BASE_URL', 'GATEWAY_AI_API_KEY', 'GATEWAY_OCR_BASE_URL', 'GATEWAY_OCR_API_KEY'):
+        monkeypatch.delenv(env_key, raising=False)
+
+    gw_dir = tmp_path / 'gw-legacy-ai'
+    gw_dir.mkdir(parents=True)
+    # Simulate dfd5d91f upstream-ai.json where base_url was changed to new-ai.example.com while old Mistral key remained!
+    atomic_private(gw_dir / 'upstream-ai.json', {
+        'provider_name': 'NewProvider',
+        'base_url': 'https://new-ai.example.com/v1',
+        'api_key': 'legacy-leaked-mistral-key-0001',
+        'model': 'new-model-v1',
+        'ocr_base_url': 'https://api.mistral.ai/v1',
+        'ocr_api_key': 'legacy-valid-mistral-ocr-key-0002',
+        'ocr_model': 'mistral-ocr-4-1',
+    })
+
+    outbound_auth: list[tuple[str, str]] = []
+
+    def mock_upstream(req: httpx.Request) -> httpx.Response:
+        outbound_auth.append((str(req.url), req.headers.get('Authorization', '')))
+        if str(req.url).endswith('/ocr'):
+            return httpx.Response(200, json={
+                'model': 'mistral-ocr-4-1',
+                'pages': [{'blocks': [{'text': 'ok'}]}],
+                'usage_info': {'pages_processed': 1},
+            })
+        return httpx.Response(200, json={
+            'model': 'new-model-v1',
+            'choices': [{'message': {'content': '{"ok": true}'}}],
+            'usage': {'prompt_tokens': 4, 'completion_tokens': 2},
+        })
+
+    gw_app = create_gateway_app(
+        gw_dir / 'gateway.sqlite',
+        hpc_profile=gw_dir / 'no-hpc.json',
+        jobs_root=gw_dir / 'jobs',
+        ai_transport=httpx.MockTransport(mock_upstream),
+    )
+    gw_app.state.store.create_account('u1', 'StrongPass123', ai_calls=10)
+    user_token = gw_app.state.store.authenticate('u1', 'StrongPass123')['token']
+    client = TestClient(gw_app)
+
+    # 1. Both channels start PAUSED and refuse proxy & probe without sending any key!
+    health = client.get('/api/gateway/v1/health').json()
+    assert health['ai_available'] is False and health['ocr_available'] is False
+
+    ai_res = client.post(
+        '/api/gateway/v1/ai/v1/chat/completions',
+        headers={'Authorization': f'Bearer {user_token}'},
+        json={'messages': [{'role': 'user', 'content': 'hi'}]},
+    )
+    assert ai_res.status_code == 503 and ai_res.json()['detail']['code'] == 'GATEWAY_AI_KEY_REBIND_REQUIRED'
+
+    ocr_res = client.post(
+        '/api/gateway/v1/ai/v1/ocr',
+        headers={'Authorization': f'Bearer {user_token}'},
+        json={'document': {'type': 'image_url', 'image_url': 'data:image/png;base64,AA=='}},
+    )
+    assert ocr_res.status_code == 503 and ocr_res.json()['detail']['code'] == 'GATEWAY_OCR_KEY_REBIND_REQUIRED'
+
+    assert client.post('/api/gateway/v1/admin/login', json={'password': 'RebindAdmin#2026'}).status_code == 200
+    admin_hdr = {'X-CableSim-Admin': '1'}
+    probe_blocked = client.post('/api/gateway/v1/admin/upstream/ai/test', headers=admin_hdr)
+    assert probe_blocked.status_code == 422 and probe_blocked.json()['detail']['code'] == 'AI_KEY_REBIND_REQUIRED'
+    assert outbound_auth == []
+
+    view0 = client.get('/api/gateway/v1/admin/upstream', headers=admin_hdr).json()['ai']
+    assert view0['api_key_rebind_required'] is True and view0['ocr_key_rebind_required'] is True
+    assert 'legacy-leaked-mistral-key-0001' not in json.dumps(view0)
+
+    # 2. Admin confirms ONLY OCR binding while leaving AI paused -> OCR resumes independently, AI stays paused!
+    confirm_ocr_only = client.put('/api/gateway/v1/admin/upstream/ai', headers=admin_hdr, json={
+        'provider_name': 'NewProvider',
+        'base_url': 'https://new-ai.example.com/v1',
+        'api_key': '',
+        'confirm_api_key_origin': False,
+        'model': 'new-model-v1',
+        'ocr_base_url': 'https://api.mistral.ai/v1',
+        'ocr_api_key': '',
+        'confirm_ocr_key_origin': True,
+        'ocr_model': 'mistral-ocr-4-1',
+    })
+    assert confirm_ocr_only.status_code == 200
+    assert confirm_ocr_only.json()['ai']['ocr_available'] is True
+    assert confirm_ocr_only.json()['ai']['available'] is False
+    assert confirm_ocr_only.json()['ai']['api_key_rebind_required'] is True
+
+    assert client.post(
+        '/api/gateway/v1/ai/v1/ocr',
+        headers={'Authorization': f'Bearer {user_token}'},
+        json={'document': {'type': 'image_url', 'image_url': 'data:image/png;base64,AA=='}},
+    ).status_code == 200
+    assert outbound_auth == [('https://api.mistral.ai/v1/ocr', 'Bearer legacy-valid-mistral-ocr-key-0002')]
+
+    # AI is STILL paused and never sends legacy-leaked-mistral-key-0001 to new-ai.example.com!
+    assert client.post(
+        '/api/gateway/v1/ai/v1/chat/completions',
+        headers={'Authorization': f'Bearer {user_token}'},
+        json={'messages': [{'role': 'user', 'content': 'hi'}]},
+    ).status_code == 503
+    assert len(outbound_auth) == 1
+
+    # 3. Admin supplies fresh AI key for new-ai.example.com -> AI resumes with fresh key only!
+    reenter_ai = client.put('/api/gateway/v1/admin/upstream/ai', headers=admin_hdr, json={
+        'provider_name': 'NewProvider',
+        'base_url': 'https://new-ai.example.com/v1',
+        'api_key': 'sk-fresh-new-provider-key-9999',
+        'model': 'new-model-v1',
+        'ocr_base_url': 'https://api.mistral.ai/v1',
+        'ocr_api_key': '',
+        'ocr_model': 'mistral-ocr-4-1',
+    })
+    assert reenter_ai.status_code == 200 and reenter_ai.json()['ai']['available'] is True
+    assert client.post(
+        '/api/gateway/v1/ai/v1/chat/completions',
+        headers={'Authorization': f'Bearer {user_token}'},
+        json={'messages': [{'role': 'user', 'content': 'hi'}]},
+    ).status_code == 200
+    assert outbound_auth[-1] == ('https://new-ai.example.com/v1/chat/completions', 'Bearer sk-fresh-new-provider-key-9999')
+    assert all('legacy-leaked-mistral-key-0001' not in auth for _, auth in outbound_auth)
+
+
+def test_review2_issue6_plaintext_loopback_ip_pinning_and_desktop_proxy_bypass(tmp_path: Path, monkeypatch):
+    """Issue 6: gateway http://localhost rejects public DNS resolution; desktop loopback ignores HTTP_PROXY across login/refresh/logout/cloud calls."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+    import uvicorn
+    from backend.gateway.upstream import enforce_upstream_outbound_policy, validate_upstream_url
+    from backend.kernel.cloud_account import _LoopbackPinnedBackend
+
+    # Part A: Gateway rejects http://localhost if localhost abnormally resolves to a public IP (93.184.216.34)!
+    orig_getaddrinfo = socket.getaddrinfo
+    monkeypatch.setattr(
+        socket,
+        'getaddrinfo',
+        lambda host, port, *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 0, '', ('93.184.216.34', port))]
+        if str(host).lower() == 'localhost'
+        else orig_getaddrinfo(host, port, *a, **kw),
+    )
+    with pytest.raises(GatewayError) as v_exc:
+        validate_upstream_url('http://localhost:18080/v1')
+    assert v_exc.value.code == 'UNSAFE_UPSTREAM_URL'
+    with pytest.raises(GatewayError) as e_exc:
+        enforce_upstream_outbound_policy('http://localhost:18080/v1', require_dns=True)
+    assert e_exc.value.code == 'UNSAFE_UPSTREAM_URL'
+
+    class FailIfConnectedSync(httpcore.NetworkBackend):
+        def connect_tcp(self, host: str, port: int, timeout=None, local_address=None, socket_options=None):
+            raise AssertionError(f'must never connect to public IP {host}:{port}')
+
+    class FailIfConnectedAsync(httpcore.AsyncNetworkBackend):
+        async def connect_tcp(self, host: str, port: int, timeout=None, local_address=None, socket_options=None):
+            raise AssertionError(f'must never connect to public IP {host}:{port}')
+
+    with pytest.raises(GatewayError) as sync_loop_exc:
+        SafeOutboundBackend(FailIfConnectedSync(), require_loopback=True).connect_tcp('localhost', 18080)
+    assert sync_loop_exc.value.code == 'UNSAFE_UPSTREAM_URL'
+
+    with pytest.raises(httpcore.ConnectError):
+        _LoopbackPinnedBackend(FailIfConnectedSync()).connect_tcp('localhost', 18080)
+
+    async def check_async_localhost_public_rejected():
+        with pytest.raises(GatewayError) as async_exc:
+            await SafeAsyncOutboundBackend(FailIfConnectedAsync(), require_loopback=True).connect_tcp('localhost', 18080)
+        assert async_exc.value.code == 'UNSAFE_UPSTREAM_URL'
+
+    asyncio.run(check_async_localhost_public_rejected())
+    monkeypatch.setattr(socket, 'getaddrinfo', orig_getaddrinfo)
+
+    # Part B: Real TCP loopback gateway + trap HTTP_PROXY -> ZERO credentials/tokens traverse HTTP_PROXY!
+    proxy_hits: list[str] = []
+
+    class TrapProxyHandler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            proxy_hits.append(f'POST {self.path}')
+            self.send_response(502)
+            self.end_headers()
+
+        def do_GET(self):
+            proxy_hits.append(f'GET {self.path}')
+            self.send_response(502)
+            self.end_headers()
+
+        def do_CONNECT(self):
+            proxy_hits.append(f'CONNECT {self.path}')
+            self.send_response(502)
+            self.end_headers()
+
+    trap_proxy = HTTPServer(('127.0.0.1', 0), TrapProxyHandler)
+    proxy_port = trap_proxy.server_port
+    proxy_thread = threading.Thread(target=trap_proxy.serve_forever, daemon=True)
+    proxy_thread.start()
+
+    monkeypatch.setenv('GATEWAY_AI_API_KEY', 'sk-loopback-test-key')
+    hpc_profile_path = tmp_path / 'hpc.json'
+    atomic(hpc_profile_path, {
+        'ssh_alias': 'dg83',
+        'partition': 'dg83',
+        'remote_root': '/work/jobs',
+        'python': '/opt/py',
+        'remote_plugins': ['cablesim.simulation'],
+    })
+
+    def mock_ai(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode('utf-8'))
+        return httpx.Response(200, json={
+            'model': body.get('model', 'mistral-medium-2604'),
+            'choices': [{'message': {'content': '{"candidates":[],"issues":[]}'} if not body.get('stream') else {'content': '好'}, 'finish_reason': 'stop'}],
+            'usage': {'prompt_tokens': 6, 'completion_tokens': 2},
+        })
+
+    shared_fake_slurm: dict[str, FakeSlurmBackend] = {}
+    gw_app = create_gateway_app(
+        tmp_path / 'gw-loop.sqlite',
+        hpc_profile=hpc_profile_path,
+        jobs_root=tmp_path / 'gw-jobs',
+        slurm_factory=lambda p, l: shared_fake_slurm.setdefault(p['remote_root'], FakeSlurmBackend(p, l)),
+        ai_transport=httpx.MockTransport(mock_ai),
+    )
+    gw_app.state.store.create_account('loopuser', 'LoopPass123', hpc_core_hours=10.0, ai_calls=20)
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(('127.0.0.1', 0))
+    gw_port = sock.getsockname()[1]
+    uv_server = uvicorn.Server(uvicorn.Config(gw_app, host='127.0.0.1', port=gw_port, log_level='error', proxy_headers=False))
+    uv_thread = threading.Thread(target=uv_server.run, kwargs={'sockets': [sock]}, daemon=True)
+    uv_thread.start()
+    while not uv_server.started:
+        asyncio.run(asyncio.sleep(0.02))
+
+    try:
+        proxy_url = f'http://127.0.0.1:{proxy_port}'
+        for pvar in ('HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy'):
+            monkeypatch.setenv(pvar, proxy_url)
+        for nvar in ('NO_PROXY', 'no_proxy'):
+            monkeypatch.delenv(nvar, raising=False)
+
+        desktop_db = tmp_path / 'desktop/engineering.sqlite'
+        # transport=None uses real production sockets!
+        service = CloudAccountService(desktop_db, transport=None)
+        logged = service.login(CloudLoginRequest(
+            gateway_url=f'http://127.0.0.1:{gw_port}',
+            username='loopuser',
+            password='LoopPass123',
+        ))
+        assert logged.status == 'signed_in'
+
+        refreshed = service.status(refresh=True)
+        assert refreshed.gateway_reachable is True
+
+        provider = datasheet_provider.configuration(service.session_file)
+        reply, _ = datasheet_provider.completion(provider, 'extract', 'loop-idem-1', transport=None, session_path=service.session_file)
+        assert 'candidates' in reply
+
+        desktop_app = create_app(desktop_db)
+        with TestClient(desktop_app):
+            probe_res = desktop_app.state.harness.test_model(ModelSettingsTest())
+            assert probe_res['ok'] is True
+            agent_reply = desktop_app.state.harness.model.reply([{'role': 'user', 'content': '好'}], tools=[], timeout_s=15)
+            assert agent_reply.text
+
+        hpc_exec = HpcExecutor(
+            profile=tmp_path / 'no-local.json',
+            root=tmp_path / 'client-hpc',
+            ledger=tmp_path / 'client-ledger.sqlite',
+            session_path=service.session_file,
+            gateway_transport=None,
+        )
+        hpc_res = hpc_exec.run(
+            'cablesim.simulation',
+            'sheath-losses',
+            [{'case_id': 'c1', 'input': {'schema_version': 'cablesim.domain/1'}, 'parameters': {}}],
+        )
+        assert hpc_res.environment['remote_execution']['job_id'] == '908100'
+
+        signed_out = service.logout()
+        assert signed_out.status == 'signed_out'
+        assert proxy_hits == []
+    finally:
+        uv_server.should_exit = True
+        uv_thread.join(timeout=5.0)
+        sock.close()
+        trap_proxy.shutdown()
+        trap_proxy.server_close()
+
+
+def test_review2_issue7_real_uvicorn_entrypoint_no_proxy_headers_rate_limit_and_cookie_secure(tmp_path: Path, monkeypatch):
+    """Issue 7: Dockerfile CMD includes --no-proxy-headers; real Uvicorn entrypoint ignores XFF/XFP unless GATEWAY_TRUSTED_PROXIES matches."""
+    import threading
+    import uvicorn
+
+    dockerfile_text = (ROOT / 'Dockerfile').read_text('utf-8')
+    cmd_line = next(line.strip() for line in dockerfile_text.splitlines() if line.strip().startswith('CMD '))
+    cmd_tokens = json.loads(cmd_line[4:].strip())
+    assert '--no-proxy-headers' in cmd_tokens
+    proxy_headers_enabled = '--no-proxy-headers' not in cmd_tokens
+
+    monkeypatch.setenv('GATEWAY_ADMIN_PASSWORD', 'RealUvicornSecret#2026')
+    monkeypatch.delenv('GATEWAY_TRUSTED_PROXIES', raising=False)
+
+    gw_app = create_gateway_app(
+        tmp_path / 'gw-uvicorn.sqlite',
+        hpc_profile=tmp_path / 'no-hpc.json',
+        jobs_root=tmp_path / 'jobs',
+    )
+    gw_app.state.store.create_account('uvuser', 'UvCorrectPass123')
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(('127.0.0.1', 0))
+    port = sock.getsockname()[1]
+    config = uvicorn.Config(
+        gw_app,
+        host='127.0.0.1',
+        port=port,
+        log_level='error',
+        proxy_headers=proxy_headers_enabled,
+    )
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, kwargs={'sockets': [sock]}, daemon=True)
+    thread.start()
+    while not server.started:
+        asyncio.run(asyncio.sleep(0.02))
+
+    base_url = f'http://127.0.0.1:{port}'
+    try:
+        with httpx.Client(base_url=base_url, trust_env=False) as http:
+            # 1. With GATEWAY_TRUSTED_PROXIES unset, spoofed X-Forwarded-Proto: https from 127.0.0.1 MUST NOT set Secure cookie!
+            ok_plain = http.post(
+                '/api/gateway/v1/admin/login',
+                json={'password': 'RealUvicornSecret#2026'},
+                headers={'X-Forwarded-Proto': 'https', 'X-Forwarded-For': '203.0.113.5'},
+            )
+            assert ok_plain.status_code == 200
+            assert 'secure' not in ok_plain.headers.get('set-cookie', '').lower()
+
+            # 2. Rotating X-Forwarded-For from 127.0.0.1 when GATEWAY_TRUSTED_PROXIES is empty STILL triggers 429 rate limit!
+            for idx in range(8):
+                bad_adm = http.post(
+                    '/api/gateway/v1/admin/login',
+                    json={'password': 'wrong-password'},
+                    headers={'X-Forwarded-For': f'203.0.113.{20 + idx}'},
+                )
+                assert bad_adm.status_code == 401
+            throttled_adm = http.post(
+                '/api/gateway/v1/admin/login',
+                json={'password': 'RealUvicornSecret#2026'},
+                headers={'X-Forwarded-For': '203.0.113.99'},
+            )
+            assert throttled_adm.status_code == 429 and throttled_adm.json()['detail']['code'] == 'ADMIN_RATE_LIMITED'
+
+            for idx in range(8):
+                bad_usr = http.post(
+                    '/api/gateway/v1/auth/login',
+                    json={'username': 'uvuser', 'password': 'wrong-password'},
+                    headers={'X-Forwarded-For': f'198.51.100.{20 + idx}'},
+                )
+                assert bad_usr.status_code == 401
+            throttled_usr = http.post(
+                '/api/gateway/v1/auth/login',
+                json={'username': 'uvuser', 'password': 'UvCorrectPass123'},
+                headers={'X-Forwarded-For': '198.51.100.99'},
+            )
+            assert throttled_usr.status_code == 429 and throttled_usr.json()['detail']['code'] == 'AUTH_RATE_LIMITED'
+
+            # 3. Once GATEWAY_TRUSTED_PROXIES=127.0.0.1 is configured, X-Forwarded-Proto: https sets Secure and rightmost XFF separates IPs!
+            monkeypatch.setenv('GATEWAY_TRUSTED_PROXIES', '127.0.0.1')
+            ok_tls = http.post(
+                '/api/gateway/v1/admin/login',
+                json={'password': 'RealUvicornSecret#2026'},
+                headers={'X-Forwarded-Proto': 'https', 'X-Forwarded-For': '198.51.100.222'},
+            )
+            assert ok_tls.status_code == 200
+            assert 'secure' in ok_tls.headers.get('set-cookie', '').lower()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5.0)
+        sock.close()
+
+
+def test_review2_issue8_async_event_loop_nonblocking_sqlite_dns_and_streaming_tar_bounds(tmp_path: Path, monkeypatch):
+    """Issue 8: async DNS + offloaded SQLite keep event loop responsive; streaming tar stops at >3 members or expanded byte cap after quota precheck."""
+    import sqlite3
+    import threading
+    import time
+    from backend.gateway import server as gw_server
+
+    # Part A: Slow DNS + held SQLite write lock in proxy_ai MUST NOT block the asyncio event loop!
+    monkeypatch.setenv('GATEWAY_AI_BASE_URL', 'https://slowdns.public.example/v1')
+    monkeypatch.setenv('GATEWAY_AI_API_KEY', 'sk-async-loop-test')
+    monkeypatch.setenv('GATEWAY_AI_MODEL', 'test-model')
+
+    db_file = tmp_path / 'gw-async.sqlite'
+    gw_app = create_gateway_app(
+        db_file,
+        hpc_profile=tmp_path / 'no-hpc.json',
+        jobs_root=tmp_path / 'jobs',
+        ai_transport=None,
+    )
+    gw_app.state.store.create_account('asyncuser', 'StrongPass123', ai_calls=5)
+    user_token = gw_app.state.store.authenticate('asyncuser', 'StrongPass123')['token']
+
+    orig_getaddrinfo = socket.getaddrinfo
+
+    def slow_dns(host, port, *a, **kw):
+        if host == 'slowdns.public.example':
+            time.sleep(0.45)
+            return [(socket.AF_INET, socket.SOCK_STREAM, 0, '', ('127.0.0.1', port))]
+        return orig_getaddrinfo(host, port, *a, **kw)
+
+    monkeypatch.setattr(socket, 'getaddrinfo', slow_dns)
+
+    lock_held = threading.Event()
+    release_db_lock = threading.Event()
+
+    def hold_sqlite_write_lock():
+        conn = sqlite3.connect(db_file, timeout=10)
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            lock_held.set()
+            release_db_lock.wait(timeout=5.0)
+            conn.rollback()
+        finally:
+            conn.close()
+
+    locker = threading.Thread(target=hold_sqlite_write_lock, daemon=True)
+    locker.start()
+    assert lock_held.wait(timeout=5.0)
+
+    async def exercise_event_loop():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gw_app), base_url='https://gw.local') as ac:
+            ai_task = asyncio.create_task(ac.post(
+                '/api/gateway/v1/ai/v1/chat/completions',
+                headers={'Authorization': f'Bearer {user_token}'},
+                json={'messages': [{'role': 'user', 'content': 'ping'}]},
+            ))
+            await asyncio.sleep(0.05)
+            # Measure event loop responsiveness while ai_task is blocked on SQLite BEGIN IMMEDIATE!
+            t0 = time.perf_counter()
+            health_res = await ac.get('/api/gateway/v1/health')
+            health_While_db_locked_s = time.perf_counter() - t0
+            assert health_res.status_code == 200
+            assert health_While_db_locked_s < 0.25
+
+            release_db_lock.set()
+            # Now ai_task moves into async DNS resolution (0.45s sleep in slow_dns); verify event loop STILL stays responsive!
+            await asyncio.sleep(0.05)
+            t1 = time.perf_counter()
+            health_res2 = await ac.get('/api/gateway/v1/health')
+            health_while_dns_slow_s = time.perf_counter() - t1
+            assert health_res2.status_code == 200
+            assert health_while_dns_slow_s < 0.25
+
+            ai_res = await ai_task
+            assert ai_res.status_code == 502 and ai_res.json()['detail']['code'] == 'UNSAFE_UPSTREAM_URL'
+
+    try:
+        asyncio.run(exercise_event_loop())
+    finally:
+        release_db_lock.set()
+        locker.join(timeout=3.0)
+        monkeypatch.setattr(socket, 'getaddrinfo', orig_getaddrinfo)
+
+    # Part B: Streaming tar attachment checks & quota-before-decompression order!
+    hpc_profile_path = tmp_path / 'hpc.json'
+    atomic(hpc_profile_path, {
+        'ssh_alias': 'dg83',
+        'partition': 'dg83',
+        'remote_root': '/work/jobs',
+        'python': '/opt/py',
+        'remote_plugins': ['cablesim.simulation'],
+    })
+    hpc_gw = create_gateway_app(
+        tmp_path / 'gw-tar.sqlite',
+        hpc_profile=hpc_profile_path,
+        jobs_root=tmp_path / 'tar-jobs',
+        slurm_factory=lambda p, l: FakeSlurmBackend(p, l),
+    )
+    hpc_gw.state.store.create_account('zeroquota', 'StrongPass123', hpc_core_hours=0.0)
+    hpc_gw.state.store.create_account('taruser', 'StrongPass123', hpc_core_hours=20.0)
+    tok_zero = hpc_gw.state.store.authenticate('zeroquota', 'StrongPass123')['token']
+    tok_tar = hpc_gw.state.store.authenticate('taruser', 'StrongPass123')['token']
+    hpc_client = TestClient(hpc_gw)
+
+    def build_tar_gz(entries: list[tuple[str, bytes]]) -> tuple[str, dict, str]:
+        buf = io.BytesIO()
+        with gzip.GzipFile(fileobj=buf, mode='wb', compresslevel=9) as gz:
+            with tarfile.open(fileobj=gz, mode='w|') as tf:
+                for ename, edata in entries:
+                    ti = tarfile.TarInfo(name=ename)
+                    ti.size = len(edata)
+                    tf.addfile(ti, io.BytesIO(edata))
+        raw = buf.getvalue()
+        sha = sha256(raw).hexdigest()
+        name = f'preload-{sha}.tar.gz'
+        return name, {'name': name, 'size': len(raw), 'sha256': sha}, base64.b64encode(raw).decode('ascii')
+
+    # 1. Quota precheck rejects over-quota account BEFORE attachment decompression (_verify_attachments not called!).
+    many_entries = [
+        ('snapshot.json', b'{}'),
+        ('output.json', b'{}'),
+        ('source.json', b'{}'),
+        *[(f'extra-{i}.json', b'{}') for i in range(10)],
+    ]
+    att_name, att_spec, att_b64 = build_tar_gz(many_entries)
+    plan_att, _ = _build_remote_research_plan()
+    plan_att['attachments'] = [att_spec]
+    sha_att = digest(plan_att)
+
+    verify_called = False
+    orig_verify = gw_server._verify_attachments
+
+    def spy_verify(*a, **kw):
+        nonlocal verify_called
+        verify_called = True
+        return orig_verify(*a, **kw)
+
+    monkeypatch.setattr(gw_server, '_verify_attachments', spy_verify)
+    zero_res = hpc_client.post(
+        '/api/gateway/v1/hpc/jobs/submit',
+        headers={'Authorization': f'Bearer {tok_zero}'},
+        json={'plan': plan_att, 'plan_sha256': sha_att, 'attachments_b64': {att_name: att_b64}, 'indices': [0]},
+    )
+    monkeypatch.setattr(gw_server, '_verify_attachments', orig_verify)
+    assert zero_res.status_code == 403 and zero_res.json()['detail']['code'] == 'HPC_QUOTA_EXCEEDED'
+    assert verify_called is False
+
+    # 2. Archive with 13 members stops streaming immediately on member #4 (never calls getmembers, never reads members 5..13!).
+    seen_headers: list[str] = []
+    orig_next = tarfile.TarFile.next
+
+    def spy_next(self):
+        member = orig_next(self)
+        if member is not None and (not seen_headers or seen_headers[-1] != member.name):
+            seen_headers.append(member.name)
+        return member
+
+    monkeypatch.setattr(
+        tarfile.TarFile,
+        'getmembers',
+        lambda _self: (_ for _ in ()).throw(AssertionError('getmembers() must never be called')),
+    )
+    monkeypatch.setattr(tarfile.TarFile, 'next', spy_next)
+    four_res = hpc_client.post(
+        '/api/gateway/v1/hpc/jobs/submit',
+        headers={'Authorization': f'Bearer {tok_tar}'},
+        json={'plan': plan_att, 'plan_sha256': sha_att, 'attachments_b64': {att_name: att_b64}, 'indices': [0]},
+    )
+    monkeypatch.setattr(tarfile.TarFile, 'next', orig_next)
+    assert four_res.status_code == 422 and four_res.json()['detail']['code'] == 'UNSAFE_ATTACHMENT_CONTENT'
+    assert seen_headers == ['snapshot.json', 'output.json', 'source.json', 'extra-0.json']
+
+    # 3. Compressed zero-bomb exceeding expanded byte limit stops immediately!
+    monkeypatch.setattr(gw_server, 'MAX_PRELOAD_MEMBER_EXPANDED_BYTES', 512 * 1024)
+    monkeypatch.setattr(gw_server, 'MAX_PRELOAD_TOTAL_EXPANDED_BYTES', 512 * 1024)
+    bomb_name, bomb_spec, bomb_b64 = build_tar_gz([
+        ('snapshot.json', b'0' * (2 * 1024 * 1024)),
+        ('output.json', b'{}'),
+        ('source.json', b'{}'),
+    ])
+    plan_bomb, _ = _build_remote_research_plan()
+    plan_bomb['attachments'] = [bomb_spec]
+    bomb_res = hpc_client.post(
+        '/api/gateway/v1/hpc/jobs/submit',
+        headers={'Authorization': f'Bearer {tok_tar}'},
+        json={'plan': plan_bomb, 'plan_sha256': digest(plan_bomb), 'attachments_b64': {bomb_name: bomb_b64}, 'indices': [0]},
+    )
+    assert bomb_res.status_code == 422 and bomb_res.json()['detail']['code'] == 'ATTACHMENT_SIZE_LIMIT'
+
+    # 4. Physical gzip stream bomb (valid small 3-member tar followed by 2 MiB compressed zero tail) is stopped mid-stream by _BoundedDecompressStream!
+    tail_buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=tail_buf, mode='wb', compresslevel=9) as gz:
+        with tarfile.open(fileobj=gz, mode='w|') as tf:
+            for ename in ('snapshot.json', 'output.json', 'source.json'):
+                ti = tarfile.TarInfo(name=ename)
+                ti.size = 2
+                tf.addfile(ti, io.BytesIO(b'{}'))
+        gz.write(b'\x00' * (2 * 1024 * 1024))
+    tail_raw = tail_buf.getvalue()
+    tail_sha = sha256(tail_raw).hexdigest()
+    tail_name = f'preload-{tail_sha}.tar.gz'
+    plan_tail, _ = _build_remote_research_plan()
+    plan_tail['attachments'] = [{'name': tail_name, 'size': len(tail_raw), 'sha256': tail_sha}]
+    tail_res = hpc_client.post(
+        '/api/gateway/v1/hpc/jobs/submit',
+        headers={'Authorization': f'Bearer {tok_tar}'},
+        json={
+            'plan': plan_tail,
+            'plan_sha256': digest(plan_tail),
+            'attachments_b64': {tail_name: base64.b64encode(tail_raw).decode('ascii')},
+            'indices': [0],
+        },
+    )
+    assert tail_res.status_code == 422 and tail_res.json()['detail']['code'] == 'ATTACHMENT_SIZE_LIMIT'

@@ -31,7 +31,7 @@ def configuration(session_path=None):
   '_credential_fingerprint':sha256(os.environ.get(key_name,'').encode()).hexdigest()}
 
 def request(provider,body,request_id,*,ocr=False,transport=None,session_path=None):
- from .cloud_account import CLOUD_SERVICE_NAME,active_ai_provider
+ from .cloud_account import CLOUD_SERVICE_NAME,active_ai_provider,build_cloud_http_client
  key=''
  if session_path is not None and provider.get('service')==CLOUD_SERVICE_NAME:
   cloud=active_ai_provider(session_path)
@@ -45,7 +45,7 @@ def request(provider,body,request_id,*,ocr=False,transport=None,session_path=Non
  if not endpoint:failure('OCR_PROVIDER_UNSUPPORTED','此提供方未声明 OCR 接口；请配置并确认 Mistral OCR。',503)
  started=monotonic()
  try:
-  with httpx.Client(timeout=httpx.Timeout(120,connect=15),transport=transport,follow_redirects=False) as client:
+  with build_cloud_http_client(endpoint,timeout=httpx.Timeout(120,connect=15),transport=transport) as client:
    with client.stream('POST',endpoint,headers={'Authorization':'Bearer '+key,'Idempotency-Key':request_id},json=body) as response:
     if response.is_redirect:failure('PROVIDER_REDIRECT_REJECTED','外发服务重定向；已拒绝新地址。')
     if response.status_code>=400:
@@ -73,7 +73,7 @@ def request(provider,body,request_id,*,ocr=False,transport=None,session_path=Non
   if any(telemetry[k]<0 for k in ('prompt_tokens','completion_tokens','pages')):raise ValueError('usage')
   return result,telemetry
  except httpx.TimeoutException:failure('PROVIDER_TIMEOUT','外发服务超时；原件和历史保留，未自动重试。',504)
- except httpx.RequestError:failure('PROVIDER_DISCONNECTED','外发服务连接中断；请检查网络，原件保留。',503)
+ except httpx.HTTPError:failure('PROVIDER_DISCONNECTED','外发服务连接中断；请检查网络，原件保留。',503)
  except (ValueError,KeyError,TypeError):failure('PROVIDER_RESPONSE_INVALID','提供方响应格式不符，未生成候选。')
 
 def completion(provider,prompt,request_id,transport=None,*,session_path=None):

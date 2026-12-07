@@ -75,8 +75,15 @@ class GatewayStore:
                     plan_id TEXT PRIMARY KEY,
                     username TEXT NOT NULL,
                     plan_sha256 TEXT NOT NULL,
+                    remote_scope TEXT NOT NULL DEFAULT 'account',
                     created_at TEXT NOT NULL,
                     FOREIGN KEY(username) REFERENCES accounts(username)
+                );
+                CREATE TABLE IF NOT EXISTS hpc_plan_conflicts(
+                    plan_id TEXT PRIMARY KEY,
+                    usernames_json TEXT NOT NULL,
+                    tokens_json TEXT NOT NULL,
+                    detected_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS hpc_allocations(
                     token TEXT PRIMARY KEY,
@@ -86,6 +93,7 @@ class GatewayStore:
                     actual_seconds INTEGER,
                     state TEXT NOT NULL,
                     job_id TEXT,
+                    reservation_id TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     FOREIGN KEY(username) REFERENCES accounts(username)
@@ -122,6 +130,16 @@ class GatewayStore:
                 db.execute("ALTER TABLE ai_usages ADD COLUMN state TEXT NOT NULL DEFAULT 'settled'")
             if 'updated_at' not in ai_cols:
                 db.execute("ALTER TABLE ai_usages ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
+
+            plan_cols = {r['name'] for r in db.execute('PRAGMA table_info(hpc_plans)').fetchall()}
+            if 'remote_scope' not in plan_cols:
+                db.execute("ALTER TABLE hpc_plans ADD COLUMN remote_scope TEXT NOT NULL DEFAULT 'account'")
+
+            alloc_cols = {r['name'] for r in db.execute('PRAGMA table_info(hpc_allocations)').fetchall()}
+            if 'reservation_id' not in alloc_cols:
+                db.execute("ALTER TABLE hpc_allocations ADD COLUMN reservation_id TEXT NOT NULL DEFAULT ''")
+
+            self._reconcile_legacy_hpc_in_tx(db)
 
     @contextmanager
     def transaction(self, write: bool = True):
@@ -379,16 +397,194 @@ class GatewayStore:
         with self.transaction() as db:
             db.execute('UPDATE sessions SET revoked=1 WHERE token_sha256=?', (token_digest,))
 
+    @staticmethod
+    def _reconcile_legacy_hpc_in_tx(db: sqlite3.Connection) -> None:
+        orphan_plans = [
+            r['plan_id']
+            for r in db.execute(
+                '''
+                SELECT DISTINCT a.plan_id AS plan_id
+                FROM hpc_allocations a
+                LEFT JOIN hpc_plans p ON p.plan_id = a.plan_id
+                LEFT JOIN hpc_plan_conflicts c ON c.plan_id = a.plan_id
+                WHERE p.plan_id IS NULL AND c.plan_id IS NULL
+                '''
+            ).fetchall()
+        ]
+        now = iso_utc()
+        for plan_id in orphan_plans:
+            rows = db.execute(
+                'SELECT token, username, state, created_at FROM hpc_allocations WHERE plan_id=? ORDER BY created_at',
+                (plan_id,),
+            ).fetchall()
+            if not rows:
+                continue
+            owners = sorted({str(r['username']) for r in rows})
+            if len(owners) == 1:
+                earliest = str(rows[0]['created_at'] or now)
+                db.execute(
+                    'INSERT INTO hpc_plans(plan_id, username, plan_sha256, remote_scope, created_at) VALUES(?,?,?,?,?)',
+                    (plan_id, owners[0], '', 'legacy_root', earliest),
+                )
+            else:
+                tokens = [str(r['token']) for r in rows]
+                db.execute(
+                    'INSERT INTO hpc_plan_conflicts(plan_id, usernames_json, tokens_json, detected_at) VALUES(?,?,?,?)',
+                    (plan_id, json.dumps(owners, ensure_ascii=False), json.dumps(tokens, ensure_ascii=False), now),
+                )
+                db.execute(
+                    "UPDATE hpc_allocations SET state='conflict_reconcile', reservation_id='', updated_at=? "
+                    "WHERE plan_id=? AND state<>'accounted'",
+                    (now, plan_id),
+                )
+
+    def list_legacy_hpc_plans(self) -> list[dict]:
+        with self.transaction(write=False) as db:
+            rows = db.execute(
+                "SELECT plan_id, username, plan_sha256, remote_scope, created_at FROM hpc_plans WHERE remote_scope='legacy_root'"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_hpc_plan_conflicts(self) -> list[dict]:
+        with self.transaction(write=False) as db:
+            rows = db.execute('SELECT * FROM hpc_plan_conflicts ORDER BY detected_at DESC, plan_id').fetchall()
+            return [
+                {
+                    'plan_id': r['plan_id'],
+                    'usernames': json.loads(r['usernames_json']),
+                    'tokens': json.loads(r['tokens_json']),
+                    'detected_at': r['detected_at'],
+                }
+                for r in rows
+            ]
+
+    def update_hpc_plan_metadata(
+        self,
+        plan_id: str,
+        username: str,
+        *,
+        plan_sha256: str | None = None,
+        remote_scope: str | None = None,
+    ) -> None:
+        with self.transaction() as db:
+            row = db.execute('SELECT * FROM hpc_plans WHERE plan_id=? AND username=?', (plan_id, username)).fetchone()
+            if row is None:
+                return
+            next_sha = plan_sha256 if (plan_sha256 and not row['plan_sha256']) else row['plan_sha256']
+            next_scope = remote_scope if remote_scope in ('account', 'legacy_root') else row['remote_scope']
+            db.execute(
+                'UPDATE hpc_plans SET plan_sha256=?, remote_scope=? WHERE plan_id=? AND username=?',
+                (next_sha, next_scope, plan_id, username),
+            )
+
+    def _check_plan_conflict_in_tx(self, db: sqlite3.Connection, username: str, plan_id: str, *, for_query: bool = False) -> None:
+        conflict = db.execute('SELECT usernames_json FROM hpc_plan_conflicts WHERE plan_id=?', (plan_id,)).fetchone()
+        if conflict is None:
+            return
+        owners = json.loads(conflict['usernames_json'])
+        if for_query and username not in owners:
+            raise GatewayError('HPC_SUBMISSION_NOT_FOUND', '未找到该账号对应的超算作业记录。', 404)
+        raise GatewayError(
+            'HPC_PLAN_CONFLICT_RECONCILE',
+            '该历史超算计划存在跨账号归属冲突，已冻结并转入人工对账。',
+            409,
+        )
+
     def bind_hpc_plan(self, username: str, plan_id: str, plan_sha256: str) -> None:
         with self.transaction() as db:
+            self._check_plan_conflict_in_tx(db, username, plan_id)
             plan_row = db.execute('SELECT * FROM hpc_plans WHERE plan_id=?', (plan_id,)).fetchone()
             if plan_row is not None:
                 if plan_row['username'] != username:
                     raise GatewayError('PLAN_OWNER_CONFLICT', '该计算计划已绑定其他企业账号，拒绝跨账号复用。', 403)
                 if plan_row['plan_sha256'] and plan_sha256 and plan_row['plan_sha256'] != plan_sha256:
                     raise GatewayError('PLAN_ID_CONFLICT', '相同计划编号对应不同计算内容，已拒绝覆盖。', 409)
+                if not plan_row['plan_sha256'] and plan_sha256:
+                    db.execute('UPDATE hpc_plans SET plan_sha256=? WHERE plan_id=?', (plan_sha256, plan_id))
                 return
-            db.execute('INSERT INTO hpc_plans VALUES(?,?,?,?)', (plan_id, username, plan_sha256, iso_utc()))
+            db.execute(
+                'INSERT INTO hpc_plans(plan_id, username, plan_sha256, remote_scope, created_at) VALUES(?,?,?,?,?)',
+                (plan_id, username, plan_sha256, 'account', iso_utc()),
+            )
+
+    def precheck_hpc_submission(
+        self,
+        username: str,
+        token: str,
+        plan_id: str,
+        estimate_seconds: int,
+        *,
+        plan_sha256: str = '',
+    ) -> None:
+        """Fast read-only ownership and quota precheck before streaming heavy attachments."""
+        if estimate_seconds <= 0:
+            raise GatewayError('INVALID_HPC_ESTIMATE', '超算核时预估必须为正整数核秒。', 422)
+        with self.transaction(write=False) as db:
+            self._check_plan_conflict_in_tx(db, username, plan_id)
+            plan_row = db.execute('SELECT * FROM hpc_plans WHERE plan_id=?', (plan_id,)).fetchone()
+            if plan_row is not None:
+                if plan_row['username'] != username:
+                    raise GatewayError('PLAN_OWNER_CONFLICT', '该计算计划已绑定其他企业账号，拒绝跨账号复用。', 403)
+                if plan_row['plan_sha256'] and plan_sha256 and plan_row['plan_sha256'] != plan_sha256:
+                    raise GatewayError('PLAN_ID_CONFLICT', '相同计划编号对应不同计算内容，已拒绝覆盖。', 409)
+            other_alloc = db.execute(
+                'SELECT username FROM hpc_allocations WHERE plan_id=? AND username<>? LIMIT 1',
+                (plan_id, username),
+            ).fetchone()
+            if other_alloc is not None:
+                raise GatewayError('PLAN_OWNER_CONFLICT', '该计算计划已绑定其他企业账号，拒绝跨账号复用。', 403)
+            existing = db.execute('SELECT * FROM hpc_allocations WHERE token=?', (token,)).fetchone()
+            if existing is not None:
+                if existing['username'] != username or existing['plan_id'] != plan_id:
+                    raise GatewayError('SUBMISSION_TOKEN_CONFLICT', '提交标识已被其他任务占用。', 409)
+                if int(existing['estimate_seconds']) != int(estimate_seconds):
+                    raise GatewayError('SUBMISSION_ESTIMATE_CHANGED', '同一提交标识不能更改核时预留。', 409)
+                return
+            summary = self._summary_in_tx(db, username)
+            if summary['status'] == 'disabled':
+                raise GatewayError('ACCOUNT_DISABLED', '该企业账号已被停用，请联系管理员。', 403)
+            if summary['status'] == 'expired':
+                raise GatewayError('ACCOUNT_EXPIRED', '该企业账号有效期已届满，请联系管理员续期。', 403)
+            if summary['hpc_charged_seconds'] + estimate_seconds > summary['hpc_limit_seconds']:
+                raise GatewayError(
+                    'HPC_QUOTA_EXCEEDED',
+                    f"企业账号剩余超算额度不足（剩余 {summary['hpc_remaining_core_hours']} 核时，"
+                    f"本次预计上限 {round(estimate_seconds / 3600, 3)} 核时）。",
+                    403,
+                )
+
+    def inspect_inflight_hpc(
+        self,
+        username: str,
+        token: str,
+        plan_id: str,
+        estimate_seconds: int,
+        *,
+        plan_sha256: str = '',
+    ) -> dict | None:
+        with self.transaction(write=False) as db:
+            self._check_plan_conflict_in_tx(db, username, plan_id)
+            plan_row = db.execute('SELECT * FROM hpc_plans WHERE plan_id=?', (plan_id,)).fetchone()
+            if plan_row is not None:
+                if plan_row['username'] != username:
+                    raise GatewayError('PLAN_OWNER_CONFLICT', '该计算计划已绑定其他企业账号，拒绝跨账号复用。', 403)
+                if plan_row['plan_sha256'] and plan_sha256 and plan_row['plan_sha256'] != plan_sha256:
+                    raise GatewayError('PLAN_ID_CONFLICT', '相同计划编号对应不同计算内容，已拒绝覆盖。', 409)
+            other_alloc = db.execute(
+                'SELECT username FROM hpc_allocations WHERE plan_id=? AND username<>? LIMIT 1',
+                (plan_id, username),
+            ).fetchone()
+            if other_alloc is not None:
+                raise GatewayError('PLAN_OWNER_CONFLICT', '该计算计划已绑定其他企业账号，拒绝跨账号复用。', 403)
+            existing = db.execute('SELECT * FROM hpc_allocations WHERE token=?', (token,)).fetchone()
+            if existing is None:
+                return None
+            if existing['username'] != username or existing['plan_id'] != plan_id:
+                raise GatewayError('SUBMISSION_TOKEN_CONFLICT', '提交标识已被其他任务占用。', 409)
+            if int(existing['estimate_seconds']) != int(estimate_seconds):
+                raise GatewayError('SUBMISSION_ESTIMATE_CHANGED', '同一提交标识不能更改核时预留。', 409)
+            summary = self._summary_in_tx(db, username)
+            return {**dict(existing), 'account': summary}
 
     def reserve_hpc(
         self,
@@ -402,12 +598,17 @@ class GatewayStore:
         if estimate_seconds <= 0:
             raise GatewayError('INVALID_HPC_ESTIMATE', '超算核时预估必须为正整数核秒。', 422)
         with self.transaction() as db:
+            self._check_plan_conflict_in_tx(db, username, plan_id)
             plan_row = db.execute('SELECT * FROM hpc_plans WHERE plan_id=?', (plan_id,)).fetchone()
+            remote_scope = 'account'
             if plan_row is not None:
                 if plan_row['username'] != username:
                     raise GatewayError('PLAN_OWNER_CONFLICT', '该计算计划已绑定其他企业账号，拒绝跨账号复用。', 403)
                 if plan_row['plan_sha256'] and plan_sha256 and plan_row['plan_sha256'] != plan_sha256:
                     raise GatewayError('PLAN_ID_CONFLICT', '相同计划编号对应不同计算内容，已拒绝覆盖。', 409)
+                if not plan_row['plan_sha256'] and plan_sha256:
+                    db.execute('UPDATE hpc_plans SET plan_sha256=? WHERE plan_id=?', (plan_sha256, plan_id))
+                remote_scope = str(plan_row['remote_scope'] or 'account')
             other_alloc = db.execute(
                 'SELECT username FROM hpc_allocations WHERE plan_id=? AND username<>? LIMIT 1',
                 (plan_id, username),
@@ -422,8 +623,12 @@ class GatewayStore:
                 if int(existing['estimate_seconds']) != int(estimate_seconds):
                     raise GatewayError('SUBMISSION_ESTIMATE_CHANGED', '同一提交标识不能更改核时预留。', 409)
                 if plan_row is None:
-                    db.execute('INSERT INTO hpc_plans VALUES(?,?,?,?)', (plan_id, username, plan_sha256, iso_utc()))
-                return {**dict(existing), '_newly_reserved': False}
+                    db.execute(
+                        'INSERT INTO hpc_plans(plan_id, username, plan_sha256, remote_scope, created_at) VALUES(?,?,?,?,?)',
+                        (plan_id, username, plan_sha256, 'legacy_root', iso_utc()),
+                    )
+                    remote_scope = 'legacy_root'
+                return {**dict(existing), '_newly_reserved': False, 'remote_scope': remote_scope}
 
             summary = self._summary_in_tx(db, username)
             if summary['status'] == 'disabled':
@@ -438,42 +643,82 @@ class GatewayStore:
                     403,
                 )
             now = iso_utc()
+            reservation_id = str(uuid4())
             if plan_row is None:
-                db.execute('INSERT INTO hpc_plans VALUES(?,?,?,?)', (plan_id, username, plan_sha256, now))
+                db.execute(
+                    'INSERT INTO hpc_plans(plan_id, username, plan_sha256, remote_scope, created_at) VALUES(?,?,?,?,?)',
+                    (plan_id, username, plan_sha256, 'account', now),
+                )
+                remote_scope = 'account'
             db.execute(
-                'INSERT INTO hpc_allocations VALUES(?,?,?,?,NULL,?,NULL,?,?)',
-                (token, username, plan_id, int(estimate_seconds), 'reserved', now, now),
+                'INSERT INTO hpc_allocations(token, username, plan_id, estimate_seconds, actual_seconds, '
+                'state, job_id, reservation_id, created_at, updated_at) VALUES(?,?,?,?,NULL,?,NULL,?,?,?)',
+                (token, username, plan_id, int(estimate_seconds), 'submitting', reservation_id, now, now),
             )
             created = dict(db.execute('SELECT * FROM hpc_allocations WHERE token=?', (token,)).fetchone())
-            return {**created, '_newly_reserved': True}
+            return {**created, '_newly_reserved': True, 'reservation_id': reservation_id, 'remote_scope': remote_scope}
 
-    def release_hpc_unsubmitted(self, username: str, token: str, plan_id: str) -> bool:
-        """Release an unsubmitted reservation; return True when no allocations remain for this plan."""
+    def mark_hpc_reconcile(self, username: str, token: str) -> dict:
         with self.transaction() as db:
-            db.execute(
-                "DELETE FROM hpc_allocations WHERE token=? AND username=? AND plan_id=? AND state='reserved' AND job_id IS NULL",
-                (token, username, plan_id),
-            )
+            row = db.execute('SELECT * FROM hpc_allocations WHERE token=? AND username=?', (token, username)).fetchone()
+            if row is None:
+                raise GatewayError('HPC_SUBMISSION_NOT_FOUND', '未找到对应的超算预留记录。', 404)
+            if row['state'] not in ('submitted', 'accounted', 'conflict_reconcile'):
+                db.execute(
+                    "UPDATE hpc_allocations SET state='reconcile_required', reservation_id='', updated_at=? WHERE token=?",
+                    (iso_utc(), token),
+                )
+            return self._summary_in_tx(db, username)
+
+    def plan_has_allocations(self, plan_id: str) -> bool:
+        with self.transaction(write=False) as db:
+            row = db.execute('SELECT 1 FROM hpc_allocations WHERE plan_id=? LIMIT 1', (plan_id,)).fetchone()
+            return row is not None
+
+    def release_hpc_unsubmitted(
+        self,
+        username: str,
+        token: str,
+        plan_id: str,
+        *,
+        reservation_id: str,
+    ) -> bool:
+        """Release ONLY the caller-owned unsubmitted reservation; return True when no allocations remain for this plan."""
+        if not reservation_id:
+            return False
+        with self.transaction() as db:
+            deleted = db.execute(
+                "DELETE FROM hpc_allocations WHERE token=? AND username=? AND plan_id=? AND reservation_id=? "
+                "AND state IN ('reserved', 'submitting') AND job_id IS NULL",
+                (token, username, plan_id, reservation_id),
+            ).rowcount
+            if deleted == 0:
+                return False
             remaining = int(
                 db.execute(
-                    'SELECT COUNT(*) AS cnt FROM hpc_allocations WHERE plan_id=? AND username=?',
-                    (plan_id, username),
+                    'SELECT COUNT(*) AS cnt FROM hpc_allocations WHERE plan_id=?',
+                    (plan_id,),
                 ).fetchone()['cnt']
             )
             if remaining == 0:
-                db.execute('DELETE FROM hpc_plans WHERE plan_id=? AND username=?', (plan_id, username))
-                return True
+                plan_row = db.execute('SELECT remote_scope FROM hpc_plans WHERE plan_id=? AND username=?', (plan_id, username)).fetchone()
+                if plan_row is not None and plan_row['remote_scope'] == 'account':
+                    db.execute('DELETE FROM hpc_plans WHERE plan_id=? AND username=?', (plan_id, username))
+                    return True
             return False
 
     def assert_hpc_owner(self, username: str, plan_id: str, token: str) -> dict:
         with self.transaction(write=False) as db:
-            plan_row = db.execute('SELECT username FROM hpc_plans WHERE plan_id=?', (plan_id,)).fetchone()
+            self._check_plan_conflict_in_tx(db, username, plan_id, for_query=True)
+            plan_row = db.execute('SELECT username, plan_sha256, remote_scope FROM hpc_plans WHERE plan_id=?', (plan_id,)).fetchone()
             if plan_row is not None and plan_row['username'] != username:
                 raise GatewayError('HPC_SUBMISSION_NOT_FOUND', '未找到该账号对应的超算作业记录。', 404)
             row = db.execute('SELECT * FROM hpc_allocations WHERE token=?', (token,)).fetchone()
             if row is None or row['username'] != username or row['plan_id'] != plan_id:
                 raise GatewayError('HPC_SUBMISSION_NOT_FOUND', '未找到该账号对应的超算作业记录。', 404)
-            return dict(row)
+            remote_scope = str(plan_row['remote_scope']) if plan_row is not None else 'legacy_root'
+            plan_sha256 = str(plan_row['plan_sha256']) if plan_row is not None else ''
+            return {**dict(row), 'remote_scope': remote_scope, 'plan_sha256': plan_sha256}
 
     def record_hpc(
         self,
@@ -500,7 +745,7 @@ class GatewayStore:
             if row['state'] == 'accounted':
                 next_state = 'accounted'
             db.execute(
-                'UPDATE hpc_allocations SET actual_seconds=?, state=?, job_id=?, updated_at=? WHERE token=?',
+                "UPDATE hpc_allocations SET actual_seconds=?, state=?, job_id=?, reservation_id='', updated_at=? WHERE token=?",
                 (next_actual, next_state, next_job, iso_utc(), token),
             )
             return self._summary_in_tx(db, username)
@@ -529,8 +774,14 @@ class GatewayStore:
                         existing['request_sha256'] and existing['request_sha256'] != request_sha256
                     ):
                         raise GatewayError('IDEMPOTENCY_KEY_CONFLICT', '同一幂等标识已绑定不同的请求类型或请求内容。', 409)
-                    if existing['state'] != 'settled':
+                    if existing['state'] == 'reserved':
                         raise GatewayError('IDEMPOTENCY_IN_PROGRESS', '相同幂等标识的请求正在处理中，请勿并发重复提交。', 409)
+                    if existing['state'] != 'settled':
+                        raise GatewayError(
+                            'IDEMPOTENCY_RECONCILE_REQUIRED',
+                            '相同幂等标识的请求已发送至上游但响应或用量待对账，额度已保留，请核对后更换幂等标识。',
+                            409,
+                        )
                     saved_response = json.loads(existing['response_json'])
                     saved_telemetry = json.loads(existing['telemetry_json'])
                     if saved_telemetry.get('stream') or saved_response.get('streamed') is True:
@@ -610,6 +861,46 @@ class GatewayStore:
             )
             return self._summary_in_tx(db, row['username'])
 
+    def mark_ai_reconcile(
+        self,
+        usage_id: str,
+        *,
+        units: int | None = None,
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        reason_code: str = 'UPSTREAM_USAGE_UNKNOWN',
+        message: str = '',
+        telemetry: dict | None = None,
+    ) -> dict | None:
+        with self.transaction() as db:
+            row = db.execute('SELECT * FROM ai_usages WHERE id=?', (usage_id,)).fetchone()
+            if row is None or row['state'] != 'reserved':
+                return None
+            reserved_units = int(row['units'])
+            final_units = max(reserved_units, int(units)) if units is not None else reserved_units
+            meta = {
+                'operation': row['operation'],
+                'reserved_units': reserved_units,
+                'charged_units': final_units,
+                'reconcile_code': reason_code,
+                **(telemetry or {}),
+            }
+            db.execute(
+                'UPDATE ai_usages SET state=?, units=?, prompt_tokens=?, completion_tokens=?, '
+                'response_json=?, telemetry_json=?, updated_at=? WHERE id=?',
+                (
+                    'reconcile_required',
+                    final_units,
+                    max(0, int(prompt_tokens)),
+                    max(0, int(completion_tokens)),
+                    json.dumps({'_reconcile_required': True, 'code': reason_code, 'message': message}, ensure_ascii=False),
+                    json.dumps(meta, ensure_ascii=False, allow_nan=False),
+                    iso_utc(),
+                    usage_id,
+                ),
+            )
+            return self._summary_in_tx(db, row['username'])
+
     def release_ai(self, usage_id: str) -> None:
         with self.transaction() as db:
             db.execute("DELETE FROM ai_usages WHERE id=? AND state='reserved'", (usage_id,))
@@ -675,7 +966,20 @@ class GatewayStore:
             names = [r['username'] for r in db.execute('SELECT username FROM accounts ORDER BY created_at DESC, username')]
             accounts = [self._summary_in_tx(db, name) for name in names]
             hpc_jobs_count = int(db.execute('SELECT COUNT(*) AS cnt FROM hpc_allocations').fetchone()['cnt'])
+            hpc_conflict_count = int(db.execute('SELECT COUNT(*) AS cnt FROM hpc_plan_conflicts').fetchone()['cnt'])
             ai_requests_count = int(db.execute('SELECT COUNT(*) AS cnt FROM ai_usages').fetchone()['cnt'])
+            ai_reconcile_count = int(
+                db.execute("SELECT COUNT(*) AS cnt FROM ai_usages WHERE state='reconcile_required'").fetchone()['cnt']
+            )
+            conflicts = [
+                {
+                    'plan_id': r['plan_id'],
+                    'usernames': json.loads(r['usernames_json']),
+                    'tokens': json.loads(r['tokens_json']),
+                    'detected_at': r['detected_at'],
+                }
+                for r in db.execute('SELECT * FROM hpc_plan_conflicts ORDER BY detected_at DESC, plan_id').fetchall()
+            ]
         totals = {
             'total_accounts': len(accounts),
             'active_accounts': sum(1 for a in accounts if a['status'] == 'active'),
@@ -686,12 +990,14 @@ class GatewayStore:
             'hpc_used_core_hours': round(sum(a['hpc_charged_seconds'] for a in accounts) / 3600, 3),
             'hpc_actual_core_hours': round(sum(a['hpc_actual_seconds'] for a in accounts) / 3600, 3),
             'hpc_jobs_count': hpc_jobs_count,
+            'hpc_conflict_plans_count': hpc_conflict_count,
             'ai_limit_calls': sum(a['ai_limit_calls'] for a in accounts),
             'ai_used_calls': sum(a['ai_used_calls'] for a in accounts),
             'ai_total_tokens': sum(a['ai_total_tokens'] for a in accounts),
             'ai_requests_count': ai_requests_count,
+            'ai_reconcile_count': ai_reconcile_count,
         }
-        return {'totals': totals, 'accounts': accounts}
+        return {'totals': totals, 'accounts': accounts, 'hpc_conflict_plans': conflicts}
 
     def account_usage(self, username: str, *, limit: int = 50) -> dict:
         safe_limit = max(1, min(200, int(limit)))
@@ -702,8 +1008,8 @@ class GatewayStore:
                 'FROM hpc_allocations WHERE username=? ORDER BY created_at DESC LIMIT ?',
                 (username, safe_limit),
             ).fetchall()
-            ai_rows = db.execute(
-                'SELECT id, idempotency_key, operation, units, prompt_tokens, completion_tokens, telemetry_json, created_at '
+            ai_calls = db.execute(
+                'SELECT id, idempotency_key, operation, state, units, prompt_tokens, completion_tokens, telemetry_json, created_at '
                 'FROM ai_usages WHERE username=? ORDER BY created_at DESC LIMIT ?',
                 (username, safe_limit),
             ).fetchall()
@@ -720,20 +1026,21 @@ class GatewayStore:
             }
             for r in hpc_rows
         ]
-        ai_calls = []
-        for r in ai_rows:
+        ai_calls_out = []
+        for r in ai_calls:
             try:
                 telemetry = json.loads(r['telemetry_json'])
             except ValueError:
                 telemetry = {}
-            ai_calls.append({
+            ai_calls_out.append({
                 'id': r['id'],
                 'idempotency_key': r['idempotency_key'],
                 'operation': r['operation'],
+                'state': r['state'],
                 'units': int(r['units']),
                 'prompt_tokens': int(r['prompt_tokens']),
                 'completion_tokens': int(r['completion_tokens']),
                 'elapsed_seconds': telemetry.get('elapsed_seconds'),
                 'created_at': r['created_at'],
             })
-        return {'account': summary, 'hpc_jobs': hpc_jobs, 'ai_calls': ai_calls}
+        return {'account': summary, 'hpc_jobs': hpc_jobs, 'ai_calls': ai_calls_out}

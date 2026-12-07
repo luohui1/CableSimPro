@@ -548,6 +548,8 @@ dialog::backdrop { background: rgba(15, 15, 14, 0.48); }
 .field.full { grid-column: 1 / -1; }
 .field-inline { display: flex; gap: 6px; }
 .field-inline input { flex: 1; min-width: 0; }
+.rebind-check { display: flex; align-items: center; gap: 6px; color: var(--attention); font-size: 12px; margin-top: 4px; }
+.rebind-check input { width: auto; height: auto; }
 .dialog-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .receipt-box {
   background: var(--fill);
@@ -821,6 +823,10 @@ dialog::backdrop { background: rgba(15, 15, 14, 0.48); }
         <label class="field">
           <span>大模型登录密钥 (API Key)</span>
           <input type="password" id="up-ai-key" autocomplete="off" placeholder="同域名可留空保持不变；更换地址须重新填写" />
+          <span id="up-ai-rebind-wrap" class="rebind-check hidden">
+            <input type="checkbox" id="up-ai-confirm-origin" />
+            <span>旧版密钥缺少来源标记（已暂停）：确认该旧密钥属于当前大模型地址</span>
+          </span>
         </label>
         <label class="field">
           <span>扫描件云端 OCR 地址 (选填，如 Mistral)</span>
@@ -833,6 +839,10 @@ dialog::backdrop { background: rgba(15, 15, 14, 0.48); }
         <label class="field full">
           <span>扫描件云端 OCR 密钥 (API Key，选填)</span>
           <input type="password" id="up-ocr-key" autocomplete="off" placeholder="同域名可留空保持不变；更换 OCR 地址须重新填写" />
+          <span id="up-ocr-rebind-wrap" class="rebind-check hidden">
+            <input type="checkbox" id="up-ocr-confirm-origin" />
+            <span>旧版 OCR 密钥缺少来源标记（已暂停）：确认该旧密钥属于当前 OCR 地址</span>
+          </span>
         </label>
       </div>
       <p id="up-ai-status" class="probe-status hidden"></p>
@@ -1164,13 +1174,21 @@ dialog::backdrop { background: rgba(15, 15, 14, 0.48); }
     $("up-ai-base").value = ai.base_url || "https://opencode.ai/inference/openai/v1";
     $("up-ai-model").value = ai.model || "deepseek-v4.1-flash";
     $("up-ai-key").value = "";
-    $("up-ai-key").placeholder = ai.has_api_key
+    $("up-ai-confirm-origin").checked = false;
+    $("up-ai-rebind-wrap").classList.toggle("hidden", !ai.api_key_rebind_required);
+    $("up-ai-key").placeholder = ai.api_key_rebind_required
+      ? ("旧版密钥 " + (ai.api_key_pending_masked || "") + " 待重新绑定：请重新录入新密钥或勾选下方确认")
+      : ai.has_api_key
       ? ("已保存密钥 " + ai.api_key_masked + "，留空保持不变")
       : "请输入 OpenAI 兼容接口密钥";
     $("up-ocr-base").value = ai.ocr_base_url || "";
     $("up-ocr-model").value = ai.ocr_model || "mistral-ocr-4-1";
     $("up-ocr-key").value = "";
-    $("up-ocr-key").placeholder = ai.has_ocr_key
+    $("up-ocr-confirm-origin").checked = false;
+    $("up-ocr-rebind-wrap").classList.toggle("hidden", !ai.ocr_key_rebind_required);
+    $("up-ocr-key").placeholder = ai.ocr_key_rebind_required
+      ? ("旧版 OCR 密钥 " + (ai.ocr_key_pending_masked || "") + " 待重新绑定：请重新录入或勾选下方确认")
+      : ai.has_ocr_key
       ? ("已保存密钥 " + ai.ocr_key_masked + "，留空保持不变")
       : "选填，用于扫描版 PDF 云端识别";
 
@@ -1229,14 +1247,20 @@ dialog::backdrop { background: rgba(15, 15, 14, 0.48); }
           provider_name: $("up-ai-provider").value.trim(),
           base_url: $("up-ai-base").value.trim(),
           api_key: $("up-ai-key").value.trim() || null,
+          confirm_api_key_origin: Boolean($("up-ai-confirm-origin").checked),
           model: $("up-ai-model").value.trim(),
           ocr_base_url: $("up-ocr-base").value.trim(),
           ocr_api_key: $("up-ocr-key").value.trim() || null,
+          confirm_ocr_key_origin: Boolean($("up-ocr-confirm-origin").checked),
           ocr_model: $("up-ocr-model").value.trim(),
         },
       });
       $("up-ai-key").value = "";
       $("up-ocr-key").value = "";
+      $("up-ai-confirm-origin").checked = false;
+      $("up-ocr-confirm-origin").checked = false;
+      $("up-ai-rebind-wrap").classList.toggle("hidden", !(res.ai && res.ai.api_key_rebind_required));
+      $("up-ocr-rebind-wrap").classList.toggle("hidden", !(res.ai && res.ai.ocr_key_rebind_required));
       if (res.ai && res.ai.api_key_masked) {
         $("up-ai-key").placeholder = "已保存密钥 " + res.ai.api_key_masked + "，留空保持不变";
       }

@@ -42,9 +42,35 @@
    ```sh
    docker compose up -d --build
    ```
-   容器构建阶段通过 `.dockerignore` 排除 `.env`、`gateway-data/` 与各类密钥文件，并自动执行 `python scripts/plugin_sdk.py verify` 与 `python scripts/seal_plugin_catalog.py`，封签不一致时拒绝镜像构建。
+   容器构建阶段通过 `.dockerignore` 排除 `.env`、`gateway-data/` 与各类密钥文件，并自动执行 `python scripts/plugin_sdk.py verify` 与 `python scripts/seal_plugin_catalog.py`，封签不一致时拒绝镜像构建。容器入口为 Uvicorn 显式指定 `--no-proxy-headers`，所有反向代理头（`X-Forwarded-For`、`X-Forwarded-Proto`）仅在直连对端命中 `GATEWAY_TRUSTED_PROXIES` 时由应用层统一解析。
 
-### 3.2 命令行账号管理（`scripts/gateway_admin.py`）
+### 3.2 旧版绑定目录与历史作业升级迁移
+
+若旧版部署曾使用宿主机绑定目录 `./gateway-data`（以及共享的 `jobs/<plan_id>` 暂存布局或不含域名来源标记的 `upstream-ai.json`），升级至命名卷 `cablesim-gateway-data` 时按以下步骤迁移，保证在途 Slurm 作业与账本可继续查询、取消和结算：
+
+1. 停用旧容器并备份原目录：
+   ```sh
+   docker compose down
+   cp -a ./gateway-data ./gateway-data.bak
+   ```
+2. 创建命名卷并将旧数据库、超算预算账本、上游配置及 `jobs/` 暂存目录完整拷入命名卷（保留文件权限）：
+   ```sh
+   docker volume create cablesim-gateway-data
+   docker run --rm \
+     -v "$(pwd)/gateway-data:/from:ro" \
+     -v cablesim-gateway-data:/to \
+     python:3.12-slim cp -a /from/. /to/
+   ```
+   （注意：若由 Compose 自动创建带项目前缀的卷名如 `<project>_cablesim-gateway-data`，请先执行 `docker compose up --no-start` 创建目标卷，再用 `docker volume ls` 确认卷名后执行上述复制。）
+3. 启动新版网关容器：
+   ```sh
+   docker compose up -d --build
+   ```
+   启动时网关会自动执行两项升级保护：
+   - **历史超算作业迁移与冲突隔离**：能从 `hpc_allocations` 账本确认唯一归属账号的旧作业目录 `jobs/<plan_id>` 会自动迁移至 `jobs/accounts/<username>/<plan_id>`，同时保留其远端旧作业位置（`remote_scope='legacy_root'`）供该唯一所有者继续 `poll`、`cancel` 与 `collect`；若历史共享目录存在跨账号归属冲突，则自动隔离至 `jobs/quarantine-conflicts/<plan_id>` 并转入 `conflict_reconcile` 待人工对账，拒绝任何账号越权读取。
+   - **旧版上游密钥重绑定**：缺少 `api_key_origin` 或 `ocr_key_origin` 的旧版保存密钥会分别标记为“待重新绑定”并暂停对应 AI 或 OCR 通道，防止将旧密钥发往变更后的上游域名；管理员在 `/admin` 重新录入密钥或确认当前域名绑定后即可恢复。
+
+### 3.3 命令行账号管理（`scripts/gateway_admin.py`）
 
 除浏览器访问 `https://<网关域名>/admin` 可视化管理外，还可通过命令行批量管理企业账号与配额：
 

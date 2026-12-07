@@ -199,36 +199,77 @@ print(json.dumps(parts))'''
                 saved=folder/'submission.json'
                 if saved.is_file():return read(saved)
                 raise ValueError('该提交已结算且未产生作业；重新运行须使用明确的新重试标识。')
-            request={'token':token,'indices':indices,'task_groups':groups,'retry':retry,'profile':{k:v for k,v in self.configuration.items()
-                if k in ('python','control_python','getdp','elmer','elmer_build','comsol','library_paths','partition','gres','modules')}}
-            atomic(folder/'request.json',request)
             submit_invoked=False
+            outcome='not_submitted'
+            accepted_job_id=None
             try:
+                request={'token':token,'indices':indices,'task_groups':groups,'retry':retry,'profile':{k:v for k,v in self.configuration.items()
+                    if k in ('python','control_python','getdp','elmer','elmer_build','comsol','library_paths','partition','gres','modules')}}
+                atomic(folder/'request.json',request)
                 remote=self.stage(directory)
                 remote_folder=remote+'/submissions/'+token;self.ssh(['mkdir','-p',remote_folder])
                 self.upload(folder/'request.json',remote_folder+'/request.json')
                 submit_invoked=True
+                outcome='reconcile_required'
                 result=self.call('submit',remote,remote_folder+'/request.json')
+                if not isinstance(result,dict) or 'state' not in result:
+                    raise RuntimeError('SUBMISSION_UNKNOWN: malformed remote submission receipt')
+                remote_outcome=result.get('outcome')
+                if result.get('job_id'):
+                    candidate_job=str(result['job_id'])
+                    if not candidate_job.isdigit():
+                        outcome='reconcile_required'
+                        result={**result,'job_id':None,'state':'submission_unknown','outcome':'reconcile_required'}
+                    else:
+                        accepted_job_id=candidate_job
+                        outcome='accepted'
+                        self.ledger.record(token,jobs=[accepted_job_id])
+                        result={**result,'outcome':'accepted'}
+                elif result.get('state')=='rejected' and remote_outcome in (None,'not_submitted'):
+                    outcome='not_submitted'
+                    self.ledger.release(token)
+                    result={**result,'outcome':'not_submitted'}
+                else:
+                    outcome='reconcile_required'
+                    result={**result,'outcome':'reconcile_required'}
                 atomic(folder/'submission.json',result)
-                if result.get('job_id'):self.ledger.record(token,jobs=[result['job_id']])
-                elif result['state']=='rejected':self.ledger.record(token,jobs=[],actual_seconds=0,terminal=True)
                 atomic(directory/'execution.json',{'state':result['state'],'backend':'slurm','token':token,
-                    'job_id':result.get('job_id'),'updated':utc_now(),'error':result.get('message')})
+                    'job_id':result.get('job_id'),'outcome':outcome,'updated':utc_now(),'error':result.get('message')})
                 return result
             except RemoteDisconnected as exc:
-                exc.submission_attempted=submit_invoked
                 if not submit_invoked:
                     self.ledger.release(token)
+                    exc.submission_outcome='not_submitted'
+                    exc.submission_attempted=False
                     raise
-                atomic(directory/'execution.json',{'state':'disconnected','backend':'slurm','token':token,
-                    'updated':utc_now(),'error':str(exc),'message':'连接中断；预留与输入保留，恢复时按原提交标识查询，不重复提交。'})
+                exc.submission_outcome='accepted' if accepted_job_id else 'reconcile_required'
+                exc.accepted_job_id=accepted_job_id
+                exc.submission_attempted=True
+                try:
+                    atomic(directory/'execution.json',{'state':'submitted' if accepted_job_id else 'disconnected','backend':'slurm','token':token,
+                        'job_id':accepted_job_id,'outcome':exc.submission_outcome,'updated':utc_now(),'error':str(exc),
+                        'message':'连接中断；预留与输入保留，恢复时按原提交标识查询，不重复提交。'})
+                except OSError:
+                    pass
                 raise
             except Exception as exc:
-                if not submit_invoked or str(exc).startswith('ValueError:'):
+                if accepted_job_id:
+                    exc.submission_outcome='accepted'
+                    exc.accepted_job_id=accepted_job_id
+                    exc.submission_attempted=True
+                elif not submit_invoked or str(exc).startswith('PreSubmitValidationError:'):
                     self.ledger.release(token)
+                    exc.submission_outcome='not_submitted'
                     exc.submission_attempted=False
                 else:
+                    exc.submission_outcome='reconcile_required'
+                    exc.accepted_job_id=None
                     exc.submission_attempted=True
+                    try:
+                        atomic(directory/'execution.json',{'state':'submission_unknown','backend':'slurm','token':token,
+                            'outcome':'reconcile_required','updated':utc_now(),'error':str(exc)})
+                    except OSError:
+                        pass
                 raise
 
     def poll(self,directory,token):

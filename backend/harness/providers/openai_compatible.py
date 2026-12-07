@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from backend.kernel.cloud_account import build_cloud_http_client, is_explicit_loopback_host
+
 from ..model_port import ModelError, ModelReply
 from ..security import redact
 
@@ -50,6 +52,12 @@ class OpenAICompatibleProvider:
         current=self.connection()
         return current['source']!='none' and bool(current['base_url'] and current['model'] and current['api_key']),redact(current['model'])
 
+    def _client(self, base, timeout, *, via_cloud=False):
+        parsed=urlsplit(base)
+        if via_cloud or is_explicit_loopback_host(parsed.hostname):
+            return build_cloud_http_client(base,timeout=timeout,transport=self.transport,verify=self.tls())
+        return httpx.Client(timeout=timeout,transport=self.transport,follow_redirects=False,verify=self.tls())
+
     def probe(self,base,model,key,timeout_s=20.):
         """Smallest real request: confirms address, model name and key together; nothing is stored."""
         parsed=urlsplit(base)
@@ -57,9 +65,11 @@ class OpenAICompatibleProvider:
             return {'ok':False,'code':'LLM_BASE_INVALID','message':'服务地址须为 http(s) 开头、不含账号密码、查询串或片段的 API 基址。'}
         if not model or not key:
             return {'ok':False,'code':'LLM_NOT_CONFIGURED','message':'请先填写模型名与密钥。'}
+        current=self.connection()
+        via_cloud=bool(current.get('key_source')=='cloud_account' and key==current.get('api_key'))
         started=perf_counter()
         try:
-            with httpx.Client(timeout=httpx.Timeout(timeout_s,connect=min(8.,timeout_s)),transport=self.transport,follow_redirects=False,verify=self.tls()) as client:
+            with self._client(base,httpx.Timeout(timeout_s,connect=min(8.,timeout_s)),via_cloud=via_cloud) as client:
                 response=client.post(base.rstrip('/')+'/chat/completions',headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'},
                     json={'model':model,'messages':[{'role':'user','content':'只回复“好”。'}],'max_tokens':8,'stream':False})
             elapsed=round((perf_counter()-started)*1000)
@@ -100,7 +110,7 @@ class OpenAICompatibleProvider:
         received=payload=0
         try:
             timeout=httpx.Timeout(timeout_s,connect=min(5.,timeout_s))
-            with httpx.Client(timeout=timeout,transport=self.transport,follow_redirects=False,verify=self.tls()) as client:
+            with self._client(base,timeout,via_cloud=(current.get('key_source')=='cloud_account')) as client:
                 with client.stream('POST',base.rstrip('/')+'/chat/completions',
                     headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'},json=body) as response:
                     if response.status_code!=200:

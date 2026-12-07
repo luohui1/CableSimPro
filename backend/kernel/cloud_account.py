@@ -1,6 +1,7 @@
 """Desktop client session management for enterprise cloud accounts (optional AI & HPC proxy)."""
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from hashlib import sha256
 import ipaddress
@@ -12,6 +13,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException
+import httpcore
 import httpx
 from pydantic import Field
 
@@ -57,17 +59,33 @@ def default_gateway_url() -> str:
     return ''
 
 
+def _loopback_ip_str(raw_ip: str) -> str | None:
+    cleaned = raw_ip.strip().strip('[]').split('%', 1)[0]
+    if not cleaned:
+        return None
+    try:
+        ip = ipaddress.ip_address(cleaned)
+    except ValueError:
+        return None
+    effective = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None else ip
+    return str(ip) if effective.is_loopback else None
+
+
+def is_explicit_loopback_host(hostname: str | None) -> bool:
+    if not hostname:
+        return False
+    cleaned = hostname.strip().strip('[]').lower()
+    if cleaned == 'localhost':
+        return True
+    return _loopback_ip_str(cleaned) is not None
+
+
 def _is_verified_loopback(hostname: str, port: int | None) -> bool:
     cleaned = hostname.strip().strip('[]').lower()
     if not cleaned:
         return False
-    try:
-        ip = ipaddress.ip_address(cleaned)
-        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-            ip = ip.ipv4_mapped
-        return bool(ip.is_loopback)
-    except ValueError:
-        pass
+    if _loopback_ip_str(cleaned) is not None:
+        return True
     if cleaned != 'localhost':
         return False
     try:
@@ -77,15 +95,175 @@ def _is_verified_loopback(hostname: str, port: int | None) -> bool:
     if not infos:
         return False
     for info in infos:
-        try:
-            ip = ipaddress.ip_address(info[4][0])
-        except ValueError:
-            return False
-        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-            ip = ip.ipv4_mapped
-        if not ip.is_loopback:
+        if _loopback_ip_str(info[4][0]) is None:
             return False
     return True
+
+
+class _LoopbackPinnedBackend(httpcore.NetworkBackend):
+    """Pin actual TCP target to verified loopback IPs only, preventing non-loopback resolution of plaintext/loopback targets."""
+
+    def __init__(self, inner: httpcore.NetworkBackend):
+        self._inner = inner
+
+    def connect_tcp(self, host: str, port: int, timeout=None, local_address=None, socket_options=None):
+        cleaned = host.strip().strip('[]')
+        direct = _loopback_ip_str(cleaned)
+        if direct is not None:
+            return self._inner.connect_tcp(
+                direct, port, timeout=timeout, local_address=local_address, socket_options=socket_options
+            )
+        if cleaned.lower() != 'localhost':
+            raise httpcore.ConnectError(f'Loopback transport rejected non-loopback host: {cleaned}')
+        try:
+            infos = socket.getaddrinfo(cleaned, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise httpcore.ConnectError(f'Loopback resolution failed for {cleaned}: {exc}') from exc
+        if not infos:
+            raise httpcore.ConnectError(f'No loopback records for {cleaned}')
+        pinned_ips: list[str] = []
+        for info in infos:
+            pinned = _loopback_ip_str(info[4][0])
+            if pinned is None:
+                raise httpcore.ConnectError(f'Loopback host {cleaned} resolved to non-loopback IP {info[4][0]}')
+            if pinned not in pinned_ips:
+                pinned_ips.append(pinned)
+        last_err: Exception | None = None
+        for ip_str in pinned_ips:
+            try:
+                return self._inner.connect_tcp(
+                    ip_str, port, timeout=timeout, local_address=local_address, socket_options=socket_options
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                last_err = exc
+        assert last_err is not None
+        raise last_err
+
+    def connect_unix_socket(self, path: str, timeout=None, socket_options=None):
+        raise httpcore.ConnectError('Unix socket transport disallowed for cloud gateway')
+
+    def sleep(self, seconds: float) -> None:
+        self._inner.sleep(seconds)
+
+
+class _LoopbackAsyncPinnedBackend(httpcore.AsyncNetworkBackend):
+    """Async counterpart of _LoopbackPinnedBackend pinning actual TCP connection to loopback IPs."""
+
+    def __init__(self, inner: httpcore.AsyncNetworkBackend):
+        self._inner = inner
+
+    async def connect_tcp(self, host: str, port: int, timeout=None, local_address=None, socket_options=None):
+        cleaned = host.strip().strip('[]')
+        direct = _loopback_ip_str(cleaned)
+        if direct is not None:
+            return await self._inner.connect_tcp(
+                direct, port, timeout=timeout, local_address=local_address, socket_options=socket_options
+            )
+        if cleaned.lower() != 'localhost':
+            raise httpcore.ConnectError(f'Loopback transport rejected non-loopback host: {cleaned}')
+        loop = asyncio.get_running_loop()
+        try:
+            infos = await loop.getaddrinfo(cleaned, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise httpcore.ConnectError(f'Loopback resolution failed for {cleaned}: {exc}') from exc
+        if not infos:
+            raise httpcore.ConnectError(f'No loopback records for {cleaned}')
+        pinned_ips: list[str] = []
+        for info in infos:
+            pinned = _loopback_ip_str(info[4][0])
+            if pinned is None:
+                raise httpcore.ConnectError(f'Loopback host {cleaned} resolved to non-loopback IP {info[4][0]}')
+            if pinned not in pinned_ips:
+                pinned_ips.append(pinned)
+        last_err: Exception | None = None
+        for ip_str in pinned_ips:
+            try:
+                return await self._inner.connect_tcp(
+                    ip_str, port, timeout=timeout, local_address=local_address, socket_options=socket_options
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                last_err = exc
+        assert last_err is not None
+        raise last_err
+
+    async def connect_unix_socket(self, path: str, timeout=None, socket_options=None):
+        raise httpcore.ConnectError('Unix socket transport disallowed for cloud gateway')
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+def build_cloud_http_client(
+    target_url: str,
+    *,
+    timeout: httpx.Timeout,
+    transport=None,
+    verify=True,
+) -> httpx.Client:
+    """Build desktop HTTP client for login, refresh, logout and cloud calls; enforces proxy-free pinned loopback for HTTP/loopback."""
+    parsed = urlsplit(target_url.strip())
+    scheme = parsed.scheme.lower()
+    hostname = (parsed.hostname or '').lower()
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise httpx.InvalidURL(f'Invalid port in {target_url}') from exc
+    if scheme not in ('https', 'http') or not hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise httpx.InvalidURL(f'Disallowed cloud target URL: {target_url}')
+    loopback_target = scheme == 'http' or is_explicit_loopback_host(hostname)
+    if scheme == 'http' and not is_explicit_loopback_host(hostname):
+        raise httpx.UnsupportedProtocol('Plaintext HTTP cloud connection is restricted to loopback addresses')
+    if transport is not None:
+        if scheme == 'http' and not _is_verified_loopback(hostname, port):
+            raise httpx.ConnectError(f'Plaintext HTTP target {hostname} failed loopback verification')
+        return httpx.Client(
+            timeout=timeout,
+            transport=transport,
+            follow_redirects=False,
+            trust_env=False,
+            verify=verify,
+        )
+    if loopback_target:
+        loopback_transport = httpx.HTTPTransport(retries=0, verify=verify, trust_env=False)
+        loopback_transport._pool._network_backend = _LoopbackPinnedBackend(loopback_transport._pool._network_backend)
+        return httpx.Client(
+            timeout=timeout,
+            transport=loopback_transport,
+            follow_redirects=False,
+            trust_env=False,
+        )
+    return httpx.Client(timeout=timeout, follow_redirects=False, verify=verify)
+
+
+def build_cloud_async_http_client(
+    target_url: str,
+    *,
+    timeout: httpx.Timeout,
+    verify=True,
+) -> httpx.AsyncClient:
+    """Async desktop HTTP client counterpart for Agent sidecar cloud/loopback calls."""
+    parsed = urlsplit(target_url.strip())
+    scheme = parsed.scheme.lower()
+    hostname = (parsed.hostname or '').lower()
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise httpx.InvalidURL(f'Invalid port in {target_url}') from exc
+    if scheme not in ('https', 'http') or not hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise httpx.InvalidURL(f'Disallowed cloud target URL: {target_url}')
+    loopback_target = scheme == 'http' or is_explicit_loopback_host(hostname)
+    if scheme == 'http' and not is_explicit_loopback_host(hostname):
+        raise httpx.UnsupportedProtocol('Plaintext HTTP cloud connection is restricted to loopback addresses')
+    if loopback_target:
+        loopback_transport = httpx.AsyncHTTPTransport(retries=0, verify=verify, trust_env=False)
+        loopback_transport._pool._network_backend = _LoopbackAsyncPinnedBackend(loopback_transport._pool._network_backend)
+        return httpx.AsyncClient(
+            timeout=timeout,
+            transport=loopback_transport,
+            follow_redirects=False,
+            trust_env=False,
+        )
+    return httpx.AsyncClient(timeout=timeout, follow_redirects=False, verify=verify)
 
 
 def validate_gateway_url(raw: str) -> str:
@@ -195,7 +373,13 @@ def active_ai_provider(session_file: Path | None) -> tuple[dict, str] | None:
     account = saved.get('account') or {}
     if account.get('status') not in (None, 'active'):
         return None
-    base = str(saved['gateway_url']).rstrip('/') + '/api/gateway/v1/ai/v1'
+    raw_gw = str(saved['gateway_url']).strip().rstrip('/')
+    parsed_gw = urlsplit(raw_gw)
+    if parsed_gw.scheme not in ('https', 'http') or not parsed_gw.hostname or (
+        parsed_gw.scheme == 'http' and not is_explicit_loopback_host(parsed_gw.hostname)
+    ):
+        return None
+    base = raw_gw + '/api/gateway/v1/ai/v1'
     token = str(saved['token'])
     ai_ready = bool(caps.get('ai_available') and caps.get('provider_model'))
     ocr_ready = bool(caps.get('ocr_available') and caps.get('ocr_model'))
@@ -218,6 +402,12 @@ def active_hpc_gateway(session_file: Path | None) -> dict | None:
     caps = saved.get('capabilities') or {}
     account = saved.get('account') or {}
     if not caps.get('hpc_available') or account.get('status') not in (None, 'active'):
+        return None
+    raw_gw = str(saved['gateway_url']).strip().rstrip('/')
+    parsed_gw = urlsplit(raw_gw)
+    if parsed_gw.scheme not in ('https', 'http') or not parsed_gw.hostname or (
+        parsed_gw.scheme == 'http' and not is_explicit_loopback_host(parsed_gw.hostname)
+    ):
         return None
     return saved
 
@@ -267,7 +457,11 @@ class CloudAccountService:
     def login(self, body: CloudLoginRequest) -> CloudAccountResponse:
         gateway_url = validate_gateway_url(body.gateway_url or default_gateway_url())
         try:
-            with httpx.Client(timeout=httpx.Timeout(20, connect=10), transport=self.transport, follow_redirects=False) as client:
+            with build_cloud_http_client(
+                gateway_url,
+                timeout=httpx.Timeout(20, connect=10),
+                transport=self.transport,
+            ) as client:
                 response = client.post(
                     gateway_url + '/api/gateway/v1/auth/login',
                     json={'username': body.username.strip(), 'password': body.password},
@@ -333,12 +527,17 @@ class CloudAccountService:
             )
 
         try:
-            with httpx.Client(timeout=httpx.Timeout(15, connect=8), transport=self.transport, follow_redirects=False) as client:
+            validated_gw = validate_gateway_url(gateway_url)
+            with build_cloud_http_client(
+                validated_gw,
+                timeout=httpx.Timeout(15, connect=8),
+                transport=self.transport,
+            ) as client:
                 response = client.get(
-                    gateway_url + '/api/gateway/v1/auth/me',
+                    validated_gw + '/api/gateway/v1/auth/me',
                     headers={'Authorization': 'Bearer ' + str(saved['token'])},
                 )
-        except httpx.RequestError:
+        except (HTTPException, httpx.HTTPError):
             return CloudAccountResponse(
                 status='signed_in',
                 gateway_url=gateway_url,
@@ -403,12 +602,17 @@ class CloudAccountService:
         fallback_url = str(saved['gateway_url']) if saved and saved.get('gateway_url') else default_gateway_url()
         if saved and saved.get('token') and saved.get('gateway_url'):
             try:
-                with httpx.Client(timeout=httpx.Timeout(8, connect=4), transport=self.transport, follow_redirects=False) as client:
+                validated_gw = validate_gateway_url(str(saved['gateway_url']))
+                with build_cloud_http_client(
+                    validated_gw,
+                    timeout=httpx.Timeout(8, connect=4),
+                    transport=self.transport,
+                ) as client:
                     client.post(
-                        str(saved['gateway_url']).rstrip('/') + '/api/gateway/v1/auth/logout',
+                        validated_gw + '/api/gateway/v1/auth/logout',
                         headers={'Authorization': 'Bearer ' + str(saved['token'])},
                     )
-            except httpx.HTTPError:
+            except (HTTPException, httpx.HTTPError):
                 pass
         self.session_file.unlink(missing_ok=True)
         return CloudAccountResponse(status='signed_out', gateway_url=fallback_url)

@@ -442,8 +442,17 @@ def make_router(harness, link):
         remember_secret(link.token)
         timeout = harness.settings.model_timeout() or harness.tasks.limits.model_timeout_s
         deadline = perf_counter() + timeout
-        client = httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=min(8.0, timeout)), follow_redirects=False,
-                                   verify=tls() if tls else True)
+        from backend.kernel.cloud_account import build_cloud_async_http_client, is_explicit_loopback_host
+        client_timeout = httpx.Timeout(timeout, connect=min(8.0, timeout))
+        tls_verify = tls() if tls else True
+        try:
+            if current.get('key_source') == 'cloud_account' or is_explicit_loopback_host(parsed.hostname):
+                client = build_cloud_async_http_client(base, timeout=client_timeout, verify=tls_verify)
+            else:
+                client = httpx.AsyncClient(timeout=client_timeout, follow_redirects=False, verify=tls_verify)
+        except httpx.HTTPError as error:
+            LOGGER.warning('Model transport rejected target URL: %s', type(error).__name__)
+            return upstream_failure('连不上模型服务；请检查网络、代理或地址。', 502, 'LLM_CONNECTION_FAILED')
         try:
             upstream = await model_response(client, base.rstrip('/') + '/chat/completions', json.dumps(payload).encode(),
                 {'Authorization': 'Bearer ' + current['api_key'], 'Content-Type': 'application/json',

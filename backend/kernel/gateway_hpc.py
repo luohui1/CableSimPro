@@ -15,7 +15,7 @@ from .batch_budget import utc_now
 from .batch_files import atomic, digest, locked, read
 from .batch_slurm import RemoteDisconnected
 from .batch_worker import failed_sample, verify_row
-from .cloud_account import update_cached_account
+from .cloud_account import build_cloud_http_client, update_cached_account
 
 
 class GatewayHpcBackend:
@@ -31,9 +31,13 @@ class GatewayHpcBackend:
 
     def _request_json(self, method: str, path: str, *, json_body: dict | None = None, timeout_s: int = 120) -> dict:
         try:
-            with httpx.Client(timeout=httpx.Timeout(timeout_s, connect=15), transport=self.transport, follow_redirects=False) as client:
+            with build_cloud_http_client(
+                self.gateway_url,
+                timeout=httpx.Timeout(timeout_s, connect=15),
+                transport=self.transport,
+            ) as client:
                 response = client.request(method, self.gateway_url + path, headers=self._headers(), json=json_body)
-        except (httpx.TimeoutException, httpx.RequestError) as exc:
+        except (httpx.TimeoutException, httpx.HTTPError) as exc:
             raise RemoteDisconnected(str(exc)) from exc
         if response.is_redirect:
             raise PluginHostError('GATEWAY_REDIRECT_REJECTED', '企业云网关发生重定向，已中止超算请求。', 502)
@@ -211,7 +215,11 @@ class GatewayHpcBackend:
         archive = folder / 'results.tar.gz'
         partial = folder / 'results.tar.gz.part'
         try:
-            with httpx.Client(timeout=httpx.Timeout(600, connect=15), transport=self.transport, follow_redirects=False) as client:
+            with build_cloud_http_client(
+                self.gateway_url,
+                timeout=httpx.Timeout(600, connect=15),
+                transport=self.transport,
+            ) as client:
                 with client.stream(
                     'POST',
                     f"{self.gateway_url}/api/gateway/v1/hpc/jobs/{plan['id']}/submissions/{sub_token}/collect",
@@ -242,7 +250,7 @@ class GatewayHpcBackend:
                         partial.unlink(missing_ok=True)
                         raise PluginHostError('RESULT_TRANSFER_DIGEST_MISMATCH', '下载的超算结果包摘要与网关封存值不一致。', 502)
                     partial.replace(archive)
-        except (httpx.TimeoutException, httpx.RequestError) as exc:
+        except (httpx.TimeoutException, httpx.HTTPError) as exc:
             partial.unlink(missing_ok=True)
             raise RemoteDisconnected(str(exc)) from exc
 

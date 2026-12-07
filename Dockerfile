@@ -23,4 +23,4 @@ RUN python scripts/plugin_sdk.py verify && python scripts/seal_plugin_catalog.py
     && mkdir -p /var/lib/cablesim-gateway
 
 EXPOSE 8200
-CMD ["uvicorn", "backend.gateway.server:app", "--host", "0.0.0.0", "--port", "8200"]
+CMD ["uvicorn", "backend.gateway.server:app", "--host", "0.0.0.0", "--port", "8200", "--no-proxy-headers"]
