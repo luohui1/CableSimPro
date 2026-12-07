@@ -1096,7 +1096,7 @@ def start_release_supervisor(
         in_place = preinstalled_python(app_root)
         manifest_file = app_root / MANIFEST
         declared_preinstalled = False
-        if manifest_file.is_file():
+        if not in_place and manifest_file.is_file():
             try:
                 declared_preinstalled = json.loads(manifest_file.read_text("utf-8")).get("preinstalled") is True
             except (OSError, ValueError):
@@ -1115,10 +1115,12 @@ def start_release_supervisor(
         if not interpreter.is_file():
             raise RuntimeError("未找到随包 Python 解释器：" + str(interpreter))
 
+        pycache_dir = settings["data_dir"] / "runtime/pycache"
         command = [
             str(interpreter),
             "-I",
-            "-B",
+            "-X",
+            f"pycache_prefix={pycache_dir}",
             str(run_root / "scripts/run_release.py"),
             "--config",
             str(resolved_config),
@@ -1758,13 +1760,6 @@ def main() -> int:
     log_path = data_dir / "logs/desktop.log"
 
     try:
-        if not args.no_splash:
-            try:
-                splash = SplashWindow(app_root)
-            except Exception:
-                splash = None
-        guard.publish(mode="splash", window_hwnd=(splash.hwnd if splash else 0), url="")
-
         events: queue.Queue = queue.Queue()
         worker = threading.Thread(
             target=start_release_supervisor,
@@ -1773,6 +1768,13 @@ def main() -> int:
             daemon=True,
         )
         worker.start()
+
+        if not args.no_splash:
+            try:
+                splash = SplashWindow(app_root)
+            except Exception:
+                splash = None
+        guard.publish(mode="splash", window_hwnd=(splash.hwnd if splash else 0), url="")
 
         ready_payload: dict | None = None
         startup_error: str | None = None

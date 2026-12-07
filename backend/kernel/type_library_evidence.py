@@ -8,8 +8,6 @@ import json
 import math
 import re
 
-from openpyxl.utils import column_index_from_string
-
 from . import factory_tables as tables
 from .catalogue_core import CoreError, basis
 from .type_import_models import parts_of
@@ -178,6 +176,7 @@ class ExchangeEvidence:
             row = self.original(source)
             row_identities.add((source['file_sha256'], source['sheet'], source['row']))
             if source['origin'] == 'table':
+                from openpyxl.utils import column_index_from_string
                 if not isinstance(source['column'], str) or not re.fullmatch(r'[A-Z]{1,3}', source['column']):
                     invalid('原表来源必须提供有效的列号。')
                 column = column_index_from_string(source['column']) - 1

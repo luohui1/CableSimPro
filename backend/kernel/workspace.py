@@ -125,9 +125,14 @@ class WorkspaceStore:
               digest TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY(workspace,revision));
             ''')
             # Only current states are knowable at upgrade time. Never invent old revisions.
-            for row in db.execute('SELECT id,revision,state FROM workspaces').fetchall():
+            for row in db.execute(
+                'SELECT w.id,w.revision,w.state FROM workspaces w '
+                'LEFT JOIN workspace_revisions r ON r.workspace=w.id AND r.revision=w.revision '
+                'WHERE r.workspace IS NULL'
+            ).fetchall():
                 self.archive(db, row['id'], row['revision'], json.loads(row['state']))
-            db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
+            if db.execute('PRAGMA user_version').fetchone()[0] != SCHEMA_VERSION:
+                db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
 
     @staticmethod
     def archive(db, wid, revision, state):

@@ -971,8 +971,10 @@ def serve(settings: dict, bundle: dict, no_browser: bool, *, stop_on_stdin_eof: 
         url = f"http://{connect_host(server['host'])}:{server['port']}"
         opener = build_opener(ProxyHandler({}))
 
+        backend_env.pop("PYTHONDONTWRITEBYTECODE", None)
         process = spawn(
-            [str(python_path(ROOT)), "-B", str(ROOT / "scripts/run_release.py"),
+            [str(python_path(ROOT)), "-X", f"pycache_prefix={directory / 'runtime/pycache'}",
+             str(ROOT / "scripts/run_release.py"),
              "--serve-backend", "--host", server["host"], "--port", str(server["port"])],
             cwd=ROOT, env=backend_env, pass_fds=backend_pipe.pass_fds,
         )

@@ -19,9 +19,6 @@ from zipfile import BadZipFile, ZipFile
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import Response
-from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Font, PatternFill
-from openpyxl.utils.exceptions import InvalidFileException
 from pydantic import Field, ValidationError, model_validator
 
 from backend.domain.models import DomainDocument
@@ -158,6 +155,8 @@ def _excel_string(cell, value):
 
 
 def workbook_bytes(bundle):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
     workbook = Workbook()
     guide = workbook.active
     guide.title = '说明'
@@ -220,10 +219,15 @@ def parse_file(filename, data, *, validator=validate_bundle):
         if suffix == '.json':
             value = json.loads(data.decode('utf-8-sig'))
         elif suffix == '.xlsx':
+            from openpyxl import load_workbook
+            from openpyxl.utils.exceptions import InvalidFileException
             with ZipFile(BytesIO(data)) as archive:
                 if sum(entry.file_size for entry in archive.infolist()) > 32 * 1024 * 1024:
                     fail('EXCHANGE_TOO_LARGE', 'Excel 解压后的内容超过 32 MiB。', 413)
-            workbook = load_workbook(BytesIO(data), read_only=True, data_only=False, keep_links=False)
+            try:
+                workbook = load_workbook(BytesIO(data), read_only=True, data_only=False, keep_links=False)
+            except InvalidFileException as error:
+                raise ValueError(str(error)) from error
             try:
                 if TRANSFER_SHEET not in workbook.sheetnames:
                     fail('EXCHANGE_WORKBOOK', 'Excel 缺少数据交换内容；厂家结构表请使用结构表导入。')
@@ -242,7 +246,7 @@ def parse_file(filename, data, *, validator=validate_bundle):
             fail('EXCHANGE_FILE_TYPE', '数据交换仅接受 .json 或 .xlsx。')
         return validator(value)
     except (ValueError, KeyError, TypeError, UnicodeError, BadZipFile, ValidationError,
-            ParseError, InvalidFileException, OSError) as error:
+            ParseError, OSError) as error:
         fail('EXCHANGE_INVALID', '文件内容无效，请重新导出或修正：' + str(error)[:300])
 
 

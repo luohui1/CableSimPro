@@ -14,8 +14,6 @@ import struct
 from zipfile import ZipFile, BadZipFile
 
 from fastapi import HTTPException
-from openpyxl import load_workbook
-from openpyxl.utils import get_column_letter
 
 from .catalogue_core import structure
 
@@ -95,6 +93,7 @@ def reject_xls_formulas(book):
     pinned xlrd 2.0.1 reader for cells. Older BIFF releases discard that stream
     while opening, so refuse them instead of accepting unverifiable caches.
     """
+    from openpyxl.utils import get_column_letter
     from xlrd.biffh import XL_FORMULA_OPCODES
 
     if book.biff_version < 50 or book.mem is None:
@@ -124,6 +123,7 @@ def read(filename, content):
         fail('TABLE_FORMAT', '支持 Excel .xlsx、.xls 和 .csv 结构表。')
     try:
         if extension == '.xlsx':
+            from openpyxl import load_workbook
             with ZipFile(BytesIO(content)) as archive:
                 entries = archive.infolist()
                 if len(entries) > 2000 or sum(item.file_size for item in entries) > 40 * 1024 * 1024:
@@ -191,6 +191,7 @@ def vocabulary():
 
 
 def inspect(upload, designation=None):
+    from openpyxl.utils import get_column_letter
     from .catalogue_core.tables import _layout
     inspected = []
     for sheet in upload['sheets']:
@@ -227,6 +228,7 @@ def inspect(upload, designation=None):
 
 
 def mapped_rows(upload, sheet_name, first_data_row, mapping):
+    from openpyxl.utils import get_column_letter
     sheet = next((item for item in upload['sheets'] if item['name'] == sheet_name), None)
     if sheet is None:
         fail('TABLE_SHEET_UNKNOWN', '请选择文件中存在的工作表。')

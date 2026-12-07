@@ -14,8 +14,6 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, File, Form, Header, UploadFile
 from fastapi.responses import Response
-from openpyxl import Workbook
-from openpyxl.styles import Font
 from pydantic import Field, model_validator
 
 from backend.schemas import StrictModel
@@ -117,6 +115,8 @@ def validate_bundle(value):
 
 
 def workbook_bytes(bundle):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
     book = Workbook()
     index = book.active
     index.title = '型号与来源'
