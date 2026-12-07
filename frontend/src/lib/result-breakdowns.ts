@@ -1,4 +1,14 @@
-import { numeric, optionalRecord, text } from '@/api/client';
+function optionalRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+function numeric(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
 
 export type ThermalSegment = {
   id: 't1' | 't2' | 't3' | 't4';

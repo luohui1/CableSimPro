@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { niceAxis, tickPrecision } from "../src/lib/chart-axis.ts";
 import { sweepSummary } from "../src/lib/sweep-summary.ts";
+import { extractResultBreakdowns } from "../src/lib/result-breakdowns.ts";
+import { buildIec60287Formula } from "../src/lib/iec-formula.ts";
+import { prepareUplotSeries } from "../src/lib/uplot-series.ts";
 import {
   displayName,
   displayText,
@@ -136,4 +139,105 @@ test("显示名不改变内部身份；未知键让门禁继续报错", () => {
   ])
     assert.ok(internalTokens(value).length);
   assert.ok(internalTokens(displayName("novel", "Novel parameter")).length);
+});
+
+test("热阻与损耗分解只读取保存输出，缺项时拒绝制图并点明缺失项", () => {
+  const fullCase = {
+    results: [
+      { key: "thermal_resistance.insulation", entity: "cable/c1-B", status: "available", case: "operating", value: 0.42 },
+      { key: "thermal_resistance.oversheath", entity: "cable/c1-B", status: "available", case: "operating", value: 0.08 },
+      { key: "thermal_resistance.external", entity: "cable/c1-B", status: "available", case: "operating", value: 1.15 },
+      { key: "losses.conductor", entity: "cable/c1-B", status: "available", case: "operating", value: 24.5 },
+      { key: "losses.dielectric", entity: "cable/c1-B", status: "available", case: "operating", value: 0.8 },
+      { key: "losses.sheath", entity: "cable/c1-B", status: "available", case: "operating", value: 3.2 },
+      { key: "losses.total", entity: "cable/c1-B", status: "available", case: "operating", value: 28.5 },
+    ],
+    artifacts: { "x-cablesim.iec60287-trace": { rating_components: { t2_k_m_w: 0, lambda2: 0 } } },
+  };
+  const complete = extractResultBreakdowns(fullCase, "cable/c1-B");
+  assert.equal(complete.thermal.available, true);
+  assert.equal(complete.losses.available, true);
+  if (complete.thermal.available) assert.ok(Math.abs(complete.thermal.total - 1.65) < 1e-9);
+  if (complete.losses.available) assert.ok(Math.abs(complete.losses.total - 28.5) < 1e-9);
+
+  const partialCase = {
+    results: [{ key: "thermal_resistance.insulation", entity: "cable/c1-B", status: "available", value: 0.42 }],
+    artifacts: {},
+  };
+  const incomplete = extractResultBreakdowns(partialCase, "cable/c1-B");
+  assert.equal(incomplete.thermal.available, false);
+  assert.equal(incomplete.losses.available, false);
+  if (!incomplete.thermal.available) {
+    assert.deepEqual(incomplete.thermal.missing, ["T3 外护套热阻", "T4 外部热阻"]);
+  }
+  if (!incomplete.losses.available) {
+    assert.deepEqual(incomplete.losses.missing, ["导体损耗", "介质损耗", "护套损耗"]);
+  }
+});
+
+test("IEC 60287 公式仅在分项齐全时生成代入式，任何缺项只保留符号式", () => {
+  const withComponents = buildIec60287Formula({
+    artifacts: {
+      "x-cablesim.iec60287-trace": {
+        rating_components: {
+          ampacity_a: 648.2,
+          temperature_headroom_k: 65,
+          dielectric_loss_w_m: 0.81,
+          ac_resistance_ohm_m: 7.84e-5,
+          lambda1: 0.142,
+          lambda2: 0,
+          t1_k_m_w: 0.412,
+          t2_k_m_w: 0,
+          t3_k_m_w: 0.089,
+          t4_k_m_w: 1.245,
+        },
+      },
+    },
+  });
+  assert.ok(withComponents.symbolicLatex.includes("\\Delta\\theta"));
+  assert.ok(withComponents.substitutionLatex && withComponents.substitutionLatex.includes("648.2"));
+
+  const missingHeadroom = buildIec60287Formula({
+    artifacts: {
+      "x-cablesim.iec60287-trace": {
+        rating_components: {
+          ampacity_a: 648.2,
+          dielectric_loss_w_m: 0.81,
+          ac_resistance_ohm_m: 7.84e-5,
+          lambda1: 0.142,
+          lambda2: 0,
+          t1_k_m_w: 0.412,
+          t2_k_m_w: 0,
+          t3_k_m_w: 0.089,
+          t4_k_m_w: 1.245,
+        },
+      },
+    },
+  });
+  assert.equal(missingHeadroom.substitutionLatex, null);
+  assert.deepEqual(missingHeadroom.missingTerms, ["Δθ（允许温升）"]);
+});
+
+test("uPlot 序列保留失败点空值断点与原因元数据", () => {
+  const prepared = prepareUplotSeries(
+    [
+      {
+        id: "saved",
+        label: "保存结果",
+        points: [
+          { x: 0.6, y: 648 },
+          { x: 0.8, y: null, failed: true, reason: "管内温度超出经验式范围" },
+          { x: 1.0, y: 531 },
+        ],
+      },
+    ],
+    "ampacity",
+    "A",
+  );
+  assert.equal(prepared.empty, false);
+  assert.equal(prepared.hasFailedPoints, true);
+  assert.deepEqual(prepared.xs, [0.6, 0.8, 1.0]);
+  assert.deepEqual(prepared.seriesValues[0], [648, null, 531]);
+  assert.equal(prepared.seriesMeta[0][1]?.failed, true);
+  assert.equal(prepared.seriesMeta[0][1]?.reason, "管内温度超出经验式范围");
 });

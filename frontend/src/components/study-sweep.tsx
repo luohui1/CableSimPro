@@ -443,6 +443,11 @@ export function StudySweep({
                 x: row.x ?? index,
                 y: row.value,
                 label: displayUnit(row.label),
+                failed: row.value === null || row.status !== "succeeded",
+                reason:
+                  row.reason ||
+                  (row.value === null ? "该采样点未生成有效结果" : undefined),
+                status: row.status,
               })),
             },
           ]}

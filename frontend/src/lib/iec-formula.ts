@@ -1,4 +1,11 @@
-import { numeric, optionalRecord } from '@/api/client';
+function optionalRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+function numeric(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
 
 export const SYMBOLIC_IEC_60287_LATEX = String.raw`I = \sqrt{\frac{\Delta\theta - W_{\mathrm{d}}\left[0.5\,T_1 + n\left(T_2 + T_3 + T_4\right)\right]}{R\,T_1 + n\,R\left(1 + \lambda_1\right)T_2 + n\,R\left(1 + \lambda_1 + \lambda_2\right)\left(T_3 + T_4\right)}}`;
 

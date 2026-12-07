@@ -1,13 +1,42 @@
-import { useEffect, useRef, useState } from "react";
-import { engineeringQuantity, formatNumber } from "@/lib/format";
-import { niceAxis, tickPrecision } from "@/lib/chart-axis";
+import { useEffect, useMemo, useRef, useState } from "react";
+import uPlot from "uplot";
+import "uplot/dist/uPlot.min.css";
+import { formatNumber } from "@/lib/format";
 import { displayText, displayUnit } from "@/lib/display-names";
+import {
+  prepareUplotSeries,
+  type ChartPointInput,
+} from "@/lib/uplot-series";
 import { EmptyState } from "./states";
+import "./series-chart.css";
+
 export type ChartSeries = {
   id: string;
   label: string;
-  points: { x: number; y: number | null; label?: string }[];
+  points: ChartPointInput[];
 };
+
+const DASH_PATTERNS: (number[] | undefined)[] = [undefined, [8, 4], [2, 4]];
+const CHART_HEIGHT = 276;
+
+function readThemePalette() {
+  const root = getComputedStyle(document.documentElement);
+  const get = (token: string) => root.getPropertyValue(token).trim();
+  return {
+    text: get("--text"),
+    textSecondary: get("--text-secondary"),
+    line: get("--line"),
+    panel: get("--panel"),
+    error: get("--error"),
+    fontUi: get("--font-ui") || "sans-serif",
+    seriesStrokes: [
+      get("--text"),
+      get("--agent"),
+      get("--copper"),
+    ],
+  };
+}
+
 export function SeriesChart({
   series,
   xLabel,
@@ -23,149 +52,348 @@ export function SeriesChart({
   unit: string;
   controls?: boolean;
 }) {
-  const host = useRef<HTMLDivElement>(null),
-    [width, setWidth] = useState(900);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mountRef = useRef<HTMLDivElement>(null);
+  const plotRef = useRef<uPlot | null>(null);
+  const [width, setWidth] = useState(760);
   const [hidden, setHidden] = useState<string[]>([]);
+  const [themeRevision, setThemeRevision] = useState(0);
+  const [hover, setHover] = useState<{
+    idx: number;
+    side: "left" | "right";
+  } | null>(null);
+
   useEffect(() => {
-    if (!host.current) return;
-    const resize = new ResizeObserver((entries) =>
-      setWidth(Math.max(320, entries[0].contentRect.width)),
-    );
-    resize.observe(host.current);
+    const el = containerRef.current;
+    if (!el) return;
+    setWidth(Math.max(320, Math.floor(el.getBoundingClientRect().width || 760)));
+    const resize = new ResizeObserver((entries) => {
+      const next = Math.max(320, Math.floor(entries[0].contentRect.width));
+      setWidth(next);
+    });
+    resize.observe(el);
     return () => resize.disconnect();
   }, []);
-  const all = series.flatMap((series) =>
-    series.points
-      .filter(
-        (point) =>
-          Number.isFinite(point.x) &&
-          point.y !== null &&
-          Number.isFinite(point.y),
-      )
-      .map((point) => ({
-        ...point,
-        y: engineeringQuantity(quantity, point.y, unit).value!,
-      })),
+
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      setThemeRevision((rev) => rev + 1);
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  const prepared = useMemo(
+    () => prepareUplotSeries(series, quantity, unit),
+    [series, quantity, unit],
   );
-  if (!all.length)
+
+  const cleanYLabel = displayText(yLabel);
+  const cleanXLabel = displayUnit(displayText(xLabel));
+  const yAxisCaption =
+    prepared.yUnit && prepared.yUnit !== "—"
+      ? `${cleanYLabel} / ${prepared.yUnit}`
+      : cleanYLabel;
+
+  useEffect(() => {
+    const host = mountRef.current;
+    if (!host || prepared.empty) return;
+    host.innerHTML = "";
+    const palette = readThemePalette();
+    const xMin = prepared.xs[0];
+    const xMax = prepared.xs[prepared.xs.length - 1];
+    const xPad = xMax === xMin ? Math.max(0.5, Math.abs(xMin) * 0.1) : (xMax - xMin) * 0.04;
+
+    const opts: uPlot.Options = {
+      width: Math.max(300, width - 18),
+      height: CHART_HEIGHT,
+      legend: { show: false },
+      padding: [16, 20, 8, 8],
+      cursor: {
+        show: true,
+        x: true,
+        y: true,
+        drag: { x: false, y: false, setScale: false },
+        points: {
+          size: 8,
+          width: 2,
+          stroke: (_u, seriesIdx) =>
+            palette.seriesStrokes[(seriesIdx - 1) % palette.seriesStrokes.length] || palette.text,
+          fill: () => palette.panel,
+        },
+      },
+      scales: {
+        x: {
+          time: false,
+          range: () => [xMin - xPad, xMax + xPad],
+        },
+        y: {
+          auto: false,
+          range: () => [prepared.yLow, prepared.yHigh],
+        },
+      },
+      axes: [
+        {
+          scale: "x",
+          stroke: palette.textSecondary,
+          font: `12px ${palette.fontUi}`,
+          labelFont: `12px ${palette.fontUi}`,
+          label: cleanXLabel,
+          labelSize: 24,
+          labelGap: 6,
+          size: 30,
+          splits: () => prepared.xTicks,
+          values: (_u, splits) =>
+            splits.map((v) => formatNumber(v, prepared.xPrecision)),
+          grid: { show: true, stroke: palette.line, width: 1 },
+          ticks: { show: true, stroke: palette.line, width: 1, size: 4 },
+        },
+        {
+          scale: "y",
+          stroke: palette.textSecondary,
+          font: `12px ${palette.fontUi}`,
+          size: 64,
+          splits: () => prepared.yTicks,
+          values: (_u, splits) =>
+            splits.map((v) => formatNumber(v, prepared.yPrecision)),
+          grid: { show: true, stroke: palette.line, width: 1 },
+          ticks: { show: false },
+        },
+      ],
+      series: [
+        { label: cleanXLabel },
+        ...series.map((item, idx): uPlot.Series => {
+          const stroke = palette.seriesStrokes[idx % palette.seriesStrokes.length] || palette.text;
+          const isVisible = !(controls && hidden.includes(item.id));
+          return {
+            label: item.label,
+            show: isVisible,
+            spanGaps: false,
+            stroke,
+            width: 1.75,
+            dash: DASH_PATTERNS[idx % DASH_PATTERNS.length],
+            points: {
+              show: true,
+              size: 6,
+              width: 1.5,
+              stroke,
+              fill: stroke,
+            },
+          };
+        }),
+      ],
+      hooks: {
+        setCursor: [
+          (u) => {
+            const idx = u.cursor.idx;
+            const left = u.cursor.left;
+            if (idx == null || left == null || left < 0) {
+              setHover(null);
+              return;
+            }
+            const cssPlotWidth = u.bbox.width / (uPlot.pxRatio || 1);
+            setHover({
+              idx,
+              side: left > cssPlotWidth * 0.55 ? "left" : "right",
+            });
+          },
+        ],
+        draw: [
+          (u) => {
+            if (!prepared.hasFailedPoints) return;
+            const ctx = u.ctx;
+            const dpr = uPlot.pxRatio || window.devicePixelRatio || 1;
+            const currentPalette = readThemePalette();
+            const baselineY = u.bbox.top + u.bbox.height - 12 * dpr;
+            const bottomY = u.bbox.top + u.bbox.height;
+            const hoveredIdx = u.cursor.idx;
+
+            ctx.save();
+            prepared.seriesMeta.forEach((metas, sIdx) => {
+              const item = series[sIdx];
+              if (controls && item && hidden.includes(item.id)) return;
+              metas.forEach((meta, idx) => {
+                if (!meta?.failed) return;
+                const cx = u.valToPos(prepared.xs[idx], "x", true);
+                if (!Number.isFinite(cx)) return;
+                const active = hoveredIdx === idx;
+                const radius = (active ? 5.5 : 4.25) * dpr;
+
+                ctx.beginPath();
+                ctx.setLineDash([2 * dpr, 2 * dpr]);
+                ctx.strokeStyle = currentPalette.error;
+                ctx.lineWidth = 1 * dpr;
+                ctx.moveTo(cx, baselineY + radius);
+                ctx.lineTo(cx, bottomY);
+                ctx.stroke();
+
+                ctx.beginPath();
+                ctx.setLineDash([]);
+                ctx.arc(cx, baselineY, radius, 0, Math.PI * 2);
+                ctx.fillStyle = currentPalette.panel;
+                ctx.fill();
+                ctx.lineWidth = (active ? 2.2 : 1.75) * dpr;
+                ctx.strokeStyle = currentPalette.error;
+                ctx.stroke();
+              });
+            });
+            ctx.restore();
+          },
+        ],
+      },
+    };
+
+    const alignedData: uPlot.AlignedData = [
+      prepared.xs,
+      ...prepared.seriesValues,
+    ];
+    const instance = new uPlot(opts, alignedData, host);
+    plotRef.current = instance;
+
+    return () => {
+      instance.destroy();
+      plotRef.current = null;
+    };
+  }, [prepared, series, controls, hidden, cleanXLabel, themeRevision]);
+
+  useEffect(() => {
+    if (plotRef.current) {
+      plotRef.current.setSize({
+        width: Math.max(300, width - 18),
+        height: CHART_HEIGHT,
+      });
+    }
+  }, [width]);
+
+  if (prepared.empty) {
     return <EmptyState title="尚无可绘制的保存数据" description="" />;
-  const xmin = Math.min(...all.map((p) => p.x)),
-    xmax = Math.max(...all.map((p) => p.x)),
-    ymin = Math.min(...all.map((p) => p.y)),
-    ymax = Math.max(...all.map((p) => p.y));
-  const axis = niceAxis(ymin, ymax),
-    { low, high } = axis;
-  // 数据点不多（如网格收敛的几级网格）时，每个点都标出自己的横坐标；点多时取首、中、尾
-  const distinctX = [...new Set(all.map((p) => p.x))].sort((a, b) => a - b);
-  const xTicks = distinctX.length <= 8 ? distinctX : [...new Set([xmin, xmin + (xmax - xmin) / 2, xmax])];
-  const xPrecision = tickPrecision(xTicks);
-  const left = 88,
-    right = width - 24,
-    top = 32,
-    bottom = 270;
-  const X = (value: number) =>
-      left +
-      (xmax === xmin ? 0.5 : (value - xmin) / (xmax - xmin)) * (right - left),
-    Y = (value: number) =>
-      bottom - ((value - low) / (high - low)) * (bottom - top);
+  }
+
+  const hoveredX =
+    hover !== null && prepared.xs[hover.idx] !== undefined
+      ? prepared.xs[hover.idx]
+      : null;
+
   return (
-    <div className="series-chart" ref={host}>
-      <div className="series-legend">
-        {series.map((item, index) => (
-          <span key={item.id}>
-            <svg width="28" height="12" aria-hidden="true">
-              <line
-                className={`series-line series-${index % 3}`}
-                x1="0"
-                x2="28"
-                y1="6"
-                y2="6"
-              />
-            </svg>
-            {/* 没有任何有效点的系列在图例里写明“无数据”，不留一个勾着却看不到的选项 */}
-            {!item.points.some((point) => point.y !== null && Number.isFinite(point.y) && Number.isFinite(point.x))
-              ? <span className="muted">{item.label}（无数据）</span>
-              : controls ? <label><input type="checkbox" checked={!hidden.includes(item.id)} onChange={() => setHidden(current => current.includes(item.id) ? current.filter(id => id !== item.id) : [...current, item.id])} /> {item.label}</label> : item.label}
-          </span>
-        ))}
+    <div className="series-chart" ref={containerRef}>
+      <div className="series-chart-bar">
+        <div className="series-legend">
+          {series.map((item, index) => {
+            const hasValid = item.points.some(
+              (point) =>
+                point.y !== null &&
+                Number.isFinite(point.y) &&
+                Number.isFinite(point.x),
+            );
+            const hasAny =
+              hasValid ||
+              item.points.some(
+                (point) =>
+                  Number.isFinite(point.x) &&
+                  (point.failed || Boolean(point.reason)),
+              );
+            return (
+              <span key={item.id}>
+                <svg width="24" height="12" aria-hidden="true">
+                  <line
+                    className={`series-line series-${index % 3}`}
+                    x1="0"
+                    x2="24"
+                    y1="6"
+                    y2="6"
+                  />
+                </svg>
+                {!hasAny ? (
+                  <span className="muted">{item.label}（无数据）</span>
+                ) : controls ? (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!hidden.includes(item.id)}
+                      onChange={() =>
+                        setHidden((current) =>
+                          current.includes(item.id)
+                            ? current.filter((id) => id !== item.id)
+                            : [...current, item.id],
+                        )
+                      }
+                    />{" "}
+                    {item.label}
+                  </label>
+                ) : (
+                  item.label
+                )}
+              </span>
+            );
+          })}
+          {prepared.hasFailedPoints && (
+            <span className="series-legend-failed">
+              <span className="series-hollow-dot" aria-hidden="true" />
+              未成功采样（悬停查看原因）
+            </span>
+          )}
+        </div>
+        <span className="series-chart-axes-caption">
+          纵轴：{yAxisCaption} · 横轴：{cleanXLabel}
+        </span>
       </div>
-      <svg
-        viewBox={`0 0 ${width} 320`}
+
+      <div
+        className="series-chart-stage"
         role="img"
         aria-label={yLabel + "；横轴 " + xLabel}
       >
-        <title>{yLabel}，只连接保存样本，缺失值留空</title>
-        {axis.ticks.map((value, index) => {
-          return (
-            <g key={index}>
-              <line
-                className="chart-grid"
-                x1={left}
-                x2={right}
-                y1={Y(value)}
-                y2={Y(value)}
-              />
-              <text x={left - 12} y={Y(value) + 4} textAnchor="end">
-                {formatNumber(value, axis.precision)}
-              </text>
-            </g>
-          );
-        })}
-        <text x={left} y="18">
-          {displayText(yLabel)} / {engineeringQuantity(quantity, 0, unit).unit}
-        </text>
-        {series.map((item, index) => {
-          let previous: { x: number; y: number } | null = null;
-          return (
-            <g key={item.id} className={`series-${index % 3}`} data-series={item.id} visibility={controls && hidden.includes(item.id) ? 'hidden' : undefined}>
-              {item.points.map((point, sample) => {
-                if (point.y === null || !Number.isFinite(point.y)) {
-                  previous = null;
-                  return null;
+        <div className="series-chart-canvas-host" ref={mountRef} />
+        <span className="visually-hidden">
+          {prepared.xTicks
+            .map((tick) => formatNumber(tick, prepared.xPrecision))
+            .join(" · ")}
+        </span>
+
+        {hover !== null && hoveredX !== null && (
+          <div
+            className="series-chart-tooltip"
+            data-side={hover.side}
+            role="status"
+          >
+            <div className="series-tooltip-head">
+              {cleanXLabel}：{formatNumber(hoveredX, prepared.xPrecision)}
+            </div>
+            <ul className="series-tooltip-list">
+              {series.map((item, sIdx) => {
+                if (controls && hidden.includes(item.id)) return null;
+                const meta = prepared.seriesMeta[sIdx]?.[hover.idx];
+                if (!meta) return null;
+                if (meta.failed) {
+                  return (
+                    <li key={item.id} className="series-tooltip-item is-failed">
+                      <span className="series-hollow-dot" aria-hidden="true" />
+                      <div>
+                        <strong>{item.label} · 未成功</strong>
+                        <p className="series-tooltip-reason">{meta.reason}</p>
+                      </div>
+                    </li>
+                  );
                 }
-                const current = {
-                    x: X(point.x),
-                    y: Y(engineeringQuantity(quantity, point.y, unit).value!),
-                  },
-                  segment = previous;
-                previous = current;
                 return (
-                  <g key={sample}>
-                    {segment && (
-                      <line
-                        className="series-line"
-                        x1={segment.x}
-                        x2={current.x}
-                        y1={segment.y}
-                        y2={current.y}
-                      />
-                    )}
-                    <circle
-                      className="series-point"
-                      cx={current.x}
-                      cy={current.y}
-                      r="4"
-                    >
-                      <title>
-                        {item.label} · {point.label || point.x} ·{" "}
-                        {engineeringQuantity(quantity, point.y, unit).original}
-                      </title>
-                    </circle>
-                  </g>
+                  <li key={item.id} className="series-tooltip-item">
+                    <span>{item.label}</span>
+                    <strong>
+                      {meta.displayText}
+                      {prepared.yUnit && prepared.yUnit !== "—"
+                        ? ` ${prepared.yUnit}`
+                        : ""}
+                    </strong>
+                  </li>
                 );
               })}
-            </g>
-          );
-        })}
-        {xTicks.map((value) => (
-          <text key={value} x={X(value)} y="292" textAnchor="middle">
-            {formatNumber(value, xPrecision)}
-          </text>
-        ))}
-        <text x={(left + right) / 2} y="314" textAnchor="middle">
-          {displayUnit(displayText(xLabel))}
-        </text>
-      </svg>
+            </ul>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
