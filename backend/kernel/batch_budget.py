@@ -71,6 +71,13 @@ class BudgetLedger:
                        (token, estimate, 'reserved', '[]', now, now))
             return dict(db.execute('SELECT * FROM reservations WHERE token=?', (token,)).fetchone())
 
+    def release(self, token):
+        """Release a reservation only when remote submission was definitely never attempted."""
+        with self.transaction() as db:
+            row = db.execute('SELECT state, jobs FROM reservations WHERE token=?', (token,)).fetchone()
+            if row is not None and row['state'] == 'reserved' and json.loads(row['jobs']) == []:
+                db.execute('DELETE FROM reservations WHERE token=?', (token,))
+
     def record(self, token, *, jobs, actual_seconds=None, terminal=False):
         if actual_seconds is not None and (type(actual_seconds) is not int or actual_seconds < 0):
             raise ValueError('budget.actual_seconds: 需要 sacct CPUTimeRAW 的非负整数核秒。')

@@ -202,10 +202,12 @@ print(json.dumps(parts))'''
             request={'token':token,'indices':indices,'task_groups':groups,'retry':retry,'profile':{k:v for k,v in self.configuration.items()
                 if k in ('python','control_python','getdp','elmer','elmer_build','comsol','library_paths','partition','gres','modules')}}
             atomic(folder/'request.json',request)
+            submit_invoked=False
             try:
                 remote=self.stage(directory)
                 remote_folder=remote+'/submissions/'+token;self.ssh(['mkdir','-p',remote_folder])
                 self.upload(folder/'request.json',remote_folder+'/request.json')
+                submit_invoked=True
                 result=self.call('submit',remote,remote_folder+'/request.json')
                 atomic(folder/'submission.json',result)
                 if result.get('job_id'):self.ledger.record(token,jobs=[result['job_id']])
@@ -214,8 +216,19 @@ print(json.dumps(parts))'''
                     'job_id':result.get('job_id'),'updated':utc_now(),'error':result.get('message')})
                 return result
             except RemoteDisconnected as exc:
+                exc.submission_attempted=submit_invoked
+                if not submit_invoked:
+                    self.ledger.release(token)
+                    raise
                 atomic(directory/'execution.json',{'state':'disconnected','backend':'slurm','token':token,
                     'updated':utc_now(),'error':str(exc),'message':'连接中断；预留与输入保留，恢复时按原提交标识查询，不重复提交。'})
+                raise
+            except Exception as exc:
+                if not submit_invoked or str(exc).startswith('ValueError:'):
+                    self.ledger.release(token)
+                    exc.submission_attempted=False
+                else:
+                    exc.submission_attempted=True
                 raise
 
     def poll(self,directory,token):
@@ -245,7 +258,7 @@ print(json.dumps(parts))'''
         remote=self.root+'/'+plan['id'];folder=directory/'submissions'/token
         accounting=self.poll(directory,token)
         if not accounting.get('terminal'):raise ValueError('作业尚未获得完整终态记账；保留远端结果并继续查询。')
-        details=self.call('collect',remote,remote+'/results-'+token+'.tar.gz')
+        details=self.call('collect',remote,remote+'/results-'+token+'.tar.gz','--token',token)
         archive=folder/'results.tar.gz'
         self.download(details['path'],archive,details['sha256'])
         replica=directory/'replicas'/token;replica.mkdir(parents=True,exist_ok=True)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from hashlib import sha256
 import hmac
+import ipaddress
 import os
 import secrets
 import threading
@@ -55,9 +56,107 @@ def configured_admin_digest() -> str | None:
     return sha256(secret.encode('utf-8')).hexdigest()
 
 
+def _trusted_proxy_networks() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    raw = (os.environ.get('GATEWAY_TRUSTED_PROXIES') or '').strip()
+    if not raw:
+        return []
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for item in raw.split(','):
+        token = item.strip()
+        if not token:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(token, strict=False))
+        except ValueError:
+            continue
+    return networks
+
+
+def _parse_ip(raw_host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    cleaned = raw_host.strip().strip('[]').split('%', 1)[0]
+    if not cleaned:
+        return None
+    try:
+        ip = ipaddress.ip_address(cleaned)
+    except ValueError:
+        return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
+def _ip_in_networks(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None,
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network],
+) -> bool:
+    if ip is None:
+        return False
+    for net in networks:
+        if ip.version == net.version and ip in net:
+            return True
+    return False
+
+
+def verified_client_ip(request: Request) -> str:
+    """Extract client IP only from peer connection, or right-to-left XFF when peer is a trusted proxy."""
+    peer = request.client.host if request.client and request.client.host else 'unknown'
+    networks = _trusted_proxy_networks()
+    peer_ip = _parse_ip(peer)
+    if not networks or not _ip_in_networks(peer_ip, networks):
+        return str(peer_ip) if peer_ip is not None else peer
+    forwarded = [part.strip() for part in (request.headers.get('x-forwarded-for') or '').split(',') if part.strip()]
+    last_valid = str(peer_ip)
+    for hop in reversed(forwarded):
+        hop_ip = _parse_ip(hop)
+        if hop_ip is None:
+            return last_valid
+        last_valid = str(hop_ip)
+        if not _ip_in_networks(hop_ip, networks):
+            return str(hop_ip)
+    return last_valid
+
+
 def is_https(request: Request) -> bool:
-    proto = (request.headers.get('x-forwarded-proto') or '').split(',')[0].strip().lower()
-    return request.url.scheme == 'https' or proto == 'https'
+    if request.url.scheme == 'https':
+        return True
+    peer = request.client.host if request.client and request.client.host else ''
+    networks = _trusted_proxy_networks()
+    if not networks or not _ip_in_networks(_parse_ip(peer), networks):
+        return False
+    protos = [p.strip().lower() for p in (request.headers.get('x-forwarded-proto') or '').split(',') if p.strip()]
+    return bool(protos and protos[-1] == 'https')
+
+
+class LoginRateLimiter:
+    def __init__(self, *, code: str, message: str, max_attempts: int = MAX_FAILED_ATTEMPTS, window_s: float = RATE_WINDOW_S):
+        self.code = code
+        self.message = message
+        self.max_attempts = max_attempts
+        self.window_s = window_s
+        self._failures: dict[str, list[float]] = {}
+        self._guard = threading.Lock()
+
+    def check(self, key: str) -> None:
+        now = monotonic()
+        with self._guard:
+            recent = [t for t in self._failures.get(key, []) if now - t < self.window_s]
+            if recent:
+                self._failures[key] = recent
+            else:
+                self._failures.pop(key, None)
+            if len(recent) >= self.max_attempts:
+                raise GatewayError(self.code, self.message, 429)
+
+    def record_failure(self, key: str) -> None:
+        now = monotonic()
+        with self._guard:
+            recent = [t for t in self._failures.get(key, []) if now - t < self.window_s]
+            recent.append(now)
+            self._failures[key] = recent
+
+    def clear(self, key: str) -> None:
+        with self._guard:
+            self._failures.pop(key, None)
 
 
 def render_admin_html(nonce: str) -> str:
@@ -72,34 +171,10 @@ def make_admin_router(
     ai_transport=None,
 ) -> APIRouter:
     router = APIRouter(tags=['gateway-admin'])
-    failures: dict[str, list[float]] = {}
-    guard = threading.Lock()
-
-    def client_key(request: Request) -> str:
-        forwarded = (request.headers.get('x-forwarded-for') or '').split(',')[0].strip()
-        return forwarded or (request.client.host if request.client else 'unknown')
-
-    def check_rate_limit(ip: str) -> None:
-        now = monotonic()
-        with guard:
-            recent = [t for t in failures.get(ip, []) if now - t < RATE_WINDOW_S]
-            if recent:
-                failures[ip] = recent
-            else:
-                failures.pop(ip, None)
-            if len(recent) >= MAX_FAILED_ATTEMPTS:
-                raise GatewayError('ADMIN_RATE_LIMITED', '管理员密码尝试次数过多，请 5 分钟后再试。', 429)
-
-    def record_failure(ip: str) -> None:
-        now = monotonic()
-        with guard:
-            recent = [t for t in failures.get(ip, []) if now - t < RATE_WINDOW_S]
-            recent.append(now)
-            failures[ip] = recent
-
-    def clear_failures(ip: str) -> None:
-        with guard:
-            failures.pop(ip, None)
+    limiter = LoginRateLimiter(
+        code='ADMIN_RATE_LIMITED',
+        message='管理员密码尝试次数过多，请 5 分钟后再试。',
+    )
 
     def require_admin(request: Request) -> str:
         expected = configured_admin_digest()
@@ -168,13 +243,13 @@ def make_admin_router(
                 '企业云网关尚未配置 GATEWAY_ADMIN_PASSWORD（至少 8 位），请在服务器 .env 中设置后重启服务。',
                 503,
             )
-        ip = client_key(request)
-        check_rate_limit(ip)
+        ip = verified_client_ip(request)
+        limiter.check(ip)
         candidate = sha256(body.password.encode('utf-8')).hexdigest()
         if not hmac.compare_digest(candidate, expected):
-            record_failure(ip)
+            limiter.record_failure(ip)
             raise GatewayError('ADMIN_AUTH_INVALID', '管理员口令错误。', 401)
-        clear_failures(ip)
+        limiter.clear(ip)
         hours = int(os.environ.get('CABLESIM_ADMIN_SESSION_HOURS', '12'))
         created = store.create_admin_session(expected, session_hours=hours)
         response.set_cookie(
@@ -745,7 +820,7 @@ dialog::backdrop { background: rgba(15, 15, 14, 0.48); }
         </label>
         <label class="field">
           <span>大模型登录密钥 (API Key)</span>
-          <input type="password" id="up-ai-key" autocomplete="off" placeholder="首次必填；已配置可留空保持不变" />
+          <input type="password" id="up-ai-key" autocomplete="off" placeholder="同域名可留空保持不变；更换地址须重新填写" />
         </label>
         <label class="field">
           <span>扫描件云端 OCR 地址 (选填，如 Mistral)</span>
@@ -757,7 +832,7 @@ dialog::backdrop { background: rgba(15, 15, 14, 0.48); }
         </label>
         <label class="field full">
           <span>扫描件云端 OCR 密钥 (API Key，选填)</span>
-          <input type="password" id="up-ocr-key" autocomplete="off" placeholder="留空保持已有密钥不变" />
+          <input type="password" id="up-ocr-key" autocomplete="off" placeholder="同域名可留空保持不变；更换 OCR 地址须重新填写" />
         </label>
       </div>
       <p id="up-ai-status" class="probe-status hidden"></p>

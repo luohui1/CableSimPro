@@ -37,12 +37,12 @@
 
 ### 3.1 容器部署
 
-1. 在网关服务器上复制 `.env.example` 为 `.env`，设置至少 8 位的强口令 `GATEWAY_ADMIN_PASSWORD` 及上游模型密钥（也可在启动后通过 `/admin` 网页配置上游 AI 与超算 SSH 登录）。
-2. 构建并启动网关容器（建议前置 HTTPS 反向代理）：
+1. 在网关服务器上复制 `.env.example` 为 `.env`，设置至少 8 位的强口令 `GATEWAY_ADMIN_PASSWORD` 及上游模型密钥（也可在启动后通过 `/admin` 网页配置上游 AI 与超算网关专用 SSH 私钥）。
+2. 构建并启动网关容器（Compose 默认仅绑定宿主机回环地址 `127.0.0.1:8200`，并使用隔离的 Docker 命名卷 `cablesim-gateway-data` 存放网关数据库与专用凭据，不挂载宿主机 `~/.ssh`；请在前置可信反向代理终止 TLS，并按需配置 `GATEWAY_TRUSTED_PROXIES`）：
    ```sh
    docker compose up -d --build
    ```
-   容器构建阶段会自动执行 `python scripts/plugin_sdk.py verify` 与 `python scripts/seal_plugin_catalog.py`，封签不一致时拒绝镜像构建。
+   容器构建阶段通过 `.dockerignore` 排除 `.env`、`gateway-data/` 与各类密钥文件，并自动执行 `python scripts/plugin_sdk.py verify` 与 `python scripts/seal_plugin_catalog.py`，封签不一致时拒绝镜像构建。
 
 ### 3.2 命令行账号管理（`scripts/gateway_admin.py`）
 

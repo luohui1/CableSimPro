@@ -51,6 +51,38 @@ class HpcExecutor:
         verifier=getattr(self.local,'verify_release',None)
         return verifier(plugin) if verifier else plugin.verify()
 
+    def _local_slurm_capabilities(self, plugin_id):
+        try:
+            plugins_map=getattr(self.registry,'plugins',None)
+            if isinstance(plugins_map,dict) and plugin_id in plugins_map:
+                manifest=plugins_map[plugin_id].manifest
+            elif getattr(self.registry,'root',None) is not None and Path(self.registry.root).is_dir():
+                manifest=Registry(self.registry.root,plugin_id=plugin_id).get(plugin_id).manifest
+            else:
+                return False,set()
+            methods=[c for c in manifest.capabilities if getattr(c,'kind','method')=='method']
+            slurm_ids={c.id for c in methods if getattr(c,'solver','local')=='slurm'}
+            return (bool(methods) and len(slurm_ids)==len(methods)),slurm_ids
+        except (PluginHostError,KeyError,OSError,ValueError,AttributeError):
+            return False,set()
+
+    def _filter_gateway_routing(self, plugins, capabilities):
+        filtered_plugins=set()
+        filtered_caps={}
+        for pid in (plugins or []):
+            all_slurm,slurm_ids=self._local_slurm_capabilities(pid)
+            if all_slurm:
+                filtered_plugins.add(pid)
+            elif slurm_ids:
+                filtered_caps.setdefault(pid,set()).update(slurm_ids)
+        for pid,cap_list in (capabilities or {}).items():
+            if not isinstance(cap_list,list):continue
+            _,slurm_ids=self._local_slurm_capabilities(pid)
+            allowed=slurm_ids & set(cap_list)
+            if allowed:
+                filtered_caps.setdefault(pid,set()).update(allowed)
+        return sorted(filtered_plugins),{k:sorted(vs) for k,vs in sorted(filtered_caps.items()) if vs}
+
     def local_profile_status(self):
         return self._profile_status(include_gateway=False)
 
@@ -78,9 +110,10 @@ class HpcExecutor:
                         if (isinstance(plugins,list) and all(plugin_id(v) for v in plugins) and
                                 isinstance(capabilities,dict) and all(plugin_id(k) and isinstance(vs,list) and
                                     all(capability_id(v) for v in vs) for k,vs in capabilities.items())):
+                            filtered_plugins,filtered_caps=self._filter_gateway_routing(plugins,capabilities)
                             return {'configured':True,'status':'configured','connection_checked':False,
-                                    'remote_plugins':sorted(set(plugins)),
-                                    'remote_capabilities':{k:sorted(set(vs)) for k,vs in sorted(capabilities.items())},
+                                    'remote_plugins':filtered_plugins,
+                                    'remote_capabilities':filtered_caps,
                                     'configuration_file':None,
                                     'configuration_note':'当前通过已登录的企业云网关连接超算集群。'}
                 return result
@@ -111,9 +144,11 @@ class HpcExecutor:
         if gateway:
             caps=gateway.get('capabilities') or {}
             limits=caps.get('slurm_limits') or {}
+            filtered_plugins,filtered_caps=self._filter_gateway_routing(
+                caps.get('remote_plugins',[]),caps.get('remote_capabilities') or {})
             return {**limits,'partition':caps.get('hpc_partition','dg83'),
-                    'remote_plugins':caps.get('remote_plugins',[]),
-                    'remote_capabilities':caps.get('remote_capabilities',{})}
+                    'remote_plugins':filtered_plugins,
+                    'remote_capabilities':filtered_caps}
         raise PluginHostError('HPC_NOT_CONFIGURED','超算未配置：请在设置页登录企业账号连接云超算，或由管理员配置本机 SSH 运行环境。',503)
 
     def required(self,plugin_id,capability=None):
@@ -122,12 +157,20 @@ class HpcExecutor:
             profile=read(self.profile)
             return (plugin_id in profile.get('remote_plugins',[]) or
                     capability in profile.get('remote_capabilities',{}).get(plugin_id,[]))
+        all_slurm,slurm_ids=self._local_slurm_capabilities(plugin_id)
+        if capability is None:
+            if not all_slurm:return False
+        elif capability not in slurm_ids:
+            return False
         from .cloud_account import active_hpc_gateway
         gateway=active_hpc_gateway(self.session_path)
         if not gateway:return False
         caps=gateway.get('capabilities') or {}
-        return (plugin_id in caps.get('remote_plugins',[]) or
-                capability in (caps.get('remote_capabilities') or {}).get(plugin_id,[]))
+        filtered_plugins,filtered_caps=self._filter_gateway_routing(
+            caps.get('remote_plugins',[]),caps.get('remote_capabilities') or {})
+        if capability is None:
+            return plugin_id in filtered_plugins or (bool(slurm_ids) and slurm_ids<=set(filtered_caps.get(plugin_id,[])))
+        return plugin_id in filtered_plugins or capability in filtered_caps.get(plugin_id,[])
 
     def check(self,plugin_id,capability,cases,*,expected_manifest=None):
         result=self.run(plugin_id,capability,cases,phase='check',expected_manifest=expected_manifest)

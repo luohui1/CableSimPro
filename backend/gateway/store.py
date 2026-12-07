@@ -14,6 +14,7 @@ from uuid import uuid4
 
 USERNAME_PATTERN = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{1,63}$')
 PBKDF2_ITERATIONS = 240_000
+DUMMY_SALT_HEX = '73616c742d6361626c6573696d2d676174657761792d64756d6d792d30303031'
 
 
 class GatewayError(Exception):
@@ -70,6 +71,13 @@ class GatewayStore:
                     created_at TEXT NOT NULL,
                     FOREIGN KEY(username) REFERENCES accounts(username)
                 );
+                CREATE TABLE IF NOT EXISTS hpc_plans(
+                    plan_id TEXT PRIMARY KEY,
+                    username TEXT NOT NULL,
+                    plan_sha256 TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(username) REFERENCES accounts(username)
+                );
                 CREATE TABLE IF NOT EXISTS hpc_allocations(
                     token TEXT PRIMARY KEY,
                     username TEXT NOT NULL,
@@ -87,12 +95,15 @@ class GatewayStore:
                     username TEXT NOT NULL,
                     idempotency_key TEXT NOT NULL,
                     operation TEXT NOT NULL,
+                    request_sha256 TEXT NOT NULL DEFAULT '',
+                    state TEXT NOT NULL DEFAULT 'settled',
                     units INTEGER NOT NULL,
                     prompt_tokens INTEGER NOT NULL,
                     completion_tokens INTEGER NOT NULL,
                     response_json TEXT NOT NULL,
                     telemetry_json TEXT NOT NULL,
                     created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT '',
                     UNIQUE(username, idempotency_key),
                     FOREIGN KEY(username) REFERENCES accounts(username)
                 );
@@ -104,6 +115,13 @@ class GatewayStore:
                     created_at TEXT NOT NULL
                 );
             ''')
+            ai_cols = {r['name'] for r in db.execute('PRAGMA table_info(ai_usages)').fetchall()}
+            if 'request_sha256' not in ai_cols:
+                db.execute("ALTER TABLE ai_usages ADD COLUMN request_sha256 TEXT NOT NULL DEFAULT ''")
+            if 'state' not in ai_cols:
+                db.execute("ALTER TABLE ai_usages ADD COLUMN state TEXT NOT NULL DEFAULT 'settled'")
+            if 'updated_at' not in ai_cols:
+                db.execute("ALTER TABLE ai_usages ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
 
     @contextmanager
     def transaction(self, write: bool = True):
@@ -298,21 +316,36 @@ class GatewayStore:
 
     def authenticate(self, username: str, password: str, *, session_hours: int = 168) -> dict:
         username = username.strip()
+        with self.transaction(write=False) as db:
+            row = db.execute(
+                'SELECT username, password_salt, password_hash, disabled, expires_at FROM accounts WHERE username=?',
+                (username,),
+            ).fetchone()
+        if row is None:
+            hash_password(password, DUMMY_SALT_HEX)
+            raise GatewayError('AUTH_INVALID', '账号或密码错误。', 401)
+        expected_salt = str(row['password_salt'])
+        expected_hash = str(row['password_hash'])
+        candidate = hash_password(password, expected_salt)
+        if not hmac.compare_digest(candidate, expected_hash):
+            raise GatewayError('AUTH_INVALID', '账号或密码错误。', 401)
+        if row['disabled']:
+            raise GatewayError('ACCOUNT_DISABLED', '该企业账号已被停用，请联系管理员。', 403)
+        if parse_utc(row['expires_at']) <= utc_now():
+            raise GatewayError('ACCOUNT_EXPIRED', '该企业账号有效期已届满，请联系管理员续期。', 403)
+
+        token = secrets.token_urlsafe(32)
+        token_digest = sha256(token.encode('ascii')).hexdigest()
         with self.transaction() as db:
-            row = db.execute('SELECT * FROM accounts WHERE username=?', (username,)).fetchone()
-            if row is None:
+            fresh = db.execute('SELECT * FROM accounts WHERE username=?', (username,)).fetchone()
+            if fresh is None or not hmac.compare_digest(str(fresh['password_hash']), expected_hash):
                 raise GatewayError('AUTH_INVALID', '账号或密码错误。', 401)
-            candidate = hash_password(password, row['password_salt'])
-            if not hmac.compare_digest(candidate, row['password_hash']):
-                raise GatewayError('AUTH_INVALID', '账号或密码错误。', 401)
-            if row['disabled']:
+            if fresh['disabled']:
                 raise GatewayError('ACCOUNT_DISABLED', '该企业账号已被停用，请联系管理员。', 403)
             now = utc_now()
-            account_expiry = parse_utc(row['expires_at'])
+            account_expiry = parse_utc(fresh['expires_at'])
             if account_expiry <= now:
                 raise GatewayError('ACCOUNT_EXPIRED', '该企业账号有效期已届满，请联系管理员续期。', 403)
-            token = secrets.token_urlsafe(32)
-            token_digest = sha256(token.encode('ascii')).hexdigest()
             session_expiry = min(account_expiry, now + timedelta(hours=max(1, session_hours)))
             db.execute(
                 'INSERT INTO sessions VALUES(?,?,?,0,?)',
@@ -346,18 +379,57 @@ class GatewayStore:
         with self.transaction() as db:
             db.execute('UPDATE sessions SET revoked=1 WHERE token_sha256=?', (token_digest,))
 
-    def reserve_hpc(self, username: str, token: str, plan_id: str, estimate_seconds: int) -> dict:
+    def bind_hpc_plan(self, username: str, plan_id: str, plan_sha256: str) -> None:
+        with self.transaction() as db:
+            plan_row = db.execute('SELECT * FROM hpc_plans WHERE plan_id=?', (plan_id,)).fetchone()
+            if plan_row is not None:
+                if plan_row['username'] != username:
+                    raise GatewayError('PLAN_OWNER_CONFLICT', '该计算计划已绑定其他企业账号，拒绝跨账号复用。', 403)
+                if plan_row['plan_sha256'] and plan_sha256 and plan_row['plan_sha256'] != plan_sha256:
+                    raise GatewayError('PLAN_ID_CONFLICT', '相同计划编号对应不同计算内容，已拒绝覆盖。', 409)
+                return
+            db.execute('INSERT INTO hpc_plans VALUES(?,?,?,?)', (plan_id, username, plan_sha256, iso_utc()))
+
+    def reserve_hpc(
+        self,
+        username: str,
+        token: str,
+        plan_id: str,
+        estimate_seconds: int,
+        *,
+        plan_sha256: str = '',
+    ) -> dict:
         if estimate_seconds <= 0:
             raise GatewayError('INVALID_HPC_ESTIMATE', '超算核时预估必须为正整数核秒。', 422)
         with self.transaction() as db:
+            plan_row = db.execute('SELECT * FROM hpc_plans WHERE plan_id=?', (plan_id,)).fetchone()
+            if plan_row is not None:
+                if plan_row['username'] != username:
+                    raise GatewayError('PLAN_OWNER_CONFLICT', '该计算计划已绑定其他企业账号，拒绝跨账号复用。', 403)
+                if plan_row['plan_sha256'] and plan_sha256 and plan_row['plan_sha256'] != plan_sha256:
+                    raise GatewayError('PLAN_ID_CONFLICT', '相同计划编号对应不同计算内容，已拒绝覆盖。', 409)
+            other_alloc = db.execute(
+                'SELECT username FROM hpc_allocations WHERE plan_id=? AND username<>? LIMIT 1',
+                (plan_id, username),
+            ).fetchone()
+            if other_alloc is not None:
+                raise GatewayError('PLAN_OWNER_CONFLICT', '该计算计划已绑定其他企业账号，拒绝跨账号复用。', 403)
+
             existing = db.execute('SELECT * FROM hpc_allocations WHERE token=?', (token,)).fetchone()
             if existing is not None:
                 if existing['username'] != username or existing['plan_id'] != plan_id:
                     raise GatewayError('SUBMISSION_TOKEN_CONFLICT', '提交标识已被其他任务占用。', 409)
                 if int(existing['estimate_seconds']) != int(estimate_seconds):
                     raise GatewayError('SUBMISSION_ESTIMATE_CHANGED', '同一提交标识不能更改核时预留。', 409)
-                return dict(existing)
+                if plan_row is None:
+                    db.execute('INSERT INTO hpc_plans VALUES(?,?,?,?)', (plan_id, username, plan_sha256, iso_utc()))
+                return {**dict(existing), '_newly_reserved': False}
+
             summary = self._summary_in_tx(db, username)
+            if summary['status'] == 'disabled':
+                raise GatewayError('ACCOUNT_DISABLED', '该企业账号已被停用，请联系管理员。', 403)
+            if summary['status'] == 'expired':
+                raise GatewayError('ACCOUNT_EXPIRED', '该企业账号有效期已届满，请联系管理员续期。', 403)
             if summary['hpc_charged_seconds'] + estimate_seconds > summary['hpc_limit_seconds']:
                 raise GatewayError(
                     'HPC_QUOTA_EXCEEDED',
@@ -366,14 +438,38 @@ class GatewayStore:
                     403,
                 )
             now = iso_utc()
+            if plan_row is None:
+                db.execute('INSERT INTO hpc_plans VALUES(?,?,?,?)', (plan_id, username, plan_sha256, now))
             db.execute(
                 'INSERT INTO hpc_allocations VALUES(?,?,?,?,NULL,?,NULL,?,?)',
                 (token, username, plan_id, int(estimate_seconds), 'reserved', now, now),
             )
-            return dict(db.execute('SELECT * FROM hpc_allocations WHERE token=?', (token,)).fetchone())
+            created = dict(db.execute('SELECT * FROM hpc_allocations WHERE token=?', (token,)).fetchone())
+            return {**created, '_newly_reserved': True}
+
+    def release_hpc_unsubmitted(self, username: str, token: str, plan_id: str) -> bool:
+        """Release an unsubmitted reservation; return True when no allocations remain for this plan."""
+        with self.transaction() as db:
+            db.execute(
+                "DELETE FROM hpc_allocations WHERE token=? AND username=? AND plan_id=? AND state='reserved' AND job_id IS NULL",
+                (token, username, plan_id),
+            )
+            remaining = int(
+                db.execute(
+                    'SELECT COUNT(*) AS cnt FROM hpc_allocations WHERE plan_id=? AND username=?',
+                    (plan_id, username),
+                ).fetchone()['cnt']
+            )
+            if remaining == 0:
+                db.execute('DELETE FROM hpc_plans WHERE plan_id=? AND username=?', (plan_id, username))
+                return True
+            return False
 
     def assert_hpc_owner(self, username: str, plan_id: str, token: str) -> dict:
         with self.transaction(write=False) as db:
+            plan_row = db.execute('SELECT username FROM hpc_plans WHERE plan_id=?', (plan_id,)).fetchone()
+            if plan_row is not None and plan_row['username'] != username:
+                raise GatewayError('HPC_SUBMISSION_NOT_FOUND', '未找到该账号对应的超算作业记录。', 404)
             row = db.execute('SELECT * FROM hpc_allocations WHERE token=?', (token,)).fetchone()
             if row is None or row['username'] != username or row['plan_id'] != plan_id:
                 raise GatewayError('HPC_SUBMISSION_NOT_FOUND', '未找到该账号对应的超算作业记录。', 404)
@@ -409,60 +505,120 @@ class GatewayStore:
             )
             return self._summary_in_tx(db, username)
 
-    def replay_or_check_ai(self, username: str, idempotency_key: str, units: int = 1) -> dict | None:
-        if units <= 0:
-            raise GatewayError('INVALID_AI_UNITS', '额度扣减单位必须为正整数。', 422)
-        with self.transaction(write=False) as db:
-            if idempotency_key:
-                existing = db.execute(
-                    'SELECT response_json, telemetry_json FROM ai_usages WHERE username=? AND idempotency_key=?',
-                    (username, idempotency_key),
-                ).fetchone()
-                if existing is not None:
-                    saved_response = json.loads(existing['response_json'])
-                    if not saved_response.get('_streaming_in_progress'):
-                        return {
-                            'response': saved_response,
-                            'telemetry': json.loads(existing['telemetry_json']),
-                        }
-            summary = self._summary_in_tx(db, username)
-            if summary['ai_used_calls'] + units > summary['ai_limit_calls']:
-                raise GatewayError(
-                    'AI_QUOTA_EXCEEDED',
-                    f"企业账号大模型与文档识别额度已用尽（共 {summary['ai_limit_calls']} 次）。",
-                    403,
-                )
-            return None
-
-    def reserve_ai_stream(self, username: str, idempotency_key: str, operation: str = 'agent', units: int = 1) -> str:
-        if units <= 0:
+    def reserve_ai(
+        self,
+        username: str,
+        idempotency_key: str,
+        *,
+        operation: str,
+        request_sha256: str,
+        units: int = 1,
+    ) -> dict:
+        if type(units) is not int or units <= 0:
             raise GatewayError('INVALID_AI_UNITS', '额度扣减单位必须为正整数。', 422)
         usage_id = str(uuid4())
         key = idempotency_key or usage_id
         with self.transaction() as db:
+            if idempotency_key:
+                existing = db.execute(
+                    'SELECT * FROM ai_usages WHERE username=? AND idempotency_key=?',
+                    (username, idempotency_key),
+                ).fetchone()
+                if existing is not None:
+                    if existing['operation'] != operation or (
+                        existing['request_sha256'] and existing['request_sha256'] != request_sha256
+                    ):
+                        raise GatewayError('IDEMPOTENCY_KEY_CONFLICT', '同一幂等标识已绑定不同的请求类型或请求内容。', 409)
+                    if existing['state'] != 'settled':
+                        raise GatewayError('IDEMPOTENCY_IN_PROGRESS', '相同幂等标识的请求正在处理中，请勿并发重复提交。', 409)
+                    saved_response = json.loads(existing['response_json'])
+                    saved_telemetry = json.loads(existing['telemetry_json'])
+                    if saved_telemetry.get('stream') or saved_response.get('streamed') is True:
+                        raise GatewayError('IDEMPOTENCY_STREAM_COMPLETED', '流式请求已完成，不支持重放，请更换幂等标识。', 409)
+                    return {
+                        'replayed': True,
+                        'usage_id': existing['id'],
+                        'response': saved_response,
+                        'telemetry': saved_telemetry,
+                    }
             summary = self._summary_in_tx(db, username)
+            if summary['status'] == 'disabled':
+                raise GatewayError('ACCOUNT_DISABLED', '该企业账号已被停用，请联系管理员。', 403)
+            if summary['status'] == 'expired':
+                raise GatewayError('ACCOUNT_EXPIRED', '该企业账号有效期已届满，请联系管理员续期。', 403)
             if summary['ai_used_calls'] + units > summary['ai_limit_calls']:
                 raise GatewayError(
                     'AI_QUOTA_EXCEEDED',
-                    f"企业账号大模型与文档识别额度已用尽（共 {summary['ai_limit_calls']} 次）。",
+                    f"企业账号大模型与文档识别额度已用尽或剩余不足（剩余 {summary['ai_remaining_calls']} 次，"
+                    f"本次需预留 {units} 次，共 {summary['ai_limit_calls']} 次）。",
                     403,
                 )
+            now = iso_utc()
             db.execute(
-                'INSERT INTO ai_usages VALUES(?,?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO ai_usages(id, username, idempotency_key, operation, request_sha256, state, '
+                'units, prompt_tokens, completion_tokens, response_json, telemetry_json, created_at, updated_at) '
+                'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 (
                     usage_id,
                     username,
                     key,
                     operation,
-                    max(1, int(units)),
+                    request_sha256,
+                    'reserved',
+                    int(units),
                     0,
                     0,
-                    json.dumps({'_streaming_in_progress': True}, ensure_ascii=False),
-                    json.dumps({'operation': operation, 'stream': True}, ensure_ascii=False),
-                    iso_utc(),
+                    json.dumps({'_reserved': True}, ensure_ascii=False),
+                    json.dumps({'operation': operation, 'reserved_units': int(units)}, ensure_ascii=False),
+                    now,
+                    now,
                 ),
             )
-        return usage_id
+        return {'replayed': False, 'usage_id': usage_id, 'reserved_units': int(units)}
+
+    def settle_ai(
+        self,
+        usage_id: str,
+        *,
+        units: int | None = None,
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        response: dict,
+        telemetry: dict,
+    ) -> dict:
+        with self.transaction() as db:
+            row = db.execute('SELECT * FROM ai_usages WHERE id=?', (usage_id,)).fetchone()
+            if row is None:
+                raise GatewayError('AI_RESERVATION_MISSING', '未找到对应的额度预留记录。', 409)
+            reserved_units = int(row['units'])
+            final_units = reserved_units if units is None else int(units)
+            if final_units <= 0 or final_units > reserved_units:
+                raise GatewayError('AI_SETTLEMENT_EXCEEDS_RESERVATION', '实际结算页数超出预留上限。', 502)
+            db.execute(
+                'UPDATE ai_usages SET state=?, units=?, prompt_tokens=?, completion_tokens=?, '
+                'response_json=?, telemetry_json=?, updated_at=? WHERE id=?',
+                (
+                    'settled',
+                    final_units,
+                    max(0, int(prompt_tokens)),
+                    max(0, int(completion_tokens)),
+                    json.dumps(response, ensure_ascii=False, allow_nan=False),
+                    json.dumps(telemetry, ensure_ascii=False, allow_nan=False),
+                    iso_utc(),
+                    usage_id,
+                ),
+            )
+            return self._summary_in_tx(db, row['username'])
+
+    def release_ai(self, usage_id: str) -> None:
+        with self.transaction() as db:
+            db.execute("DELETE FROM ai_usages WHERE id=? AND state='reserved'", (usage_id,))
+
+    def reserve_ai_stream(self, username: str, idempotency_key: str, operation: str = 'agent', units: int = 1, request_sha256: str = '') -> str:
+        reserved = self.reserve_ai(username, idempotency_key, operation=operation, request_sha256=request_sha256, units=units)
+        if reserved['replayed']:
+            raise GatewayError('IDEMPOTENCY_KEY_CONFLICT', '该幂等标识已被非流式请求占用。', 409)
+        return str(reserved['usage_id'])
 
     def finalize_ai_stream(
         self,
@@ -472,57 +628,16 @@ class GatewayStore:
         completion_tokens: int,
         telemetry: dict,
     ) -> None:
-        with self.transaction() as db:
-            db.execute(
-                'UPDATE ai_usages SET prompt_tokens=?, completion_tokens=?, response_json=?, telemetry_json=? WHERE id=?',
-                (
-                    max(0, int(prompt_tokens)),
-                    max(0, int(completion_tokens)),
-                    json.dumps({'streamed': True}, ensure_ascii=False),
-                    json.dumps(telemetry, ensure_ascii=False, allow_nan=False),
-                    usage_id,
-                ),
-            )
+        self.settle_ai(
+            usage_id,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            response={'streamed': True},
+            telemetry=telemetry,
+        )
 
     def release_ai_stream(self, usage_id: str) -> None:
-        with self.transaction() as db:
-            db.execute('DELETE FROM ai_usages WHERE id=?', (usage_id,))
-
-    def record_ai(
-        self,
-        username: str,
-        idempotency_key: str,
-        operation: str,
-        *,
-        units: int,
-        prompt_tokens: int,
-        completion_tokens: int,
-        response: dict,
-        telemetry: dict,
-    ) -> dict:
-        key = idempotency_key or str(uuid4())
-        with self.transaction() as db:
-            existing = db.execute(
-                'SELECT 1 FROM ai_usages WHERE username=? AND idempotency_key=?',
-                (username, key),
-            ).fetchone()
-            if existing is None:
-                db.execute(
-                    'INSERT INTO ai_usages VALUES(?,?,?,?,?,?,?,?,?,?)',
-                    (
-                        str(uuid4()),
-                        username,
-                        key,
-                        operation,
-                        max(1, int(units)),
-                        max(0, int(prompt_tokens)),
-                        max(0, int(completion_tokens)),
-                        json.dumps(response, ensure_ascii=False, allow_nan=False),
-                        json.dumps(telemetry, ensure_ascii=False, allow_nan=False),
-                        iso_utc(),
-                    ),
-                )
-            return self._summary_in_tx(db, username)
+        self.release_ai(usage_id)
 
     def create_admin_session(self, password_sha256: str, *, session_hours: int = 12) -> dict:
         token = secrets.token_urlsafe(32)

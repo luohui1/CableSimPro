@@ -4,7 +4,7 @@ services:
     container_name: cablesim-cloud-gateway
     restart: unless-stopped
     ports:
-      - "${GATEWAY_BIND_PORT:-8200}:8200"
+      - "${GATEWAY_BIND_HOST:-127.0.0.1}:${GATEWAY_BIND_PORT:-8200}:8200"
     env_file:
       - path: .env
         required: false
@@ -13,7 +13,13 @@ services:
       CABLESIM_GATEWAY_DB: /var/lib/cablesim-gateway/gateway.sqlite
       CABLESIM_GATEWAY_HPC_PROFILE: /var/lib/cablesim-gateway/hpc-config.json
     volumes:
-      - ./gateway-data:/var/lib/cablesim-gateway
-      - ${HPC_SSH_DIR:-~/.ssh}:/root/.ssh:ro
+      - cablesim-gateway-data:/var/lib/cablesim-gateway
+    # Terminate TLS at a trusted reverse proxy (e.g., Caddy / Nginx on 127.0.0.1)
+    # and configure GATEWAY_TRUSTED_PROXIES in .env when forwarding client IPs.
+    # Dedicated gateway SSH keys and upstream configs are stored inside the
+    # isolated cablesim-gateway-data volume (never mount host user SSH folders).
     # Manage enterprise accounts:
     # docker compose exec cablesim-gateway python scripts/gateway_admin.py create-user --username engineer01 --password "<strong-password>" --days 30 --hpc-hours 50 --ai-calls 200
+
+volumes:
+  cablesim-gateway-data:

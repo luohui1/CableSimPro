@@ -3,8 +3,9 @@ from dataclasses import asdict
 import gzip
 from hashlib import sha256
 import os
-import shutil
 from pathlib import Path
+import re
+import shutil
 import sys
 from threading import Event
 import time
@@ -16,6 +17,38 @@ from backend.plugin_host import Executor
 from backend.plugin_host.manifest import Manifest
 from backend.plugin_host.registry import Registry
 from backend.plugin_host.process import run_process
+
+CASE_ID_RE=re.compile(r'^[A-Za-z0-9_-]{1,80}$')
+
+
+def _validate_cases_and_paths(directory:Path,plan:dict,index:int|None):
+    cases=plan.get('cases')
+    if not isinstance(cases,list) or not 1<=len(cases)<=100 or any(not isinstance(c,dict) for c in cases):
+        raise RuntimeError('Frozen research plan cases invalid')
+    case_ids=[c.get('case_id') for c in cases]
+    if any(not isinstance(cid,str) or not CASE_ID_RE.fullmatch(cid) for cid in case_ids) or len(set(case_ids))!=len(case_ids):
+        raise RuntimeError('Frozen research plan case_id invalid or duplicate')
+    raw_base=(directory/'raw').resolve()
+    scratch_base=(directory/'scratch').resolve()
+    if raw_base.parent!=directory or scratch_base.parent!=directory:
+        raise RuntimeError('Worker base directories escaped job directory')
+    if plan.get('case_array'):
+        samples=plan.get('samples')
+        if not isinstance(samples,list) or [s.get('case_id') if isinstance(s,dict) else None for s in samples]!=case_ids:
+            raise RuntimeError('Frozen array samples do not match cases')
+        if index is None or not 0<=index<len(cases):
+            raise RuntimeError('Array case index missing or invalid')
+        selected=[cases[index]]
+        suffix=selected[0]['case_id']
+        output=(raw_base/suffix).resolve()
+        jobs=(scratch_base/suffix).resolve()
+        if output.parent!=raw_base or not output.is_relative_to(raw_base) or jobs.parent!=scratch_base or not jobs.is_relative_to(scratch_base):
+            raise RuntimeError('Worker case output path escaped job directory')
+    else:
+        selected=cases
+        output=raw_base
+        jobs=scratch_base
+    return selected,output,jobs
 
 
 def main():
@@ -30,11 +63,9 @@ def main():
         if not path.is_relative_to(runtime) or sha256(path.read_bytes()).hexdigest()!=expected:
             raise RuntimeError('Runtime digest mismatch: '+name)
     index=int(sys.argv[sys.argv.index('--index')+1]) if '--index' in sys.argv else None
-    if plan.get('case_array') and (index is None or not 0<=index<len(plan['cases'])):raise RuntimeError('Array case index missing or invalid')
-    selected=[plan['cases'][index]] if plan.get('case_array') else plan['cases']
-    suffix=selected[0]['case_id'] if plan.get('case_array') else ''
-    output=directory/'raw'/suffix;output.mkdir(parents=True,exist_ok=True)
-    jobs=directory/'scratch'/suffix;jobs.mkdir(parents=True,exist_ok=True)
+    selected,output,jobs=_validate_cases_and_paths(directory,plan,index)
+    output.mkdir(parents=True,exist_ok=True)
+    jobs.mkdir(parents=True,exist_ok=True)
     status={'job_id':os.environ['SLURM_JOB_ID'],'node':os.environ.get('SLURM_JOB_NODELIST'),
             'plan_sha256':digest(plan),'runtime_sha256':plan['runtime_sha256']}
     started=time.monotonic()

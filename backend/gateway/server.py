@@ -10,6 +10,7 @@ from math import ceil
 import os
 from pathlib import Path
 import re
+import shutil
 import tarfile
 from tempfile import TemporaryDirectory
 import time
@@ -20,9 +21,10 @@ from fastapi import Depends, FastAPI, Header, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 import httpx
 from pydantic import Field
+from starlette.datastructures import MutableHeaders
 
 from .. import __version__
-from ..kernel.batch_budget import BudgetLedger
+from ..kernel.batch_budget import BudgetExceeded, BudgetLedger
 from ..kernel.batch_files import atomic, digest, locked, read
 from ..kernel.batch_runtime import freeze_runtime
 from ..kernel.batch_slurm import RemoteDisconnected, SlurmBackend
@@ -30,15 +32,104 @@ from ..kernel.workspace import fingerprint
 from ..plugin_host import PluginHostError
 from ..plugin_host.registry import Registry
 from ..schemas import StrictModel
-from .admin import make_admin_router
-from .store import GatewayError, GatewayStore
-from .upstream import UpstreamManager
+from .admin import LoginRateLimiter, make_admin_router, verified_client_ip
+from .store import USERNAME_PATTERN, GatewayError, GatewayStore
+from .upstream import (
+    UpstreamManager,
+    build_async_upstream_client,
+    enforce_upstream_outbound_policy,
+    url_origin,
+    validate_upstream_url,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 PRELOAD_NAME_RE = re.compile(r'^preload-([0-9a-f]{64})\.tar\.gz$')
+CASE_ID_RE = re.compile(r'^[A-Za-z0-9_-]{1,80}$')
 MAX_PRELOAD_BYTES = 100 * 1024 * 1024
+MAX_HPC_REQUEST_BYTES = 150 * 1024 * 1024
+MAX_AI_REQUEST_BYTES = 32 * 1024 * 1024
+MAX_CONTROL_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_JSON_RESPONSE_BYTES = 4 * 1024 * 1024
 MAX_STREAM_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_OCR_PAGES = 20
+
+
+class _PayloadTooLarge(Exception):
+    pass
+
+
+class GatewayBoundaryMiddleware:
+    """Enforce cumulative actual received body byte limits and response security headers."""
+
+    def __init__(self, app):
+        self.app = app
+
+    @staticmethod
+    def _limit_for_path(path: str) -> int:
+        if path == '/api/gateway/v1/hpc/jobs/submit':
+            return MAX_HPC_REQUEST_BYTES
+        if path.startswith('/api/gateway/v1/ai/'):
+            return MAX_AI_REQUEST_BYTES
+        return MAX_CONTROL_REQUEST_BYTES
+
+    @staticmethod
+    def _size_error_response(path: str) -> JSONResponse:
+        payload: dict = {'detail': {'code': 'REQUEST_SIZE_LIMIT', 'message': '请求体超过网关上限。'}}
+        if path.startswith('/api/gateway/v1/ai/'):
+            payload['error'] = {'code': 'REQUEST_SIZE_LIMIT', 'message': '请求体超过网关上限。', 'type': 'gateway_error'}
+        return JSONResponse(
+            payload,
+            status_code=413,
+            headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'},
+        )
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] != 'http':
+            return await self.app(scope, receive, send)
+
+        path = scope.get('path') or ''
+        max_bytes = self._limit_for_path(path)
+        raw_headers = {k.lower(): v for k, v in (scope.get('headers') or [])}
+        content_length = raw_headers.get(b'content-length')
+        if content_length is not None:
+            try:
+                text_len = content_length.decode('ascii').strip()
+            except UnicodeDecodeError:
+                text_len = 'invalid'
+            if not text_len.isdigit() or int(text_len) > max_bytes:
+                resp = self._size_error_response(path)
+                return await resp(scope, receive, send)
+
+        received = 0
+        response_started = False
+
+        async def bounded_receive():
+            nonlocal received
+            message = await receive()
+            if message['type'] == 'http.request':
+                chunk = message.get('body', b'')
+                received += len(chunk)
+                if received > max_bytes:
+                    raise _PayloadTooLarge()
+            return message
+
+        async def send_with_headers(message):
+            nonlocal response_started
+            if message['type'] == 'http.response.start':
+                response_started = True
+                headers = MutableHeaders(scope=message)
+                headers['Cache-Control'] = 'no-store'
+                headers['X-Content-Type-Options'] = 'nosniff'
+            await send(message)
+
+        try:
+            await self.app(scope, bounded_receive, send_with_headers)
+        except _PayloadTooLarge:
+            if not response_started:
+                resp = self._size_error_response(path)
+                await resp(scope, receive, send)
+            else:
+                raise
 
 
 class LoginRequest(StrictModel):
@@ -62,6 +153,16 @@ def extract_bearer(authorization: str | None = Header(default=None)) -> str:
     return authorization[7:].strip()
 
 
+def account_jobs_root(staging_root: Path, username: str) -> Path:
+    if not USERNAME_PATTERN.fullmatch(username):
+        raise GatewayError('INVALID_USERNAME', '企业账号标识不合法。', 422)
+    accounts_base = (staging_root / 'accounts').resolve()
+    target = (accounts_base / username).resolve()
+    if target.parent != accounts_base or not target.is_relative_to(accounts_base):
+        raise GatewayError('UNSAFE_ACCOUNT_PATH', '账号隔离目录解析越界。', 422)
+    return target
+
+
 def estimate_submission_seconds(plan: dict, indices: list[int], profile: dict) -> tuple[str, int]:
     resources = plan.get('execution') or {}
     samples = plan.get('samples') or []
@@ -82,13 +183,17 @@ def estimate_submission_seconds(plan: dict, indices: list[int], profile: dict) -
     groups = [indices[i:i + group_size] for i in range(0, len(indices), group_size)]
     retry = bool(plan.get('_retry_flag', False))
     retry_id = plan.get('_retry_id')
+    try:
+        normalized_retry_id = str(UUID(str(retry_id))) if retry and retry_id else None
+    except (ValueError, TypeError) as exc:
+        raise GatewayError('INVALID_RETRY_ID', '重试标识 retry_id 须为有效 UUID。', 422) from exc
     token = str(uuid5(
         UUID(str(plan['id'])),
         digest({
             'indices': indices,
             'task_groups': groups,
             'retry': retry,
-            'retry_id': str(UUID(retry_id)) if retry and retry_id else None,
+            'retry_id': normalized_retry_id,
         }),
     ))
     cpus = max(
@@ -100,7 +205,7 @@ def estimate_submission_seconds(plan: dict, indices: list[int], profile: dict) -
     return token, int(estimate)
 
 
-def _stage_verified_attachments(candidate: Path, declared: list, supplied_b64: dict[str, str]) -> None:
+def _verify_attachments(declared: list, supplied_b64: dict[str, str]) -> dict[str, bytes]:
     if not isinstance(declared, list):
         raise GatewayError('INVALID_ATTACHMENTS', '初场附件声明格式无效。', 422)
     expected_map: dict[str, dict] = {}
@@ -114,13 +219,12 @@ def _stage_verified_attachments(candidate: Path, declared: list, supplied_b64: d
         size = item.get('size')
         if type(size) is not int or not 0 < size <= MAX_PRELOAD_BYTES:
             raise GatewayError('ATTACHMENT_SIZE_LIMIT', '初场附件大小超出允许范围。', 422)
+        if name in expected_map:
+            raise GatewayError('DUPLICATE_ATTACHMENT', f'初场附件 {name} 重复声明。', 422)
         expected_map[name] = item
     if set(supplied_b64.keys()) != set(expected_map.keys()):
         raise GatewayError('ATTACHMENTS_MISMATCH', '上传的初场附件列表与计划声明不一致。', 422)
-    if not expected_map:
-        return
-    inputs_dir = candidate / 'inputs'
-    inputs_dir.mkdir(parents=True, exist_ok=True)
+    decoded: dict[str, bytes] = {}
     for name, spec in expected_map.items():
         try:
             raw = base64.b64decode(supplied_b64[name], validate=True)
@@ -130,15 +234,48 @@ def _stage_verified_attachments(candidate: Path, declared: list, supplied_b64: d
             raise GatewayError('ATTACHMENT_DIGEST_MISMATCH', f'初场附件 {name} 摘要校验不通过。', 409)
         try:
             with tarfile.open(fileobj=io.BytesIO(raw), mode='r:gz') as archive:
-                names = [m.name for m in archive.getmembers() if m.isfile()]
+                members = archive.getmembers()
+                if any(not m.isfile() for m in members):
+                    raise GatewayError('UNSAFE_ATTACHMENT_CONTENT', '初场附件不得包含目录、符号链接或特殊文件。', 422)
+                names = [m.name for m in members]
                 if set(names) != {'snapshot.json', 'output.json', 'source.json'} or len(names) != 3:
                     raise GatewayError('UNSAFE_ATTACHMENT_CONTENT', '初场附件仅允许包含 JSON 数据快照，拒绝可执行代码。', 422)
         except tarfile.TarError as exc:
             raise GatewayError('INVALID_ATTACHMENT_ARCHIVE', f'初场附件 {name} 压缩包损坏。', 422) from exc
-        (inputs_dir / name).write_bytes(raw)
+        decoded[name] = raw
+    return decoded
 
 
-def stage_trusted_job(jobs_root: Path, body: GatewayHpcSubmitRequest) -> tuple[Path, dict]:
+def _compute_expected_runtime_sha256(plugin, repository: Path = ROOT) -> str:
+    repository = repository.resolve()
+    paths = list((repository / 'backend').rglob('*.py'))
+    paths.extend((repository / 'cablesim_sdk').rglob('*.py'))
+    paths += [plugin.directory / 'plugin.json', *(plugin.directory / f.path for f in plugin.manifest.files)]
+    dependencies = plugin.directory / 'src/host-dependencies.json'
+    if dependencies.is_file():
+        paths.extend(repository / item['path'] for item in read(dependencies))
+    records = {}
+    for path in sorted(set(paths)):
+        relative = path.relative_to(repository)
+        if path.is_symlink() or not path.resolve().is_relative_to(repository):
+            raise ValueError('Unsafe runtime source path')
+        records[relative.as_posix()] = sha256(path.read_bytes()).hexdigest()
+    return digest({'schema_version': 'cablesim.batch-runtime/1', 'files': records})
+
+
+def _validate_case_id_list(raw_ids: list, *, code: str, label: str) -> list[str]:
+    validated: list[str] = []
+    for cid in raw_ids:
+        if not isinstance(cid, str) or not CASE_ID_RE.fullmatch(cid):
+            raise GatewayError(code, f'{label}编号仅允许 1–80 位字母、数字、下划线或连字符。', 422)
+        validated.append(cid)
+    if len(set(validated)) != len(validated):
+        raise GatewayError(code, f'{label}编号必须唯一，不得重复。', 422)
+    return validated
+
+
+def validate_trusted_plan(body: GatewayHpcSubmitRequest) -> dict:
+    """Validate plan schema, plugin seal, runtime digest, case IDs and payloads before any reservation or disk write."""
     plan = body.plan
     schema = plan.get('schema_version')
     if schema not in ('cablesim.remote-run-plan/1', 'cablesim.dataset-plan/1'):
@@ -170,16 +307,96 @@ def stage_trusted_job(jobs_root: Path, body: GatewayHpcSubmitRequest) -> tuple[P
         if method.get('version') != plugin.manifest.version or method.get('release_digest') != trusted_release_digest:
             raise GatewayError('RELEASE_MISMATCH', '桌面端批量插件发行与企业云网关不一致，请升级客户端。', 409)
 
-    directory = jobs_root / plan_id
-    jobs_root.mkdir(parents=True, exist_ok=True)
-    with locked(jobs_root / 'locks' / (plan_id + '.lock'), blocking=True):
+    decoded_attachments: dict[str, bytes] = {}
+    if schema == 'cablesim.remote-run-plan/1':
+        cases = plan.get('cases')
+        if not isinstance(cases, list) or not 1 <= len(cases) <= 100 or any(not isinstance(c, dict) for c in cases):
+            raise GatewayError('INVALID_PLAN_CASES', '研究计算计划必须包含 1–100 个有效的工况对象。', 422)
+        case_ids = _validate_case_id_list([c.get('case_id') for c in cases], code='UNSAFE_CASE_ID', label='研究工况')
+        case_array = plan.get('case_array', False)
+        if type(case_array) is not bool:
+            raise GatewayError('INVALID_CASE_ARRAY', '研究计划 case_array 标志必须为布尔值。', 422)
+        samples = plan.get('samples')
+        if not isinstance(samples, list) or not samples or any(not isinstance(s, dict) for s in samples):
+            raise GatewayError('INVALID_PLAN_SAMPLES', '研究计算计划缺少有效的 samples 列表。', 422)
+        sample_ids = _validate_case_id_list([s.get('case_id') for s in samples], code='UNSAFE_CASE_ID', label='研究任务样本')
+        if case_array:
+            if sample_ids != case_ids:
+                raise GatewayError('CASES_SAMPLES_MISMATCH', '数组研究计划的 samples 必须与 cases 工况编号一一对应。', 422)
+        else:
+            if len(sample_ids) != 1:
+                raise GatewayError('CASES_SAMPLES_MISMATCH', '单作业研究计划的 samples 必须为唯一执行单元。', 422)
+        if body.inputs:
+            raise GatewayError('UNEXPECTED_DATASET_INPUTS', '研究计划不接受批量 inputs 字段。', 422)
+        decoded_attachments = _verify_attachments(plan.get('attachments') or [], body.attachments_b64)
+    else:
+        samples = plan.get('samples')
+        if not isinstance(samples, list) or not 1 <= len(samples) <= 100_000 or any(not isinstance(s, dict) for s in samples):
+            raise GatewayError('INVALID_PLAN_SAMPLES', '批量计算计划必须包含有效的样本声明列表。', 422)
+        sample_ids = _validate_case_id_list([s.get('case_id') for s in samples], code='UNSAFE_SAMPLE_ID', label='批量样本')
+        for key in body.inputs:
+            if not isinstance(key, str) or not CASE_ID_RE.fullmatch(key):
+                raise GatewayError('UNSAFE_SAMPLE_ID', '非法样本编号。', 422)
+        if set(body.inputs.keys()) != set(sample_ids):
+            raise GatewayError('DATASET_INPUTS_MISMATCH', '批量样本文件列表与计算计划声明不一致。', 422)
+        for descriptor in samples:
+            cid = descriptor['case_id']
+            payload = body.inputs[cid]
+            if not isinstance(payload, dict) or not isinstance(payload.get('case'), dict):
+                raise GatewayError('INVALID_SAMPLE_PAYLOAD', f'样本 {cid} 缺少有效的 case 输入对象。', 422)
+            if payload['case'].get('case_id') != cid:
+                raise GatewayError('SAMPLE_CASE_ID_MISMATCH', f'样本 {cid} 内部 case_id 与计划声明不一致。', 422)
+            if 'sample_sha256' in descriptor and digest(payload) != descriptor['sample_sha256']:
+                raise GatewayError('SAMPLE_DIGEST_MISMATCH', f'样本 {cid} 内容摘要与计划封签不一致。', 409)
+        if body.attachments_b64:
+            raise GatewayError('UNEXPECTED_ATTACHMENTS', '批量数据集计划不接受初场附件字段。', 422)
+
+    expected_runtime_sha = _compute_expected_runtime_sha256(plugin, ROOT)
+    if plan.get('runtime_sha256') != expected_runtime_sha:
+        raise GatewayError(
+            'RUNTIME_RELEASE_MISMATCH',
+            '桌面端运行时封签与企业云网关官方源码版本不一致，请更新桌面端版本。',
+            409,
+        )
+
+    return {
+        'plan_id': plan_id,
+        'plugin_id': plugin_id,
+        'schema': schema,
+        'decoded_attachments': decoded_attachments,
+        'expected_runtime_sha': expected_runtime_sha,
+    }
+
+
+def stage_trusted_job(
+    user_jobs_root: Path,
+    body: GatewayHpcSubmitRequest,
+    validated: dict | None = None,
+    *,
+    owner_username: str | None = None,
+) -> tuple[Path, dict]:
+    checked = validated or validate_trusted_plan(body)
+    plan = body.plan
+    plan_id = checked['plan_id']
+    plugin_id = checked['plugin_id']
+    schema = checked['schema']
+
+    user_jobs_root.mkdir(parents=True, exist_ok=True)
+    directory = (user_jobs_root / plan_id).resolve()
+    if directory.parent != user_jobs_root.resolve():
+        raise GatewayError('INVALID_PLAN_ID', '计算计划目录路径不合法。', 422)
+
+    with locked(user_jobs_root / 'locks' / (plan_id + '.lock'), blocking=True):
         existing_plan = directory / 'plan.json'
         if existing_plan.is_file():
-            if read(directory / 'integrity.json').get('plan_sha256') != body.plan_sha256:
+            integrity = read(directory / 'integrity.json')
+            if integrity.get('plan_sha256') != body.plan_sha256:
                 raise GatewayError('PLAN_ID_CONFLICT', '相同计划编号对应不同计算内容，已拒绝覆盖。', 409)
+            if owner_username and integrity.get('owner') and integrity.get('owner') != owner_username:
+                raise GatewayError('PLAN_OWNER_CONFLICT', '该计算计划目录已归属其他企业账号。', 403)
             return directory, plan
 
-        with TemporaryDirectory(prefix='gateway-stage-', dir=jobs_root) as scratch:
+        with TemporaryDirectory(prefix='gateway-stage-', dir=user_jobs_root) as scratch:
             candidate = Path(scratch)
             runtime_sha, _ = freeze_runtime(candidate, plugin_id, ROOT)
             if plan.get('runtime_sha256') != runtime_sha:
@@ -189,23 +406,29 @@ def stage_trusted_job(jobs_root: Path, body: GatewayHpcSubmitRequest) -> tuple[P
                     409,
                 )
             if schema == 'cablesim.dataset-plan/1':
-                samples = plan.get('samples') or []
-                expected_ids = {str(item.get('case_id')) for item in samples if isinstance(item, dict) and item.get('case_id')}
-                if set(body.inputs.keys()) != expected_ids:
-                    raise GatewayError('DATASET_INPUTS_MISMATCH', '批量样本文件列表与计算计划声明不一致。', 422)
-                inputs_dir = candidate / 'inputs'
+                inputs_dir = (candidate / 'inputs').resolve()
                 inputs_dir.mkdir(parents=True, exist_ok=True)
                 for case_id, payload in body.inputs.items():
-                    if '/' in case_id or '\\' in case_id or '..' in case_id:
+                    target = (inputs_dir / f'{case_id}.json').resolve()
+                    if target.parent != inputs_dir:
                         raise GatewayError('UNSAFE_SAMPLE_ID', '非法样本编号。', 422)
-                    if not isinstance(payload, dict) or 'case' not in payload:
-                        raise GatewayError('INVALID_SAMPLE_PAYLOAD', f'样本 {case_id} 缺少 case 输入。', 422)
-                    atomic(inputs_dir / f'{case_id}.json', payload)
+                    atomic(target, payload)
             else:
-                _stage_verified_attachments(candidate, plan.get('attachments') or [], body.attachments_b64)
+                decoded = checked['decoded_attachments']
+                if decoded:
+                    inputs_dir = (candidate / 'inputs').resolve()
+                    inputs_dir.mkdir(parents=True, exist_ok=True)
+                    for name, raw in decoded.items():
+                        target = (inputs_dir / name).resolve()
+                        if target.parent != inputs_dir:
+                            raise GatewayError('UNSAFE_ATTACHMENT_NAME', '非法初场附件名称。', 422)
+                        target.write_bytes(raw)
 
             atomic(candidate / 'plan.json', plan)
-            atomic(candidate / 'integrity.json', {'plan_sha256': body.plan_sha256})
+            integrity_record = {'plan_sha256': body.plan_sha256}
+            if owner_username:
+                integrity_record['owner'] = owner_username
+            atomic(candidate / 'integrity.json', integrity_record)
             for attempt in range(6):
                 try:
                     candidate.rename(directory)
@@ -215,6 +438,64 @@ def stage_trusted_job(jobs_root: Path, body: GatewayHpcSubmitRequest) -> tuple[P
                         raise
                     time.sleep(0.2)
     return directory, plan
+
+
+def _cleanup_unsubmitted_plan_dir(user_jobs_root: Path, plan_id: str, submission_token: str, remove_whole_plan: bool) -> None:
+    if not user_jobs_root.exists():
+        return
+    directory = (user_jobs_root / plan_id).resolve()
+    if directory.parent != user_jobs_root.resolve():
+        return
+    with locked(user_jobs_root / 'locks' / (plan_id + '.lock'), blocking=True):
+        if remove_whole_plan:
+            if directory.exists():
+                shutil.rmtree(directory, ignore_errors=True)
+        elif directory.exists():
+            sub_dir = (directory / 'submissions' / submission_token).resolve()
+            if sub_dir.parent == (directory / 'submissions').resolve() and sub_dir.exists():
+                if not (sub_dir / 'submission.json').is_file():
+                    shutil.rmtree(sub_dir, ignore_errors=True)
+
+
+def _prepare_ai_request(body: dict, ai: dict, *, ocr: bool) -> tuple[str, dict, int, bool]:
+    if ocr:
+        doc = body.get('document')
+        if not isinstance(doc, dict):
+            raise GatewayError('INVALID_OCR_DOCUMENT', 'OCR 请求缺少有效的 document 对象。', 422)
+        pages = body.get('pages')
+        doc_type = str(doc.get('type') or '')
+        img_url = str(doc.get('image_url') or '')
+        is_single_raster = (
+            doc_type == 'image_url'
+            and bool(img_url)
+            and not img_url.lower().startswith('data:application/pdf')
+            and not img_url.lower().split('?', 1)[0].endswith('.pdf')
+        )
+        if pages is not None:
+            if not isinstance(pages, list) or not pages:
+                raise GatewayError('INVALID_OCR_PAGES', 'OCR 页码列表须为非空整数数组。', 422)
+            if len(pages) > MAX_OCR_PAGES:
+                raise GatewayError('OCR_PAGE_LIMIT_EXCEEDED', f'单次 OCR 请求最多允许 {MAX_OCR_PAGES} 页。', 422)
+            if any(type(p) is not int or not 0 <= p < 5000 for p in pages) or len(set(pages)) != len(pages):
+                raise GatewayError('INVALID_OCR_PAGES', 'OCR 页码列表须为不重复的非负整数。', 422)
+            if is_single_raster and pages != [0]:
+                raise GatewayError('INVALID_OCR_PAGES', '单幅图像 OCR 页码仅允许为 [0]。', 422)
+            reserved_units = len(pages)
+        elif is_single_raster:
+            reserved_units = 1
+        else:
+            raise GatewayError(
+                'OCR_PAGES_REQUIRED',
+                f'多页文档 OCR 请求须显式指定受限的 pages 页码列表（单次最多 {MAX_OCR_PAGES} 页）。',
+                422,
+            )
+        forwarded = {**body, 'model': ai['ocr_model']}
+        return 'ocr', forwarded, reserved_units, False
+
+    wants_stream = bool(body.get('stream') is True)
+    operation = 'agent' if wants_stream else 'extraction'
+    forwarded = {**body, 'model': ai['provider_model']}
+    return operation, forwarded, 1, wants_stream
 
 
 def _extract_sse_usage(lines: list[str]) -> tuple[int, int]:
@@ -255,17 +536,25 @@ def create_gateway_app(
     staging_root = Path(jobs_root or os.environ.get('CABLESIM_GATEWAY_JOBS_DIR', str(gateway_root / 'jobs')))
     ledger_path = gateway_root / 'slurm-budget.sqlite'
     upstream = UpstreamManager(gateway_root, profile_path)
+    auth_limiter = LoginRateLimiter(
+        code='AUTH_RATE_LIMITED',
+        message='企业账号密码尝试次数过多，请 5 分钟后再试。',
+    )
 
     def current_hpc_profile() -> dict | None:
         return read(profile_path) if profile_path.is_file() else None
 
-    def build_slurm():
+    def build_slurm(username: str):
         profile = current_hpc_profile()
         if not profile:
             raise GatewayError('GATEWAY_HPC_UNCONFIGURED', '网关尚未配置超算 SSH 连接档案，请在 /admin 后台配置。', 503)
+        if not USERNAME_PATTERN.fullmatch(username):
+            raise GatewayError('INVALID_USERNAME', '企业账号标识不合法。', 422)
+        base_remote = str(profile['remote_root']).rstrip('/')
+        scoped_profile = {**profile, 'remote_root': f'{base_remote}/accounts/{username}/jobs'}
         if slurm_factory is not None:
-            return slurm_factory(profile, ledger_path), profile
-        return SlurmBackend(profile, BudgetLedger(ledger_path)), profile
+            return slurm_factory(scoped_profile, ledger_path), scoped_profile
+        return SlurmBackend(scoped_profile, BudgetLedger(ledger_path)), scoped_profile
 
     def gateway_capabilities() -> dict:
         profile = current_hpc_profile() or {}
@@ -293,6 +582,7 @@ def create_gateway_app(
     app.state.store = store
     app.state.upstream = upstream
     app.include_router(make_admin_router(store, gateway_capabilities, upstream, ai_transport=ai_transport))
+    app.add_middleware(GatewayBoundaryMiddleware)
 
     @app.exception_handler(GatewayError)
     async def gateway_error_handler(request: Request, exc: GatewayError):
@@ -300,16 +590,6 @@ def create_gateway_app(
         if request.url.path.startswith('/api/gateway/v1/ai/'):
             payload['error'] = {'code': exc.code, 'message': exc.message, 'type': 'gateway_error'}
         return JSONResponse(payload, status_code=exc.status)
-
-    @app.middleware('http')
-    async def size_and_headers(request: Request, call_next):
-        length = request.headers.get('content-length')
-        if length and (not length.isdigit() or int(length) > 150 * 1024 * 1024):
-            return JSONResponse({'detail': {'code': 'REQUEST_SIZE_LIMIT', 'message': '请求体超过网关上限。'}}, status_code=413)
-        response = await call_next(request)
-        response.headers['Cache-Control'] = 'no-store'
-        response.headers['X-Content-Type-Options'] = 'nosniff'
-        return response
 
     @app.get('/api/gateway/v1/health')
     def health():
@@ -324,9 +604,20 @@ def create_gateway_app(
         }
 
     @app.post('/api/gateway/v1/auth/login')
-    def login(body: LoginRequest):
+    def login(body: LoginRequest, request: Request):
+        ip = verified_client_ip(request)
+        user_key = f'{ip}:{body.username.strip().lower()}'
+        auth_limiter.check(ip)
+        auth_limiter.check(user_key)
         session_hours = int(os.environ.get('CABLESIM_GATEWAY_SESSION_HOURS', '168'))
-        session = store.authenticate(body.username, body.password, session_hours=session_hours)
+        try:
+            session = store.authenticate(body.username, body.password, session_hours=session_hours)
+        except GatewayError as exc:
+            if exc.code == 'AUTH_INVALID':
+                auth_limiter.record_failure(ip)
+                auth_limiter.record_failure(user_key)
+            raise
+        auth_limiter.clear(user_key)
         return {**session, 'capabilities': gateway_capabilities()}
 
     @app.get('/api/gateway/v1/auth/me')
@@ -346,6 +637,17 @@ def create_gateway_app(
             raise GatewayError('GATEWAY_OCR_UNCONFIGURED', '企业云网关尚未配置云端文档识别密钥。', 503)
         if not ocr and not ai['available']:
             raise GatewayError('GATEWAY_AI_UNCONFIGURED', '企业云网关尚未配置云端大模型密钥。', 503)
+
+        target_url = ai['ocr_endpoint'] if ocr else ai['endpoint']
+        upstream_key = ai['ocr_key'] if ocr else ai['key']
+        expected_origin = ai.get('ocr_key_origin') if ocr else ai.get('key_origin')
+        if not target_url or not upstream_key or expected_origin != url_origin(target_url):
+            raise GatewayError(
+                'GATEWAY_OCR_UNCONFIGURED' if ocr else 'GATEWAY_AI_UNCONFIGURED',
+                '上游密钥与当前服务地址不匹配，请由管理员重新配置密钥。',
+                503,
+            )
+
         try:
             body = await request.json()
         except ValueError as exc:
@@ -353,168 +655,156 @@ def create_gateway_app(
         if not isinstance(body, dict):
             raise GatewayError('INVALID_JSON', '请求体须为 JSON 对象。', 422)
 
+        operation, forwarded_body, reserved_units, wants_stream = _prepare_ai_request(body, ai, ocr=ocr)
+        request_sha256 = digest({'operation': operation, 'body': forwarded_body})
         idempotency = (request.headers.get('Idempotency-Key') or '').strip()[:128]
-        replayed = store.replay_or_check_ai(account['username'], idempotency, units=1)
-        if replayed is not None:
-            response = JSONResponse(replayed['response'])
-            response.headers['X-CableSim-Provider-Seconds'] = str(replayed['telemetry'].get('elapsed_seconds', 0.0))
+
+        validate_upstream_url(target_url)
+        if ai_transport is None:
+            enforce_upstream_outbound_policy(target_url, require_dns=True)
+
+        reservation = store.reserve_ai(
+            account['username'],
+            idempotency,
+            operation=operation,
+            request_sha256=request_sha256,
+            units=reserved_units,
+        )
+        if reservation['replayed']:
+            response = JSONResponse(reservation['response'])
+            response.headers['X-CableSim-Provider-Seconds'] = str(reservation['telemetry'].get('elapsed_seconds', 0.0))
             response.headers['X-CableSim-Idempotent-Replay'] = 'true'
             return response
 
-        target_url = ai['ocr_endpoint'] if ocr else ai['endpoint']
-        upstream_key = ai['ocr_key'] if ocr else ai['key']
-        wants_stream = bool(not ocr and body.get('stream') is True)
-        body = {**body, 'model': ai['ocr_model'] if ocr else ai['provider_model']}
+        usage_id = str(reservation['usage_id'])
         started = monotonic()
         headers = {'Authorization': 'Bearer ' + upstream_key}
         if idempotency:
             headers['Idempotency-Key'] = idempotency
 
-        if wants_stream:
-            usage_id = store.reserve_ai_stream(account['username'], idempotency, operation='agent', units=1)
-            client = httpx.Client(timeout=httpx.Timeout(180, connect=15), transport=ai_transport, follow_redirects=False)
-            upstream_resp = None
-            try:
-                req = client.build_request('POST', target_url, headers=headers, json=body)
-                upstream_resp = client.send(req, stream=True)
-                if upstream_resp.is_redirect:
-                    raise GatewayError('UPSTREAM_REDIRECT_REJECTED', '上游大模型服务发生重定向，已拒绝。', 502)
-                if upstream_resp.status_code >= 400:
-                    raise GatewayError('UPSTREAM_HTTP_ERROR', f'上游大模型服务返回 HTTP {upstream_resp.status_code}。', 502)
-            except GatewayError:
-                if upstream_resp is not None:
-                    upstream_resp.close()
-                client.close()
-                store.release_ai_stream(usage_id)
-                raise
-            except httpx.TimeoutException as exc:
-                if upstream_resp is not None:
-                    upstream_resp.close()
-                client.close()
-                store.release_ai_stream(usage_id)
-                raise GatewayError('UPSTREAM_TIMEOUT', '上游大模型服务响应超时。', 504) from exc
-            except httpx.RequestError as exc:
-                if upstream_resp is not None:
-                    upstream_resp.close()
-                client.close()
-                store.release_ai_stream(usage_id)
-                raise GatewayError('UPSTREAM_DISCONNECTED', '网关无法连接上游大模型服务。', 503) from exc
+        timeout = httpx.Timeout(180 if wants_stream else 120, connect=15)
+        client = build_async_upstream_client(timeout=timeout, transport=ai_transport)
+        upstream_resp = None
+        try:
+            req = client.build_request('POST', target_url, headers=headers, json=forwarded_body)
+            upstream_resp = await client.send(req, stream=True)
+            if upstream_resp.is_redirect:
+                raise GatewayError('UPSTREAM_REDIRECT_REJECTED', '上游大模型服务发生重定向，已拒绝。', 502)
+            if upstream_resp.status_code >= 400:
+                raise GatewayError('UPSTREAM_HTTP_ERROR', f'上游大模型服务返回 HTTP {upstream_resp.status_code}。', 502)
+        except GatewayError:
+            if upstream_resp is not None:
+                await upstream_resp.aclose()
+            await client.aclose()
+            store.release_ai(usage_id)
+            raise
+        except httpx.TimeoutException as exc:
+            if upstream_resp is not None:
+                await upstream_resp.aclose()
+            await client.aclose()
+            store.release_ai(usage_id)
+            raise GatewayError('UPSTREAM_TIMEOUT', '上游大模型服务响应超时。', 504) from exc
+        except httpx.RequestError as exc:
+            if upstream_resp is not None:
+                await upstream_resp.aclose()
+            await client.aclose()
+            store.release_ai(usage_id)
+            raise GatewayError('UPSTREAM_DISCONNECTED', '网关无法连接上游大模型服务。', 503) from exc
+        except Exception:
+            if upstream_resp is not None:
+                await upstream_resp.aclose()
+            await client.aclose()
+            store.release_ai(usage_id)
+            raise
 
-            content_type = upstream_resp.headers.get('content-type', '')
-            if 'text/event-stream' in content_type:
-                def relay_sse():
-                    total_bytes = 0
-                    buffer = bytearray()
-                    try:
-                        for chunk in upstream_resp.iter_bytes():
-                            total_bytes += len(chunk)
-                            if total_bytes > MAX_STREAM_RESPONSE_BYTES:
-                                err_event = {'error': {'code': 'UPSTREAM_OUTPUT_LIMIT', 'message': '上游流式响应超过大小上限。'}}
-                                yield f'data: {json.dumps(err_event, ensure_ascii=False)}\n\ndata: [DONE]\n\n'.encode('utf-8')
-                                break
-                            buffer.extend(chunk)
-                            if len(buffer) > MAX_STREAM_RESPONSE_BYTES:
-                                del buffer[:-65536]
-                            yield chunk
-                    finally:
-                        elapsed_s = round(monotonic() - started, 4)
-                        lines = buffer.decode('utf-8', errors='replace').splitlines()
-                        p_tok, c_tok = _extract_sse_usage(lines)
-                        upstream_resp.close()
-                        client.close()
-                        store.finalize_ai_stream(
-                            usage_id,
-                            prompt_tokens=p_tok,
-                            completion_tokens=c_tok,
-                            telemetry={'operation': 'agent', 'elapsed_seconds': elapsed_s, 'pages': 1, 'stream': True},
-                        )
+        content_type = upstream_resp.headers.get('content-type', '')
+        if wants_stream and 'text/event-stream' in content_type:
+            async def relay_sse():
+                total_bytes = 0
+                buffer = bytearray()
+                try:
+                    async for chunk in upstream_resp.aiter_bytes():
+                        total_bytes += len(chunk)
+                        if total_bytes > MAX_STREAM_RESPONSE_BYTES:
+                            err_event = {'error': {'code': 'UPSTREAM_OUTPUT_LIMIT', 'message': '上游流式响应超过大小上限。'}}
+                            yield f'data: {json.dumps(err_event, ensure_ascii=False)}\n\ndata: [DONE]\n\n'.encode('utf-8')
+                            break
+                        buffer.extend(chunk)
+                        if len(buffer) > MAX_STREAM_RESPONSE_BYTES:
+                            del buffer[:-65536]
+                        yield chunk
+                finally:
+                    elapsed_s = round(monotonic() - started, 4)
+                    lines = buffer.decode('utf-8', errors='replace').splitlines()
+                    p_tok, c_tok = _extract_sse_usage(lines)
+                    await upstream_resp.aclose()
+                    await client.aclose()
+                    store.settle_ai(
+                        usage_id,
+                        units=1,
+                        prompt_tokens=p_tok,
+                        completion_tokens=c_tok,
+                        response={'streamed': True},
+                        telemetry={'operation': 'agent', 'elapsed_seconds': elapsed_s, 'pages': 1, 'stream': True},
+                    )
 
-                return StreamingResponse(
-                    relay_sse(),
-                    media_type='text/event-stream',
-                    headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'},
-                )
-
-            try:
-                raw = bytearray()
-                for chunk in upstream_resp.iter_bytes():
-                    raw.extend(chunk)
-                    if len(raw) > MAX_JSON_RESPONSE_BYTES:
-                        raise GatewayError('UPSTREAM_OUTPUT_LIMIT', '上游响应超过 4 MiB 上限。', 502)
-                payload = json.loads(raw)
-                if not isinstance(payload, dict):
-                    raise ValueError('response must be JSON object')
-            except GatewayError:
-                store.release_ai_stream(usage_id)
-                raise
-            except httpx.TimeoutException as exc:
-                store.release_ai_stream(usage_id)
-                raise GatewayError('UPSTREAM_TIMEOUT', '上游大模型服务响应超时。', 504) from exc
-            except httpx.RequestError as exc:
-                store.release_ai_stream(usage_id)
-                raise GatewayError('UPSTREAM_DISCONNECTED', '网关无法连接上游大模型服务。', 503) from exc
-            except (ValueError, TypeError) as exc:
-                store.release_ai_stream(usage_id)
-                raise GatewayError('UPSTREAM_INVALID_JSON', '上游大模型返回格式无效。', 502) from exc
-            finally:
-                upstream_resp.close()
-                client.close()
-
-            store.release_ai_stream(usage_id)
-            elapsed = round(monotonic() - started, 4)
-            usage = payload.get('usage') or {}
-            prompt_tokens = int(usage.get('prompt_tokens', 0) or 0)
-            completion_tokens = int(usage.get('completion_tokens', 0) or 0)
-            telemetry = {'operation': 'agent', 'elapsed_seconds': elapsed, 'pages': 1}
-            store.record_ai(
-                account['username'],
-                idempotency,
-                'agent',
-                units=1,
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-                response=payload,
-                telemetry=telemetry,
+            return StreamingResponse(
+                relay_sse(),
+                media_type='text/event-stream',
+                headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'},
             )
-            out = JSONResponse(payload)
-            out.headers['X-CableSim-Provider-Seconds'] = str(elapsed)
-            return out
 
         try:
-            with httpx.Client(timeout=httpx.Timeout(120, connect=15), transport=ai_transport, follow_redirects=False) as client:
-                with client.stream('POST', target_url, headers=headers, json=body) as upstream_resp:
-                    if upstream_resp.is_redirect:
-                        raise GatewayError('UPSTREAM_REDIRECT_REJECTED', '上游大模型服务发生重定向，已拒绝。', 502)
-                    if upstream_resp.status_code >= 400:
-                        raise GatewayError('UPSTREAM_HTTP_ERROR', f'上游大模型服务返回 HTTP {upstream_resp.status_code}。', 502)
-                    raw = bytearray()
-                    for chunk in upstream_resp.iter_bytes():
-                        raw.extend(chunk)
-                        if len(raw) > MAX_JSON_RESPONSE_BYTES:
-                            raise GatewayError('UPSTREAM_OUTPUT_LIMIT', '上游响应超过 4 MiB 上限。', 502)
+            raw = bytearray()
+            async for chunk in upstream_resp.aiter_bytes():
+                raw.extend(chunk)
+                if len(raw) > MAX_JSON_RESPONSE_BYTES:
+                    raise GatewayError('UPSTREAM_OUTPUT_LIMIT', '上游响应超过 4 MiB 上限。', 502)
             payload = json.loads(raw)
             if not isinstance(payload, dict):
                 raise ValueError('response must be JSON object')
         except GatewayError:
+            store.release_ai(usage_id)
             raise
         except httpx.TimeoutException as exc:
+            store.release_ai(usage_id)
             raise GatewayError('UPSTREAM_TIMEOUT', '上游大模型服务响应超时。', 504) from exc
         except httpx.RequestError as exc:
+            store.release_ai(usage_id)
             raise GatewayError('UPSTREAM_DISCONNECTED', '网关无法连接上游大模型服务。', 503) from exc
         except (ValueError, TypeError) as exc:
+            store.release_ai(usage_id)
             raise GatewayError('UPSTREAM_INVALID_JSON', '上游大模型返回格式无效。', 502) from exc
+        finally:
+            await upstream_resp.aclose()
+            await client.aclose()
 
         elapsed = round(monotonic() - started, 4)
         usage = payload.get('usage_info' if ocr else 'usage') or {}
-        pages = int(usage.get('pages_processed', len(payload.get('pages', [])) if ocr else 1) or 1)
+        if not isinstance(usage, dict):
+            store.release_ai(usage_id)
+            raise GatewayError('UPSTREAM_INVALID_JSON', '上游大模型用量字段格式无效。', 502)
+
+        if ocr:
+            returned_pages_list = payload.get('pages')
+            list_count = len(returned_pages_list) if isinstance(returned_pages_list, list) else 0
+            reported_pages = usage.get('pages_processed')
+            if reported_pages is not None and (type(reported_pages) is not int or reported_pages < 0):
+                store.release_ai(usage_id)
+                raise GatewayError('UPSTREAM_INVALID_JSON', '上游 OCR 页数统计无效。', 502)
+            actual_units = max(1, int(reported_pages or 0), list_count)
+            if actual_units > reserved_units:
+                store.release_ai(usage_id)
+                raise GatewayError('UPSTREAM_OCR_PAGES_EXCEEDED', '上游 OCR 返回页数超出请求预留上限。', 502)
+        else:
+            actual_units = 1
+
         prompt_tokens = int(usage.get('prompt_tokens', 0) or 0)
         completion_tokens = int(usage.get('completion_tokens', 0) or 0)
-        telemetry = {'operation': 'ocr' if ocr else 'extraction', 'elapsed_seconds': elapsed, 'pages': max(1, pages)}
-        store.record_ai(
-            account['username'],
-            idempotency,
-            'ocr' if ocr else 'extraction',
-            units=max(1, pages),
+        telemetry = {'operation': operation, 'elapsed_seconds': elapsed, 'pages': actual_units}
+        store.settle_ai(
+            usage_id,
+            units=actual_units,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             response=payload,
@@ -535,42 +825,69 @@ def create_gateway_app(
     @app.post('/api/gateway/v1/hpc/jobs/submit')
     def hpc_submit(body: GatewayHpcSubmitRequest, token: str = Depends(extract_bearer)):
         account = store.verify_token(token)
-        slurm, profile = build_slurm()
+        username = account['username']
+        slurm, profile = build_slurm(username)
         if body.retry and not body.retry_id:
             raise GatewayError('RETRY_ID_REQUIRED', '重试超算作业必须提供 retry_id。', 422)
-        directory, plan = stage_trusted_job(staging_root, body)
+
+        validated = validate_trusted_plan(body)
+        plan = body.plan
+        plan_id = validated['plan_id']
         submission_token, estimate_sec = estimate_submission_seconds(
             {**plan, '_retry_flag': body.retry, '_retry_id': body.retry_id},
             body.indices,
             profile,
         )
-        store.reserve_hpc(account['username'], submission_token, str(plan['id']), estimate_sec)
+
+        store.reserve_hpc(username, submission_token, plan_id, estimate_sec, plan_sha256=body.plan_sha256)
+        user_jobs_root = account_jobs_root(staging_root, username)
+
+        def rollback_unsubmitted() -> None:
+            remove_plan_dir = store.release_hpc_unsubmitted(username, submission_token, plan_id)
+            _cleanup_unsubmitted_plan_dir(user_jobs_root, plan_id, submission_token, remove_plan_dir)
+
         try:
+            directory, _ = stage_trusted_job(user_jobs_root, body, validated, owner_username=username)
             result = slurm.submit(directory, body.indices, retry=body.retry, retry_id=body.retry_id)
+        except BudgetExceeded as exc:
+            rollback_unsubmitted()
+            raise GatewayError('CLUSTER_BUDGET_EXCEEDED', f'超算集群总预算不足，已释放本次账号预留：{exc}', 409) from exc
         except RemoteDisconnected as exc:
-            raise GatewayError('HPC_SSH_DISCONNECTED', '云网关连接超算集群暂时中断，预留已保留，可稍后恢复。' + str(exc), 503) from exc
+            if getattr(exc, 'submission_attempted', True) is False:
+                rollback_unsubmitted()
+                raise GatewayError('HPC_SSH_DISCONNECTED', '云网关上传超算输入时连接中断，尚未提交作业，预留已释放：' + str(exc), 503) from exc
+            raise GatewayError('HPC_SSH_DISCONNECTED', '云网关连接超算集群暂时中断，预留已保留以待对账，可稍后恢复。' + str(exc), 503) from exc
+        except GatewayError:
+            rollback_unsubmitted()
+            raise
         except Exception as exc:
-            raise GatewayError('HPC_SUBMIT_FAILED', str(exc), 502) from exc
+            text = str(exc)
+            if 'SUBMISSION_UNKNOWN' in text or 'SUBMISSION_AMBIGUOUS' in text:
+                raise GatewayError('HPC_SUBMISSION_UNKNOWN', '远端超算提交结果待确认，预留与暂存已保留待对账：' + text, 503) from exc
+            rollback_unsubmitted()
+            raise GatewayError('HPC_SUBMIT_FAILED', text, 502) from exc
 
         if result.get('job_id'):
-            updated = store.record_hpc(account['username'], submission_token, job_id=str(result['job_id']))
+            updated = store.record_hpc(username, submission_token, job_id=str(result['job_id']))
         elif result.get('state') == 'rejected':
-            updated = store.record_hpc(account['username'], submission_token, actual_seconds=0, terminal=True)
+            rollback_unsubmitted()
+            updated = store.account_summary(username)
         else:
-            updated = store.account_summary(account['username'])
+            updated = store.account_summary(username)
         return {'submission': result, 'account': updated}
 
     @app.get('/api/gateway/v1/hpc/jobs/{plan_id}/submissions/{submission_token}/poll')
     def hpc_poll(plan_id: str, submission_token: str, token: str = Depends(extract_bearer)):
         account = store.verify_token(token)
+        username = account['username']
         try:
             plan_uuid = str(UUID(plan_id))
             sub_uuid = str(UUID(submission_token))
         except ValueError as exc:
             raise GatewayError('INVALID_SUBMISSION_ID', '超算作业计划或提交标识格式无效。', 422) from exc
-        store.assert_hpc_owner(account['username'], plan_uuid, sub_uuid)
-        slurm, _ = build_slurm()
-        directory = staging_root / plan_uuid
+        store.assert_hpc_owner(username, plan_uuid, sub_uuid)
+        slurm, _ = build_slurm(username)
+        directory = account_jobs_root(staging_root, username) / plan_uuid
         if not (directory / 'plan.json').is_file():
             raise GatewayError('HPC_JOB_MISSING', '网关未找到已冻结的计算目录。', 404)
         try:
@@ -578,7 +895,7 @@ def create_gateway_app(
         except RemoteDisconnected as exc:
             raise GatewayError('HPC_SSH_DISCONNECTED', '超算集群状态查询暂时中断：' + str(exc), 503) from exc
         updated = store.record_hpc(
-            account['username'],
+            username,
             sub_uuid,
             job_id=accounting.get('job_id'),
             actual_seconds=accounting.get('actual_cpu_seconds'),
@@ -589,14 +906,15 @@ def create_gateway_app(
     @app.post('/api/gateway/v1/hpc/jobs/{plan_id}/submissions/{submission_token}/cancel')
     def hpc_cancel(plan_id: str, submission_token: str, token: str = Depends(extract_bearer)):
         account = store.verify_token(token)
+        username = account['username']
         try:
             plan_uuid = str(UUID(plan_id))
             sub_uuid = str(UUID(submission_token))
         except ValueError as exc:
             raise GatewayError('INVALID_SUBMISSION_ID', '超算作业计划或提交标识格式无效。', 422) from exc
-        store.assert_hpc_owner(account['username'], plan_uuid, sub_uuid)
-        slurm, _ = build_slurm()
-        directory = staging_root / plan_uuid
+        store.assert_hpc_owner(username, plan_uuid, sub_uuid)
+        slurm, _ = build_slurm(username)
+        directory = account_jobs_root(staging_root, username) / plan_uuid
         if not (directory / 'plan.json').is_file():
             raise GatewayError('HPC_JOB_MISSING', '网关未找到已冻结的计算目录。', 404)
         try:
@@ -607,27 +925,30 @@ def create_gateway_app(
             raise GatewayError('HPC_CANCEL_FAILED', str(exc), 502) from exc
         if isinstance(accounting, dict) and ('actual_cpu_seconds' in accounting or accounting.get('terminal')):
             updated = store.record_hpc(
-                account['username'],
+                username,
                 sub_uuid,
                 job_id=accounting.get('job_id'),
                 actual_seconds=accounting.get('actual_cpu_seconds'),
                 terminal=bool(accounting.get('terminal')),
             )
         else:
-            updated = store.account_summary(account['username'])
+            updated = store.account_summary(username)
         return {'accounting': accounting, 'account': updated}
 
     @app.post('/api/gateway/v1/hpc/jobs/{plan_id}/submissions/{submission_token}/collect')
     def hpc_collect(plan_id: str, submission_token: str, token: str = Depends(extract_bearer)):
         account = store.verify_token(token)
+        username = account['username']
         try:
             plan_uuid = str(UUID(plan_id))
             sub_uuid = str(UUID(submission_token))
         except ValueError as exc:
             raise GatewayError('INVALID_SUBMISSION_ID', '超算作业计划或提交标识格式无效。', 422) from exc
-        store.assert_hpc_owner(account['username'], plan_uuid, sub_uuid)
-        slurm, _ = build_slurm()
-        directory = staging_root / plan_uuid
+        store.assert_hpc_owner(username, plan_uuid, sub_uuid)
+        slurm, _ = build_slurm(username)
+        directory = account_jobs_root(staging_root, username) / plan_uuid
+        if not (directory / 'plan.json').is_file():
+            raise GatewayError('HPC_JOB_MISSING', '网关未找到已冻结的计算目录。', 404)
         folder = directory / 'submissions' / sub_uuid
         folder.mkdir(parents=True, exist_ok=True)
         try:
@@ -635,7 +956,7 @@ def create_gateway_app(
             if not accounting.get('terminal'):
                 raise GatewayError('HPC_NOT_TERMINAL', '超算作业尚未进入终态，请继续轮询。', 409)
             store.record_hpc(
-                account['username'],
+                username,
                 sub_uuid,
                 job_id=accounting.get('job_id'),
                 actual_seconds=accounting.get('actual_cpu_seconds'),
@@ -653,7 +974,7 @@ def create_gateway_app(
                         headers={'X-Artifact-SHA256': expected},
                     )
             remote_root = slurm.root + '/' + plan_uuid
-            details = slurm.call('collect', remote_root, f'{remote_root}/results-{sub_uuid}.tar.gz')
+            details = slurm.call('collect', remote_root, f'{remote_root}/results-{sub_uuid}.tar.gz', '--token', sub_uuid)
             slurm.download(details['path'], archive, details['sha256'])
             digest_marker.write_text(details['sha256'], encoding='ascii')
         except GatewayError:

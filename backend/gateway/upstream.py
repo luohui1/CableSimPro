@@ -1,24 +1,30 @@
 """Dynamic upstream AI (OpenAI-compatible + OCR) and HPC (SSH/Slurm) configuration & live probes."""
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import os
 from pathlib import Path
 import re
 import shlex
+import socket
 import subprocess
 from time import monotonic
 from urllib.parse import urlsplit
 
+import anyio.to_thread
+import httpcore
 import httpx
 from pydantic import Field
 
-from ..kernel.batch_files import atomic, read
+from ..kernel.batch_files import atomic, atomic_private, atomic_private_bytes, read
 from ..plugin_host.registry import Registry
 from ..schemas import StrictModel
 from .store import GatewayError
 
 ROOT = Path(__file__).resolve().parents[2]
+MISTRAL_DEFAULT_BASE = 'https://api.mistral.ai/v1'
+MISTRAL_ORIGIN = 'https://api.mistral.ai'
 HOST_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$')
 USER_RE = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$')
 PARTITION_RE = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$')
@@ -61,7 +67,67 @@ def mask_secret(value: str | None) -> str:
     return f'{cleaned[:3]}••••{cleaned[-4:]}'
 
 
-def validate_upstream_url(raw: str, *, allow_empty: bool = False) -> str:
+def _env(name: str) -> str:
+    return (os.environ.get(name) or '').strip()
+
+
+def url_origin(raw: str) -> str:
+    if not raw:
+        return ''
+    parsed = urlsplit(raw.strip())
+    if not parsed.scheme or not parsed.hostname:
+        return ''
+    try:
+        port = parsed.port
+    except ValueError:
+        return ''
+    scheme = parsed.scheme.lower()
+    host = parsed.hostname.lower()
+    host_fmt = f'[{host}]' if ':' in host else host
+    default_port = 443 if scheme == 'https' else 80 if scheme == 'http' else None
+    if port and port != default_port:
+        return f'{scheme}://{host_fmt}:{port}'
+    return f'{scheme}://{host_fmt}'
+
+
+def _is_explicit_loopback_host(hostname: str) -> bool:
+    cleaned = hostname.strip().strip('[]').lower()
+    if not cleaned:
+        return False
+    if cleaned == 'localhost':
+        return True
+    try:
+        ip = ipaddress.ip_address(cleaned)
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        return bool(ip.is_loopback)
+    except ValueError:
+        return False
+
+
+def _assert_safe_outbound_ip(ip_text: str, *, allow_loopback: bool, status: int = 422) -> str:
+    try:
+        ip = ipaddress.ip_address(ip_text.strip().strip('[]').split('%', 1)[0])
+    except ValueError as exc:
+        raise GatewayError('UNSAFE_UPSTREAM_URL', '上游解析地址格式无效。', status) from exc
+    effective = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None else ip
+    if effective.is_loopback:
+        if allow_loopback:
+            return str(ip)
+        raise GatewayError('UNSAFE_UPSTREAM_URL', '禁止将上游域名解析到本机回环地址。', status)
+    if (
+        not effective.is_global
+        or effective.is_private
+        or effective.is_link_local
+        or effective.is_multicast
+        or effective.is_reserved
+        or effective.is_unspecified
+    ):
+        raise GatewayError('UNSAFE_UPSTREAM_URL', '禁止将上游 AI 地址指向内网、保留网段或云元数据地址。', status)
+    return str(ip)
+
+
+def validate_upstream_url(raw: str, *, allow_empty: bool = False, resolve_dns: bool = False) -> str:
     cleaned = raw.strip().rstrip('/')
     if not cleaned:
         if allow_empty:
@@ -69,7 +135,11 @@ def validate_upstream_url(raw: str, *, allow_empty: bool = False) -> str:
         raise GatewayError('INVALID_UPSTREAM_URL', '上游接口地址不能为空。', 422)
     parsed = urlsplit(cleaned)
     hostname = (parsed.hostname or '').lower()
-    loopback = hostname in ('127.0.0.1', 'localhost', '::1')
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise GatewayError('INVALID_UPSTREAM_URL', '上游接口端口格式无效。', 422) from exc
+    explicit_loopback = _is_explicit_loopback_host(hostname)
     if (
         parsed.scheme not in ('https', 'http')
         or not hostname
@@ -77,16 +147,187 @@ def validate_upstream_url(raw: str, *, allow_empty: bool = False) -> str:
         or parsed.password
         or parsed.query
         or parsed.fragment
-        or (parsed.scheme == 'http' and not loopback)
+        or (parsed.scheme == 'http' and not explicit_loopback)
     ):
-        raise GatewayError('INVALID_UPSTREAM_URL', '上游 AI 地址须使用 HTTPS（本机测试可用 127.0.0.1），且不含查询串或账密。', 422)
+        raise GatewayError('INVALID_UPSTREAM_URL', '上游 AI 地址须使用 HTTPS（本机测试仅限回环地址），且不含查询串或账密。', 422)
+    is_literal_ip = False
     try:
-        ip = ipaddress.ip_address(hostname)
-        if ip.is_link_local or (ip.is_private and not ip.is_loopback):
-            raise GatewayError('UNSAFE_UPSTREAM_URL', '禁止将上游 AI 地址指向内网或云元数据地址。', 422)
+        ipaddress.ip_address(hostname)
+        is_literal_ip = True
+    except ValueError:
+        is_literal_ip = False
+
+    if is_literal_ip:
+        _assert_safe_outbound_ip(hostname, allow_loopback=explicit_loopback, status=422)
+    elif hostname == 'localhost':
+        effective_port = port or (443 if parsed.scheme == 'https' else 80)
+        try:
+            infos = socket.getaddrinfo(hostname, effective_port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise GatewayError('UNSAFE_UPSTREAM_URL', '本机 localhost 回环地址无法验证。', 422) from exc
+        if not infos:
+            raise GatewayError('UNSAFE_UPSTREAM_URL', '本机 localhost 回环地址无法验证。', 422)
+        for info in infos:
+            _assert_safe_outbound_ip(info[4][0], allow_loopback=True, status=422)
+    elif resolve_dns:
+        effective_port = port or (443 if parsed.scheme == 'https' else 80)
+        try:
+            infos = socket.getaddrinfo(hostname, effective_port, type=socket.SOCK_STREAM)
+        except OSError:
+            infos = []
+        for info in infos:
+            _assert_safe_outbound_ip(info[4][0], allow_loopback=False, status=422)
+    return cleaned
+
+
+def enforce_upstream_outbound_policy(target_url: str, *, require_dns: bool = False) -> str:
+    """Enforce outbound SSRF & DNS policy before connecting; returns first validated IP if resolved."""
+    validate_upstream_url(target_url, resolve_dns=False)
+    parsed = urlsplit(target_url)
+    hostname = (parsed.hostname or '').lower()
+    port = parsed.port or (443 if parsed.scheme == 'https' else 80)
+    allow_loopback = _is_explicit_loopback_host(hostname)
+    try:
+        ipaddress.ip_address(hostname)
+        return _assert_safe_outbound_ip(hostname, allow_loopback=allow_loopback, status=502)
     except ValueError:
         pass
-    return cleaned
+    try:
+        infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        if require_dns or hostname == 'localhost':
+            raise GatewayError('UPSTREAM_DNS_FAILED', f'无法解析上游服务地址：{hostname}', 502) from exc
+        return ''
+    if not infos:
+        if require_dns or hostname == 'localhost':
+            raise GatewayError('UPSTREAM_DNS_FAILED', f'无法解析上游服务地址：{hostname}', 502)
+        return ''
+    validated: list[str] = []
+    for info in infos:
+        validated.append(_assert_safe_outbound_ip(info[4][0], allow_loopback=(hostname == 'localhost'), status=502))
+    return validated[0]
+
+
+class SafeOutboundBackend(httpcore.NetworkBackend):
+    """Resolve and validate actual target IPs at TCP connect time to prevent DNS rebinding."""
+
+    def __init__(self, inner: httpcore.NetworkBackend):
+        self._inner = inner
+
+    def connect_tcp(self, host: str, port: int, timeout=None, local_address=None, socket_options=None):
+        allow_loopback = _is_explicit_loopback_host(host)
+        cleaned = host.strip().strip('[]')
+        try:
+            ipaddress.ip_address(cleaned)
+            pinned = _assert_safe_outbound_ip(cleaned, allow_loopback=allow_loopback, status=502)
+            return self._inner.connect_tcp(
+                pinned, port, timeout=timeout, local_address=local_address, socket_options=socket_options
+            )
+        except ValueError:
+            pass
+        try:
+            infos = socket.getaddrinfo(cleaned, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise httpcore.ConnectError(f'DNS resolution failed for {cleaned}: {exc}') from exc
+        if not infos:
+            raise httpcore.ConnectError(f'No DNS records for {cleaned}')
+        validated_ips: list[str] = []
+        for info in infos:
+            ip_str = _assert_safe_outbound_ip(info[4][0], allow_loopback=(cleaned.lower() == 'localhost'), status=502)
+            if ip_str not in validated_ips:
+                validated_ips.append(ip_str)
+        last_err: Exception | None = None
+        for ip_str in validated_ips:
+            try:
+                return self._inner.connect_tcp(
+                    ip_str, port, timeout=timeout, local_address=local_address, socket_options=socket_options
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                last_err = exc
+        assert last_err is not None
+        raise last_err
+
+    def connect_unix_socket(self, path: str, timeout=None, socket_options=None):
+        raise GatewayError('UNSAFE_UPSTREAM_URL', '禁止上游连接本地 Unix 套接字。', 502)
+
+    def sleep(self, seconds: float) -> None:
+        self._inner.sleep(seconds)
+
+
+class SafeAsyncOutboundBackend(httpcore.AsyncNetworkBackend):
+    """Async counterpart of SafeOutboundBackend pinning validated target IPs at connect_tcp."""
+
+    def __init__(self, inner: httpcore.AsyncNetworkBackend):
+        self._inner = inner
+
+    async def connect_tcp(self, host: str, port: int, timeout=None, local_address=None, socket_options=None):
+        allow_loopback = _is_explicit_loopback_host(host)
+        cleaned = host.strip().strip('[]')
+        try:
+            ipaddress.ip_address(cleaned)
+            pinned = _assert_safe_outbound_ip(cleaned, allow_loopback=allow_loopback, status=502)
+            return await self._inner.connect_tcp(
+                pinned, port, timeout=timeout, local_address=local_address, socket_options=socket_options
+            )
+        except ValueError:
+            pass
+        loop = asyncio.get_running_loop()
+        try:
+            infos = await loop.getaddrinfo(cleaned, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise httpcore.ConnectError(f'DNS resolution failed for {cleaned}: {exc}') from exc
+        if not infos:
+            raise httpcore.ConnectError(f'No DNS records for {cleaned}')
+        validated_ips: list[str] = []
+        for info in infos:
+            ip_str = _assert_safe_outbound_ip(info[4][0], allow_loopback=(cleaned.lower() == 'localhost'), status=502)
+            if ip_str not in validated_ips:
+                validated_ips.append(ip_str)
+        last_err: Exception | None = None
+        for ip_str in validated_ips:
+            try:
+                return await self._inner.connect_tcp(
+                    ip_str, port, timeout=timeout, local_address=local_address, socket_options=socket_options
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                last_err = exc
+        assert last_err is not None
+        raise last_err
+
+    async def connect_unix_socket(self, path: str, timeout=None, socket_options=None):
+        raise GatewayError('UNSAFE_UPSTREAM_URL', '禁止上游连接本地 Unix 套接字。', 502)
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+class _SyncToAsyncTransport(httpx.AsyncBaseTransport):
+    def __init__(self, sync_transport: httpx.BaseTransport):
+        self._sync = sync_transport
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        await request.aread()
+        return await anyio.to_thread.run_sync(self._sync.handle_request, request)
+
+    async def aclose(self) -> None:
+        await anyio.to_thread.run_sync(self._sync.close)
+
+
+def build_sync_upstream_client(*, timeout: httpx.Timeout, transport=None) -> httpx.Client:
+    if transport is not None:
+        return httpx.Client(timeout=timeout, transport=transport, follow_redirects=False)
+    safe_transport = httpx.HTTPTransport(retries=0)
+    safe_transport._pool._network_backend = SafeOutboundBackend(safe_transport._pool._network_backend)
+    return httpx.Client(timeout=timeout, transport=safe_transport, follow_redirects=False)
+
+
+def build_async_upstream_client(*, timeout: httpx.Timeout, transport=None) -> httpx.AsyncClient:
+    if transport is not None:
+        async_transport = transport if isinstance(transport, httpx.AsyncBaseTransport) else _SyncToAsyncTransport(transport)
+        return httpx.AsyncClient(timeout=timeout, transport=async_transport, follow_redirects=False)
+    safe_transport = httpx.AsyncHTTPTransport(retries=0)
+    safe_transport._pool._network_backend = SafeAsyncOutboundBackend(safe_transport._pool._network_backend)
+    return httpx.AsyncClient(timeout=timeout, transport=safe_transport, follow_redirects=False)
 
 
 def parse_ssh_config_file(path: Path) -> dict[str, str]:
@@ -132,25 +373,92 @@ class UpstreamManager:
 
     def resolve_ai(self) -> dict:
         saved = read(self.ai_path) if self.ai_path.is_file() else {}
-        generic_env = bool(os.environ.get('GATEWAY_AI_BASE_URL'))
-        default_base = os.environ.get('GATEWAY_AI_BASE_URL', 'https://api.mistral.ai/v1').rstrip('/')
-        default_key = (
-            os.environ.get('GATEWAY_AI_API_KEY', '')
-            if generic_env
-            else (os.environ.get('GATEWAY_AI_API_KEY') or os.environ.get('MISTRAL_API_KEY', ''))
-        )
-        default_model = os.environ.get('GATEWAY_AI_MODEL', '' if generic_env else 'mistral-medium-2604')
-        default_ocr_base = os.environ.get('GATEWAY_OCR_BASE_URL', '' if generic_env else default_base).rstrip('/')
-        default_ocr_key = os.environ.get('GATEWAY_OCR_API_KEY') or os.environ.get('MISTRAL_API_KEY') or default_key
-        default_ocr_model = os.environ.get('GATEWAY_OCR_MODEL', 'mistral-ocr-4-1' if default_ocr_base else '')
+        env_ai_base = _env('GATEWAY_AI_BASE_URL').rstrip('/')
+        generic_env = bool(env_ai_base)
+        default_base = env_ai_base or MISTRAL_DEFAULT_BASE
+        default_origin = url_origin(default_base)
+
+        env_ai_key = _env('GATEWAY_AI_API_KEY')
+        mistral_key = _env('MISTRAL_API_KEY')
+        if env_ai_key:
+            default_key = env_ai_key
+            default_key_origin = default_origin
+        elif default_origin == MISTRAL_ORIGIN and mistral_key:
+            default_key = mistral_key
+            default_key_origin = MISTRAL_ORIGIN
+        else:
+            default_key = ''
+            default_key_origin = ''
+
+        env_ai_model = _env('GATEWAY_AI_MODEL')
+        default_model = env_ai_model or ('' if generic_env else 'mistral-medium-2604')
+
+        env_ocr_base = _env('GATEWAY_OCR_BASE_URL').rstrip('/')
+        default_ocr_base = env_ocr_base or ('' if generic_env else default_base)
+        default_ocr_origin = url_origin(default_ocr_base)
+
+        env_ocr_key = _env('GATEWAY_OCR_API_KEY')
+        if env_ocr_key and default_ocr_origin:
+            default_ocr_key = env_ocr_key
+            default_ocr_key_origin = default_ocr_origin
+        elif default_ocr_origin == MISTRAL_ORIGIN and mistral_key:
+            default_ocr_key = mistral_key
+            default_ocr_key_origin = MISTRAL_ORIGIN
+        elif default_ocr_origin and default_ocr_origin == default_key_origin and default_key:
+            default_ocr_key = default_key
+            default_ocr_key_origin = default_key_origin
+        else:
+            default_ocr_key = ''
+            default_ocr_key_origin = ''
+
+        env_ocr_model = _env('GATEWAY_OCR_MODEL')
+        default_ocr_model = env_ocr_model or ('mistral-ocr-4-1' if default_ocr_base else '')
 
         provider_name = str(saved.get('provider_name') or ('自定义模型服务' if generic_env else 'Mistral'))
         base = str(saved.get('base_url') if 'base_url' in saved else default_base).rstrip('/')
-        key = str(saved.get('api_key') if saved.get('api_key') else default_key)
+        base_origin = url_origin(base)
+        if 'api_key' in saved:
+            raw_saved_key = str(saved.get('api_key') or '')
+            saved_key_origin = str(saved.get('api_key_origin') or url_origin(str(saved.get('base_url') or '')))
+            if raw_saved_key and base_origin and saved_key_origin == base_origin:
+                key = raw_saved_key
+                key_origin = saved_key_origin
+            else:
+                key = ''
+                key_origin = ''
+        elif base_origin and base_origin == default_key_origin and default_key:
+            key = default_key
+            key_origin = default_key_origin
+        else:
+            key = ''
+            key_origin = ''
+
         model = str(saved.get('model') if 'model' in saved else default_model)
 
         ocr_base = str(saved.get('ocr_base_url') if 'ocr_base_url' in saved else default_ocr_base).rstrip('/')
-        ocr_key = str(saved.get('ocr_api_key') if saved.get('ocr_api_key') else default_ocr_key)
+        ocr_origin = url_origin(ocr_base)
+        if not ocr_origin:
+            ocr_key = ''
+            ocr_key_origin = ''
+        elif 'ocr_api_key' in saved:
+            raw_saved_ocr = str(saved.get('ocr_api_key') or '')
+            saved_ocr_origin = str(saved.get('ocr_key_origin') or url_origin(str(saved.get('ocr_base_url') or '')))
+            if raw_saved_ocr and saved_ocr_origin == ocr_origin:
+                ocr_key = raw_saved_ocr
+                ocr_key_origin = saved_ocr_origin
+            else:
+                ocr_key = ''
+                ocr_key_origin = ''
+        elif ocr_origin == default_ocr_key_origin and default_ocr_key:
+            ocr_key = default_ocr_key
+            ocr_key_origin = default_ocr_key_origin
+        elif ocr_origin == key_origin and key:
+            ocr_key = key
+            ocr_key_origin = key_origin
+        else:
+            ocr_key = ''
+            ocr_key_origin = ''
+
         ocr_model = str(saved.get('ocr_model') if 'ocr_model' in saved else default_ocr_model)
 
         try:
@@ -162,8 +470,8 @@ class UpstreamManager:
         except GatewayError:
             valid_ocr = False
 
-        ai_ready = bool(valid_base and model and key)
-        ocr_ready = bool(valid_ocr and ocr_model and ocr_key)
+        ai_ready = bool(valid_base and model and key and key_origin == base_origin)
+        ocr_ready = bool(valid_ocr and ocr_model and ocr_key and ocr_key_origin == ocr_origin)
         return {
             'provider_name': provider_name,
             'base_url': base,
@@ -171,8 +479,10 @@ class UpstreamManager:
             'ocr_available': ocr_ready,
             'endpoint': base + '/chat/completions' if valid_base else '',
             'ocr_endpoint': ocr_base + '/ocr' if valid_ocr else '',
-            'key': key,
-            'ocr_key': ocr_key,
+            'key': key if ai_ready or (key and key_origin == base_origin) else '',
+            'key_origin': key_origin if (key and key_origin == base_origin) else '',
+            'ocr_key': ocr_key if ocr_ready or (ocr_key and ocr_key_origin == ocr_origin) else '',
+            'ocr_key_origin': ocr_key_origin if (ocr_key and ocr_key_origin == ocr_origin) else '',
             'provider_model': model,
             'ocr_model': ocr_model if ocr_ready else None,
             'raw_ocr_base_url': ocr_base,
@@ -221,27 +531,67 @@ class UpstreamManager:
     def save_ai(self, body: UpdateUpstreamAiRequest) -> dict:
         base_url = validate_upstream_url(body.base_url)
         ocr_base_url = validate_upstream_url(body.ocr_base_url, allow_empty=True)
+        new_ai_origin = url_origin(base_url)
+        new_ocr_origin = url_origin(ocr_base_url)
+
         current = self.resolve_ai()
-        next_key = body.api_key.strip() if body.api_key and body.api_key.strip() else current['key']
-        next_ocr_key = body.ocr_api_key.strip() if body.ocr_api_key and body.ocr_api_key.strip() else current['ocr_key']
-        if not next_key:
-            raise GatewayError('AI_KEY_REQUIRED', '首次保存上游大模型配置须提供有效的 API Key。', 422)
+        old_ai_origin = url_origin(current['base_url'])
+        old_ocr_origin = url_origin(current['raw_ocr_base_url'])
+
+        supplied_ai_key = body.api_key.strip() if body.api_key and body.api_key.strip() else ''
+        supplied_ocr_key = body.ocr_api_key.strip() if body.ocr_api_key and body.ocr_api_key.strip() else ''
+
+        ai_origin_changed = bool(old_ai_origin and new_ai_origin != old_ai_origin)
+        ocr_origin_changed = bool(ocr_base_url and old_ocr_origin and new_ocr_origin != old_ocr_origin)
+
+        if supplied_ai_key:
+            next_key = supplied_ai_key
+            next_key_origin = new_ai_origin
+        elif not ai_origin_changed and current['key'] and current.get('key_origin') == new_ai_origin:
+            next_key = current['key']
+            next_key_origin = new_ai_origin
+        else:
+            next_key = ''
+            next_key_origin = ''
+
+        if not ocr_base_url:
+            next_ocr_key = ''
+            next_ocr_origin = ''
+        elif supplied_ocr_key:
+            next_ocr_key = supplied_ocr_key
+            next_ocr_origin = new_ocr_origin
+        elif not ocr_origin_changed and current['ocr_key'] and current.get('ocr_key_origin') == new_ocr_origin:
+            next_ocr_key = current['ocr_key']
+            next_ocr_origin = new_ocr_origin
+        else:
+            next_ocr_key = ''
+            next_ocr_origin = ''
+
         payload = {
             'provider_name': body.provider_name.strip(),
             'base_url': base_url,
             'api_key': next_key,
+            'api_key_origin': next_key_origin,
             'model': body.model.strip(),
             'ocr_base_url': ocr_base_url,
             'ocr_api_key': next_ocr_key,
+            'ocr_key_origin': next_ocr_origin,
             'ocr_model': body.ocr_model.strip(),
         }
-        self.gateway_root.mkdir(parents=True, exist_ok=True)
-        atomic(self.ai_path, payload)
-        if os.name != 'nt':
-            try:
-                self.ai_path.chmod(0o600)
-            except OSError:
-                pass
+
+        if not next_key:
+            if ai_origin_changed and (current['key'] or self.ai_path.is_file()):
+                atomic_private(self.ai_path, payload)
+                raise GatewayError('AI_KEY_REQUIRED', '上游大模型服务地址已变更，旧密钥已清空，请重新填写新服务的 API Key。', 422)
+            raise GatewayError('AI_KEY_REQUIRED', '保存上游大模型配置须提供有效的 API Key。', 422)
+
+        if ocr_base_url and not next_ocr_key:
+            if ocr_origin_changed or current['ocr_key'] or self.ai_path.is_file():
+                atomic_private(self.ai_path, payload)
+                raise GatewayError('OCR_KEY_REQUIRED', '上游 OCR 服务地址已变更，旧 OCR 密钥已清空，请重新填写新服务的 OCR API Key。', 422)
+            raise GatewayError('OCR_KEY_REQUIRED', '启用扫描件云端 OCR 服务须提供对应的 OCR API Key。', 422)
+
+        atomic_private(self.ai_path, payload)
         return self.public_view()['ai']
 
     def save_hpc(self, body: UpdateUpstreamHpcRequest) -> dict:
@@ -274,9 +624,7 @@ class UpstreamManager:
             pem = body.ssh_private_key.replace('\r\n', '\n').strip() + '\n'
             if 'PRIVATE KEY-----' not in pem:
                 raise GatewayError('INVALID_SSH_KEY', '请粘贴完整的 OpenSSH / RSA / Ed25519 私钥内容。', 422)
-            key_target.write_text(pem, encoding='utf-8')
-            if os.name != 'nt':
-                key_target.chmod(0o600)
+            atomic_private_bytes(key_target, pem.encode('utf-8'))
         elif not key_target.is_file():
             old_key = Path(existing_parsed['identityfile']) if existing_parsed.get('identityfile') else None
             if old_key and old_key.is_file():
@@ -300,9 +648,7 @@ class UpstreamManager:
             f'    ServerAliveCountMax 3\n'
             f'    TCPKeepAlive yes\n'
         )
-        self.ssh_config_path.write_text(ssh_config_text, encoding='utf-8')
-        if os.name != 'nt':
-            self.ssh_config_path.chmod(0o600)
+        atomic_private_bytes(self.ssh_config_path, ssh_config_text.encode('utf-8'))
 
         next_profile = {
             'cluster_name': body.cluster_name.strip(),
@@ -330,11 +676,14 @@ class UpstreamManager:
 
     def probe_ai(self, *, transport=None) -> dict:
         ai = self.resolve_ai()
-        if not ai['available']:
-            raise GatewayError('GATEWAY_AI_UNCONFIGURED', '请先填写并保存上游大模型地址、模型名称与 API Key。', 422)
+        if not ai['available'] or not ai['key'] or ai.get('key_origin') != url_origin(ai['endpoint']):
+            raise GatewayError('GATEWAY_AI_UNCONFIGURED', '请先填写并保存上游大模型地址、模型名称与对应域名的 API Key。', 422)
+        validate_upstream_url(ai['endpoint'])
+        if transport is None:
+            enforce_upstream_outbound_policy(ai['endpoint'], require_dns=True)
         started = monotonic()
         try:
-            with httpx.Client(timeout=httpx.Timeout(25, connect=10), transport=transport, follow_redirects=False) as client:
+            with build_sync_upstream_client(timeout=httpx.Timeout(25, connect=10), transport=transport) as client:
                 resp = client.post(
                     ai['endpoint'],
                     headers={'Authorization': 'Bearer ' + ai['key']},
@@ -348,6 +697,9 @@ class UpstreamManager:
                 )
         except httpx.RequestError as exc:
             raise GatewayError('AI_PROBE_UNREACHABLE', f'无法连接上游大模型接口：{exc}', 502) from exc
+
+        if resp.is_redirect:
+            raise GatewayError('UPSTREAM_REDIRECT_REJECTED', '上游大模型服务发生重定向，已拒绝连接。', 502)
 
         elapsed_ms = int(round((monotonic() - started) * 1000))
         if resp.status_code >= 400:

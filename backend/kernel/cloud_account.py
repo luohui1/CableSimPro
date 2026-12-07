@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from hashlib import sha256
+import ipaddress
 import json
 import os
 from pathlib import Path
+import socket
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -14,7 +16,7 @@ import httpx
 from pydantic import Field
 
 from ..schemas import StrictModel
-from .batch_files import atomic
+from .batch_files import atomic_private
 
 ROOT = Path(__file__).resolve().parents[2]
 CLOUD_SERVICE_NAME = '企业云网关'
@@ -55,6 +57,37 @@ def default_gateway_url() -> str:
     return ''
 
 
+def _is_verified_loopback(hostname: str, port: int | None) -> bool:
+    cleaned = hostname.strip().strip('[]').lower()
+    if not cleaned:
+        return False
+    try:
+        ip = ipaddress.ip_address(cleaned)
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        return bool(ip.is_loopback)
+    except ValueError:
+        pass
+    if cleaned != 'localhost':
+        return False
+    try:
+        infos = socket.getaddrinfo(cleaned, port or 80, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return False
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if not ip.is_loopback:
+            return False
+    return True
+
+
 def validate_gateway_url(raw: str) -> str:
     cleaned = raw.strip().rstrip('/')
     if not cleaned:
@@ -63,7 +96,13 @@ def validate_gateway_url(raw: str) -> str:
             {'code': 'GATEWAY_URL_REQUIRED', 'message': '请填写企业云网关服务地址（HTTPS）。'},
         )
     parsed = urlsplit(cleaned)
-    loopback = parsed.hostname in ('127.0.0.1', 'localhost', '::1', 'testserver')
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise HTTPException(
+            422,
+            {'code': 'INVALID_GATEWAY_URL', 'message': '企业云网关端口格式无效。'},
+        ) from exc
     if (
         parsed.scheme not in ('https', 'http')
         or not parsed.hostname
@@ -71,11 +110,11 @@ def validate_gateway_url(raw: str) -> str:
         or parsed.password
         or parsed.query
         or parsed.fragment
-        or (parsed.scheme == 'http' and not loopback)
+        or (parsed.scheme == 'http' and not _is_verified_loopback(parsed.hostname, port))
     ):
         raise HTTPException(
             422,
-            {'code': 'INVALID_GATEWAY_URL', 'message': '企业云网关地址须使用 HTTPS（本机调试可使用 127.0.0.1），且不得包含查询参数或内嵌密钥。'},
+            {'code': 'INVALID_GATEWAY_URL', 'message': '企业云网关地址须使用 HTTPS（本机调试仅限可验证的回环地址 127.0.0.1 / ::1 / localhost），且不得包含查询参数或内嵌密钥。'},
         )
     return cleaned
 
@@ -145,7 +184,7 @@ def update_cached_account(session_file: Path | None, account: dict | None) -> No
         return
     saved['account'] = account
     saved['updated_at'] = datetime.now(timezone.utc).isoformat()
-    atomic(session_file, saved)
+    atomic_private(session_file, saved)
 
 
 def active_ai_provider(session_file: Path | None) -> tuple[dict, str] | None:
@@ -190,13 +229,7 @@ class CloudAccountService:
 
     def _save(self, payload: dict) -> None:
         # Never persist user plaintext password or server keys; only gateway-issued session token.
-        self.session_file.parent.mkdir(parents=True, exist_ok=True)
-        atomic(self.session_file, payload)
-        if os.name != 'nt':
-            try:
-                self.session_file.chmod(0o600)
-            except OSError:
-                pass
+        atomic_private(self.session_file, payload)
 
     @staticmethod
     def _project_account(raw: dict) -> CloudAccountSummary:

@@ -280,14 +280,75 @@ def run_group(root,token):
     return result
 
 
-def collect(root,destination):
+def _collect_scoped_paths(root,token):
+    sub_token=str(UUID(token))
+    sub_dir=root/'submissions'/sub_token
+    if not (sub_dir/'submission.json').is_file():
+        raise ValueError('Authorized submission record missing: '+sub_token)
+    saved=read(sub_dir/'submission.json')
+    if saved.get('token') and str(UUID(str(saved['token'])))!=sub_token:
+        raise ValueError('Submission token mismatch')
+    plan=read(root/'plan.json')
+    samples=plan.get('samples') or []
+    indices=(saved.get('request') or {}).get('indices') or []
+    if not indices or any(type(i) is not int or not 0<=i<len(samples) for i in indices):
+        raise ValueError('Invalid authorized submission indices')
+    selected=[]
+    for path in sorted(sub_dir.rglob('*')):
+        selected.append(path)
+    schema=plan.get('schema_version')
+    if schema=='cablesim.dataset-plan/1':
+        case_ids={str(samples[i]['case_id']) for i in indices}
+        referenced_raw=set()
+        for cid in sorted(case_ids):
+            sample_row=root/'samples'/(cid+'.json')
+            if sample_row.is_file():
+                selected.append(sample_row)
+                raw_rel=read(sample_row).get('raw_result')
+                if isinstance(raw_rel,str) and raw_rel.startswith('raw/'):
+                    candidate=(root/raw_rel).resolve()
+                    if candidate.is_file() and candidate.is_relative_to((root/'raw').resolve()):
+                        referenced_raw.add(candidate)
+            err_file=root/'worker-errors'/(cid+'.json')
+            if err_file.is_file():selected.append(err_file)
+            attempts_dir=root/'attempts'/cid
+            if attempts_dir.is_dir():selected.extend(sorted(attempts_dir.rglob('*')))
+        raw_dir=root/'raw'
+        if raw_dir.is_dir():
+            patterns=[re.compile('^'+re.escape(cid)+r'-attempt-\d+\.json\.gz$') for cid in sorted(case_ids)]
+            for path in sorted(raw_dir.iterdir()):
+                if path.is_file() and (path.resolve() in referenced_raw or any(p.fullmatch(path.name) for p in patterns)):
+                    selected.append(path)
+    elif schema=='cablesim.remote-run-plan/1' and plan.get('case_array'):
+        case_ids={str(samples[i]['case_id']) for i in indices}
+        for cid in sorted(case_ids):
+            case_raw=root/'raw'/cid
+            if case_raw.is_dir():selected.extend(sorted(case_raw.rglob('*')))
+            err_file=root/'worker-errors'/(cid+'.json')
+            if err_file.is_file():selected.append(err_file)
+    else:
+        raw_dir=root/'raw'
+        if raw_dir.is_dir():
+            selected.extend(p for p in sorted(raw_dir.iterdir()) if p.is_file())
+    return selected
+
+
+def collect(root,destination,token=None):
     # Numeric result payloads are already gzip-compressed. Fast outer
     # compression avoids spending collection time recompressing those bytes.
+    if token is not None:
+        candidates=_collect_scoped_paths(root,token)
+    else:
+        candidates=[path for name in ('samples','raw','attempts','submissions','worker-errors')
+                    for path in sorted((root/name).rglob('*'))]
+    seen=set()
     with tarfile.open(destination,'w:gz',compresslevel=1) as archive:
-        for name in ('samples','raw','attempts','submissions','worker-errors'):
-            for path in sorted((root/name).rglob('*')):
-                if path.is_file() and path.suffix not in ('.lock','.part') and '__pycache__' not in path.parts:
-                    archive.add(path,arcname=path.relative_to(root).as_posix(),recursive=False)
+        for path in candidates:
+            if path.is_file() and path.suffix not in ('.lock','.part') and '__pycache__' not in path.parts:
+                arcname=path.relative_to(root).as_posix()
+                if arcname not in seen:
+                    seen.add(arcname)
+                    archive.add(path,arcname=arcname,recursive=False)
     path=Path(destination)
     return {'path':str(path),'sha256':sha256(path.read_bytes()).hexdigest(),'size_bytes':path.stat().st_size}
 
@@ -295,7 +356,7 @@ def collect(root,destination):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=['stage','submit','accounting','collect','run-group','cancel'])
-    parser.add_argument('root');parser.add_argument('value');parser.add_argument('--sha256')
+    parser.add_argument('root');parser.add_argument('value');parser.add_argument('--sha256');parser.add_argument('--token')
     args=parser.parse_args();root=validate_root(args.root);root.mkdir(parents=True,exist_ok=True)
     try:
         if args.action=='stage':result=unpack(root,args.value,args.sha256)
@@ -303,7 +364,7 @@ def main():
         elif args.action=='accounting':result=accounting(root,args.value)
         elif args.action=='cancel':result=cancel(root,args.value)
         elif args.action=='run-group':result=run_group(root,args.value)
-        else:result=collect(root,args.value)
+        else:result=collect(root,args.value,args.token)
         print(json.dumps({'ok':True,'result':result},ensure_ascii=False))
         if args.action=='run-group' and result.get('failures'):raise SystemExit(1)
     except Exception as exc:
