@@ -143,7 +143,7 @@ export function extractResultBreakdowns(
               {
                 id: 't4',
                 shortLabel: 'T4',
-                label: 'T4 外部（含互热）',
+                label: 'T4 外部·含互热',
                 value: cT4,
                 singleCableValue: singleCableT4,
                 note: t4Note,

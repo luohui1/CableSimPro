@@ -200,7 +200,7 @@ test("热阻与损耗分解只读取保存输出，缺项时拒绝制图并点�
   if (mutual.thermal.available) {
     const t4Seg = mutual.thermal.segments.find((s) => s.id === "t4");
     assert.ok(t4Seg);
-    assert.equal(t4Seg.label, "T4 外部（含互热）");
+    assert.equal(t4Seg.label, "T4 外部·含互热");
     assert.equal(t4Seg.value, 1.88);
     assert.equal(t4Seg.singleCableValue, 0.627);
     assert.ok(t4Seg.note && t4Seg.note.includes("1.880") && t4Seg.note.includes("0.627"));

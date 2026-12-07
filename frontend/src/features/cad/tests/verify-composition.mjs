@@ -80,7 +80,7 @@ try {
             await expect(page.locator('[data-section-detail=A]')).toHaveCount(1);
             const diameters = await page.locator('[data-section-detail=A] .drawing-cable-shapes').evaluateAll(nodes => nodes.map(n => { const b = n.getBBox(); return b.width; }));
             assert.ok(Math.min(...diameters) >= 24, `${label}: minimum cable diameter ${Math.min(...diameters)}`);
-            assert.equal(await page.locator('.drawing-object-label:not([data-result-label])').count(), documents[kind].sections[0].placements.length + (documents[kind].sections[0].enclosures || []).length, label);
+            assert.equal(await page.locator('.drawing-object-label').count(), documents[kind].sections[0].placements.length + (documents[kind].sections[0].enclosures || []).length, label);
             if (kind === 'trefoil' && ['success', 'historical'].includes(state)) {
               assert.equal(Object.keys(annotations[kind] || {}).length, 3, 'Need three temperatures from a verified saved run');
               await expect(page.locator('[data-result-label]')).toHaveCount(3);

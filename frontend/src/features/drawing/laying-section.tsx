@@ -9,7 +9,8 @@ import { SectionLabels, enclosureNumber } from './section-labels';
 import { displayName } from '@/lib/display-names';
 import { DimensionEditor, DimensionInput } from './dimension-editor';
 import { Dialog } from '@/components/ui/dialog';
-import { moveSelection, sectionGeometry, validateSectionEdit } from './section-geometry';
+import { moveSelection, sectionGeometry, validateSectionEdit, type PlacedCable } from './section-geometry';
+import type { CadThermal } from '../cad/types';
 import { savedThermal } from '../cad/saved-thermal';
 import { TemperatureSlice } from '../cad/temperature-slice';
 import { temperatureRgb as turbo } from '../cad/difference-colormap';
@@ -218,9 +219,9 @@ export function LayingSection(input: LayingSectionProps) {
               </svg>
             </>}
     </div></ContextMenuTrigger><ContextMenuContent><ContextMenuItem onSelect={()=>setView(null)}>适配敷设截面</ContextMenuItem><ContextMenuItem disabled={!selected||!editable} onSelect={()=>editSelected()}>编辑所选对象尺寸</ContextMenuItem><ContextMenuItem disabled={!selected} onSelect={()=>props.onSelectionChange?.(null)}>清除选择</ContextMenuItem>{selected&&props.onObjectCommand&&props.objectCommands?.includes('delete')&&<ContextMenuItem disabled={!editable} onSelect={()=>props.onObjectCommand?.('delete',selected)}>删除所选对象</ContextMenuItem>}</ContextMenuContent></ContextMenu>
-    {detail&&thermal&&<div className="drawing-result-reference" aria-label="温度色标"><span>温度 / °C</span><span>{formatNumber(thermal.minimum,1)}</span><svg className="drawing-temperature-ramp" viewBox="0 0 160 12" aria-hidden="true">{Array.from({length:32},(_,i)=><rect key={i} x={i*5} width="5.5" height="12" fill={'#'+turbo(thermal.minimum===thermal.maximum ? .5 : i/31).map(v=>Math.round(v*255).toString(16).padStart(2,'0')).join('')} />)}</svg><span>{formatNumber(thermal.maximum,1)}</span>{!thermal.triangles.length&&<span role="status">尚无土壤温度场</span>}</div>}
+    {detail && thermal && <TemperatureReference thermal={thermal} cables={currentGeometry?.cables || []} compact={false} showMissingFieldStatus />}
     {composition?.compact&&section?.kind==='ground'&&currentGeometry?.cables[0]&&<div className="drawing-compact-reference">局部截面 · 地表 ±0.000 m · 中心埋深 {formatNumber(-(currentGeometry.cables.find(c=>c.id===selected?.id)||currentGeometry.cables[0]).z,3)} m{thermal&&!thermal.triangles.length&&<span role="status" title="保存运行未提供土壤温度场工件；已标出导体温度。">尚无土壤温度场</span>}{dimensions.filter(d=>d.selection.id===selected?.id&&d.field!=='depth').map(d=><span key={d.field}> · {d.label} {formatNumber(d.valueM,3)} m</span>)}</div>}
-    {composition?.compact&&thermal&&<div className="drawing-result-reference" aria-label="温度色标"><span>°C {formatNumber(thermal.minimum,1)}</span><svg className="drawing-temperature-ramp" viewBox="0 0 160 12" aria-label="温度色标">{Array.from({length:32},(_,i)=><rect key={i} x={i*5} width="5.5" height="12" fill={'#'+turbo(thermal.minimum===thermal.maximum ? .5 : i/31).map(v=>Math.round(v*255).toString(16).padStart(2,'0')).join('')} />)}</svg><span>{formatNumber(thermal.maximum,1)}</span></div>}
+    {composition?.compact && thermal && <TemperatureReference thermal={thermal} cables={currentGeometry?.cables || []} compact showMissingFieldStatus={false} />}
     {!composition?.compact && dimensions.some(dimension => dimension.outside) && <div className="drawing-overflow-dimensions" aria-label="图外尺寸标注">{dimensions.filter(dimension => dimension.outside).map(dimension => <Button key={`${dimension.selection.kind}/${dimension.selection.id}/${dimension.field}`} size="compact" variant="ghost" disabled={!editable}
       onClick={() => setEditing(dimension)}>{currentGeometry?.cables.find(cable => cable.id === dimension.selection.id)?.label || dimension.selection.id} · {dimension.label} {formatNumber(dimension.valueM, 3)} m</Button>)}</div>}
     {!detail && !composition?.compact && !error && state !== 'empty' && currentGeometry && displayed && <SectionOverview section={displayed}
@@ -230,6 +231,81 @@ export function LayingSection(input: LayingSectionProps) {
       <span>{snap ? `捕捉 ${(props.snapStepM ?? .001) * 1000} mm` : '捕捉关闭'}</span><span>{selected ? selectedName : '选择对象查看尺寸'}</span></div>
     {!!section?.enclosures?.length && <div className="drawing-enclosure-legend" aria-label="排管编号图例">{section.enclosures.map((e,i)=><span key={e.id}>{enclosureNumber(i)} {displayName(e.id)}</span>)}</div>}
   </div>;
+}
+
+function TemperatureReference({
+  thermal,
+  cables,
+  compact,
+  showMissingFieldStatus,
+}: {
+  thermal: CadThermal;
+  cables: readonly PlacedCable[];
+  compact: boolean;
+  showMissingFieldStatus: boolean;
+}) {
+  const minText = formatNumber(thermal.minimum, 1);
+  const maxText = formatNumber(thermal.maximum, 1);
+  const isUniform = thermal.minimum === thermal.maximum || minText === maxText;
+  if (isUniform) {
+    const dotColor =
+      '#' +
+      turbo(0.5)
+        .map(v => Math.round(v * 255).toString(16).padStart(2, '0'))
+        .join('');
+    const isThreePhase =
+      thermal.conductors.length === 3 || (cables.length === 1 && cables[0].label === '三芯');
+    const uniformText = isThreePhase
+      ? `三相导体均为 ${maxText} °C`
+      : thermal.conductors.length === 1
+        ? `导体温度 ${maxText} °C`
+        : `各相导体均为 ${maxText} °C`;
+    return (
+      <div className="drawing-result-reference" aria-label="温度色标">
+        <span className="drawing-temperature-uniform">
+          <svg className="drawing-temperature-dot" viewBox="0 0 10 10" aria-hidden="true">
+            <circle cx="5" cy="5" r="4.5" fill={dotColor} />
+          </svg>
+          <span>{uniformText}</span>
+        </span>
+        {showMissingFieldStatus && !thermal.triangles.length && (
+          <span role="status">尚无土壤温度场</span>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="drawing-result-reference" aria-label="温度色标">
+      {compact ? (
+        <span>°C {minText}</span>
+      ) : (
+        <>
+          <span>温度 / °C</span>
+          <span>{minText}</span>
+        </>
+      )}
+      <svg className="drawing-temperature-ramp" viewBox="0 0 160 12" aria-hidden="true">
+        {Array.from({ length: 32 }, (_, i) => (
+          <rect
+            key={i}
+            x={i * 5}
+            width="5.5"
+            height="12"
+            fill={
+              '#' +
+              turbo(i / 31)
+                .map(v => Math.round(v * 255).toString(16).padStart(2, '0'))
+                .join('')
+            }
+          />
+        ))}
+      </svg>
+      <span>{maxText}</span>
+      {showMissingFieldStatus && !thermal.triangles.length && (
+        <span role="status">尚无土壤温度场</span>
+      )}
+    </div>
+  );
 }
 
 function SectionGrid({ view, size }: { view: DrawingView; size: { width: number; height: number } }) {

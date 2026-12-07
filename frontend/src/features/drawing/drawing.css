@@ -74,16 +74,17 @@
 .drawing-layer-numbers g.is-selected circle.drawing-layer-anchor{fill:var(--text)}
 .workbench-canvas .laying-section > .drawing-toolbar{top:calc(var(--space-12) + var(--space-1))}
 .drawing-detail-field{position:relative;width:100%;height:100%;pointer-events:none}
-.drawing-object-label{pointer-events:none;font-variant-numeric:tabular-nums}
-.drawing-object-label path{fill:none;stroke:var(--text-secondary);stroke-width:.75}
+.drawing-object-label{font-variant-numeric:tabular-nums}
+.drawing-object-label path{fill:none;stroke:var(--text-secondary);stroke-width:.75;pointer-events:none}
 .drawing-object-label rect{fill:var(--panel);stroke:none}
 .drawing-object-label text{fill:var(--text);font:inherit}
 .drawing-object-label.is-limiting text{font-weight:var(--weight-strong)}
-.drawing-object-label[data-result-label] .drawing-temp-capsule{fill:var(--capsule-glass-bg);stroke:var(--card-glass-border);stroke-width:1;filter:var(--capsule-glass-shadow)}
-.drawing-object-label[data-result-label] .drawing-temp-capsule-edge{fill:none;stroke:var(--card-glass-edge);stroke-width:1}
-.drawing-object-label[data-result-label] .drawing-temp-dot{fill:var(--temperature-3)}
-.drawing-object-label[data-result-label] .drawing-temp-dot.is-limiting{fill:var(--temperature-4)}
-.drawing-object-label[data-result-label] text{font-size:var(--text-note);font-weight:var(--weight-strong);fill:var(--text)}
+.drawing-object-label.is-capsule .drawing-temp-capsule{fill:var(--capsule-glass-bg);stroke:var(--card-glass-border);stroke-width:1;filter:var(--capsule-glass-shadow)}
+.drawing-object-label.is-capsule .drawing-temp-capsule-edge{fill:none;stroke:var(--card-glass-edge);stroke-width:1;pointer-events:none}
+.drawing-object-label.is-capsule .drawing-temp-dot{fill:var(--temperature-3)}
+.drawing-object-label.is-capsule .drawing-temp-dot.is-limiting{fill:var(--temperature-4)}
+.drawing-object-label.is-capsule text{font-size:var(--text-note);font-weight:var(--weight-normal);fill:var(--text)}
+.drawing-object-label[data-result-label] text{font-weight:var(--weight-strong)}
 .drawing-limit-mark{fill:var(--text)}
 .composition-gallery .canvas-gallery-stage{width:min(100%,calc(var(--space-12)*18));height:calc(var(--space-12)*9);flex:none;align-self:center}
 .composition-gallery[data-height=compact] .canvas-gallery-stage{height:calc(var(--space-12)*6)}
@@ -120,3 +121,5 @@
 .drawing-compact-layer>span{font-size:var(--text-note);color:var(--text-secondary);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .drawing-layer-detail,.drawing-result-reference,.drawing-compact-reference{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-1) var(--space-2);border-top:1px solid var(--line);flex-shrink:0;overflow:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
 .drawing-temperature-ramp{display:inline-block;width:calc(var(--space-12)*3);height:var(--space-3);flex-shrink:0}
+.drawing-temperature-uniform{display:inline-flex;align-items:center;gap:var(--space-2);color:var(--text)}
+.drawing-temperature-dot{display:inline-block;width:calc(var(--space-2) + var(--space-1)/2);height:calc(var(--space-2) + var(--space-1)/2);flex-shrink:0}
