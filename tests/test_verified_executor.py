@@ -142,6 +142,8 @@ def test_explicit_db_path_overrides_inherited_environment_for_runtime_dirs(tmp_p
     expected_root = explicit_db.resolve().parent / 'runtime'
     try:
         assert research.runtime_root == expected_root
+        assert research.executor.local.jobs_root == expected_root / 'study-jobs'
+        assert (expected_root / 'study-jobs').is_dir()
         assert research.resident_runner.root == expected_root / 'study-workers'
         assert previews.jobs == expected_root / 'cad-jobs'
         assert previews.runner.root == expected_root / 'cad-workers'
@@ -180,6 +182,8 @@ def test_memory_and_pathless_stores_use_private_runtime_root_deleted_on_close(tm
         assert second.runtime_root.parent == tmp_path
         assert second.runtime_root.name.startswith('cablesim-runtime-')
         assert first.runtime_root != second.runtime_root
+        assert first.executor.local.jobs_root == first.runtime_root / 'study-jobs'
+        assert (first.runtime_root / 'study-jobs').is_dir()
         assert first.resident_runner.root == first.runtime_root / 'study-workers'
         assert previews.jobs == first.runtime_root / 'cad-jobs'
         assert previews.runner.root == first.runtime_root / 'cad-workers'
@@ -282,20 +286,25 @@ def test_study_workers_create_and_run_when_program_root_is_unwritable(tmp_path):
             assert expected_runtime.name.startswith('cablesim-runtime-')
             close_extra = store.close
 
+        expected_jobs = expected_runtime / 'study-jobs'
         expected_workers = expected_runtime / 'study-workers'
         try:
+            assert research.executor.local.jobs_root.resolve() == expected_jobs
+            assert expected_jobs.is_dir()
             assert research.resident_runner.root.resolve() == expected_workers
             run = research.executor.run('cablesim.iec60287', 'reference-rating',
                                         [{'case_id': 'a', 'input': synthetic_iec}])
             assert run.cases[0].status == 'succeeded'
             assert run.environment['resident_profiling']['resident'] is True
             assert expected_workers.is_dir() and any(expected_workers.iterdir())
+            assert not any(expected_jobs.iterdir())
             assert not (bundle / '.tmp').exists()
         finally:
             research.close()
             close_extra()
         if mode == 'env':
             assert not any(expected_workers.iterdir())
+            assert not any(expected_jobs.iterdir())
         else:
             assert not research.runtime_root.exists()
     """)
@@ -325,3 +334,163 @@ def test_study_workers_create_and_run_when_program_root_is_unwritable(tmp_path):
         )
         assert second.returncode == 0, second.stdout + second.stderr
 
+
+@pytest.mark.parametrize('use_explicit_db', [False, True])
+def test_real_study_run_places_job_dirs_under_runtime_study_jobs(tmp_path, monkeypatch, use_explicit_db):
+    from pathlib import Path
+    import tempfile
+    from uuid import uuid4
+    from fastapi.testclient import TestClient
+    from backend.domain.migration import convert
+    from backend.kernel.candidates import apply
+    from backend.kernel.scenarios import METHOD_DEFAULTS, system_models
+    from backend.main import create_app
+    from backend.schemas import Scenario
+
+    system_temp = tmp_path / 'system-temp'
+    system_temp.mkdir()
+    monkeypatch.setattr(tempfile, 'tempdir', str(system_temp))
+
+    inherited_db = tmp_path / 'inherited-release/engineering.sqlite'
+    inherited_data = tmp_path / 'inherited-data'
+    monkeypatch.setenv('CABLESIM_DB', str(inherited_db))
+    monkeypatch.setenv('CABLESIM_DATASETS_DIR', str(tmp_path / 'datasets'))
+    monkeypatch.setenv('CABLESIM_DATA_DIR', str(inherited_data))
+
+    explicit_db = tmp_path / 'explicit-workspace/workspace.sqlite'
+    app = create_app(explicit_db) if use_explicit_db else create_app()
+    target_db = explicit_db if use_explicit_db else inherited_db
+    expected_root = target_db.resolve().parent / 'runtime'
+    expected_jobs = expected_root / 'study-jobs'
+
+    observed_jobs = []
+    local_executor = app.state.research.executor.local
+    original_runner = local_executor.process_runner
+
+    def observe_runner(arguments, *, cwd, **kwargs):
+        job = Path(cwd).resolve()
+        assert job.is_dir()
+        assert (job / 'input/request.json').is_file()
+        observed_jobs.append(job)
+        return original_runner(arguments, cwd=cwd, **kwargs)
+
+    monkeypatch.setattr(local_executor, 'process_runner', observe_runner)
+
+    raw = Scenario().model_dump(mode='json')
+    raw['cable']['r20_ohm_km'] = .0754
+    converted = convert(raw)
+    model = system_models()[0]
+    model_payload = {
+        **model['payload'],
+        'name': model['name'],
+        'version': model['version'],
+        'sources': {'/cable_type': {'kind': 'demo', 'reference': model['source'], 'reviewed': False}},
+    }
+    document = apply(converted['document'], {
+        'id': model['id'],
+        'state': 'demo',
+        'digest': model['content_sha256'],
+        'payload': model_payload,
+    })
+    document['circuits'][0]['bonding']['kind'] = 'both_ends'
+
+    with TestClient(app) as client:
+        assert app.state.research.runtime_root == expected_root
+        assert local_executor.jobs_root == expected_jobs
+        assert expected_jobs.is_dir()
+
+        workspace = client.post('/api/workspaces', json={})
+        assert workspace.status_code == 201, workspace.text
+        w = workspace.json()
+
+        pin = next(m['method'] for m in client.get('/api/methods').json() if m['method']['plugin_id'] == 'cablesim.iec60287')
+        study = client.post(f'/api/workspaces/{w["id"]}/studies', json={
+            'expected_revision': w['revision'],
+            'title': 'Study jobs root check',
+            'method': {**pin, 'capability': 'steady-rating'},
+            'input_source': 'study',
+            'method_input': document,
+            'parameters': deepcopy(METHOD_DEFAULTS['cablesim.iec60287']),
+        })
+        assert study.status_code == 201, study.text
+        s = study.json()
+
+        run = client.post(f'/api/workspaces/{w["id"]}/studies/{s["id"]}/runs', json={
+            'request_id': str(uuid4()),
+            'expected_revision': w['revision'],
+            'expected_study_revision': s['revision'],
+            'scope_acknowledged': True,
+            'lock_digest': s['lock']['digest'],
+        })
+        assert run.status_code == 200, run.text
+        body = run.json()
+        assert body['status'] == 'succeeded'
+        assert body['integrity'] == 'verified'
+
+    assert len(observed_jobs) >= 2
+    assert all(job.name.startswith('csp-job-') and job.parent == expected_jobs for job in observed_jobs)
+    assert not list(expected_jobs.iterdir())
+    assert not list(system_temp.iterdir())
+    if use_explicit_db:
+        assert not inherited_db.parent.exists()
+        assert not inherited_data.exists()
+
+
+def test_leading_space_relative_db_path_and_exact_uri_matching(tmp_path, monkeypatch):
+    from pathlib import Path
+    import tempfile
+    from types import SimpleNamespace
+    from backend.kernel.research import Research
+    from backend.main import create_app
+
+    monkeypatch.chdir(tmp_path)
+    system_temp = tmp_path / 'system-temp'
+    system_temp.mkdir()
+    monkeypatch.setattr(tempfile, 'tempdir', str(system_temp))
+    monkeypatch.setenv('CABLESIM_DB', str(tmp_path / 'inherited/engineering.sqlite'))
+
+    app = create_app(' workspace/project.sqlite')
+    research = app.state.research
+    previews = app.state.previews
+    expected_root = (tmp_path / ' workspace/runtime').resolve()
+    observed_jobs = []
+    local_executor = research.executor.local
+    original_runner = local_executor.process_runner
+
+    def observe_runner(arguments, *, cwd, **kwargs):
+        observed_jobs.append(Path(cwd).resolve())
+        return original_runner(arguments, cwd=cwd, **kwargs)
+
+    monkeypatch.setattr(local_executor, 'process_runner', observe_runner)
+    try:
+        assert expected_root.parent.name == ' workspace'
+        assert research._owns_runtime_root is False
+        assert research.runtime_root == expected_root
+        assert local_executor.jobs_root == expected_root / 'study-jobs'
+        assert (expected_root / 'study-jobs').is_dir()
+        assert research.resident_runner.root == expected_root / 'study-workers'
+        assert previews.jobs == expected_root / 'cad-jobs'
+        assert previews.runner.root == expected_root / 'cad-workers'
+        assert not (tmp_path / 'workspace').exists()
+        assert not (tmp_path / 'inherited').exists()
+
+        run = research.executor.run('cablesim.iec60287', 'reference-rating',
+                                    [{'case_id': 'a', 'input': deepcopy(SYNTHETIC_IEC)}])
+        assert run.cases[0].status == 'succeeded'
+        assert observed_jobs and all(job.parent == expected_root / 'study-jobs' for job in observed_jobs)
+        assert not list(system_temp.iterdir())
+    finally:
+        previews.close()
+        research.close()
+        app.state.workspace_store.close()
+    assert expected_root.is_dir()
+    assert not (tmp_path / 'workspace').exists()
+
+    uri_research = Research(SimpleNamespace(path='file:memdb1?mode=memory&cache=shared'))
+    try:
+        assert uri_research._owns_runtime_root is True
+        assert uri_research.runtime_root.parent == system_temp
+        assert uri_research.runtime_root.name.startswith('cablesim-runtime-')
+    finally:
+        uri_research.close()
+    assert not uri_research.runtime_root.exists()

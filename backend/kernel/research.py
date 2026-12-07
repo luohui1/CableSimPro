@@ -39,7 +39,7 @@ def encode(value):
 
 def _resolve_runtime_root(store):
     raw = getattr(store, 'path', None)
-    text = os.fsdecode(os.fspath(raw)).strip() if isinstance(raw, (str, os.PathLike)) else ''
+    text = os.fsdecode(os.fspath(raw)) if isinstance(raw, (str, os.PathLike)) else ''
     if text and text != ':memory:' and not text.startswith('file:') and Path(text).name:
         return Path(text).resolve().parent / 'runtime', False
     return Path(tempfile.mkdtemp(prefix='cablesim-runtime-')), True
@@ -71,8 +71,10 @@ class Research:
             from .hpc_executor import HpcExecutor
             from .verified_executor import VerifiedExecutor
             from ..plugin_host.resident import ResidentRunner
+            study_jobs = self.runtime_root / 'study-jobs'
+            study_jobs.mkdir(parents=True, exist_ok=True)
             self.resident_runner = ResidentRunner(self.runtime_root / 'study-workers')
-            executor = HpcExecutor(VerifiedExecutor(process_runner=self.resident_runner))
+            executor = HpcExecutor(VerifiedExecutor(jobs_root=study_jobs, process_runner=self.resident_runner))
         self.executor = executor
         self.owner_epoch = str(uuid4())
         self.prepared_candidates = {}
