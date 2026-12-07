@@ -174,8 +174,9 @@ try {
     .check();
   await page.getByRole("button", { name: "确认并运行", exact: true }).click();
   await ready();
-  await expect(page.getByRole("table", { name: "扫描点结果" })).toBeVisible();
-  await expect(page.getByRole("row")).toHaveCount(4);
+  const sweepGrid = page.getByRole("grid", { name: "扫描点结果" });
+  await expect(sweepGrid).toBeVisible();
+  await expect(sweepGrid.locator(".ag-row.data-row")).toHaveCount(3);
   await variants("sweep-success");
   await capture("sweep");
   checks.push("扫描草稿跨模块保留、Ctrl+S保存、真实IEC三点运行");

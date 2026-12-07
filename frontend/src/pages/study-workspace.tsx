@@ -207,6 +207,10 @@ export function StudyWorkspace(): ReactElement {
   const [inputSelection, setInputSelection] = useState<
     InputSelection | undefined
   >();
+  const [resultCircuit, setResultCircuit] = useState<{
+    scopeKey: string;
+    circuitId: string;
+  }>({ scopeKey: "", circuitId: "" });
   useEffect(() => {
     setInputSelection(undefined);
   }, [module, search.run]);
@@ -402,6 +406,10 @@ export function StudyWorkspace(): ReactElement {
   const preview = useStudyPreview({module,available:trialCapability?.preview===true && text(optionalRecord(trialPlugin?.execution_policy).backend)!=='slurm' &&
     !activeRun.viewingHistorical && !(search.run && (run?.freshness==='historical' || isVersionStale(run))) && singleAnswer(study) && module!=='report'});
   const shownRun=preview.result?.view || run;
+  const resultScopeKey = `${sid}:${text(run?.id)}`;
+  const activeResultCircuit = resultCircuit.scopeKey === resultScopeKey ? resultCircuit.circuitId : "";
+  const handleResultCircuitChange = (circuitId: string) =>
+    setResultCircuit({ scopeKey: resultScopeKey, circuitId });
   // 运行若带温度场工件（有限元，或插件输出的 IEC 土壤温度场），画布统一按 activeRun.caseId 定位当前工况，不另选邻近或内部参考工况
   const fieldCase = selectionContext
     ? (!selectionError ? activeRun.caseId || undefined : undefined)
@@ -707,7 +715,17 @@ export function StudyWorkspace(): ReactElement {
   const answer = pendingRun || !run ? null
     : savedMethod.capability === 'iec-thermal-field' && module !== 'report' ? <FemConclusionBar run={run} />
     : module === "selection" && view && !selectionError ? <StudySelection theme={theme} run={run} selectedId={selectedRow?.id} onSelect={selectCandidate} dirty={context.dirty} part="conclusion" />
-    : module === 'ampacity' ? <StudyResults run={shownRun} caseId={activeRun.caseId} onCaseChange={selectCase} onSelect={inputProps.onSelect} part="conclusion" />
+    : module === 'ampacity' ? (
+      <StudyResults
+        run={run}
+        caseId={activeRun.caseId}
+        onCaseChange={selectCase}
+        chosenCircuit={activeResultCircuit}
+        onCircuitChange={handleResultCircuitChange}
+        onSelect={inputProps.onSelect}
+        part="conclusion"
+      />
+    )
     : moduleBehavior.resultConclusion.has(module) ? <SavedRunConclusion run={run} />
         : null;
   // 命令栏：只放“做什么”——保存、运行、交付；最右侧给出当前状态
@@ -1461,7 +1479,17 @@ export function StudyWorkspace(): ReactElement {
               "sheath-losses",
               "electrothermal",
             ].includes(module) ? (
-            <StudyResults run={run} caseId={activeRun.caseId} onCaseChange={selectCase} onSelect={inputProps.onSelect} onAskAgent={handleAskAgent} part="details" emptyState={startGuideEmptyState} />
+            <StudyResults
+              run={run}
+              caseId={activeRun.caseId}
+              onCaseChange={selectCase}
+              chosenCircuit={activeResultCircuit}
+              onCircuitChange={handleResultCircuitChange}
+              onSelect={inputProps.onSelect}
+              onAskAgent={handleAskAgent}
+              part="details"
+              emptyState={startGuideEmptyState}
+            />
           ) : module === "selection" && tab === "results" ? (
             selectionError ? (
               <ErrorState

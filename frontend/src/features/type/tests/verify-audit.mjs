@@ -33,8 +33,8 @@ try {
         await page.getByRole('row',{name:'3 绝缘',exact:true}).getByRole('cell').first().click();await expect(canvas.locator('[data-layer-leader],.drawing-compact-layers button')).toHaveCount(1);
       }
       if(module==='rating-table') {
-        const table=page.getByRole('table',{name:'载流量表',exact:true});await expect(table).toBeVisible();
-        for(const label of ['允许电流 / A','状态','余量 / A']) {
+        const table=page.getByRole('grid',{name:'载流量表',exact:true});await expect(table).toBeVisible();
+        for(const label of ['允许电流 (A)','状态','余量 (A)']) {
           const h=await table.getByRole('columnheader',{name:label,exact:true}).boundingBox();assert.ok(h&&h.x+h.width<width,'Result columns visible before conditions');
         }
         assert.equal(await table.locator('details[open]').count(),0,'Conditions are folded by default');

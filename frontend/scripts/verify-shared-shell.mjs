@@ -158,7 +158,7 @@ async function states() {
           else if (state === 'error') await expect(region.getByRole('button', { name: '重新读取', exact: true })).toBeVisible();
           else if (state === 'empty') await expect(region.getByText(route === '/' ? '还没有研究或型号设计。' : '还没有运行。在研究或型号里预检并运行后会出现在这里。', { exact: true })).toBeVisible();
           else {
-            await expect(region.getByRole('table')).toBeVisible();
+            await expect(region.getByRole(route === '/' ? 'table' : 'grid')).toBeVisible();
             if (state === 'historical') await expect(region.getByText('历史', { exact: true }).first()).toBeVisible();
           }
           await assertLayout(page, name + ' ' + state, { includeFrames: false });
@@ -169,7 +169,7 @@ async function states() {
   }
   report.checks.push('首页与运行列表两种尺寸、深浅主题、空/加载/错误/成功/历史自动断言；接口故障与状态投影仅浏览器注入，无数据库写入');
   await page.setViewportSize(sizes[0]); await go('/?theme=light'); await expect(page.locator('.home-domains').getByText('正在读取计数')).toHaveCount(0); await shot('home-light');
-  await go('/runs?theme=light'); await expect(page.getByRole('table', { name: '运行', exact: true })).toBeVisible(); await expect(page.getByText('正在读取方法与结论', { exact: true })).toHaveCount(0); await shot('runs-light');
+  await go('/runs?theme=light'); await expect(page.getByRole('grid', { name: '运行', exact: true })).toBeVisible(); await expect(page.getByText('正在读取方法与结论', { exact: true })).toHaveCount(0); await shot('runs-light');
   assert.deepEqual(report.writes, []);
 }
 async function drawer() {
@@ -206,7 +206,10 @@ async function drawer() {
         if (state === 'loading') await expect(dialog.getByText('正在读取运行记录', { exact: true })).toBeVisible();
         else if (state === 'error') await expect(dialog.getByRole('button', { name: '重新读取', exact: true })).toBeVisible();
         else if (state === 'empty') await expect(dialog.getByText('尚无运行记录', { exact: true })).toBeVisible();
-        else await expect(dialog.getByRole('heading', { name: '对比两次运行', exact: true })).toBeVisible();
+        else {
+          await expect(dialog.getByRole('region', { name: '选择运行对比', exact: true })).toBeVisible();
+          await expect(dialog.getByRole('grid', { name: '运行记录列表', exact: true })).toBeVisible();
+        }
         const framing = await dialog.evaluate(node => {
           const box = node.getBoundingClientRect(), close = node.querySelector('.drawer-close')?.getBoundingClientRect();
           return { out: box.right > innerWidth + 1 || box.bottom > innerHeight + 1 || box.left < -1, width: box.width, close: !!close && close.top >= box.top && close.top < box.top + 64 && close.right <= box.right };

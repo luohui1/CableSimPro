@@ -1,0 +1,65 @@
+.iec-formula-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--card-glass-border);
+  border-radius: var(--radius-surface);
+  background: var(--card-glass-bg);
+  backdrop-filter: var(--card-glass-backdrop);
+  -webkit-backdrop-filter: var(--card-glass-backdrop);
+  box-shadow: var(--card-glass-shadow);
+}
+
+.iec-formula-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.iec-formula-header h3 {
+  margin: 0;
+  font-size: var(--text-note);
+  font-weight: var(--weight-strong);
+  color: var(--text);
+}
+
+.iec-formula-clause {
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.iec-formula-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-input);
+  background: var(--card-glass-inset);
+  overflow-x: auto;
+}
+
+.iec-formula-row-label {
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.iec-formula-math {
+  color: var(--text);
+  font-size: var(--text-body);
+  line-height: 1.6;
+}
+
+.iec-formula-math .katex-display {
+  margin: 0;
+  text-align: left;
+}
+
+.iec-formula-note {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}

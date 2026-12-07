@@ -1026,6 +1026,18 @@ test("阻断 2：Agent 运行绑定验证——挂载真实 AgentEmbed 并在同
   }
 });
 
+function findResultElement(node, label) {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findResultElement(child, label);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (node?.props?.label === label) return node;
+  return node?.props ? findResultElement(node.props.children, label) : null;
+}
+
 test("阻断 3：多工况切换单一来源——结果下拉框更新 search.case，结论条、结果明细、历史摘要与 Agent 统一消费校验后的 activeRun.caseId", async () => {
   const React = (await import("react")).default;
   const { renderToStaticMarkup } = await import("react-dom/server");
@@ -1132,8 +1144,9 @@ test("阻断 3：多工况切换单一来源——结果下拉框更新 search.c
           part: "conclusion",
         }),
       );
-      const detailsHtml = renderToStaticMarkup(
-        React.createElement(StudyResults, {
+      let details;
+      function CaptureDetails() {
+        details = StudyResults({
           run: active.run,
           caseId: active.caseId,
           onCaseChange: (next) => {
@@ -1141,28 +1154,33 @@ test("阻断 3：多工况切换单一来源——结果下拉框更新 search.c
           },
           onSelect: () => {},
           part: "details",
-        }),
-      );
-      return { active, conclusionHtml, detailsHtml };
+        });
+        return details;
+      }
+      renderToStaticMarkup(React.createElement(CaptureDetails));
+      // AG Grid 的实际数据行由客户端渲染，直接校验传入网格的数据。
+      const grid = findResultElement(details, "研究物理量结果 · 电气参数");
+      const caseSelector = findResultElement(details, "运行工况");
+      return { active, conclusionHtml, rows: grid.props.rows, caseSelector };
     };
 
     const initial = computeView();
     assert.equal(initial.active.caseId, "case-a");
     assert.match(initial.conclusionHtml, /512/);
-    assert.match(initial.detailsHtml, /512/);
+    assert.deepEqual(initial.rows.map((row) => row.value), [512]);
     assert.equal(
       initial.active.snapshotSummary.items.find((i) => i.label === "型号")
         ?.value,
       "型号 A（240）",
     );
 
-    // 模拟结果表“运行工况”下拉框切换到 case-b（写回 search.case）
-    searchCase = "case-b";
+    initial.caseSelector.props.onChange("case-b");
+    assert.equal(searchCase, "case-b");
     const switched = computeView();
     assert.equal(switched.active.caseId, "case-b");
     assert.match(switched.conclusionHtml, /648/);
     assert.doesNotMatch(switched.conclusionHtml, /512/);
-    assert.match(switched.detailsHtml, /648/);
+    assert.deepEqual(switched.rows.map((row) => row.value), [648]);
     assert.equal(
       switched.active.snapshotSummary.items.find((i) => i.label === "型号")
         ?.value,
@@ -2014,33 +2032,19 @@ test("预审 2 阻断 3：选型无推荐不伪造默认候选、收敛参考温
     switched.push(next);
     currentCase = next;
   };
-  let failedTree = null;
-  function CaptureFailedTree() {
-    failedTree = StudyResults({
+  let resultTree = null;
+  function CaptureResultTree() {
+    resultTree = StudyResults({
       run: mixedResultsRun,
       caseId: currentCase,
       onCaseChange: handleCaseChange,
       onSelect: () => {},
       part: "details",
     });
-    return failedTree;
+    return resultTree;
   }
-  renderToStaticMarkup(React.createElement(CaptureFailedTree));
-  const findSelectElement = (node) => {
-    if (!node || typeof node !== "object") return null;
-    if (Array.isArray(node)) {
-      for (const child of node) {
-        const found = findSelectElement(child);
-        if (found) return found;
-      }
-      return null;
-    }
-    if (node.props?.label === "运行工况" && typeof node.props?.onChange === "function") {
-      return node;
-    }
-    return findSelectElement(node.props?.children);
-  };
-  const caseSelectEl = findSelectElement(failedTree);
+  renderToStaticMarkup(React.createElement(CaptureResultTree));
+  const caseSelectEl = findResultElement(resultTree, "运行工况");
   assert.ok(caseSelectEl, "失败工况下必须保留 label=\"运行工况\" 的 Select 组件");
   assert.equal(caseSelectEl.props.value, "case-fail");
   assert.equal(caseSelectEl.props.options.length, 2);
@@ -2048,15 +2052,8 @@ test("预审 2 阻断 3：选型无推荐不伪造默认候选、收敛参考温
   assert.deepEqual(switched, ["case-ok"]);
   assert.equal(currentCase, "case-ok");
 
-  const recoveredHtml = renderToStaticMarkup(
-    React.createElement(StudyResults, {
-      run: mixedResultsRun,
-      caseId: currentCase,
-      onCaseChange: handleCaseChange,
-      onSelect: () => {},
-      part: "details",
-    }),
-  );
+  const recoveredHtml = renderToStaticMarkup(React.createElement(CaptureResultTree));
   assert.doesNotMatch(recoveredHtml, /所选工况未成功/);
-  assert.match(recoveredHtml, /515/);
+  const recoveredGrid = findResultElement(resultTree, "研究物理量结果 · 电气参数");
+  assert.deepEqual(recoveredGrid.props.rows.map((row) => row.value), [515]);
 });

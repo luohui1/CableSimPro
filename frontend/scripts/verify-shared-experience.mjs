@@ -98,7 +98,7 @@ async function fiveStates() {
 
 async function runsOnly() {
   await matrix('/runs', '运行结论摘要', async () => {
-    const table = page.getByRole('table', { name: '运行', exact: true });
+    const table = page.getByRole('grid', { name: '运行', exact: true });
     await expect(table).toBeVisible(); await expect(page.getByText('正在读取方法与结论', { exact: true })).toHaveCount(0);
     await expect(table).not.toContainText('可用结论数');
     await expect(table).not.toContainText('不满足项数');
@@ -177,9 +177,9 @@ try {
   await matrix('/runs', '运行摘要', async () => {
     await expect(page.getByRole('columnheader', { name: '结论摘要', exact: true })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: '方法', exact: true })).toBeVisible();
-    if (report.runEvidence) await expect(page.getByRole('table', { name: '运行', exact: true })).toContainText(report.runEvidence.method);
+    if (report.runEvidence) await expect(page.getByRole('grid', { name: '运行', exact: true })).toContainText(report.runEvidence.method);
   });
-  await page.setViewportSize(sizes[0]); await go('/runs?theme=light'); await expect(page.getByRole('table', { name: '运行', exact: true })).toBeVisible(); await expect(page.getByText('正在读取方法与结论', { exact: true })).toHaveCount(0); await shot('runs-light');
+  await page.setViewportSize(sizes[0]); await go('/runs?theme=light'); await expect(page.getByRole('grid', { name: '运行', exact: true })).toBeVisible(); await expect(page.getByText('正在读取方法与结论', { exact: true })).toHaveCount(0); await shot('runs-light');
   report.checks.push('运行名称、方法版本、结论摘要从实际保存运行读取；没有封存摘要时明确缺项');
   }
 

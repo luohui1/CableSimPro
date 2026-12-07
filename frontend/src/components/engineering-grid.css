@@ -1,0 +1,117 @@
+.engineering-grid-wrap {
+  width: 100%;
+  min-width: 0;
+}
+
+.engineering-grid {
+  width: 100%;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.engineering-grid .ag-root-wrapper {
+  border-color: var(--line);
+  border-radius: var(--radius-input);
+  background: var(--panel);
+}
+
+.engineering-grid .ag-header {
+  min-height: var(--grid-header-compact);
+  border-bottom-color: var(--line);
+  background: var(--fill);
+}
+
+.engineering-grid .ag-header-cell {
+  font-size: var(--text-caption);
+  font-weight: var(--weight-strong);
+  color: var(--text-secondary);
+}
+
+.engineering-grid-header-text {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.engineering-grid-header-numeric .engineering-grid-header-text {
+  justify-content: flex-end;
+  text-align: right;
+}
+
+.engineering-grid-unit {
+  font-size: var(--text-caption);
+  font-weight: var(--weight-normal);
+  color: var(--text-weak);
+  white-space: nowrap;
+}
+
+.engineering-grid .ag-row {
+  min-height: var(--grid-row-compact);
+  font-size: var(--text-note);
+  color: var(--text);
+  border-bottom-color: var(--line);
+}
+
+.engineering-grid.is-interactive .ag-row {
+  cursor: pointer;
+}
+
+.engineering-grid.is-historical .ag-row {
+  color: var(--text-secondary);
+}
+
+.engineering-grid .ag-row.is-selected {
+  background: var(--fill);
+}
+
+.engineering-grid .ag-row.is-selected .ag-cell:first-child {
+  box-shadow: inset 2px 0 0 var(--text);
+}
+
+.engineering-grid .ag-cell {
+  display: flex;
+  align-items: center;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.engineering-grid .ag-cell.engineering-grid-numeric {
+  justify-content: flex-end;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.engineering-grid .ag-cell .object-link {
+  text-decoration: underline;
+  text-decoration-color: var(--control-border);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.engineering-grid .ag-cell .object-link:hover {
+  text-decoration-color: currentColor;
+}
+
+.engineering-grid .ag-cell .object-chip {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.engineering-grid .ag-cell .object-chip .object-link {
+  display: inline;
+  -webkit-line-clamp: unset;
+}
+
+.engineering-grid .ag-menu,
+.engineering-grid .ag-popup-child {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-surface);
+  box-shadow: var(--shadow-float-25d);
+}

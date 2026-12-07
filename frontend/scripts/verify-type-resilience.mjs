@@ -30,14 +30,16 @@ try {
     if (module === 'rating-table') await context.route(`**/api/design/workspaces/${wid}/rating-table-definition`, route => route.fulfill(json(study.definition)));
     await context.route(`**/api/workspaces/${wid}/studies/${study.id}/preflight?*`, route => route.fulfill(json({ ready: true, lock_digest: 'isolated-transport-check', cases: [], limitations: ['隔离界面传输验收，不执行计算'] })));
     const url = `/types/${wid}/${module}/results`, mask = `**/api/workspaces/${wid}/studies/${study.id}/runs`;
-    await go(url); const table = page.getByRole('table', { name: module === 'rating-table' ? '载流量表' : module === 'electrical' ? '电气参数' : '短路容量', exact: true });
+    const isRating = module === 'rating-table';
+    await go(url); const table = page.getByRole(isRating ? 'grid' : 'table', { name: isRating ? '载流量表' : module === 'electrical' ? '电气参数' : '短路容量', exact: true });
     await expect(table).toBeVisible(); const original = await table.innerText();
     if (module === 'rating-table') {
-      const count = await table.locator('tbody tr.data-row').count();
+      const rowsLocator = table.locator('.ag-row.data-row');
+      const count = await rowsLocator.count();
       await page.locator('.type-rating-edit summary').click(); await page.getByRole('button', { name: '删除工况', exact: true }).click();
-      await expect(table.locator('tbody tr.data-row')).toHaveCount(count - 1);
+      await expect(rowsLocator).toHaveCount(count - 1);
       await page.locator('.type-rating-edit summary').focus(); await page.keyboard.press('Control+z');
-      await expect(table.locator('tbody tr.data-row')).toHaveCount(count);
+      await expect(rowsLocator).toHaveCount(count);
       report.checks.push('删除工况与模块撤销恢复完整列表，尚未写入宿主');
     }
     async function prepare() { await page.getByRole('button', { name: label, exact: true }).click(); await expect(page.getByRole('dialog')).toBeVisible(); await page.getByRole('checkbox', { name: '已核对输入来源与方法适用范围', exact: true }).check(); }

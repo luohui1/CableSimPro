@@ -23,7 +23,7 @@ try {
   await page.setViewportSize({width:1366,height:768});await page.goto(`${fixture.url}/types/${wid}/rating-table/results?theme=light`);
   await page.getByRole('button', { name: '添加工况', exact: true }).click();
   await page.getByRole('textbox', { name: '工况名称', exact: true }).fill('隔离验收直埋'); await page.keyboard.press('Enter');
-  await expect(page.getByRole('table', { name: '载流量表', exact: true })).toBeVisible();
+  await expect(page.getByRole('grid', { name: '载流量表', exact: true })).toBeVisible();
   await page.keyboard.press('Control+s'); await expect(page.getByText('已保存型号与方法条件', { exact: true })).toBeVisible();
   const savedStudy = (await fixture.api(`/api/workspaces/${wid}/studies`)).find(study => study.definition.driver.kind === 'batch');
   expect(savedStudy.definition.driver.cases).toHaveLength(1); const condition = savedStudy.definition.driver.cases[0].metadata.condition;
@@ -32,7 +32,7 @@ try {
   const compilePattern=`**/api/design/workspaces/${wid}/rating-table-definition`;let releaseCompile,enteredCompile;const entered=new Promise(resolve=>enteredCompile=resolve),gate=new Promise(resolve=>releaseCompile=resolve);
   await context.route(compilePattern,async route=>{enteredCompile();await gate;await route.continue();});
   await page.getByRole('button',{name:'添加工况',exact:true}).click();await page.getByRole('textbox',{name:'工况名称',exact:true}).fill('应随撤销取消');await page.getByRole('button',{name:'采用宿主工况',exact:true}).click();await entered;
-  await page.getByRole('combobox',{name:'工况排列',exact:true}).focus();await page.keyboard.press('Control+z');await expect(page.getByText('已撤销未保存工况修改',{exact:true})).toBeVisible();releaseCompile();await expect(page.getByRole('dialog')).not.toBeVisible();await context.unroute(compilePattern);await expect(page.getByRole('table',{name:'载流量表',exact:true}).locator('tbody tr')).toHaveCount(1);
+  await page.getByRole('combobox',{name:'工况排列',exact:true}).focus();await page.keyboard.press('Control+z');await expect(page.getByText('已撤销未保存工况修改',{exact:true})).toBeVisible();releaseCompile();await expect(page.getByRole('dialog')).not.toBeVisible();await context.unroute(compilePattern);await expect(page.getByRole('grid',{name:'载流量表',exact:true}).locator('.ag-row.data-row')).toHaveCount(1);
   result.workflows.push({name:'真实编译响应迟到时不恢复已撤销工况草稿'});
   await page.getByRole('tab',{name:'方法参数',exact:true}).click();
   await expect(page.locator('.parameter-form')).toBeVisible({timeout:60000});
@@ -86,7 +86,7 @@ try {
     await page.getByRole('row', { name: row.name, exact: true }).click(); await expect(page.locator('.property-row').filter({ has: page.getByText('完整电流精度', { exact: true }) }).locator('dd')).toContainText(String(row.value_a)); await layout();
     result.states.push(await page.locator('[data-type-page=rating-table-results]').getAttribute('data-type-state'));
   }
-  expect(await page.getByRole('table', { name: '载流量表', exact: true }).locator('tbody tr').count()).toBe(data.rows.length);
+  expect(await page.getByRole('grid', { name: '载流量表', exact: true }).locator('.ag-row.data-row').count()).toBe(data.rows.length);
   result.workflows.push({ name: '实际保存电流、拒算与未运行行、完整精度和条件来源', wid: chosen.wid, run: chosen.run.id, rows: data.rows.length });
   await page.goto(`${fixture.url}/types/${chosen.wid}/rating-table/results?run=${chosen.run.id}`); await expect(page.getByRole('button', { name: '添加工况', exact: true })).toBeDisabled(); await expect(page.getByRole('textbox', { name: row.name + ' 中心埋深', exact: true })).toHaveAttribute('readonly', ''); await shot('rating-table-fixed-run');
   for (const kind of ['loading', 'error']) {

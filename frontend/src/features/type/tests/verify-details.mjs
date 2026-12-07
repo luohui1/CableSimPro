@@ -33,9 +33,11 @@ try {
       if(tab==='materials')await expect(page.locator('.type-material-comparison').getByRole('table',{name:'材料物性核对',exact:true})).toBeVisible();
       await check(`${type.name}/${module}/${tab}/${theme}`);
       if(['short-circuit','rating-table','standard-check','electrical'].includes(module)) {
-        const table=page.locator('[data-type-page] table').first();
-        if(await table.count()&&await table.locator('tbody tr.data-row').count()) {
-          await table.locator('tbody tr.data-row').first().getByRole('cell').first().click();
+        const isRating=module==='rating-table';
+        const table=isRating?page.locator('[data-type-page] [role="grid"]').first():page.locator('[data-type-page] table').first();
+        const rows=isRating?table.locator('.ag-row.data-row'):table.locator('tbody tr.data-row');
+        if(await table.count()&&await rows.count()) {
+          await rows.first().getByRole(isRating?'gridcell':'cell').nth(isRating?1:0).click();
           await check(`${type.name}/${module}/selected/${theme}`);
           const trace=page.locator('.type-result-trace');await expect(trace).toBeVisible();assert.equal(await trace.getAttribute('open'),null);
           if(module==='short-circuit') {
@@ -57,12 +59,12 @@ try {
             await curve.locator('summary').click();
           }
           if(module==='rating-table') {
-            for(const summary of await table.locator('.type-rating-condition summary').all()) {
+            for(const summary of await table.locator('.type-rating-condition').all()) {
               assert.ok(await summary.getAttribute('title'),'Full condition remains available on hover');
               assert.equal(await summary.evaluate(n=>getComputedStyle(n).whiteSpace),'nowrap');
             }
             assert.doesNotMatch(await table.innerText(),/三芯直埋单回 · 三芯直埋/,'Condition name is not repeated with its layout');
-            for(const current of await table.locator('td[data-column=current]').allTextContents())assert.match(current,/^(?:[\d −]+\.\d|—)$/,'Current has 0.1 A precision');
+            for(const current of await table.locator('.ag-cell[col-id="current"]').allTextContents())assert.match(current,/^(?:[\d −]+\.\d|—)$/,'Current has 0.1 A precision');
             const all=page.getByRole('checkbox',{name:'选择全部工况',exact:true});await expect(all).toBeVisible();
             const first=table.getByRole('checkbox').first();
             if(!await first.isDisabled()){
@@ -71,7 +73,7 @@ try {
               const shape=await all.evaluate(n=>({width:n.getBoundingClientRect().width,height:n.getBoundingClientRect().height,radius:parseFloat(getComputedStyle(n).borderRadius)}));assert.equal(shape.width,shape.height);assert.ok(shape.radius<shape.width/2,'Checkbox is square, not a solid dot');
             }
           }
-          if(type.id===mv.id&&width===1366&&theme==='light'&&['short-circuit','rating-table'].includes(module)){await visit(type.id,module,tab,theme);await page.getByRole('table',{name:module==='rating-table'?'载流量表':'短路容量',exact:true}).locator('tbody tr.data-row').first().getByRole('cell').nth(module==='rating-table'?1:0).click();const screenshot=path.join(output,module+'.png');await page.screenshot({path:screenshot});report.screenshots.push(screenshot);}
+          if(type.id===mv.id&&width===1366&&theme==='light'&&['short-circuit','rating-table'].includes(module)){await visit(type.id,module,tab,theme);const isRating=module==='rating-table';await page.getByRole(isRating?'grid':'table',{name:isRating?'载流量表':'短路容量',exact:true}).locator(isRating?'.ag-row.data-row':'tbody tr.data-row').first().getByRole(isRating?'gridcell':'cell').nth(isRating?1:0).click();const screenshot=path.join(output,module+'.png');await page.screenshot({path:screenshot});report.screenshots.push(screenshot);}
         }
       }
     }

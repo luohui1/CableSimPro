@@ -3,7 +3,7 @@ import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import type { ObjectCard } from "@/api/object-index";
 import { message, text } from "@/api/client";
 import { CatalogShell } from "@/components/catalog-shell";
-import { DataTable } from "@/components/data-table";
+import { EngineeringGrid } from "@/components/engineering-grid";
 import { ObjectChip, ObjectLink, statusMark } from "@/components/object-link";
 import { StatusMark } from "@/components/status-mark";
 import { ErrorState, InlineEmpty, LoadingState } from "@/components/states";
@@ -95,18 +95,18 @@ export function RunsPage() {
           : runs.error && !rows.length ? <ErrorState description={message(runs.error)} action={<Button onClick={() => void runs.refetch()}>重新读取</Button>} />
           : !rows.length ? <InlineEmpty title={query ? "没有匹配的运行" : "还没有运行。在研究或型号里预检并运行后会出现在这里。"} />
           : <>
-            <DataTable<ObjectCard & { id: string }> label="运行" showGroups={false} groups={[{ id: "runs", label: "运行", rows }]} rowLabel={(row) => row.name}
+            <EngineeringGrid<ObjectCard & { id: string }> label="运行" rowLabel={(row) => saved.get(row.id)?.name || (row.parent?.kind === 'study' ? '保存运行' : row.name)} rows={rows}
               columns={[
-                { id: "name", label: "运行", wrap: true, render: (row) => {
+                { id: "name", label: "运行", flex: 1.3, minWidth: 160, sortValue: (row) => saved.get(row.id)?.name || (row.parent?.kind === 'study' ? '保存运行' : row.name), render: (row) => {
                   const name = saved.get(row.id)?.name || (row.parent?.kind === 'study' ? '保存运行' : row.name);
                   const [number, ...task] = name.split(' · ');
                   return <ObjectLink card={row}><span className="run-name-part">{number}</span>{task.length > 0 && <> · <span className="run-name-part">{task.join(' · ')}</span></>}</ObjectLink>;
                 } },
-                { id: "parent", label: "所属", wrap: true, render: (row) => owner(row) ? <ObjectChip card={{ ...owner(row)!, status: { code: "", label: "" } }} status={false} /> : "—" },
-                { id: "state", label: "状态", render: (row) => <StatusMark kind={statusMark(row.status.code)} label={statusLabel(row.status.code, row.status.label)} detail={row.status.reason || undefined} /> },
-                { id: 'method', label: '方法', wrap: true, render: row => saved.get(row.id)?.method || '—' },
-                { id: 'conclusion', label: '结论摘要', wrap: true, render: row => saved.get(row.id)?.conclusion ? <span title={saved.get(row.id)?.conclusion}>{saved.get(row.id)?.conclusion}</span> : saved.has(row.id) || row.parent?.kind !== 'study' ? <ObjectLink card={row}>查看结果</ObjectLink> : <span>{pendingSummary(row) === '摘要读取中' ? '—' : pendingSummary(row)}</span> },
-                { id: "updated", label: "时间", render: (row) => short(row.updated) },
+                { id: "parent", label: "所属", flex: 1.4, minWidth: 170, sortValue: (row) => owner(row)?.name || '', render: (row) => owner(row) ? <ObjectChip card={{ ...owner(row)!, status: { code: "", label: "" } }} status={false} /> : "—" },
+                { id: "state", label: "状态", width: 120, minWidth: 100, sortValue: (row) => statusLabel(row.status.code, row.status.label), render: (row) => <StatusMark kind={statusMark(row.status.code)} label={statusLabel(row.status.code, row.status.label)} detail={row.status.reason || undefined} /> },
+                { id: 'method', label: '方法', flex: 1.2, minWidth: 140, sortValue: row => saved.get(row.id)?.method || '', render: row => saved.get(row.id)?.method || '—' },
+                { id: 'conclusion', label: '结论摘要', flex: 1.8, minWidth: 200, sortValue: row => saved.get(row.id)?.conclusion || '', render: row => saved.get(row.id)?.conclusion ? <span title={saved.get(row.id)?.conclusion}>{saved.get(row.id)?.conclusion}</span> : saved.has(row.id) || row.parent?.kind !== 'study' ? <ObjectLink card={row}>查看结果</ObjectLink> : <span>{pendingSummary(row) === '摘要读取中' ? '—' : pendingSummary(row)}</span> },
+                { id: "updated", label: "时间", unit: "YYYY-MM-DD", width: 148, minWidth: 136, numeric: true, filterType: "text", sortValue: (row) => short(row.updated), filterValue: (row) => short(row.updated), render: (row) => short(row.updated) },
               ]} />
             {(studies.isError || types.isError || summaries.some(query => query.isError)) && <Button size="compact" onClick={() => { void studies.refetch(); if (types.isError) void types.refetch(); for (const query of summaries) if (query.isError) void query.refetch(); }}>重新读取摘要</Button>}
             {runs.error ? <ErrorState description={message(runs.error)} action={<Button onClick={() => void runs.fetchNextPage()}>重新读取</Button>} />

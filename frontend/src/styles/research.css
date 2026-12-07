@@ -219,7 +219,12 @@
   inset-block: var(--space-4);
   right: var(--space-4);
   max-height: none;
-  width: min(calc(var(--space-12) * 12), calc(100vw - var(--space-8)));
+  width: min(calc(var(--space-12) * 13), calc(100vw - var(--space-8)));
+  border: 1px solid var(--card-glass-border);
+  background: var(--card-glass-bg-strong);
+  backdrop-filter: var(--card-glass-backdrop);
+  -webkit-backdrop-filter: var(--card-glass-backdrop);
+  box-shadow: var(--card-glass-shadow);
 }
 .record-drawer:has(.run-comparison) { width: min(calc(var(--space-12) * 19), calc(100vw - var(--space-8))); }
 .record-drawer .dialog-title { padding-right: var(--space-12); }

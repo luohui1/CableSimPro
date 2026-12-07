@@ -210,11 +210,11 @@ export function TypeWorkspace() {
     ...(specification&&location.module!=='specification'?[{id:'specification',label:'规格书',icon:'result/report',priority:20,disabledReason:state.dirty?'请先保存修改':undefined,onSelect:()=>go('specification',specification.tabs[0][0])}]:[]),
   ]} />;
   const inspector = <div className="type-property-wrapper">
-    <div className="inspector-switch" role="tablist" aria-label="属性分页">
+    <header className="inspector-header"><div className="inspector-switch" role="tablist" aria-label="属性分页">
       <button type="button" role="tab" aria-selected={inspectorView === 'input' || inspectorView === 'method' && !methodModule} onClick={() => setInspectorView('input')}><Icon name="object/conditions" />输入</button>
       {methodModule && <button type="button" role="tab" aria-selected={inspectorView === 'method'} onClick={() => setInspectorView('method')}><Icon name="nav/plugin" />方法</button>}
       <button type="button" role="tab" aria-selected={inspectorView === 'agent'} onClick={() => setInspectorView('agent')}><Icon name="agent/agent" />Agent</button>
-    </div>
+    </div></header>
     {methodModule && inspectorView === 'method' ? <div className="inspector-method"><Button onClick={() => go(location.module, 'parameters')}>打开方法参数</Button></div> : inspectorView !== 'agent' && <>
     {document && <section className="inspector-block" aria-label="型号">
       {document.cable_types.length > 1 && <Select label="电缆结构" value={cable?.id} disabled={state.busy} options={document.cable_types.map(item => ({ value: item.id, label: cleanLabel(item.label) }))} onChange={value => { setCableId(value); choose(null); }} />}

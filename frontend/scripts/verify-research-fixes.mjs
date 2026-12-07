@@ -122,7 +122,7 @@ try{
  if(sweep){
    await go(url(sweep,'sweep','curve'));await capture('saved-sweep',[13,30]);
    if(phase==='after'){
-     await expect(page.getByRole('table',{name:'扫描点结果'})).toHaveCount(0);
+     await expect(page.getByRole('grid',{name:'扫描点结果'})).toHaveCount(0);
      const download=page.waitForEvent('download');await page.getByRole('button',{name:'导出逐点 CSV',exact:true}).click();
      const csvFile=path.join(out,'扫描结果.csv');await (await download).saveAs(csvFile);
      const csv=await fs.readFile(csvFile,'utf8');assert(csv.includes('物理量')&&csv.includes('方法版本'));

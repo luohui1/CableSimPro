@@ -1,31 +1,232 @@
 import { useState, type ReactNode } from "react";
 import { displayName } from "@/lib/display-names";
-import { savedRunLabel, savedCaseLabel, savedEntityLabel } from './study-run-label';
-import { isVersionStale } from '@/lib/version-status';
+import { savedRunLabel, savedCaseLabel, savedEntityLabel } from "./study-run-label";
+import { isVersionStale } from "@/lib/version-status";
 import {
   optionalRecord,
   record,
   array,
-  numeric,
   text,
   message,
   ApiError,
 } from "@/api/client";
-import { engineeringQuantity } from "@/lib/format";
-import { DataTable, type Column } from "./data-table";
-import { StudyDetailGroup } from './study-detail-group';
-import { StudyMaterialBasis } from './study-material-basis';
-import { StudyCorrection } from './study-correction';
+import { engineeringQuantity, formatNumber } from "@/lib/format";
+import { extractResultBreakdowns } from "@/lib/result-breakdowns";
+import { deriveStudyConclusion, type StudyResultRow } from "@/lib/study-conclusion";
+import { EngineeringGrid, type EngineeringColumn } from "./engineering-grid";
+import { StudyDetailGroup } from "./study-detail-group";
+import { StudyMaterialBasis } from "./study-material-basis";
+import { StudyCorrection } from "./study-correction";
 import { Select } from "./ui/select";
 import { SourceBadge } from "./source-badge";
 import { EmptyState } from "./states";
-import { StudyErrorState as ErrorState } from './study-error-state';
+import { StudyErrorState as ErrorState } from "./study-error-state";
 import { Toolbar } from "./toolbar";
 import { ConclusionStrip } from "./conclusion-strip";
 import { EngineeringValue } from "./engineering-value";
 import { Button } from "./ui/button";
 import { Icon } from "./icon";
 import type { InputSelection } from "./study-inputs";
+import "./study-results.css";
+
+function ResultBreakdownsView({
+  selectedCase,
+  run,
+  preferredEntity,
+}: {
+  selectedCase: Record<string, unknown>;
+  run: Record<string, unknown>;
+  preferredEntity?: string;
+}) {
+  const caseId = text(selectedCase.case_id);
+  const { thermal, losses } = extractResultBreakdowns(selectedCase, preferredEntity);
+  const BAR_W = 480;
+
+  const thermalEntity = thermal.available
+    ? savedEntityLabel(run, caseId, thermal.entity) || thermal.entity
+    : "";
+  const thermalSubtitle = thermal.available ? `${thermalEntity} · ${thermal.basis}` : "";
+  const thermalTotalValue = thermal.available
+    ? thermal.complete
+      ? thermal.total
+      : thermal.subtotal
+    : 0;
+  const thermalTotal = thermal.available
+    ? `${thermal.totalLabel} ${formatNumber(thermalTotalValue, 3)} K·m/W`
+    : "";
+
+  const lossEntity = losses.available
+    ? savedEntityLabel(run, caseId, losses.entity) || losses.entity
+    : "";
+  const lossSubtitle = losses.available ? `${lossEntity} · ${losses.basis}` : "";
+  const lossTotalValue = losses.available
+    ? losses.complete
+      ? losses.total
+      : losses.subtotal
+    : 0;
+  const lossTotal = losses.available
+    ? `${losses.totalLabel} ${formatNumber(lossTotalValue, 2)} W/m`
+    : "";
+
+  return (
+    <section className="result-breakdowns-grid" aria-label="热阻与损耗分解">
+      <article className="result-breakdown-card" aria-label="热阻分解">
+        <header className="result-breakdown-head">
+          <h3>热阻分解 T1–T4</h3>
+          {thermal.available && (
+            <span
+              className="result-breakdown-meta"
+              title={`${thermalSubtitle} · ${thermalTotal}`}
+            >
+              <span className="result-breakdown-subtitle" title={thermalSubtitle}>
+                {thermalSubtitle}
+              </span>
+              <span className="result-breakdown-total">{thermalTotal}</span>
+            </span>
+          )}
+        </header>
+        {thermal.available ? (
+          <>
+            <svg
+              className="thermal-stack-svg"
+              viewBox={`0 0 ${BAR_W} 14`}
+              preserveAspectRatio="none"
+              role="img"
+              aria-label={
+                thermal.complete
+                  ? `热阻分解 T1 至 T4，总计 ${formatNumber(thermal.total, 3)} K·m/W`
+                  : `热阻分解，已知分项小计 ${formatNumber(thermal.subtotal, 3)} K·m/W`
+              }
+            >
+              {(() => {
+                const positive = thermal.segments.filter(
+                  (seg) => seg.value !== null && seg.value > 0,
+                );
+                let cursor = 0;
+                return positive.map((seg, idx) => {
+                  const rawWidth = (seg.value! / thermal.subtotal) * BAR_W;
+                  const gap = idx < positive.length - 1 ? 1.5 : 0;
+                  const segWidth = Math.max(2, rawWidth - gap);
+                  const x = cursor;
+                  cursor += rawWidth;
+                  const share = ((seg.value! / thermal.subtotal) * 100).toFixed(1);
+                  const hoverTitle =
+                    seg.id === "t4" && seg.singleCableValue != null
+                      ? `${seg.label}（${share}%） · ${seg.note}`
+                      : `${seg.label}：${formatNumber(seg.value, 3)} K·m/W（${share}%）${seg.note ? " · " + seg.note : ""}`;
+                  return (
+                    <rect
+                      key={seg.id}
+                      x={x}
+                      y={0}
+                      width={segWidth}
+                      height={14}
+                      className={`thermal-seg-${seg.id}`}
+                    >
+                      <title>{hoverTitle}</title>
+                    </rect>
+                  );
+                });
+              })()}
+            </svg>
+            <ul className="thermal-stack-legend">
+              {thermal.segments.map((seg) => (
+                <li
+                  key={seg.id}
+                  title={
+                    seg.note ||
+                    (seg.value !== null
+                      ? `${seg.label}：${formatNumber(seg.value, 3)} K·m/W`
+                      : `${seg.label}：未输出`)
+                  }
+                >
+                  <span className="thermal-legend-name">
+                    <span className={`thermal-swatch is-${seg.id}`} aria-hidden="true" />
+                    <span className="thermal-legend-text">{seg.label}</span>
+                  </span>
+                  <span className={`thermal-legend-val${seg.value === null ? " is-muted" : ""}`}>
+                    {seg.value === null ? "未输出" : formatNumber(seg.value, 3)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p className="result-breakdown-missing" role="status">
+            未显示热阻分解图：保存运行输出缺少 {thermal.missing.join("、")}
+            {thermal.reason ? `（${thermal.reason}）` : "。"}
+          </p>
+        )}
+      </article>
+
+      <article className="result-breakdown-card" aria-label="损耗分解">
+        <header className="result-breakdown-head">
+          <h3>损耗分解</h3>
+          {losses.available && (
+            <span
+              className="result-breakdown-meta"
+              title={`${lossSubtitle} · ${lossTotal}`}
+            >
+              <span className="result-breakdown-subtitle" title={lossSubtitle}>
+                {lossSubtitle}
+              </span>
+              <span className="result-breakdown-total">{lossTotal}</span>
+            </span>
+          )}
+        </header>
+        {losses.available ? (
+          <ul className="loss-bars-list">
+            {losses.items.map((item) => {
+              const barWidth =
+                item.value !== null && item.value > 0
+                  ? Math.max(2, (item.value / losses.maxItem) * BAR_W)
+                  : 0;
+              return (
+                <li
+                  key={item.id}
+                  className="loss-bars-row"
+                  title={
+                    item.note ||
+                    (item.value !== null
+                      ? `${item.label}损耗：${formatNumber(item.value, 2)} W/m`
+                      : `${item.label}损耗：未输出`)
+                  }
+                >
+                  <span className="loss-bars-label">{item.label}</span>
+                  <svg
+                    className="loss-bar-svg"
+                    viewBox={`0 0 ${BAR_W} 8`}
+                    preserveAspectRatio="none"
+                    aria-hidden="true"
+                  >
+                    <rect x={0} y={0} width={BAR_W} height={8} className="loss-bar-track" />
+                    {barWidth > 0 && (
+                      <rect
+                        x={0}
+                        y={0}
+                        width={barWidth}
+                        height={8}
+                        className={`loss-bar-${item.id}`}
+                      />
+                    )}
+                  </svg>
+                  <span className={`loss-bars-value${item.value === null ? " is-muted" : ""}`}>
+                    {item.value === null ? "未输出" : `${formatNumber(item.value, 2)} W/m`}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="result-breakdown-missing" role="status">
+            未显示损耗分解图：保存运行输出缺少 {losses.missing.join("、")}
+            {losses.reason ? `（${losses.reason}）` : "。"}
+          </p>
+        )}
+      </article>
+    </section>
+  );
+}
 
 export type StudyMetricExplainInput = {
   runId: string;
@@ -37,19 +238,6 @@ export type StudyMetricExplainInput = {
   prompt: string;
 };
 
-type ResultRow = {
-  id: string;
-  key: string;
-  label: string;
-  entity: string;
-  entityId: string;
-  value: number | null;
-  unit: string;
-  status: string;
-  case: string;
-  reason: string;
-  conditionLabel: string;
-};
 export function StudyResults({
   run,
   caseId,
@@ -58,6 +246,8 @@ export function StudyResults({
   onAskAgent,
   part = "all",
   emptyState,
+  chosenCircuit,
+  onCircuitChange,
 }: {
   run?: Record<string, unknown>;
   caseId?: string;
@@ -67,9 +257,15 @@ export function StudyResults({
   emptyState?: ReactNode;
   /** conclusion：只渲染结论（工作窗口答案条）；details：只渲染明细。 */
   part?: "all" | "conclusion" | "details";
+  chosenCircuit?: string;
+  onCircuitChange?: (circuitId: string) => void;
 }) {
-  const [chosen, setChosen] = useState("");
-  const [circuit, setCircuit] = useState("");
+  const [internalChosen, setInternalChosen] = useState("");
+  const [internalCircuit, setInternalCircuit] = useState("");
+  const [selectedRowId, setSelectedRowId] = useState("");
+  const setChosen = onCaseChange ?? setInternalChosen;
+  const circuit = chosenCircuit ?? internalCircuit;
+  const setCircuit = onCircuitChange ?? setInternalCircuit;
   if (!run) return emptyState ?? <EmptyState description="" title="尚无载流量运行" />;
   let cases: Record<string, unknown>[] = [];
   try {
@@ -81,7 +277,7 @@ export function StudyResults({
   } catch (error) {
     return <ErrorState title="运行结果不可用" description={message(error)} />;
   }
-  const activeChosen = caseId ?? chosen;
+  const activeChosen = caseId ?? internalChosen;
   const selected =
     cases.find((value) => value.case_id === activeChosen) ||
     cases.find((value) => value.status === "succeeded") ||
@@ -101,10 +297,7 @@ export function StudyResults({
       <Select
         label="运行工况"
         value={text(selected.case_id)}
-        onChange={(nextCaseId) => {
-          if (onCaseChange) onCaseChange(nextCaseId);
-          else setChosen(nextCaseId);
-        }}
+        onChange={setChosen}
         options={cases.map((value) => ({
           value: text(value.case_id),
           label:
@@ -138,103 +331,38 @@ export function StudyResults({
       </div>
     );
   }
-  const correction=optionalRecord(selected.artifacts)['x-cablesim.gb50217-correction'];
-  if (correction) return <StudyCorrection artifact={optionalRecord(correction)} historical={run.freshness==='historical'||isVersionStale(run)} part={part} />;
-  const rows: ResultRow[] = (
-    Array.isArray(selected.results) ? selected.results : []
-  ).map((value, index) => {
-    const result = optionalRecord(value),
-      key = text(result.key),
-      unit = text(result.unit);
-    const numericValue =
-      result.status === "available" ? numeric(result.value) : null;
-    return {
-      id: String(index),
-      key,
-      label: text(result.title) || text((Array.isArray(snapshot.headline_contract) ? snapshot.headline_contract : []).map(optionalRecord).find(spec => spec.key === key)?.title) || displayName(key),
-      entity: savedEntityLabel(run, text(selected.case_id), text(result.entity)),
-      entityId: text(result.entity),
-      value: numericValue,
-      unit,
-      status: text(result.status),
-      case: text(result.case),
-      reason: text(optionalRecord(result.reason).message),
-      conditionLabel: text(optionalRecord(result.rating_basis).display_name) || text(result.case),
-    };
-  });
-  const ratings = rows.filter(
-    (row) => row.key === "ampacity" && row.case !== "rating-simultaneous",
-  );
-  const rating = ratings.find((row) => row.entityId === circuit) || ratings[0];
-  const trace = Object.values(optionalRecord(selected.artifacts))
-    .map(optionalRecord)
-    .find((artifact) =>
-      Array.isArray(optionalRecord(artifact.operating).cable_states),
+  const correction = optionalRecord(selected.artifacts)["x-cablesim.gb50217-correction"];
+  if (correction)
+    return (
+      <StudyCorrection
+        artifact={optionalRecord(correction)}
+        historical={run.freshness === "historical" || isVersionStale(run)}
+        part={part}
+      />
     );
-  const states = (
-    Array.isArray(optionalRecord(trace?.operating).cable_states)
-      ? (optionalRecord(trace?.operating).cable_states as unknown[])
-      : []
-  ).map(optionalRecord);
-  const crossing=(Array.isArray(trace?.crossing_derating) ? trace.crossing_derating : []).map(optionalRecord)[0];
-  const operating = states
-    .filter((state) => !rating || state.circuit === rating.entityId)
-    .sort(
-      (a, b) =>
-        (numeric(b.conductor_temperature_c) ?? -Infinity) -
-        (numeric(a.conductor_temperature_c) ?? -Infinity),
-    )[0];
-  const conductorRows = rows.filter(
-    (row) =>
-      row.key === "conductor_temperature" &&
-      row.case !== "rating" &&
-      row.value !== null,
+
+  const selectedCaseId = text(selected.case_id);
+  const derived = deriveStudyConclusion({
+    run,
+    selectedCase: selected,
+    chosenCircuit: circuit,
+    resolveEntityLabel: (entityId) => savedEntityLabel(run, selectedCaseId, entityId),
+  });
+  const { rows, ratings, rating, hottest, focusEntity, kpiCards } = derived;
+  const operatingTask = optionalRecord(snapshot.definition).task === "operating";
+
+  const isHistorical = run.freshness === "historical" || isVersionStale(run);
+  const conclusion = (
+    <ConclusionStrip
+      variant="cards"
+      label={operatingTask ? "负荷校核结论" : rating ? "载流量结论" : "保存结果结论"}
+      historical={isHistorical}
+      metrics={kpiCards}
+    />
   );
-  const hottest =
-    conductorRows.find((row) => row.entityId === operating?.entity) ||
-    (!rating
-      ? [...conductorRows].sort(
-          (a, b) =>
-            (engineeringQuantity(b.key, b.value, b.unit).value ?? -Infinity) -
-            (engineeringQuantity(a.key, a.value, a.unit).value ?? -Infinity),
-        )[0]
-      : undefined);
-  const goals = (
-    Array.isArray(trace?.goal_checks) ? trace.goal_checks : []
-  ).map(optionalRecord);
-  const temperatureGoal = goals.find(
-    (goal) =>
-      goal.key === "conductor_temperature" &&
-      goal.entity === hottest?.entityId &&
-      goal.condition === "operating",
-  );
-  const circuitRating = (
-    Array.isArray(trace?.circuit_ratings) ? trace.circuit_ratings : []
-  )
-    .map(optionalRecord)
-    .find((row) => row.entity === rating?.entityId);
-  const limitingCable = text(circuitRating?.limiting_cable);
-  // 多回路：所选回路的条件额定（其他回路负荷固定）可能不存在；同时额定（各回路同电流）单独给出
-  const simultaneous = rows.find((row) => row.key === "ampacity" && row.case === "rating-simultaneous" && row.entityId === rating?.entityId && row.value !== null);
-  const noRating = !!rating && rating.value === null;
-  const load = numeric(operating?.current_a),
-    limit = numeric(temperatureGoal?.target),
-    margin = numeric(temperatureGoal?.margin);
-  const show = (key: string, value: number | null, unit: string) => {
-    const display = engineeringQuantity(key, value, unit);
-    return display.text + (display.unit === "—" ? "" : " " + display.unit);
-  };
-  const description =
-    hottest && load !== null && limit !== null && margin !== null
-      ? `运行 ${show("current", load, "A")} 时最热导体 ${show(hottest.key, hottest.value, hottest.unit)}，距 ${show("temperature_limit", limit, "K")} 温限 ${show("temperature_margin", margin, "K")}`
-      : hottest
-        ? `保存的最高导体温度 ${show(hottest.key, hottest.value, hottest.unit)}；温限余量${margin === null ? "未覆盖" : " " + show("temperature_margin", margin, "K")}`
-        : "给定电流下的运行温度未覆盖";
-  const operatingTask = optionalRecord(snapshot.definition).task === 'operating';
-  const temperatureChecks = goals.filter(goal => goal.key === 'conductor_temperature' && goal.condition === 'operating');
-  const verdict = temperatureChecks.some(goal => goal.verdict === 'not_satisfied') ? '不满足温限'
-    : temperatureChecks.length && temperatureChecks.every(goal => goal.verdict === 'satisfied') ? '满足温限' : '温限判定未提供';
-  const groupOf = (row: ResultRow) =>
+  if (part === "conclusion") return conclusion;
+
+  const groupOf = (row: StudyResultRow) =>
     /temperature/.test(row.key) || row.unit === "K" || row.unit === "°C"
       ? "temperature"
       : /(?:loss|factor|lambda)/.test(row.key) || row.unit === "W/m"
@@ -244,98 +372,90 @@ export function StudyResults({
             row.unit === "K*m/W"
           ? "thermal"
           : "electrical";
-  const columns: Column<ResultRow>[] = [
-    { id: "quantity", label: "物理量", wrap: true, render: (row) => row.label },
-    { id: "entity", label: "对象", render: (row) => row.entity },
-    {
-      id: "case",
-      label: "输出条件",
-      render: (row) => displayName(row.conditionLabel),
-    },
-    {
-      id: "value",
-      label: "数值",
-      numeric: true,
-      render: (row) => (
-        <EngineeringValue
-          quantity={row.key}
-          value={row.value}
-          unit={row.unit}
-        />
+
+  const columnsForGroup = (
+    groupRows: StudyResultRow[],
+  ): EngineeringColumn<StudyResultRow>[] => {
+    const units = [
+      ...new Set(
+        groupRows
+          .map((row) => engineeringQuantity(row.key, row.value, row.unit).unit)
+          .filter((u) => u && u !== "—"),
       ),
-    },
-    {
-      id: "unit",
-      label: "单位",
-      render: (row) => engineeringQuantity(row.key, row.value, row.unit).unit,
-    },
-  ];
-  const conclusion = (
-      <ConclusionStrip
-      label={operatingTask ? "负荷校核结论" : rating ? "载流量结论" : "保存结果结论"}
-      conclusion={[
-        operatingTask && hottest
-          ? `${load === null ? '当前' : show('current', load, 'A')} 负荷${verdict}，最热 ${show(hottest.key, hottest.value, hottest.unit)}`
-          : noRating
-          ? savedEntityLabel(run, text(selected.case_id), rating!.entity) + " 在其他回路当前负荷下没有正允许电流" + (simultaneous ? "；同时额定 " + show("ampacity", simultaneous.value, simultaneous.unit) : "")
-          : rating
-          ? "允许电流 " + show("ampacity", rating.value, rating.unit) +
-            (limitingCable
-              ? "，受限于 " + savedEntityLabel(run, text(selected.case_id), limitingCable)
-              : "；限制电缆未提供")
-          : (hottest ? savedEntityLabel(run, text(selected.case_id), hottest.entity) : "该运行未提供温度结论"),
-          crossing ? text(crossing.clause) : noRating ? [rating!.reason, description].filter(Boolean).join(' ') : description,
-      ].filter(Boolean).join(' · ')}
-      historical={run.freshness === "historical" || isVersionStale(run)}
-      metrics={[
-        ...(crossing ? [{label:'降额前允许电流',value:numeric(crossing.baseline_current_a),unit:'A',quantity:'ampacity'},
-          {label:'交叉降额系数',value:numeric(crossing.derating_factor),unit:'1',quantity:'derating_factor'}] : []),
-        ...(rating && !noRating
-          ? [
-              {
-                label: crossing ? "降额后允许电流" : `${limit === null ? '保存' : show('temperature_limit',limit,'K')} 温限下允许电流`,
-                value: rating.value,
-                unit: rating.unit,
-                quantity: "ampacity",
-              },
-            ]
-          : []),
-        ...(simultaneous && (noRating || simultaneous.value !== rating?.value)
-          ? [{ label: "同时额定", value: simultaneous.value, unit: simultaneous.unit, quantity: "ampacity" }]
-          : []),
-        ...(!crossing ? [{
-          label: load === null ? "保存负荷下最热导体" : `${show('current',load,'A')} 时最热导体`,
-          value: hottest?.value ?? null,
-          unit: hottest?.unit || "K",
-          quantity: "conductor_temperature",
-        },
-        {
-          label: load === null ? "保存负荷下温限余量" : `${show('current',load,'A')} 时温限余量`,
-          value: margin,
-          unit: "K",
-          quantity: "temperature_margin",
-        }] : []),
-      ]}
-    />
-  );
-  if (part === "conclusion") return conclusion;
-  const activeCaseId = text(selected.case_id);
-  const activeCaseLabel = savedCaseLabel(run, activeCaseId);
-  const thermalRow = rows.find((row) => groupOf(row) === "thermal" && row.value !== null);
-  const lossRow = rows.find((row) => groupOf(row) === "losses" && row.value !== null);
-  const explainTargets = ([
+    ];
+    const sharedUnit = units.length === 1 ? units[0] : undefined;
+    return [
+      {
+        id: "quantity",
+        label: "物理量",
+        flex: 1.5,
+        minWidth: 150,
+        sortValue: (row) => row.label,
+        render: (row) => row.label,
+      },
+      {
+        id: "entity",
+        label: "对象",
+        flex: 1.1,
+        minWidth: 120,
+        sortValue: (row) => row.entity,
+        render: (row) => row.entity,
+      },
+      {
+        id: "case",
+        label: "输出条件",
+        flex: 1,
+        minWidth: 110,
+        sortValue: (row) => displayName(row.conditionLabel),
+        render: (row) => displayName(row.conditionLabel),
+      },
+      {
+        id: "value",
+        label: "数值",
+        unit: sharedUnit,
+        numeric: true,
+        flex: 1,
+        minWidth: 116,
+        sortValue: (row) => engineeringQuantity(row.key, row.value, row.unit).value,
+        render: (row) => (
+          <EngineeringValue
+            quantity={row.key}
+            value={row.value}
+            unit={row.unit}
+          />
+        ),
+      },
+      {
+        id: "unit",
+        label: "单位",
+        width: 92,
+        minWidth: 76,
+        sortValue: (row) => engineeringQuantity(row.key, row.value, row.unit).unit,
+        render: (row) => engineeringQuantity(row.key, row.value, row.unit).unit,
+      },
+    ];
+  };
+
+  const activeCaseLabel = savedCaseLabel(run, selectedCaseId);
+  const explainRow = (group: string) => {
+    const available = rows.filter((row) => groupOf(row) === group && row.value !== null);
+    return available.find((row) => row.entityId === focusEntity) ?? available[0];
+  };
+  const thermalRow = explainRow("thermal");
+  const lossRow = explainRow("losses");
+  const explainTargets = [
     rating && rating.value !== null ? { key: "ampacity", shortLabel: "允许电流", row: rating } : null,
     hottest && hottest.value !== null ? { key: "temperature", shortLabel: "最高温度", row: hottest } : null,
     thermalRow ? { key: "thermal", shortLabel: "热阻", row: thermalRow } : null,
     lossRow ? { key: "losses", shortLabel: "损耗", row: lossRow } : null,
-  ].filter(Boolean)) as { key: string; shortLabel: string; row: ResultRow }[];
+  ].filter((target) => target !== null);
 
-  const triggerExplain = (row: ResultRow) => {
+  const triggerExplain = (row: StudyResultRow) => {
     if (!onAskAgent || row.value === null) return;
     const formatted = engineeringQuantity(row.key, row.value, row.unit);
     onAskAgent({
       runId: text(run.id),
-      caseId: activeCaseId,
+      caseId: selectedCaseId,
       caseLabel: activeCaseLabel,
       metricName: `${row.label}（${row.entity}）`,
       valueText: formatted.text,
@@ -347,6 +467,11 @@ export function StudyResults({
   return (
     <div className="input-module">
       {part === "all" && conclusion}
+      <ResultBreakdownsView
+        selectedCase={selected}
+        run={run}
+        preferredEntity={focusEntity || undefined}
+      />
       <Toolbar>
         <h2>结果明细</h2>
         <SourceBadge kind="calculation" detail={sourceDetail} />
@@ -380,46 +505,64 @@ export function StudyResults({
           ))}
         </div>
       )}
-      {[["temperature", "温度与电流"], ["losses", "损耗"], ["thermal", "热阻"], ["electrical", "电气参数"]].map(([id, label]) => {
-        const values = rows.filter(row => groupOf(row) === id);
+      {[
+        ["temperature", "温度与电流"],
+        ["losses", "损耗"],
+        ["thermal", "热阻"],
+        ["electrical", "电气参数"],
+      ].map(([id, label]) => {
+        const values = rows.filter((row) => groupOf(row) === id);
         if (!values.length) return null;
-        return <StudyDetailGroup key={id} id={'results:' + id} title={label} count={values.length}><DataTable
-        key={text(run.id) + text(selected.case_id)}
-        label="研究物理量结果"
-        historical={run.freshness === "historical" || isVersionStale(run)}
-        columns={columns}
-        groups={[{id, label, rows: values}]}
-        showGroups={false}
-        rowLabel={(row) => row.label + " · " + row.entity}
-        onSelect={(row) =>
-          onSelect({
-            id: row.id,
-            title: row.label,
-            groups: [
-              {
-                label: row.entity,
-                items: [
-                  {
-                    label: "保存值",
-                    value: (
-                      <EngineeringValue
-                        quantity={row.key}
-                        value={row.value}
-                        unit={row.unit}
-                      />
-                    ),
-                    unit: engineeringQuantity(row.key, row.value, row.unit)
-                      .unit,
-                    source: "calculation",
-                  },
-                  { label: "输出条件", value: displayName(row.case) },
-                  { label: "保存工况", value: savedCaseLabel(run, text(selected.case_id)) },
-                ],
-              },
-            ],
-          })
-        }
-      /></StudyDetailGroup>;
+        return (
+          <StudyDetailGroup
+            key={id}
+            id={"results:" + id}
+            title={label}
+            count={values.length}
+          >
+            <EngineeringGrid
+              key={text(run.id) + selectedCaseId}
+              label={`研究物理量结果 · ${label}`}
+              rowLabel={(row) => `${row.label} · ${row.entity}`}
+              historical={isHistorical}
+              columns={columnsForGroup(values)}
+              rows={values}
+              selectedId={selectedRowId}
+              onSelect={(row) => {
+                setSelectedRowId(row.id);
+                onSelect({
+                  id: row.id,
+                  title: row.label,
+                  groups: [
+                    {
+                      label: row.entity,
+                      items: [
+                        {
+                          label: "保存值",
+                          value: (
+                            <EngineeringValue
+                              quantity={row.key}
+                              value={row.value}
+                              unit={row.unit}
+                            />
+                          ),
+                          unit: engineeringQuantity(row.key, row.value, row.unit)
+                            .unit,
+                          source: "calculation",
+                        },
+                        { label: "输出条件", value: displayName(row.case) },
+                        {
+                          label: "保存工况",
+                          value: savedCaseLabel(run, selectedCaseId),
+                        },
+                      ],
+                    },
+                  ],
+                });
+              }}
+            />
+          </StudyDetailGroup>
+        );
       })}
       <StudyMaterialBasis caseRow={selected} />
     </div>

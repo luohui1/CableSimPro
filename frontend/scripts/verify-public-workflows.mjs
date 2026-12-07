@@ -54,7 +54,7 @@ try {
   }))).flat();
   const ordinals = scopedRunOrdinals(histories, typeIds);
   await matrix('/runs', '真实运行：对象内编号、型号归属、封存结论', async () => {
-    const table = page.getByRole('table', { name: '运行', exact: true }); await expect(table).toBeVisible();
+    const table = page.getByRole('grid', { name: '运行', exact: true }); await expect(table).toBeVisible();
     await expect(page.getByText('正在读取方法与结论', { exact: true })).toHaveCount(0);
     for (const run of histories) {
       const expected = runPresentation(run, ordinals.get(run.id));

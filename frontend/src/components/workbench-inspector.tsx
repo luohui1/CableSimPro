@@ -106,10 +106,10 @@ export function WorkbenchInspector({ view = "input", onView, methodPanel, agentP
     return () => window.removeEventListener("cablesim:focus-field", onFocusField);
   }, []);
   return <aside className="workbench-inspector study-inspector" aria-label="属性">
-    {(methodPanel || agentPanel) && <div className="inspector-switch" role="tablist" aria-label="属性分页">
+    {(methodPanel || agentPanel) && <header className="inspector-header"><div className="inspector-switch" role="tablist" aria-label="属性分页">
       {inspectorViews.filter(item => item.id === 'input' || item.id === 'method' && methodPanel || item.id === 'agent' && agentPanel).map(item =>
         <button key={item.id} type="button" role="tab" aria-selected={view === item.id} onClick={() => onView?.(item.id)}><Icon name={item.icon} />{item.label}</button>)}
-    </div>}
+    </div></header>}
     {agentPanel && view === "agent" ? <div className="inspector-agent"><Suspense fallback={<LoadingState title="正在读取 Agent" />}>{agentPanel}</Suspense></div> : methodPanel && view === "method" ? <div className="inspector-method">{methodPanel}</div> : <>
     {candidate ? <Block icon="calc/selection" title={candidate.title}><Groups groups={candidate.groups} /></Block>
       : selection ? <Block icon="object/section" title={selection.title}>

@@ -78,10 +78,13 @@
     "@tanstack/react-query": "5.104.1",
     "@tanstack/react-router": "1.170.41",
     "@tanstack/react-table": "^8.21.3",
+    "ag-grid-community": "36.3.0",
+    "ag-grid-react": "36.3.0",
     "ai": "^7.0.127",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "date-fns": "^4.4.0",
+    "katex": "0.19.1",
     "lucide-react": "^1.52.0",
     "motion": "13.5.0",
     "openapi-fetch": "0.17.0",
@@ -91,6 +94,7 @@
     "react-dom": "19.3.0",
     "react-resizable-panels": "^4.24.0",
     "tailwind-merge": "3.7.0",
+    "uplot": "1.6.32",
     "zustand": "^5.0.15"
   },
   "devDependencies": {

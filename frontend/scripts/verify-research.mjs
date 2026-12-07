@@ -241,9 +241,14 @@ try {
   await expect(page.getByRole("checkbox")).toBeEnabled();
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "确认并运行", exact: true }).click();
-  await expect(page.getByRole("table", { name: "研究物理量结果" })).toBeVisible(
+  await expect(page.locator('[data-conclusion-strip]')).toBeVisible(
     { timeout: 180000 },
   );
+  const firstDetailGroup = page.locator('details.study-detail-group').first();
+  if (await firstDetailGroup.getAttribute('open') === null) {
+    await firstDetailGroup.locator(':scope > summary').click();
+  }
+  await expect(page.getByRole("grid", { name: /^研究物理量结果/ }).first()).toBeVisible();
   const ratingRunId = new URL(page.url()).searchParams.get("run");
   const ratingRun = await request(
     base,

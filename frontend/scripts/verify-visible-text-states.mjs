@@ -44,7 +44,7 @@ try {
       } else if (sample === 'loading') await expect(page.getByText('正在读取运行', { exact: true })).toBeVisible();
       else if (sample === 'error') await expect(page.getByText('运行列表暂时不可用', { exact: true })).toBeVisible();
       else if (sample === 'empty') await expect(page.getByText('还没有运行。在研究或型号里预检并运行后会出现在这里。', { exact: true })).toBeVisible();
-      else { await expect(page.getByRole('table', { name: '运行', exact: true })).toBeVisible(); await expect(page.getByText('正在读取方法与结论', { exact: true })).toHaveCount(0); if (sample === 'historical') await expect(page.getByText('历史', { exact: true }).first()).toBeVisible(); }
+      else { await expect(page.getByRole('grid', { name: '运行', exact: true })).toBeVisible(); await expect(page.getByText('正在读取方法与结论', { exact: true })).toHaveCount(0); if (sample === 'historical') await expect(page.getByText('历史', { exact: true }).first()).toBeVisible(); }
       await page.evaluate(() => document.fonts.ready); await assertLayout(page, area + ':' + sample, { includeFrames: false });
       result.variants.push({ area, state: sample, ...size, theme });
       if (area === 'about' && sample === 'success' && size.width === 1366 && theme === 'light') await page.screenshot({ path: path.join(out, 'about-light.png') });

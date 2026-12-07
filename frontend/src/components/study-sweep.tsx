@@ -13,7 +13,7 @@ import { savedDomain, entityLabel } from "@/lib/domain-fields";
 import type { DomainDocument } from "@/lib/domain-fields";
 import { domainInputChoices } from "@/lib/domain-input-choices";
 import { sweepView } from "@/lib/sweep-view";
-import { DataTable } from "./data-table";
+import { EngineeringGrid } from "./engineering-grid";
 import { seriesChart } from '@/lib/heavy-components';
 const SeriesChart = seriesChart.Component;
 import { EngineeringValue } from "./engineering-value";
@@ -443,16 +443,21 @@ export function StudySweep({
                 x: row.x ?? index,
                 y: row.value,
                 label: displayUnit(row.label),
+                failed: row.value === null || row.status !== "succeeded",
+                reason:
+                  row.reason ||
+                  (row.value === null ? "该采样点未生成有效结果" : undefined),
+                status: row.status,
               })),
             },
           ]}
         /></Suspense>
       )}
-      {tab !== 'curve' && <DataTable
+      {tab !== 'curve' && <EngineeringGrid
         label="扫描点结果"
-        rowLabel={(row) => row.label}
-        showGroups={false}
-        groups={[{ id: "points", label: "采样点", rows }]}
+        rowLabel={(row) => displayUnit(row.label)}
+        rows={rows}
+        historical={run?.freshness === "historical"}
         onSelect={(row) =>
           onSelect({
             id: row.id,
@@ -512,26 +517,39 @@ export function StudySweep({
         columns={[
           {
             id: "sample",
-            label: "采样",
+            label: variableLabel || "采样",
+            unit: displayUnit(variable?.unit || variableUnit),
             numeric: true,
-            render: (row) => displayUnit(row.label),
+            flex: 1,
+            minWidth: 120,
+            sortValue: (row) => row.x,
+            render: (row) =>
+              row.x !== null
+                ? engineeringQuantity("parameter", row.x, variable?.unit || variableUnit).text
+                : displayUnit(row.label),
           },
           {
             id: "value",
-            label: "保存结果",
+            label: selected?.label ? selected.label.split(" · ")[0] : "保存结果",
+            unit: selected ? engineeringQuantity(selected.key, 0, selected.unit).unit : undefined,
             numeric: true,
+            flex: 1,
+            minWidth: 128,
+            sortValue: (row) => engineeringQuantity(row.key, row.value, row.unit).value,
             render: (row) => (
               <EngineeringValue
                 quantity={row.key}
                 value={row.value}
                 unit={row.unit}
-                withUnit
               />
             ),
           },
           {
             id: "status",
             label: "状态",
+            width: 112,
+            minWidth: 96,
+            sortValue: (row) => (row.status === "succeeded" ? "成功" : "未成功"),
             render: (row) => (
               <StatusMark
                 kind={row.status === "succeeded" ? "success" : "error"}
@@ -543,6 +561,14 @@ export function StudySweep({
           ...(rows.some((row) => row.verdict) ? [{
             id: "verdict",
             label: "插件判定",
+            width: 116,
+            minWidth: 96,
+            sortValue: (row: (typeof rows)[number]) =>
+              ({
+                satisfied: "满足",
+                not_satisfied: "不满足",
+                unavailable: "无法判断",
+              } as Record<string, string>)[row.verdict] || "未提供",
             render: (row: (typeof rows)[number]) =>
               ({
                 satisfied: "满足",
@@ -553,8 +579,10 @@ export function StudySweep({
           ...(rows.some((row) => row.reason) ? [{
             id: "reason",
             label: "原因",
-            wrap: true,
-            render: (row: (typeof rows)[number]) => row.reason || "—",
+            flex: 1.6,
+            minWidth: 180,
+            sortValue: (row: (typeof rows)[number]) => row.reason || "",
+            render: (row: (typeof rows)[number]) => <span title={row.reason || undefined}>{row.reason || "—"}</span>,
           }] : []),
         ]}
       />}
