@@ -52,10 +52,20 @@ export function StudyPhysicsComparison({ run, tab, readOnly }: { run?: Record<st
     {tab === 'inputs' ? <>
       <StudyMethodForm module="method-compare" historical={readOnly} definition={readOnly ? (snapshot.study_definition || snapshot.definition) as Parameters<typeof StudyMethodForm>[0]['definition'] : undefined} />
       <DataTable label="物理对比接地与相序" columns={[{ id: 'circuit', label: '回路', render: row => row.id }, { id: 'bonding', label: '接地方式', render: row => text(optionalRecord(row.bonding).kind) }, { id: 'phase', label: '相序', render: row => text(optionalRecord(row.electrical_topology).phase_sequence) || '未填写' }]} groups={[{ id: 'circuits', label: '回路', rows: circuits }]} rowLabel={row => row.id} showGroups={false} />
-    </> : tab === 'evidence' ? hasResult ? <>
-      <dl className="physics-evidence">{[['原输入摘要', payload.input_sha256], ['求解输入摘要', payload.prepared_input_sha256], ['参数摘要', payload.parameters_sha256], ['结果摘要', payload.raw_dataset_sha256], ['插件版本', JSON.stringify(definition.method)], ['求解器', JSON.stringify(payload.solver)], ['标准条款', JSON.stringify(optionalRecord(payload.iec).clauses)], ['远场收敛', text(optionalRecord(payload.domain_boundary).far_field_status) === 'not_assessed' ? '未评估' : text(optionalRecord(payload.domain_boundary).far_field_status)]].map(([label, value]) => <div key={String(label)}><dt>{text(label)}</dt><dd>{text(value) || '—'}</dd></div>)}</dl>
+    </> : tab === 'evidence' ? hasResult ? <div className="physics-evidence">
+      <dl className="report-sources">
+        <div><dt>方法版本</dt><dd>{[text(optionalRecord(definition.method).plugin_id), text(optionalRecord(definition.method).version)].filter(Boolean).join(' · ') || '—'}</dd></div>
+        <div><dt>标准条款</dt><dd>{Array.isArray(optionalRecord(payload.iec).clauses) ? (optionalRecord(payload.iec).clauses as unknown[]).map(text).filter(Boolean).join('、') : text(optionalRecord(payload.iec).clauses) || '—'}</dd></div>
+        <div><dt>远场收敛</dt><dd>{text(optionalRecord(payload.domain_boundary).far_field_status) === 'not_assessed' ? '未评估' : text(optionalRecord(payload.domain_boundary).far_field_status) || '—'}</dd></div>
+      </dl>
+      <details className="trace-details">
+        <summary>追溯信息</summary>
+        <dl className="trace-list">
+          {[['原输入校验码', payload.input_sha256], ['求解输入校验码', payload.prepared_input_sha256], ['参数校验码', payload.parameters_sha256], ['结果校验码', payload.raw_dataset_sha256], ['方法记录', JSON.stringify(definition.method)], ['求解环境', JSON.stringify(payload.solver)]].map(([label, value]) => <div key={String(label)}><dt>{text(label)}</dt><dd>{text(value) || '—'}</dd></div>)}
+        </dl>
+      </details>
       <details><summary>物理范围、解析参照和固定来源</summary><pre>{JSON.stringify({ physics_scope: payload.physics_scope, source: payload.source, layered_reference: payload.layered_reference, domain_boundary: payload.domain_boundary, bonding: payload.bonding }, null, 2)}</pre></details>
-    </> : empty : hasResult ? <>
+    </div> : empty : hasResult ? <>
       <DataTable label="标准与物理场结果" columns={columns} groups={[{ id: 'methods', label: '方法', rows: methods }]} rowLabel={row => text(row.name)} showGroups={false} />
       <div className="hybrid-toolbar"><span className="muted">{methods.some(row => row.status === 'counterfactual') ? 'IEC列为均匀土壤对照；实际分层解析参照单独列出。' : '相同保存工况；允许电流与运行温度分开比较。'}</span><span className="spacer" /><Button size="compact" onClick={() => downloadCsv([['方法', '允许电流 / A', '导体温度 / K', '电流差 / %', '温度差 / K', '输入SHA256'], ...methods.map(row => [row.name, row.ampacity_a, row.conductor_temperature_k, row.ampacity_difference_percent, row.temperature_difference_k, payload.input_sha256])], 'physics-comparison.csv')}>导出对比</Button></div>
       <details open><summary>三网格与能量门禁</summary><DataTable label="物理对比三网格" columns={[{ id: 'scale', label: '网格倍率', numeric: true, render: row => number(row.mesh_scale, 2) }, { id: 'nodes', label: '节点', numeric: true, render: row => number(row.nodes, 0) }, { id: 'ampacity', label: '允许电流', unit: 'A', numeric: true, render: row => number(row.ampacity_a) }, { id: 'temperature', label: '最高导体温度', unit: '°C', numeric: true, render: row => number(Number(row.maximum_temperature_k) - 273.15) }, { id: 'energy', label: '能量相对残差', numeric: true, render: row => numeric(row.energy_relative_residual)?.toExponential(2) || '—' }]} groups={[{ id: 'mesh', label: '网格', rows: levels }]} rowLabel={row => text(row.id)} showGroups={false} /><p className="muted">末两网格变化：{number(convergence.ampacity_change_a)} A · {number(convergence.maximum_temperature_change_k)} K</p></details>

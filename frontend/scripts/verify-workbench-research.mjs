@@ -183,6 +183,8 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
       expect(savedProject?.name).toBe('直埋线路 · ' + tag);
       expect(projectStudies.some(item => item.id === createdSid && item.workspace === createdWid)).toBe(true);
       const sidebar = page.locator('.workbench-sidebar');
+      const autoCollapsed = await page.locator('.shell-workbench').evaluate(node => node.hasAttribute('data-collapsed'));
+      if (autoCollapsed) await sidebar.locator('.sidebar-collapse').click();
       const currentProject = sidebar.locator('a.tree-object').filter({ hasText: savedProject.name });
       await expect(currentProject).toHaveCount(1);
       await expect(currentProject).toHaveAttribute('aria-current', 'page');
@@ -225,6 +227,7 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
         runCount: savedRuns.items.length, visibleStatus: stateText });
       await studyLink.click();
       await page.waitForURL(next => next.pathname === `/studies/${createdSid}/ampacity/results` && next.searchParams.get('workspace') === createdWid);
+      if (autoCollapsed) await sidebar.locator('.sidebar-collapse').click();
       await expect(page.getByRole('button', { name: '预检并运行', exact: true })).toBeVisible();
       check('新工程目录可用键盘进入并用鼠标返回同一研究', new URL(page.url()).searchParams.get('workspace') === createdWid);
     }
@@ -689,10 +692,13 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
         ['签发日期（可选）', metadata.issued_on ?? ''], ['页眉（可选）', metadata.header], ['页脚（可选）', metadata.footer],
       ]) await expect(field(label)).toHaveValue(value);
       await expect(download).toBeEnabled();
-      const sources = page.locator('dl.report-sources');
+      const sourcesView = page.locator('.report-sources-view');
+      const traceToggle = sourcesView.locator('details.trace-details > summary');
+      await expect(traceToggle).toHaveText('追溯信息');
+      await traceToggle.click();
       for (const identity of [second.id, before.run.input_digest, before.run.output_digest,
         preview.source_digest, preview.model_digest, exports[0].headers['x-artifact-sha256']])
-        await expect(sources).toContainText(identity);
+        await expect(sourcesView).toContainText(identity);
       await expect(page.locator('.button-primary:visible')).toHaveCount(1);
       await capture('08-formal-sources-complete-identities');
       await reportTabs.getByRole('tab', { name: '预览', exact: true }).click();

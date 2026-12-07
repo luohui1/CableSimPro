@@ -267,15 +267,20 @@ function PluginDetail({ row, studies, theme }: { row: Row; studies: { id: string
         </TabsContent>
         <TabsContent value="technical" className="plugin-section">
           <dl className="detail-meta">
-            <div><dt>插件标识</dt><dd><code>{id}</code></dd></div>
             <div><dt>版本</dt><dd>{text(method.version)}</dd></div>
-            <div><dt>发行封签</dt><dd><code>{text(method.release_digest).slice(0, 16) || "—"}</code></dd></div>
             <div><dt>运行约束</dt><dd>{enforced.length ? enforced.join("、") : "—"}</dd></div>
             <div><dt>平台</dt><dd>{platforms.join("、") || "—"}</dd></div>
-            <div><dt>能力标识</dt><dd>{caps.map((cap) => <code key={text(cap.id)}>{text(cap.id)}</code>)}</dd></div>
           </dl>
-          <p className="muted">每次运行都记录插件版本与发行封签；封签与清单不一致时宿主拒绝执行。插件只给出结果，批准由人完成。</p>
-          <Button size="compact" onClick={() => downloadJson({ method, execution_policy: policy, validation: caps.map((cap) => ({ capability: cap.id, ...optionalRecord(cap.validation) })) }, "plugin-evidence.json")}>下载验证证据与发行摘要</Button>
+          <details className="trace-details">
+            <summary>追溯信息</summary>
+            <dl className="trace-list">
+              <div><dt>插件标识</dt><dd>{id}</dd></div>
+              <div><dt>版本校验码</dt><dd>{text(method.release_digest) || "—"}</dd></div>
+              <div><dt>能力标识</dt><dd>{caps.map((cap) => text(cap.id)).join("、") || "—"}</dd></div>
+            </dl>
+          </details>
+          <p className="muted">每次运行都记录方法版本与版本校验码；校验不一致时拒绝执行。计算方法只给出结果，批准由人完成。</p>
+          <Button size="compact" onClick={() => downloadJson({ method, execution_policy: policy, validation: caps.map((cap) => ({ capability: cap.id, ...optionalRecord(cap.validation) })) }, "plugin-evidence.json")}>下载验证记录</Button>
         </TabsContent>
       </Tabs>
       <dl className="detail-card" aria-label="名片">

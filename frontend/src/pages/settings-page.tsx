@@ -30,8 +30,8 @@ const SECTIONS = [
   { id: "ai", title: "AI 模型", icon: "agent/agent", lead: "Agent 用哪家模型、怎么说话。它只能提出方案，批准仍由人完成。" },
   { id: "compute", title: "计算位置", icon: "nav/simulation", lead: "配置超算连接，查看各方法在哪运行。" },
   { id: "data", title: "数据与备份", icon: "object/file", lead: "备份包含整个工程数据库：原件、输入版本、运行结果与计算书。" },
-  { id: "report", title: "计算书", icon: "result/report", lead: "计算书只从指定运行生成，包含输入、方法版本与插件封签。" },
-  { id: "about", title: "关于", icon: "status/info", lead: "宿主版本、数据契约与快捷键。" },
+  { id: "report", title: "计算书", icon: "result/report", lead: "计算书只从指定运行生成，包含输入、方法版本与校验信息。" },
+  { id: "about", title: "关于", icon: "status/info", lead: "平台版本、输入格式与快捷键。" },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
 
@@ -303,11 +303,11 @@ export function SettingsPage() {
             </div>
             {backups.isError ? <p className="field-error">{message(backups.error)}</p> : (backups.data || []).length ? (
               <table className="data-table">
-                <thead><tr><th>时间</th><th className="numeric">大小</th><th>校验摘要</th><th /></tr></thead>
+                <thead><tr><th>时间</th><th className="numeric">大小</th><th>追溯</th><th /></tr></thead>
                 <tbody>{[...(backups.data || [])].reverse().map((b) => <tr key={b.id}>
                   <td>{formatDateTime(b.created)}</td>
                   <td className="numeric">{(b.size_bytes / 1048576).toFixed(1)} MB</td>
-                  <td className="muted"><code>{b.sha256.slice(0, 12)}…</code></td>
+                  <td className="muted"><details className="trace-details"><summary>追溯信息</summary><code>{b.sha256}</code></details></td>
                   <td className="settings-row-actions"><a className="button button-ghost button-compact" href={b.download_url} download>下载</a><Button size="compact" variant="ghost" onClick={() => setRestore(b)}>恢复</Button></td>
                 </tr>)}</tbody>
               </table>

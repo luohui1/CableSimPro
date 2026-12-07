@@ -30,11 +30,19 @@ export function StudyValidation({ run }: { run?: Row }) {
   const quantities = list(crosscheck.quantities).map(optionalRecord);
   const maxDiff = quantities.reduce((max, q) => Math.max(max, Math.abs(Number(q.difference) || 0)), 0);
   return <div className="validation-page">
-    <section className="validation-seal" aria-label="发行封签">
+    <section className="validation-seal" aria-label="版本完整性">
       <span className={`status-dot ${text(seal.status) === 'verified' ? 'is-ok' : 'is-off'}`} />
       <div>
-        <b>{text(seal.status) === 'verified' ? '插件发行封签校验通过' : '封签状态未知'}</b>
-        <span className="muted">{named(text(output.plugin_id), '').plugin} {text(output.plugin_version)}{text(seal.release_digest) ? ` · ${text(seal.release_digest).slice(0, 12)}…` : ''}{text(seal.verified_at) ? ` · ${formatDateTime(text(seal.verified_at))}` : ''}</span>
+        <b>{text(seal.status) === 'verified' ? '方法版本完整性已校验' : '版本校验状态未知'}</b>
+        <span className="muted">{named(text(output.plugin_id), '').plugin} {text(output.plugin_version)}{text(seal.verified_at) ? ` · ${formatDateTime(text(seal.verified_at))}` : ''}</span>
+        {text(seal.release_digest) && (
+          <details className="trace-details">
+            <summary>追溯信息</summary>
+            <dl className="trace-list">
+              <div><dt>版本校验码</dt><dd>{text(seal.release_digest)}</dd></div>
+            </dl>
+          </details>
+        )}
       </div>
     </section>
 

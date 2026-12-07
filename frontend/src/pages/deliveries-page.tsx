@@ -87,9 +87,16 @@ export function DeliveriesPage() {
         { label: "所属", value: selected.owner },
         { label: "生成时间", value: formatDateTime(selected.created) },
         { label: "来源", value: `${selected.sources.length} 个固定运行` },
-        { label: "存档摘要", value: selected.digest.slice(0, 12) },
       ] }]}
-      extra={<section aria-label="关联"><h3>关联</h3><RelationPanel kind="delivery" id={selected.id} /></section>} /> : undefined}>
+      extra={<>
+        <details className="trace-details">
+          <summary>追溯信息</summary>
+          <dl className="trace-list">
+            <div><dt>存档校验码</dt><dd>{selected.digest}</dd></div>
+          </dl>
+        </details>
+        <section aria-label="关联"><h3>关联</h3><RelationPanel kind="delivery" id={selected.id} /></section>
+      </>} /> : undefined}>
     <Toolbar label="交付筛选">
       <Select label="所属" value={filter || "all"} onChange={value => go(value === "all" ? "" : value, "")}
         options={[{ value: "all", label: "全部工程与型号" }, ...owners.map(owner => ({ value: owner.wid, label: owner.name }))]} />

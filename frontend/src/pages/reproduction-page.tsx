@@ -608,7 +608,7 @@ export function ReproductionPage() {
                           )
                         }
                       >
-                        下载固定运行、工件与摘要
+                        下载运行与验证记录
                       </Button>
                     </>
                   ) : (
