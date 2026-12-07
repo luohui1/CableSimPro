@@ -372,6 +372,15 @@ export const endpoints = {
   "/api/documents/{did}/batches/{bid}/approval": [
     "post"
   ],
+  "/api/cloud-account": [
+    "get"
+  ],
+  "/api/cloud-account/login": [
+    "post"
+  ],
+  "/api/cloud-account/logout": [
+    "post"
+  ],
   "/api/workspaces/{wid}/domain": [
     "get",
     "put"

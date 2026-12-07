@@ -199,33 +199,124 @@ print(json.dumps(parts))'''
                 saved=folder/'submission.json'
                 if saved.is_file():return read(saved)
                 raise ValueError('该提交已结算且未产生作业；重新运行须使用明确的新重试标识。')
-            request={'token':token,'indices':indices,'task_groups':groups,'retry':retry,'profile':{k:v for k,v in self.configuration.items()
-                if k in ('python','control_python','getdp','elmer','elmer_build','comsol','library_paths','partition','modules')}}
-            atomic(folder/'request.json',request)
+            if not reservation['_newly_reserved']:
+                return self._poll(directory,token)
+            submit_invoked=False
+            outcome='not_submitted'
+            accepted_job_id=None
             try:
+                request={'token':token,'indices':indices,'task_groups':groups,'retry':retry,'profile':{k:v for k,v in self.configuration.items()
+                    if k in ('python','control_python','getdp','elmer','elmer_build','comsol','library_paths','partition','gres','modules')}}
+                atomic(folder/'request.json',request)
                 remote=self.stage(directory)
                 remote_folder=remote+'/submissions/'+token;self.ssh(['mkdir','-p',remote_folder])
                 self.upload(folder/'request.json',remote_folder+'/request.json')
+                submit_invoked=True
+                outcome='reconcile_required'
                 result=self.call('submit',remote,remote_folder+'/request.json')
+                if not isinstance(result,dict) or 'state' not in result:
+                    raise RuntimeError('SUBMISSION_UNKNOWN: malformed remote submission receipt')
+                remote_outcome=result.get('outcome')
+                if result.get('job_id'):
+                    candidate_job=str(result['job_id'])
+                    if not candidate_job.isdigit():
+                        outcome='reconcile_required'
+                        result={**result,'job_id':None,'state':'submission_unknown','outcome':'reconcile_required'}
+                    else:
+                        accepted_job_id=candidate_job
+                        outcome='accepted'
+                        self.ledger.record(token,jobs=[accepted_job_id])
+                        result={**result,'outcome':'accepted'}
+                elif result.get('state')=='rejected' and remote_outcome in (None,'not_submitted'):
+                    outcome='not_submitted'
+                    self.ledger.release(token)
+                    result={**result,'outcome':'not_submitted'}
+                else:
+                    outcome='reconcile_required'
+                    result={**result,'outcome':'reconcile_required'}
                 atomic(folder/'submission.json',result)
-                if result.get('job_id'):self.ledger.record(token,jobs=[result['job_id']])
-                elif result['state']=='rejected':self.ledger.record(token,jobs=[],actual_seconds=0,terminal=True)
                 atomic(directory/'execution.json',{'state':result['state'],'backend':'slurm','token':token,
-                    'job_id':result.get('job_id'),'updated':utc_now(),'error':result.get('message')})
+                    'job_id':result.get('job_id'),'outcome':outcome,'updated':utc_now(),'error':result.get('message')})
                 return result
             except RemoteDisconnected as exc:
-                atomic(directory/'execution.json',{'state':'disconnected','backend':'slurm','token':token,
-                    'updated':utc_now(),'error':str(exc),'message':'连接中断；预留与输入保留，恢复时按原提交标识查询，不重复提交。'})
+                if not submit_invoked:
+                    self.ledger.release(token)
+                    exc.submission_outcome='not_submitted'
+                    exc.submission_attempted=False
+                    raise
+                exc.submission_outcome='accepted' if accepted_job_id else 'reconcile_required'
+                exc.accepted_job_id=accepted_job_id
+                exc.submission_attempted=True
+                try:
+                    atomic(directory/'execution.json',{'state':'submitted' if accepted_job_id else 'disconnected','backend':'slurm','token':token,
+                        'job_id':accepted_job_id,'outcome':exc.submission_outcome,'updated':utc_now(),'error':str(exc),
+                        'message':'连接中断；预留与输入保留，恢复时按原提交标识查询，不重复提交。'})
+                except OSError:
+                    pass
+                raise
+            except Exception as exc:
+                if accepted_job_id:
+                    exc.submission_outcome='accepted'
+                    exc.accepted_job_id=accepted_job_id
+                    exc.submission_attempted=True
+                elif not submit_invoked or str(exc).startswith('PreSubmitValidationError:'):
+                    self.ledger.release(token)
+                    exc.submission_outcome='not_submitted'
+                    exc.submission_attempted=False
+                else:
+                    exc.submission_outcome='reconcile_required'
+                    exc.accepted_job_id=None
+                    exc.submission_attempted=True
+                    try:
+                        atomic(directory/'execution.json',{'state':'submission_unknown','backend':'slurm','token':token,
+                            'outcome':'reconcile_required','updated':utc_now(),'error':str(exc)})
+                    except OSError:
+                        pass
                 raise
 
     def poll(self,directory,token):
+        directory = Path(directory)
+        token = str(UUID(token))
+        with locked(directory / 'submissions' / token / 'client.lock', blocking=True):
+            return self._poll(directory, token)
+
+    def _poll(self,directory,token):
         directory=Path(directory);plan=read(directory/'plan.json');remote=self.root+'/'+plan['id']
         folder=directory/'submissions'/str(UUID(token))
         try:
-            result=self.call('accounting',remote,token)
-            atomic(folder/'accounting.json',result)
-            if result.get('job_id') and 'actual_cpu_seconds' in result:
-                self.ledger.record(token,jobs=[result['job_id']],actual_seconds=result['actual_cpu_seconds'],terminal=result['terminal'])
+            try:
+                result=self.call('accounting',remote,token)
+            except RuntimeError as exc:
+                if not str(exc).startswith('FileNotFoundError:'):
+                    raise
+                # The previous agent reports a missing receipt as an error.
+                self.install_agent()
+                result=self.call('accounting',remote,token)
+            needs_upgrade = (
+                result.get('state') in ('submitting', 'submission_unknown') and not result.get('reconciliation_checked')
+                or result.get('state') == 'rejected' and not result.get('rejection_confirmed')
+            )
+            if needs_upgrade:
+                # Existing workspaces can still have the earlier agent installed.
+                self.install_agent()
+                result=self.call('accounting',remote,token)
+            if result.get('token', token) != token:
+                raise ValueError('SUBMISSION_TOKEN_CONFLICT')
+            if result.get('job_id'):
+                terminal = bool(result.get('terminal'))
+                self.ledger.record(token,jobs=[result['job_id']],actual_seconds=result.get('actual_cpu_seconds'),terminal=terminal)
+            elif result.get('state') == 'rejected' and result.get('rejection_confirmed'):
+                self.ledger.release(token)
+                result = {**result, 'outcome': 'not_submitted'}
+            elif result.get('outcome') == 'not_submitted':
+                result = {**result, 'state': 'submission_unknown', 'outcome': 'reconcile_required'}
+            try:
+                atomic(folder/'accounting.json',result)
+                if result.get('job_id') or result.get('outcome') == 'not_submitted':
+                    atomic(folder/'submission.json',result)
+            except OSError:
+                # The caller can still apply the confirmed result to its account ledger.
+                result = {**result, 'persistence_warning': 'Local accounting receipt could not be saved.'}
             return result
         except RemoteDisconnected as exc:
             previous=read(directory/'execution.json') if (directory/'execution.json').is_file() else {}
@@ -245,7 +336,7 @@ print(json.dumps(parts))'''
         remote=self.root+'/'+plan['id'];folder=directory/'submissions'/token
         accounting=self.poll(directory,token)
         if not accounting.get('terminal'):raise ValueError('作业尚未获得完整终态记账；保留远端结果并继续查询。')
-        details=self.call('collect',remote,remote+'/results-'+token+'.tar.gz')
+        details=self.call('collect',remote,remote+'/results-'+token+'.tar.gz','--token',token)
         archive=folder/'results.tar.gz'
         self.download(details['path'],archive,details['sha256'])
         replica=directory/'replicas'/token;replica.mkdir(parents=True,exist_ok=True)

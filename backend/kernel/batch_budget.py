@@ -60,7 +60,7 @@ class BudgetLedger:
             if existing:
                 if existing['estimate_seconds'] != estimate:
                     raise ValueError('budget: 同一提交标识不能改变资源预留。')
-                return dict(existing)
+                return {**dict(existing), '_newly_reserved': False}
             if estimate > single_limit_core_hours*3600:
                 raise BudgetExceeded(f'budget: 本次资源上限超过配置的 {single_limit_core_hours:g} 核时，未提交作业。')
             charged = sum(self._charged(r) for r in db.execute('SELECT * FROM reservations'))
@@ -69,7 +69,15 @@ class BudgetLedger:
             now = utc_now()
             db.execute('INSERT INTO reservations VALUES(?,?,NULL,?,?,?,?)',
                        (token, estimate, 'reserved', '[]', now, now))
-            return dict(db.execute('SELECT * FROM reservations WHERE token=?', (token,)).fetchone())
+            created = db.execute('SELECT * FROM reservations WHERE token=?', (token,)).fetchone()
+            return {**dict(created), '_newly_reserved': True}
+
+    def release(self, token):
+        """Release a reservation only when no allocation was definitely accepted."""
+        with self.transaction() as db:
+            row = db.execute('SELECT state, jobs FROM reservations WHERE token=?', (token,)).fetchone()
+            if row is not None and row['state'] == 'reserved' and json.loads(row['jobs']) == []:
+                db.execute('DELETE FROM reservations WHERE token=?', (token,))
 
     def record(self, token, *, jobs, actual_seconds=None, terminal=False):
         if actual_seconds is not None and (type(actual_seconds) is not int or actual_seconds < 0):
@@ -85,6 +93,8 @@ class BudgetLedger:
             known = json.loads(row['jobs'])
             if known and known != [str(j) for j in jobs]:
                 raise ValueError('budget: 已登记作业号不能被另一组覆盖。')
+            if known and actual_seconds is None:
+                return
             if row['state'] == 'accounted' and (not terminal or actual_seconds < row['actual_seconds']):
                 raise ValueError('budget: 已结算核时不可改写为较小值或重新预留；同一作业的迟到记账只能上调。')
             actual = actual_seconds if actual_seconds is not None else row['actual_seconds']

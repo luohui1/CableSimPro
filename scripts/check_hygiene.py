@@ -23,9 +23,11 @@ BASELINE = ROOT / 'scripts/hygiene-baseline.txt'
 FORBIDDEN = [
     '*/__pycache__/*', '*.pyc', '*.pyo', '.pytest_cache/*', 'node_modules/*', '*/node_modules/*',
     'artifacts/*',
-    '.data/*', 'data/*', '*.sqlite', '*.sqlite-*', '*.db', '*.log', '*.bin', '*.part[0-9]*',
+    '.data/*', 'data/*', 'gateway-data/*', '*.sqlite', '*.sqlite-*', '*.db', '*.log', '*.bin', '*.part[0-9]*',
     '.bootstrap/*', '*chunk-[0-9]*', '.tmp/*', '*/.tmp/*', '*.orig', '*.rej', '*.bak', '*~',
     '.DS_Store', '*/.DS_Store', 'Thumbs.db', '.env', '*/.env', '.codex*', '.development/*',
+    'upstream-ai.json', '*/upstream-ai.json', 'upstream_hpc_id_rsa*', '*/upstream_hpc_id_rsa*',
+    'upstream_ssh_config', '*/upstream_ssh_config', '*.pem', '*.key',
 ]
 # Versions belong in git tags / CHANGELOG, not in file names.
 VERSION_NAME = re.compile(

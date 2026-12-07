@@ -71,7 +71,9 @@ class Harness:
         current=self.settings.resolve()
         base=(body.base_url or current['base_url'] or '').strip()
         model=(body.model or current['model'] or '').strip()
-        key=(body.api_key or '').strip() or current['api_key']
+        explicit_key=(body.api_key or '').strip()
+        same_base=bool(current['base_url'] and base.rstrip('/')==current['base_url'].rstrip('/'))
+        key=explicit_key or ('' if current.get('key_source')=='cloud_account' and not same_base else current['api_key'])
         if not hasattr(self.model,'probe'):return {'ok':False,'code':'LLM_PROBE_UNAVAILABLE','message':'当前模型接口不支持连接测试。'}
         return self.model.probe(base,model,key)
 

@@ -72,13 +72,14 @@ class Research:
         self._runtime_closers = []
         self.resident_runner = None
         if executor is None:
+            from .cloud_account import cloud_session_path
             from .verified_executor import VerifiedExecutor
             from ..plugin_host.resident import ResidentRunner
             study_jobs = self.runtime_root / 'study-jobs'
             study_jobs.mkdir(parents=True, exist_ok=True)
             self.resident_runner = ResidentRunner(self.runtime_root / 'study-workers')
             executor = HpcExecutor(VerifiedExecutor(jobs_root=study_jobs, process_runner=self.resident_runner),
-                                   data_dir=self.data_root)
+                                   data_dir=self.data_root, session_path=cloud_session_path(store.path))
         self.executor = executor
         self.owner_epoch = str(uuid4())
         self.prepared_candidates = {}

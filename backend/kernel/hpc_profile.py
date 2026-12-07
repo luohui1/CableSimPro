@@ -170,12 +170,16 @@ class HpcProfile:
             except sqlite3.Error:raise HTTPException(409,'核时记账暂不可读，连接参数未修改；请先核对记账文件。') from None
             if pending:raise HTTPException(409,'仍有未结算的超算作业，连接参数不能覆盖；请先结束或取消并核对记账。核时上限可以单独修改。')
 
+    def _local_status(self):
+        fn=getattr(self.executor,'local_profile_status',self.executor.profile_status)
+        return fn()
+
     def configuration(self):
         # Fields and revision come from the same read, so a concurrent save can
         # only cause a conflict, never give stale fields a newer revision.
         try:raw=self.path.read_bytes()
         except FileNotFoundError:raw=None
-        status=self.executor.profile_status();fields=None
+        status=self._local_status();fields=None
         if status['configured'] and raw is not None:
             try:value=json.loads(raw)
             except ValueError:value={}
@@ -250,7 +254,7 @@ class HpcProfile:
                 atomic(self.path,value)
                 after=revision(self.path);atomic(folder/'receipt.json',{'before':before,'after':after})
         except BlockingIOError:raise HTTPException(409,'另一项配置操作正在保存，请稍后重新读取。') from None
-        return {**self.executor.profile_status(),'revision':after,'undo_token':token,'connection_checked':False}
+        return {**self._local_status(),'revision':after,'undo_token':token,'connection_checked':False}
 
     def undo(self, body):
         self.require_managed()
@@ -277,10 +281,10 @@ class HpcProfile:
                 else:atomic_bytes(self.path,(folder/'config.json').read_bytes())
                 atomic(folder/'receipt.json',{**receipt,'undone':True,'after':None})
         except BlockingIOError:raise HTTPException(409,'另一项配置操作正在保存，请稍后重新读取。') from None
-        return {**self.executor.profile_status(),'revision':revision(self.path),'connection_checked':False}
+        return {**self._local_status(),'revision':revision(self.path),'connection_checked':False}
 
     def check(self):
-        if not self.executor.profile_status()['configured']:
+        if not self._local_status()['configured']:
             return {'reachable':False,'partition_exists':None,'directory_writable':None,'environment_available':None,
                     'status':'not_configured','message':'超算未配置或配置无效，请先保存完整配置。'}
         value=read(self.path)

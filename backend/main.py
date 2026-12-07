@@ -94,6 +94,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     exchange = ResourceExchange(workspace_store, assets, types)
     from .kernel.datasheets import Documents, make_router as documents_router
     documents = Documents(workspace_store)
+    from .kernel.cloud_account import CloudAccountService, make_router as cloud_account_router
+    cloud_account = CloudAccountService(workspace_store.path)
     owner = OwnerLock(workspace_store.path)
     from .harness.service import Harness
     from .harness.router import make_router as agent_router
@@ -152,6 +154,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     from .kernel.candidates import make_router as candidate_router
     app.include_router(candidate_router(workspace_store))
     app.include_router(documents_router(documents))
+    app.include_router(cloud_account_router(cloud_account))
     app.include_router(domain_router(workspace_store))
     app.include_router(type_versions_router(types))
     app.include_router(type_library_router(type_library))
@@ -178,6 +181,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     app.state.previews = previews
     app.state.workspace_store = workspace_store
     app.state.documents = documents
+    app.state.cloud_account = cloud_account
     app.state.harness = harness
 
     @app.exception_handler(PluginHostError)

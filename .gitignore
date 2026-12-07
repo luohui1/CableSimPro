@@ -1,6 +1,14 @@
 # Environments and secrets
 .venv/
 .env
+.env.*
+!.env.example
+gateway-data/
+upstream-ai.json
+upstream_hpc_id_rsa*
+upstream_ssh_config
+*.pem
+*.key
 node_modules/
 
 # Python caches

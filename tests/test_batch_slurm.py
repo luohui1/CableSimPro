@@ -19,6 +19,37 @@ def test_container_python_keeps_scheduler_control_on_host(tmp_path,monkeypatch):
     assert remote.configuration['python']=='/cad/bin/python'
 
 
+def test_sbatch_distinguishes_controller_rejection_from_uncertain_exit(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from subprocess import CompletedProcess
+    import sys
+    from types import SimpleNamespace
+
+    if sys.platform == 'win32':
+        monkeypatch.setitem(sys.modules, 'fcntl', SimpleNamespace())
+    from backend.kernel import batch_remote_agent as agent
+
+    plan = {'samples': [{'case_id': 'sample'}], 'execution': {
+        'slurm_parallelism': 1, 'slurm_wall_seconds': 60, 'slurm_memory_mb': 1024,
+    }}
+    atomic(tmp_path / 'plan.json', plan)
+    monkeypatch.setattr(agent, 'lock', lambda _: nullcontext())
+    rejection = 'sbatch: error: Batch job submission failed: Invalid account or account/partition combination specified'
+    timeout = 'sbatch: error: Batch job submission failed: Socket timed out on send/recv operation'
+    for returncode, stderr, outcome in (
+        (1, rejection, 'not_submitted'),
+        (-15, rejection, 'reconcile_required'),
+        (1, timeout, 'reconcile_required'),
+    ):
+        token = str(uuid4())
+        request = tmp_path / 'request.json'
+        atomic(request, {'token': token, 'indices': [0], 'profile': {'python': '/python', 'partition': 'dg83'}})
+        monkeypatch.setattr(agent.subprocess, 'run', lambda args, **kwargs: CompletedProcess(args, returncode, '', stderr))
+        receipt = agent.submit(tmp_path, request)
+        assert receipt['outcome'] == outcome
+        assert bool(receipt.get('rejection_confirmed')) == (outcome == 'not_submitted')
+
+
 def test_memory_derived_cpu_reservation_and_historical_replay(tmp_path,monkeypatch):
     directory=tmp_path/'dataset';identifier=str(uuid4())
     atomic(directory/'plan.json',{'id':identifier,'samples':[{'case_id':'sample'}],

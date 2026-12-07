@@ -71,7 +71,8 @@ def numeric_fields(case):
 
 
 class Batches:
-    def __init__(self,research,root=None,profile=None,ledger=None):
+    def __init__(self,research,root=None,profile=None,ledger=None,gateway_transport=None):
+        from .cloud_account import cloud_session_path
         from .hpc_executor import default_hpc_root
         self.research=research;self.store=research.store
         self.root=Path(root or Path(self.store.path).parent/'datasets').resolve()
@@ -80,8 +81,23 @@ class Batches:
         executor_ledger=getattr(getattr(research,'executor',None),'ledger',None)
         self.profile=Path(profile or executor_profile or hpc_root/'config.json')
         self.ledger_path=Path(ledger or executor_ledger or hpc_root/'budget.sqlite')
+        self.session_path=cloud_session_path(self.store.path)
+        self.gateway_transport=gateway_transport
         self.threads={};self.guard=threading.Lock();self.shutdown_event=threading.Event();self.row_cache={}
         self.owner=research.owner_epoch
+
+    def _gateway(self):
+        from .cloud_account import active_hpc_gateway
+        return active_hpc_gateway(self.session_path)
+
+    def remote_backend(self):
+        if self.profile.is_file():
+            return SlurmBackend(self.profile,self.ledger_path)
+        gateway=self._gateway()
+        if not gateway:
+            raise HTTPException(503,{'code':'HPC_NOT_CONFIGURED','message':'超算环境缺失：请在设置页登录企业账号连接云超算，或由本机维护者配置 SSH 运行环境。'})
+        from .gateway_hpc import GatewayHpcBackend
+        return GatewayHpcBackend(gateway,session_path=self.session_path,transport=self.gateway_transport)
 
     def initialize(self):
         self.root.mkdir(parents=True,exist_ok=True)
@@ -134,7 +150,7 @@ class Batches:
                 *[{'id':key,'title':value['title']} for key,value in study['definition'].get('modules',{}).items()]],
             'limits':{'local_workers':min(32,os.cpu_count() or 1),'single_core_hours':2000,'total_core_hours':20000},
             'budget':BudgetLedger(self.ledger_path).summary() if self.ledger_path.is_file() else None,
-            'remote_available':self.profile.is_file()}
+            'remote_available':self.profile.is_file() or bool(self._gateway())}
 
     def save(self,wid,sid,body):
         definition=BatchConfiguration.model_validate(body.model_dump(exclude={
@@ -198,13 +214,24 @@ class Batches:
         execution=definition['execution'];count=len(samples)
         estimate=None
         if execution['backend']=='slurm':
-            if not self.profile.is_file():raise HTTPException(503,'超算环境缺失：请由本机维护者配置 SSH 运行环境。')
-            profile=read(self.profile);tasks=min(count,profile.get('maximum_pending_tasks',8),execution['slurm_parallelism'])
-            cpus=max(profile.get('accounting_cpus_per_task',1),-(-execution['slurm_memory_mb']//profile.get('max_memory_per_cpu_mb',6500)))
-            estimate=tasks*((count+tasks-1)//tasks)*execution['slurm_wall_seconds']*cpus/3600
-            budget=BudgetLedger(self.ledger_path).summary()
-            if estimate>2000 or budget['charged_with_reservations']+estimate>20000:
-                raise HTTPException(409,{'code':'BUDGET_EXCEEDED','message':'预计核时超过2000单次或20000累计上限，请减少样本/时限，超额需用户另行决定。'})
+            if self.profile.is_file():
+                profile=read(self.profile);tasks=min(count,profile.get('maximum_pending_tasks',8),execution['slurm_parallelism'])
+                cpus=max(profile.get('accounting_cpus_per_task',1),-(-execution['slurm_memory_mb']//profile.get('max_memory_per_cpu_mb',6500)))
+                estimate=tasks*((count+tasks-1)//tasks)*execution['slurm_wall_seconds']*cpus/3600
+                budget=BudgetLedger(self.ledger_path).summary()
+                if estimate>2000 or budget['charged_with_reservations']+estimate>20000:
+                    raise HTTPException(409,{'code':'BUDGET_EXCEEDED','message':'预计核时超过2000单次或20000累计上限，请减少样本/时限，超额需用户另行决定。'})
+            else:
+                gateway=self._gateway()
+                if not gateway:
+                    raise HTTPException(503,{'code':'HPC_NOT_CONFIGURED','message':'超算环境缺失：请在设置页登录企业账号连接云超算，或由本机维护者配置 SSH 运行环境。'})
+                limits=(gateway.get('capabilities') or {}).get('slurm_limits') or {}
+                tasks=min(count,int(limits.get('maximum_pending_tasks',8)),execution['slurm_parallelism'])
+                cpus=max(int(limits.get('accounting_cpus_per_task',1)),-(-execution['slurm_memory_mb']//int(limits.get('max_memory_per_cpu_mb',6500))))
+                estimate=tasks*((count+tasks-1)//tasks)*execution['slurm_wall_seconds']*cpus/3600
+                remaining=float((gateway.get('account') or {}).get('hpc_remaining_core_hours',0.0))
+                if estimate>remaining:
+                    raise HTTPException(409,{'code':'BUDGET_EXCEEDED','message':f'预计核时上限 {round(estimate,3)} 超过企业账号剩余额度 {remaining} 核时，请减少样本或联系管理员扩容。'})
         return {'ready':True,'sample_count':count,'estimated_upper_core_hours':estimate,
             'base_input_sha256':digest(snapshot['cases'][0]),'snapshot_sha256':digest(snapshot),
             'configuration_sha256':digest(definition),'method':snapshot['definition']['method'],
@@ -278,7 +305,13 @@ class Batches:
                 result=read(directory/'execution.json')
                 self._state(batch_id,result['state'])
             else:
-                remote=SlurmBackend(self.profile,self.ledger_path)
+                if self.profile.is_file():
+                    remote=SlurmBackend(self.profile,self.ledger_path)
+                else:
+                    gateway=self._gateway()
+                    if not gateway:raise RuntimeError('未登录企业账号，无法提交云超算批量作业。')
+                    from .gateway_hpc import GatewayHpcBackend
+                    remote=GatewayHpcBackend(gateway,session_path=self.session_path,transport=self.gateway_transport)
                 submission=remote.submit(directory,indices,retry,retry_id)
                 if not submission.get('job_id'):
                     self._state(batch_id,submission['state'],submission.get('message'));return

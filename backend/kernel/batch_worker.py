@@ -10,9 +10,23 @@ from dataclasses import asdict
 import gzip
 from hashlib import sha256
 import os
+import re
 import socket
 import threading
 import time
+
+CASE_ID_RE=re.compile(r'^[A-Za-z0-9_-]{1,80}$')
+
+
+def _verify_sample_paths(directory:Path,sample_id):
+    if not isinstance(sample_id,str) or not CASE_ID_RE.fullmatch(sample_id):
+        raise ValueError('UNSAFE_SAMPLE_ID')
+    base=directory.resolve()
+    for folder,leaf in (('inputs',sample_id+'.json'),('samples',sample_id+'.json'),('locks',sample_id+'.lock'),('scratch',sample_id),('attempts',sample_id)):
+        parent=(base/folder).resolve()
+        target=(parent/leaf).resolve()
+        if parent.parent!=base or target.parent!=parent or not target.is_relative_to(parent):
+            raise ValueError('SAMPLE_PATH_ESCAPED')
 
 from backend.kernel.batch_budget import utc_now
 from backend.kernel.batch_files import atomic, digest, encoded, locked, read
@@ -77,7 +91,8 @@ def failed_sample(directory,index,backend,code,message,evidence=None):
 
     Call only after the owner process or Slurm allocation is known to have ended.
     """
-    directory=Path(directory);plan=read(directory/'plan.json');descriptor=plan['samples'][index]
+    directory=Path(directory).resolve();plan=read(directory/'plan.json');descriptor=plan['samples'][index]
+    _verify_sample_paths(directory,descriptor.get('case_id'))
     sample=read(directory/'inputs'/(descriptor['case_id']+'.json'))
     if digest(sample)!=descriptor['sample_sha256']:raise ValueError('SAMPLE_INTEGRITY_FAILED')
     target=directory/'samples'/(descriptor['case_id']+'.json')
@@ -102,7 +117,8 @@ def execute_sample(directory,index,backend='local',retry=False):
     if digest(plan)!=read(directory/'integrity.json')['plan_sha256']:
         raise ValueError('PLAN_INTEGRITY_FAILED')
     if type(index) is not int or not 0<=index<len(plan['samples']):raise ValueError('sample index out of range')
-    descriptor=plan['samples'][index];sample_id=descriptor['case_id']
+    descriptor=plan['samples'][index];sample_id=descriptor.get('case_id')
+    _verify_sample_paths(directory,sample_id)
     sample=read(directory/'inputs'/(sample_id+'.json'))
     if digest(sample)!=descriptor['sample_sha256']:raise ValueError('SAMPLE_INTEGRITY_FAILED')
     result_path=directory/'samples'/(sample_id+'.json')
