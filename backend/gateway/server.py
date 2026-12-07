@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import base64
 import binascii
-from contextlib import contextmanager
+from collections import defaultdict
+from contextlib import ExitStack, contextmanager
 from functools import partial
 import gzip
 from hashlib import sha256
@@ -39,7 +40,7 @@ from ..plugin_host import PluginHostError
 from ..plugin_host.registry import Registry
 from ..schemas import StrictModel
 from .admin import LoginRateLimiter, make_admin_router, verified_client_ip
-from .store import USERNAME_PATTERN, GatewayError, GatewayStore
+from .store import USERNAME_PATTERN, GatewayError, GatewayStore, valid_usage_integer
 from .upstream import (
     UpstreamManager,
     build_async_upstream_client,
@@ -553,6 +554,23 @@ def _cleanup_unsubmitted_plan_dir_locked(
                 shutil.rmtree(sub_dir, ignore_errors=True)
 
 
+def staged_submission_matches(directory: Path, allocation: dict) -> bool:
+    token = allocation['token']
+    folder = directory / 'submissions' / token
+    for path in (folder / 'accounting.json', folder / 'submission.json', directory / 'execution.json', folder / 'request.json'):
+        try:
+            receipt = read(path)
+        except (OSError, ValueError):
+            continue
+        if (
+            isinstance(receipt, dict)
+            and receipt.get('token') == token
+            and (not allocation.get('job_id') or str(receipt.get('job_id')) == str(allocation['job_id']))
+        ):
+            return True
+    return False
+
+
 def migrate_legacy_hpc_directories(store: GatewayStore, staging_root: Path) -> None:
     """Migrate single-owner legacy jobs/<plan_id> directories to jobs/accounts/<owner>/<plan_id> and quarantine conflicts."""
     if not staging_root.is_dir():
@@ -574,11 +592,15 @@ def migrate_legacy_hpc_directories(store: GatewayStore, staging_root: Path) -> N
             if quarantine_target.parent == quarantine_base and not quarantine_target.exists():
                 shutil.move(str(legacy_dir), str(quarantine_target))
 
-    for legacy_plan in store.list_legacy_hpc_plans():
-        plan_id = str(legacy_plan['plan_id'])
-        owner = str(legacy_plan['username'])
+    plans = defaultdict(list)
+    for allocation in store.list_hpc_allocations_for_migration():
+        plans[allocation['plan_id'], allocation['username']].append(allocation)
+
+    for (plan_id, owner), allocations in plans.items():
         try:
             if str(UUID(plan_id)) != plan_id or not USERNAME_PATTERN.fullmatch(owner):
+                continue
+            if any(str(UUID(row['token'])) != row['token'] for row in allocations):
                 continue
         except ValueError:
             continue
@@ -586,42 +608,57 @@ def migrate_legacy_hpc_directories(store: GatewayStore, staging_root: Path) -> N
         target_dir = (user_root / plan_id).resolve()
         legacy_dir = (resolved_staging / plan_id).resolve()
 
-        if legacy_dir.parent == resolved_staging and (legacy_dir / 'plan.json').is_file():
-            user_root.mkdir(parents=True, exist_ok=True)
-            with locked(user_root / 'locks' / (plan_id + '.lock'), blocking=True):
-                if not target_dir.exists():
-                    shutil.move(str(legacy_dir), str(target_dir))
-
-        if (target_dir / 'plan.json').is_file():
-            user_root.mkdir(parents=True, exist_ok=True)
-            with locked(user_root / 'locks' / (plan_id + '.lock'), blocking=True):
-                integrity_file = target_dir / 'integrity.json'
+        if legacy_dir.parent != resolved_staging or target_dir.parent != user_root.resolve():
+            continue
+        if not any((directory / 'plan.json').is_file() for directory in (legacy_dir, target_dir)):
+            continue
+        with locked(user_root / 'locks' / (plan_id + '.lock'), blocking=True):
+            evidence = {}
+            for directory, scope in ((legacy_dir, 'legacy_root'), (target_dir, allocations[0]['remote_scope'])):
+                integrity_file = directory / 'integrity.json'
                 try:
+                    plan = read(directory / 'plan.json')
                     integrity = read(integrity_file) if integrity_file.is_file() else {}
+                    plan_sha = digest(plan)
                 except (OSError, ValueError):
-                    integrity = {}
-                plan_sha = str(integrity.get('plan_sha256') or '')
-                if not plan_sha:
-                    try:
-                        plan_sha = digest(read(target_dir / 'plan.json'))
-                    except (OSError, ValueError):
-                        plan_sha = ''
-                if integrity.get('owner') != owner or (plan_sha and integrity.get('plan_sha256') != plan_sha):
-                    next_integrity = {**integrity, 'owner': owner}
-                    if plan_sha:
-                        next_integrity['plan_sha256'] = plan_sha
-                    atomic(integrity_file, next_integrity)
+                    continue
+                if (
+                    plan.get('id') != plan_id
+                    or integrity.get('owner') not in (None, owner)
+                    or any(known and known != plan_sha for known in (allocations[0]['plan_sha256'], integrity.get('plan_sha256')))
+                ):
+                    continue
+                try:
+                    remote_root = str(read(directory / 'remote-stage.json').get('root') or '')
+                except (OSError, ValueError):
+                    remote_root = ''
+                if remote_root.endswith(f'/accounts/{owner}/jobs/{plan_id}'):
+                    scope = 'account'
+                elif remote_root.endswith('/' + plan_id):
+                    scope = 'legacy_root'
+                evidence[directory] = (scope, plan_sha, integrity)
 
-                remote_scope = 'legacy_root'
-                remote_stage_file = target_dir / 'remote-stage.json'
-                if remote_stage_file.is_file():
-                    try:
-                        remote_root_str = str(read(remote_stage_file).get('root') or '')
-                        if f'/accounts/{owner}/jobs/' in remote_root_str:
-                            remote_scope = 'account'
-                    except (OSError, ValueError):
-                        pass
-                store.update_hpc_plan_metadata(plan_id, owner, plan_sha256=plan_sha or None, remote_scope=remote_scope)
+            if not evidence:
+                continue
+            scopes = {}
+            for allocation in allocations:
+                matching = [directory for directory in evidence if staged_submission_matches(directory, allocation)]
+                if len(matching) == 1:
+                    scopes[allocation['token']] = evidence[matching[0]][0]
+                elif len(evidence) == 1:
+                    scopes[allocation['token']] = next(iter(evidence.values()))[0]
+
+            if legacy_dir in evidence and not target_dir.exists():
+                shutil.move(str(legacy_dir), str(target_dir))
+                evidence[target_dir] = evidence.pop(legacy_dir)
+            directory = target_dir if target_dir in evidence else legacy_dir
+            scope, plan_sha, integrity = evidence[directory]
+            for directory, (_, sha, integrity) in evidence.items():
+                if integrity.get('owner') != owner or integrity.get('plan_sha256') != sha:
+                    atomic(directory / 'integrity.json', {**integrity, 'owner': owner, 'plan_sha256': sha})
+            store.update_hpc_plan_metadata(
+                plan_id, owner, plan_sha256=plan_sha, remote_scope=scope, submission_scopes=scopes,
+            )
 
 
 def _prepare_ai_request(body: dict, ai: dict, *, ocr: bool) -> tuple[str, dict, int, bool]:
@@ -671,7 +708,7 @@ def _parse_strict_nonneg_int(container: dict, field_name: str) -> int:
     raw_val = container.get(field_name)
     if raw_val is None:
         return 0
-    if type(raw_val) is not int or raw_val < 0:
+    if not valid_usage_integer(raw_val):
         raise GatewayError('UPSTREAM_INVALID_USAGE', f'上游返回的用量字段 {field_name} 格式无效。', 502)
     return raw_val
 
@@ -690,6 +727,7 @@ def _extract_sse_usage(lines: list[str]) -> tuple[int, int, bool]:
         try:
             item = json.loads(raw)
         except ValueError:
+            valid = False
             continue
         if not isinstance(item, dict) or 'usage' not in item or item['usage'] is None:
             continue
@@ -699,7 +737,7 @@ def _extract_sse_usage(lines: list[str]) -> tuple[int, int, bool]:
             continue
         for key in ('prompt_tokens', 'completion_tokens'):
             if key in usage and usage[key] is not None:
-                if type(usage[key]) is not int or usage[key] < 0:
+                if not valid_usage_integer(usage[key]):
                     valid = False
                 elif key == 'prompt_tokens':
                     prompt_tokens = usage[key]
@@ -728,34 +766,30 @@ def create_gateway_app(
         code='AUTH_RATE_LIMITED',
         message='企业账号密码尝试次数过多，请 5 分钟后再试。',
     )
-    token_locks_guard = threading.Lock()
-    token_locks: dict[str, threading.Lock] = {}
+    token_locks = tuple(threading.Lock() for _ in range(256))
 
     @contextmanager
     def try_submission_token_lock(submission_token: str):
-        with token_locks_guard:
-            mem_lock = token_locks.get(submission_token)
-            if mem_lock is None:
-                mem_lock = threading.Lock()
-                token_locks[submission_token] = mem_lock
+        mem_lock = token_locks[UUID(submission_token).int % len(token_locks)]
         if not mem_lock.acquire(blocking=False):
             yield False
             return
         try:
             lock_file = staging_root / 'locks' / f'token-{submission_token}.lock'
-            try:
-                with locked(lock_file, blocking=False):
+            with ExitStack() as locks:
+                try:
+                    locks.enter_context(locked(lock_file, blocking=False))
+                except BlockingIOError:
+                    yield False
+                else:
                     yield True
-            except BlockingIOError:
-                yield False
         finally:
             mem_lock.release()
 
     def current_hpc_profile() -> dict | None:
         return read(profile_path) if profile_path.is_file() else None
 
-    def build_slurm(username: str, *, remote_scope: str = 'account'):
-        profile = current_hpc_profile()
+    def build_slurm(username: str, profile: dict | None, *, remote_scope: str = 'account'):
         if not profile:
             raise GatewayError('GATEWAY_HPC_UNCONFIGURED', '网关尚未配置超算 SSH 连接档案，请在 /admin 后台配置。', 503)
         if not USERNAME_PATTERN.fullmatch(username):
@@ -776,12 +810,25 @@ def create_gateway_app(
         if not (directory / 'plan.json').is_file():
             migrate_legacy_hpc_directories(store, staging_root)
             alloc = store.assert_hpc_owner(username, plan_uuid, sub_uuid)
+        shared_directory = False
+        if alloc['remote_scope'] == 'legacy_root':
+            legacy = (staging_root / plan_uuid).resolve()
+            if legacy.parent == staging_root.resolve() and staged_submission_matches(legacy, alloc):
+                directory = legacy
+                shared_directory = True
         if not (directory / 'plan.json').is_file():
             raise GatewayError('HPC_JOB_MISSING', '网关未找到已冻结的计算目录。', 404)
         integrity_path = directory / 'integrity.json'
+        if shared_directory and not integrity_path.is_file():
+            raise GatewayError('HPC_JOB_MISSING', '网关未找到已冻结的计算目录。', 404)
         if integrity_path.is_file():
             integrity = read(integrity_path)
-            if integrity.get('owner') and integrity.get('owner') != username:
+            if (
+                integrity.get('owner') not in (None, username)
+                or shared_directory and (
+                    integrity.get('owner') != username or integrity.get('plan_sha256') != alloc['plan_sha256']
+                )
+            ):
                 raise GatewayError('HPC_SUBMISSION_NOT_FOUND', '未找到该账号对应的超算作业记录。', 404)
         return directory, alloc
 
@@ -935,7 +982,6 @@ def create_gateway_app(
             prompt_tokens: int = 0,
             completion_tokens: int = 0,
             reason_code: str = 'UPSTREAM_USAGE_UNKNOWN',
-            message: str = '',
             telemetry: dict | None = None,
         ) -> None:
             with anyio.CancelScope(shield=True):
@@ -947,7 +993,6 @@ def create_gateway_app(
                         prompt_tokens=prompt_tokens,
                         completion_tokens=completion_tokens,
                         reason_code=reason_code,
-                        message=message,
                         telemetry=telemetry,
                     )
                 )
@@ -962,11 +1007,19 @@ def create_gateway_app(
                 raise GatewayError('UPSTREAM_REDIRECT_REJECTED', '上游大模型服务发生重定向，已拒绝。', 502)
             if upstream_resp.status_code >= 400:
                 raise GatewayError('UPSTREAM_HTTP_ERROR', f'上游大模型服务返回 HTTP {upstream_resp.status_code}。', 502)
-        except GatewayError:
+        except GatewayError as exc:
+            status = upstream_resp.status_code if upstream_resp is not None else None
             if upstream_resp is not None:
                 await upstream_resp.aclose()
             await client.aclose()
-            await release_unconsumed()
+            if status in (None, 400, 401, 403, 404, 405, 413, 415, 422, 429):
+                await release_unconsumed()
+            else:
+                await retain_for_reconcile(
+                    reason_code=exc.code,
+                    telemetry={'upstream_status': status,
+                               'elapsed_seconds': round(monotonic() - started, 4)},
+                )
             raise
         except (
             httpx.ConnectError,
@@ -988,7 +1041,6 @@ def create_gateway_app(
             await client.aclose()
             await retain_for_reconcile(
                 reason_code='UPSTREAM_TIMEOUT',
-                message=str(exc),
                 telemetry={'elapsed_seconds': round(monotonic() - started, 4)},
             )
             raise GatewayError('UPSTREAM_TIMEOUT', '上游大模型服务响应超时，记录已保留待对账。', 504) from exc
@@ -998,17 +1050,15 @@ def create_gateway_app(
             await client.aclose()
             await retain_for_reconcile(
                 reason_code='UPSTREAM_DISCONNECTED',
-                message=str(exc),
                 telemetry={'elapsed_seconds': round(monotonic() - started, 4)},
             )
             raise GatewayError('UPSTREAM_DISCONNECTED', '请求已发送后上游连接中断，记录已保留待对账。', 503) from exc
-        except BaseException as exc:
+        except BaseException:
             if upstream_resp is not None:
                 await upstream_resp.aclose()
             await client.aclose()
             await retain_for_reconcile(
-                reason_code=type(exc).__name__,
-                message=str(exc),
+                reason_code='UPSTREAM_REQUEST_ABORTED',
                 telemetry={'elapsed_seconds': round(monotonic() - started, 4)},
             )
             raise
@@ -1020,13 +1070,11 @@ def create_gateway_app(
                 buffer = bytearray()
                 stream_completed = False
                 stream_err_code = ''
-                stream_err_msg = ''
                 try:
                     async for chunk in upstream_resp.aiter_bytes():
                         total_bytes += len(chunk)
                         if total_bytes > MAX_STREAM_RESPONSE_BYTES:
                             stream_err_code = 'UPSTREAM_OUTPUT_LIMIT'
-                            stream_err_msg = '上游流式响应超过大小上限。'
                             err_event = {'error': {'code': 'UPSTREAM_OUTPUT_LIMIT', 'message': '上游流式响应超过大小上限。'}}
                             yield f'data: {json.dumps(err_event, ensure_ascii=False)}\n\ndata: [DONE]\n\n'.encode('utf-8')
                             break
@@ -1036,9 +1084,11 @@ def create_gateway_app(
                         yield chunk
                     else:
                         stream_completed = True
-                except BaseException as exc:
+                except Exception:
                     stream_err_code = 'UPSTREAM_STREAM_INTERRUPTED'
-                    stream_err_msg = str(exc)
+                    raise RuntimeError('Upstream stream interrupted') from None
+                except BaseException:
+                    stream_err_code = 'UPSTREAM_STREAM_INTERRUPTED'
                     raise
                 finally:
                     elapsed_s = round(monotonic() - started, 4)
@@ -1065,7 +1115,6 @@ def create_gateway_app(
                                 prompt_tokens=p_tok,
                                 completion_tokens=c_tok,
                                 reason_code=stream_err_code or ('UPSTREAM_INVALID_USAGE' if not sse_usage_valid else 'STREAM_INCOMPLETE'),
-                                message=stream_err_msg,
                                 telemetry={'elapsed_seconds': elapsed_s, 'pages': 1, 'stream': True},
                             )
 
@@ -1104,7 +1153,13 @@ def create_gateway_app(
                     raise GatewayError('UPSTREAM_INVALID_USAGE', '上游 OCR 页面列表格式无效。', 502)
                 list_count = len(returned_pages_list) if isinstance(returned_pages_list, list) else 0
                 reported_pages = _parse_strict_nonneg_int(usage, 'pages_processed')
-                actual_units = max(1, reported_pages, list_count)
+                actual_units = max(reported_pages, list_count)
+                if not actual_units:
+                    raise GatewayError(
+                        'UPSTREAM_OCR_PAGES_UNKNOWN',
+                        '上游 OCR 未提供可核对的处理页数，已保留原预留待对账。',
+                        502,
+                    )
                 observed_units = actual_units
                 if actual_units > reserved_units:
                     raise GatewayError(
@@ -1135,7 +1190,6 @@ def create_gateway_app(
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 reason_code=exc.code,
-                message=exc.message,
                 telemetry={'elapsed_seconds': round(monotonic() - started, 4)},
             )
             raise
@@ -1145,7 +1199,6 @@ def create_gateway_app(
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 reason_code='UPSTREAM_TIMEOUT',
-                message=str(exc),
                 telemetry={'elapsed_seconds': round(monotonic() - started, 4)},
             )
             raise GatewayError('UPSTREAM_TIMEOUT', '上游大模型服务响应超时，记录已保留待对账。', 504) from exc
@@ -1155,7 +1208,6 @@ def create_gateway_app(
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 reason_code='UPSTREAM_DISCONNECTED',
-                message=str(exc),
                 telemetry={'elapsed_seconds': round(monotonic() - started, 4)},
             )
             raise GatewayError('UPSTREAM_DISCONNECTED', '读取上游大模型响应时连接中断，记录已保留待对账。', 503) from exc
@@ -1165,7 +1217,6 @@ def create_gateway_app(
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 reason_code='UPSTREAM_INVALID_JSON',
-                message=str(exc),
                 telemetry={'elapsed_seconds': round(monotonic() - started, 4)},
             )
             raise GatewayError('UPSTREAM_INVALID_JSON', '上游大模型返回格式或用量无效，记录已保留待对账。', 502) from exc
@@ -1199,7 +1250,9 @@ def create_gateway_app(
         if saved_file.is_file():
             try:
                 saved_data = read(saved_file)
-                if isinstance(saved_data, dict) and (saved_data.get('job_id') or saved_data.get('state')):
+                if isinstance(saved_data, dict) and (
+                    saved_data.get('job_id') or (saved_data.get('state') and not alloc.get('job_id'))
+                ):
                     return saved_data
             except (OSError, ValueError):
                 pass
@@ -1217,6 +1270,19 @@ def create_gateway_app(
             'outcome': 'reconcile_required',
             'message': '相同提交标识的超算作业正在提交中，请勿重复提交，稍后按原标识查询状态。',
         }
+
+    def reconcile_hpc(username: str, submission_token: str, accounting: dict) -> dict:
+        if accounting.get('job_id'):
+            return store.record_hpc(
+                username,
+                submission_token,
+                job_id=accounting['job_id'],
+                actual_seconds=accounting.get('actual_cpu_seconds'),
+                terminal=bool(accounting.get('terminal')),
+            )
+        if accounting.get('outcome') == 'not_submitted':
+            return store.record_hpc(username, submission_token, actual_seconds=0, terminal=True)
+        return store.mark_hpc_reconcile(username, submission_token)
 
     @app.post('/api/gateway/v1/hpc/jobs/submit')
     def hpc_submit(body: GatewayHpcSubmitRequest, token: str = Depends(extract_bearer)):
@@ -1286,6 +1352,21 @@ def create_gateway_app(
                         'submission': _existing_hpc_submission_payload(user_jobs_root, plan_id, submission_token, alloc),
                         'account': store.account_summary(username),
                     }
+                if not owns_fresh_reservation:
+                    try:
+                        directory, alloc = resolve_owned_plan_directory(username, plan_id, submission_token)
+                        slurm, _ = build_slurm(username, profile, remote_scope=alloc['remote_scope'])
+                        result = slurm.poll(directory, submission_token)
+                    except RemoteDisconnected as exc:
+                        raise GatewayError(
+                            'HPC_SSH_DISCONNECTED', '超算对账连接中断，预留已保留。', 503,
+                        ) from exc
+                    except GatewayError:
+                        raise
+                    except Exception as exc:
+                        raise GatewayError('HPC_SUBMISSION_UNKNOWN', '超算暂未完成对账，预留已保留。', 503) from exc
+                    updated = reconcile_hpc(username, submission_token, result)
+                    return {'submission': result, 'account': updated}
 
                 def rollback_owned_unsubmitted() -> None:
                     if not owns_fresh_reservation or not reservation_id:
@@ -1305,8 +1386,8 @@ def create_gateway_app(
                             remove_whole_plan=bool(released_last and not store.plan_has_allocations(plan_id)),
                         )
 
-                slurm, _ = build_slurm(username, remote_scope=remote_scope)
                 try:
+                    slurm, _ = build_slurm(username, profile, remote_scope=remote_scope)
                     directory, _ = stage_trusted_job(user_jobs_root, body, validated, owner_username=username)
                 except GatewayError:
                     rollback_owned_unsubmitted()
@@ -1393,18 +1474,20 @@ def create_gateway_app(
         except ValueError as exc:
             raise GatewayError('INVALID_SUBMISSION_ID', '超算作业计划或提交标识格式无效。', 422) from exc
         directory, alloc = resolve_owned_plan_directory(username, plan_uuid, sub_uuid)
-        slurm, _ = build_slurm(username, remote_scope=alloc.get('remote_scope', 'account'))
-        try:
-            accounting = slurm.poll(directory, sub_uuid)
-        except RemoteDisconnected as exc:
-            raise GatewayError('HPC_SSH_DISCONNECTED', '超算集群状态查询暂时中断：' + str(exc), 503) from exc
-        updated = store.record_hpc(
-            username,
-            sub_uuid,
-            job_id=accounting.get('job_id'),
-            actual_seconds=accounting.get('actual_cpu_seconds'),
-            terminal=bool(accounting.get('terminal')),
-        )
+        with try_submission_token_lock(sub_uuid) as acquired:
+            if not acquired:
+                return {
+                    'accounting': _existing_hpc_submission_payload(account_jobs_root(staging_root, username), plan_uuid, sub_uuid, alloc),
+                    'account': store.account_summary(username),
+                }
+            # Re-read the ownership record after acquiring the same lock as submit.
+            alloc = store.assert_hpc_owner(username, plan_uuid, sub_uuid)
+            slurm, _ = build_slurm(username, current_hpc_profile(), remote_scope=alloc['remote_scope'])
+            try:
+                accounting = slurm.poll(directory, sub_uuid)
+            except RemoteDisconnected as exc:
+                raise GatewayError('HPC_SSH_DISCONNECTED', '超算集群状态查询暂时中断：' + str(exc), 503) from exc
+            updated = reconcile_hpc(username, sub_uuid, accounting)
         return {'accounting': accounting, 'account': updated}
 
     @app.post('/api/gateway/v1/hpc/jobs/{plan_id}/submissions/{submission_token}/cancel')
@@ -1417,7 +1500,7 @@ def create_gateway_app(
         except ValueError as exc:
             raise GatewayError('INVALID_SUBMISSION_ID', '超算作业计划或提交标识格式无效。', 422) from exc
         directory, alloc = resolve_owned_plan_directory(username, plan_uuid, sub_uuid)
-        slurm, _ = build_slurm(username, remote_scope=alloc.get('remote_scope', 'account'))
+        slurm, _ = build_slurm(username, current_hpc_profile(), remote_scope=alloc['remote_scope'])
         try:
             accounting = slurm.cancel(directory, sub_uuid)
         except RemoteDisconnected as exc:
@@ -1446,7 +1529,7 @@ def create_gateway_app(
         except ValueError as exc:
             raise GatewayError('INVALID_SUBMISSION_ID', '超算作业计划或提交标识格式无效。', 422) from exc
         directory, alloc = resolve_owned_plan_directory(username, plan_uuid, sub_uuid)
-        slurm, _ = build_slurm(username, remote_scope=alloc.get('remote_scope', 'account'))
+        slurm, _ = build_slurm(username, current_hpc_profile(), remote_scope=alloc['remote_scope'])
         folder = directory / 'submissions' / sub_uuid
         folder.mkdir(parents=True, exist_ok=True)
         try:

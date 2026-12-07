@@ -10,12 +10,13 @@ import shlex
 import socket
 import subprocess
 from time import monotonic
+from unicodedata import category
 from urllib.parse import urlsplit
 
 import anyio.to_thread
 import httpcore
 import httpx
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from ..kernel.batch_files import atomic, atomic_private, atomic_private_bytes, read
 from ..plugin_host.registry import Registry
@@ -42,6 +43,15 @@ class UpdateUpstreamAiRequest(StrictModel):
     ocr_api_key: str | None = Field(default=None, max_length=512)
     confirm_ocr_key_origin: bool = Field(default=False, strict=True)
     ocr_model: str = Field(default='mistral-ocr-4-1', max_length=120)
+
+    @field_validator('api_key', 'ocr_api_key', mode='before')
+    @classmethod
+    def validate_key(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, str) or len(value) > 512:
+            raise GatewayError('INVALID_UPSTREAM_KEY', '上游 API Key 格式不合法，请重新输入。', 422)
+        return _credential(value, strict=True)
 
 
 class UpdateUpstreamHpcRequest(StrictModel):
@@ -71,6 +81,15 @@ def mask_secret(value: str | None) -> str:
 
 def _env(name: str) -> str:
     return (os.environ.get(name) or '').strip()
+
+
+def _credential(value: str | None, *, strict: bool = False) -> str:
+    value = value or ''
+    if any(category(char) == 'Cc' for char in value):
+        if strict:
+            raise GatewayError('INVALID_UPSTREAM_KEY', '上游 API Key 含控制字符，请重新输入。', 422)
+        return ''
+    return value.strip()
 
 
 def url_origin(raw: str) -> str:
@@ -407,8 +426,8 @@ class UpstreamManager:
         default_base = env_ai_base or MISTRAL_DEFAULT_BASE
         default_origin = url_origin(default_base)
 
-        env_ai_key = _env('GATEWAY_AI_API_KEY')
-        mistral_key = _env('MISTRAL_API_KEY')
+        env_ai_key = _credential(os.environ.get('GATEWAY_AI_API_KEY'))
+        mistral_key = _credential(os.environ.get('MISTRAL_API_KEY'))
         if env_ai_key:
             default_key = env_ai_key
             default_key_origin = default_origin
@@ -426,7 +445,7 @@ class UpstreamManager:
         default_ocr_base = env_ocr_base or ('' if generic_env else default_base)
         default_ocr_origin = url_origin(default_ocr_base)
 
-        env_ocr_key = _env('GATEWAY_OCR_API_KEY')
+        env_ocr_key = _credential(os.environ.get('GATEWAY_OCR_API_KEY'))
         if env_ocr_key and default_ocr_origin:
             default_ocr_key = env_ocr_key
             default_ocr_key_origin = default_ocr_origin
@@ -449,7 +468,7 @@ class UpstreamManager:
         ai_rebind_required = False
         pending_ai_key = ''
         if 'api_key' in saved:
-            raw_saved_key = str(saved.get('api_key') or '').strip()
+            raw_saved_key = _credential(str(saved.get('api_key') or ''))
             saved_key_origin = url_origin(str(saved.get('api_key_origin') or ''))
             if raw_saved_key and not saved_key_origin:
                 ai_rebind_required = True
@@ -479,7 +498,7 @@ class UpstreamManager:
             ocr_key = ''
             ocr_key_origin = ''
         elif 'ocr_api_key' in saved:
-            raw_saved_ocr = str(saved.get('ocr_api_key') or '').strip()
+            raw_saved_ocr = _credential(str(saved.get('ocr_api_key') or ''))
             saved_ocr_origin = url_origin(str(saved.get('ocr_key_origin') or ''))
             if raw_saved_ocr and not saved_ocr_origin:
                 ocr_rebind_required = True
@@ -580,6 +599,8 @@ class UpstreamManager:
         }
 
     def save_ai(self, body: UpdateUpstreamAiRequest) -> dict:
+        supplied_ai_key = _credential(body.api_key, strict=True)
+        supplied_ocr_key = _credential(body.ocr_api_key, strict=True)
         base_url = validate_upstream_url(body.base_url)
         ocr_base_url = validate_upstream_url(body.ocr_base_url, allow_empty=True)
         new_ai_origin = url_origin(base_url)
@@ -588,9 +609,6 @@ class UpstreamManager:
         current = self.resolve_ai()
         old_ai_origin = url_origin(current['base_url'])
         old_ocr_origin = url_origin(current['raw_ocr_base_url'])
-
-        supplied_ai_key = body.api_key.strip() if body.api_key and body.api_key.strip() else ''
-        supplied_ocr_key = body.ocr_api_key.strip() if body.ocr_api_key and body.ocr_api_key.strip() else ''
 
         ai_origin_changed = bool(old_ai_origin and new_ai_origin != old_ai_origin)
         ocr_origin_changed = bool(ocr_base_url and old_ocr_origin and new_ocr_origin != old_ocr_origin)
@@ -795,16 +813,15 @@ class UpstreamManager:
                         'response_format': {'type': 'json_object'},
                     },
                 )
-        except httpx.RequestError as exc:
-            raise GatewayError('AI_PROBE_UNREACHABLE', f'无法连接上游大模型接口：{exc}', 502) from exc
+        except (httpx.RequestError, UnicodeError) as exc:
+            raise GatewayError('AI_PROBE_UNREACHABLE', '无法连接上游大模型接口。', 502) from exc
 
         if resp.is_redirect:
             raise GatewayError('UPSTREAM_REDIRECT_REJECTED', '上游大模型服务发生重定向，已拒绝连接。', 502)
 
         elapsed_ms = int(round((monotonic() - started) * 1000))
         if resp.status_code >= 400:
-            snippet = resp.text[:200]
-            raise GatewayError('AI_PROBE_HTTP_ERROR', f'上游返回 HTTP {resp.status_code}：{snippet}', 502)
+            raise GatewayError('AI_PROBE_HTTP_ERROR', f'上游返回 HTTP {resp.status_code}。', 502)
         try:
             payload = resp.json()
             returned_model = str(payload.get('model') or ai['provider_model'])

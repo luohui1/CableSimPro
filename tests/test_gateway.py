@@ -1905,7 +1905,198 @@ def test_review2_issue2_three_state_hpc_submission_syncs_both_ledgers_on_timeout
     assert settled_c['state'] == 'accounted' and settled_c['actual_core_hours'] == 0.1
 
 
-def test_review2_issue3_upgrade_from_dfd5d91f_legacy_hpc_layout_and_conflict_quarantine(tmp_path: Path, monkeypatch):
+@pytest.mark.parametrize('recover_via', ['submit', 'poll'])
+def test_pending_hpc_token_queries_scheduler_under_lock_without_upload(tmp_path, monkeypatch, recover_via):
+    from contextlib import contextmanager
+    from subprocess import CompletedProcess
+    from backend.kernel.batch_budget import BudgetLedger
+    from backend.kernel.batch_slurm import SlurmBackend
+
+    if sys.platform == 'win32':
+        monkeypatch.setitem(sys.modules, 'fcntl', SimpleNamespace())
+    from backend.kernel import batch_remote_agent as agent
+
+    profile_path = tmp_path / 'hpc.json'
+    atomic(profile_path, {'ssh_alias': 'fixture', 'remote_root': '/work/jobs', 'python': '/python', 'partition': 'dg83'})
+    plan, plan_sha = _build_remote_research_plan()
+    remote = tmp_path / 'remote'
+    atomic(remote / 'plan.json', plan)
+    commands = []
+    held_locks = []
+    visible = False
+    upload_fails = False
+
+    @contextmanager
+    def remote_lock(path):
+        held_locks.append(path)
+        try:
+            yield
+        finally:
+            held_locks.pop()
+
+    def scheduler(args, **kwargs):
+        commands.append(args)
+        assert held_locks and held_locks[-1].name == 'submit.lock' or args[1] == '--array'
+        if args[0] == 'sbatch':
+            if len([cmd for cmd in commands if cmd[0] == 'sbatch']) > 1:
+                pytest.fail('duplicate sbatch')
+            return CompletedProcess(args, -15, stdout='', stderr='')
+        if args[0] == 'squeue':
+            return CompletedProcess(args, 0, stdout='', stderr='')
+        if args[1] == '--array':
+            return CompletedProcess(args, 0, stdout='920077_0|COMPLETED|1|60|60|||0:0\n', stderr='')
+        name = args[args.index('--name') + 1]
+        history = f'920077|{name}\n' if visible else ''
+        return CompletedProcess(args, 0, stdout=history, stderr='')
+
+    monkeypatch.setattr(agent, 'lock', remote_lock)
+    monkeypatch.setattr(agent.subprocess, 'run', scheduler)
+
+    def slurm_factory(profile, ledger_path):
+        slurm = SlurmBackend(profile, ledger_path)
+        slurm.stage = lambda _: str(remote)
+        slurm.ssh = lambda *_: ''
+
+        def upload(source, destination):
+            if upload_fails:
+                raise RemoteDisconnected('upload disconnected')
+            atomic(Path(destination), read(source))
+
+        def call(action, _root, value):
+            if action == 'submit':
+                return agent.submit(remote, value)
+            assert action == 'accounting'
+            return agent.accounting(remote, value)
+
+        slurm.upload = upload
+        slurm.call = call
+        return slurm
+
+    app = create_gateway_app(tmp_path / 'gateway.sqlite', hpc_profile=profile_path, slurm_factory=slurm_factory)
+    store = app.state.store
+    store.create_account('engineer', 'StrongPass123')
+    bearer = store.authenticate('engineer', 'StrongPass123')['token']
+    headers = {'Authorization': f'Bearer {bearer}'}
+    client = TestClient(app)
+    submit_url = '/api/gateway/v1/hpc/jobs/submit'
+    body = {'plan': plan, 'plan_sha256': plan_sha, 'indices': [0]}
+    first = client.post(submit_url, headers=headers, json=body)
+    assert first.status_code == 200, first.text
+    receipt = first.json()['submission']
+    assert receipt['outcome'] == 'reconcile_required'
+    token = receipt['token']
+    poll_url = f"/api/gateway/v1/hpc/jobs/{plan['id']}/submissions/{token}/poll"
+    ledger = BudgetLedger(tmp_path / 'slurm-budget.sqlite')
+    cluster_before = ledger.summary()
+    account_before = store.assert_hpc_owner('engineer', plan['id'], token)
+
+    upload_fails = True
+    retry = client.post(submit_url, headers=headers, json=body)
+    assert retry.status_code == 200 and retry.json()['submission']['outcome'] == 'reconcile_required'
+    assert ledger.summary() == cluster_before
+    account_pending = store.assert_hpc_owner('engineer', plan['id'], token)
+    assert account_pending['state'] == 'reconcile_required'
+    assert account_pending['estimate_seconds'] == account_before['estimate_seconds']
+
+    visible = True
+    if recover_via == 'submit':
+        recovered = client.post(submit_url, headers=headers, json=body)
+        receipt_key = 'submission'
+    else:
+        recovered = client.get(poll_url, headers=headers)
+        receipt_key = 'accounting'
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()[receipt_key]['job_id'] == '920077'
+    assert recovered.json()[receipt_key]['actual_cpu_seconds'] == 60
+    account = store.assert_hpc_owner('engineer', plan['id'], token)
+    assert (account['job_id'], account['actual_seconds'], account['state']) == ('920077', 60, 'accounted')
+    cluster = ledger.summary()['reservations'][0]
+    assert (cluster['jobs'], cluster['actual_seconds'], cluster['state']) == (['920077'], 60, 'accounted')
+    assert read(remote / 'submissions' / token / 'submission.json')['job_id'] == '920077'
+    assert [args[0] for args in commands] == ['sbatch', 'squeue', 'sacct', 'squeue', 'sacct', 'sacct']
+    assert commands[1][commands[1].index('--name') + 1] == 'csp-' + token.replace('-', '')[:24]
+
+
+def test_gateway_hpc_estimates_and_submits_with_one_profile_snapshot(tmp_path, monkeypatch):
+    from backend.gateway import server
+    from backend.kernel.batch_budget import BudgetLedger
+    from backend.kernel.batch_slurm import SlurmBackend
+
+    profile_path = tmp_path / 'hpc.json'
+    original = {'ssh_alias': 'fixture', 'remote_root': '/work/jobs', 'python': '/python', 'partition': 'dg83',
+                'maximum_pending_tasks': 4, 'accounting_cpus_per_task': 2}
+    changed = {**original, 'maximum_pending_tasks': 1, 'accounting_cpus_per_task': 4}
+    atomic(profile_path, original)
+    captured = []
+    fail_construction = False
+
+    def factory(profile, ledger_path):
+        if fail_construction:
+            raise ValueError('invalid backend configuration')
+        backend = SlurmBackend(profile, ledger_path)
+        captured.append(profile)
+        backend.stage = lambda _: '/work/stage'
+        backend.ssh = lambda *_: ''
+        backend.upload = lambda *_: ''
+        backend.call = lambda _action, _root, path: {
+            'state': 'submitted', 'token': path.split('/')[-2], 'job_id': '123',
+        }
+        return backend
+
+    # Admission and allocation estimates run normally. Freeze only the saved
+    # plan since this test changes settings at the account reservation boundary.
+    def stage(root, body, validated, **kwargs):
+        directory = root / body.plan['id']
+        atomic(directory / 'plan.json', body.plan)
+        return directory, body.plan
+
+    monkeypatch.setattr(server, 'stage_trusted_job', stage)
+    app = create_gateway_app(tmp_path / 'gateway.sqlite', hpc_profile=profile_path, slurm_factory=factory)
+    store = app.state.store
+    store.create_account('engineer', 'StrongPass123')
+    bearer = store.authenticate('engineer', 'StrongPass123')['token']
+    client = TestClient(app)
+    reserve = store.reserve_hpc
+
+    def reserve_then_edit_profile(*args, **kwargs):
+        result = reserve(*args, **kwargs)
+        atomic(profile_path, changed)
+        return result
+
+    monkeypatch.setattr(store, 'reserve_hpc', reserve_then_edit_profile)
+
+    def submit_pair():
+        plan, plan_sha = _build_remote_research_plan(
+            case_array=True, cases=[
+                {'case_id': case_id, 'input': {'schema_version': 'cablesim.domain/1'}, 'parameters': {}}
+                for case_id in ('c1', 'c2')
+            ],
+        )
+        response = client.post('/api/gateway/v1/hpc/jobs/submit', headers={'Authorization': f'Bearer {bearer}'},
+                               json={'plan': plan, 'plan_sha256': plan_sha, 'indices': [0, 1]})
+        return plan, response
+
+    plan, response = submit_pair()
+    assert response.status_code == 200, response.text
+    token, seconds = estimate_submission_seconds(plan, [0, 1], original)
+    assert token != estimate_submission_seconds(plan, [0, 1], changed)[0]
+    assert captured[0]['maximum_pending_tasks'] == original['maximum_pending_tasks']
+    assert response.json()['submission']['token'] == token
+    assert store.assert_hpc_owner('engineer', plan['id'], token)['estimate_seconds'] == seconds
+    ledger = BudgetLedger(tmp_path / 'slurm-budget.sqlite')
+    assert ledger.summary()['reservations'][0]['estimate_seconds'] == seconds
+
+    fail_construction = True
+    failed_plan, failed = submit_pair()
+    assert failed.status_code == 502, failed.text
+    assert not store.plan_has_allocations(failed_plan['id'])
+    assert len(ledger.summary()['reservations']) == 1
+
+
+@pytest.mark.parametrize('intermediate_plan_binding', [False, True])
+def test_review2_issue3_upgrade_from_dfd5d91f_legacy_hpc_layout_and_conflict_quarantine(
+    tmp_path: Path, monkeypatch, intermediate_plan_binding: bool,
+):
     """Issue 3 & Non-blocking 2: upgrade from dfd5d91f schema + shared jobs/<plan_id> preserves poll/cancel/collect & quarantines conflicts."""
     import sqlite3
     from backend.gateway.store import hash_password, iso_utc
@@ -2011,6 +2202,13 @@ def test_review2_issue3_upgrade_from_dfd5d91f_legacy_hpc_layout_and_conflict_qua
             'INSERT INTO hpc_allocations VALUES(?,?,?,?,NULL,?,?,?,?)',
             (tok_conf_b, 'eng_b', plan_conflict['id'], 1800, 'submitted', '770003', now_str, now_str),
         )
+        if intermediate_plan_binding:
+            # bc2249c1 backfilled hpc_plans when it reused the existing reservation.
+            raw_db.execute('''CREATE TABLE hpc_plans(
+                plan_id TEXT PRIMARY KEY, username TEXT NOT NULL, plan_sha256 TEXT NOT NULL,
+                created_at TEXT NOT NULL, FOREIGN KEY(username) REFERENCES accounts(username)
+            )''')
+            raw_db.execute('INSERT INTO hpc_plans VALUES(?,?,?,?)', (plan_owned['id'], 'eng_a', sha_owned, now_str))
         raw_db.commit()
     finally:
         raw_db.close()
@@ -2057,6 +2255,7 @@ def test_review2_issue3_upgrade_from_dfd5d91f_legacy_hpc_layout_and_conflict_qua
     assert not legacy_owned_dir.exists()
     assert (jobs_dir / 'accounts/eng_a' / plan_owned['id'] / 'plan.json').is_file()
     assert read(jobs_dir / 'accounts/eng_a' / plan_owned['id'] / 'integrity.json')['owner'] == 'eng_a'
+    assert gw_app.state.store.assert_hpc_owner('eng_a', plan_owned['id'], tok_owned)['remote_scope'] == 'legacy_root'
     assert not legacy_conflict_dir.exists()
     assert (jobs_dir / 'quarantine-conflicts' / plan_conflict['id'] / 'plan.json').is_file()
     assert not (jobs_dir / 'accounts/eng_a' / plan_conflict['id']).exists()
@@ -2209,6 +2408,151 @@ def test_review2_issue4_ocr_single_image_forces_page_zero_and_unknown_usage_stay
     assert retry_reconcile.status_code == 409
     assert retry_reconcile.json()['detail']['code'] == 'IDEMPOTENCY_RECONCILE_REQUIRED'
     assert len(observed_requests) == hits_before
+
+
+@pytest.fixture
+def metered_gateway(tmp_path, monkeypatch):
+    monkeypatch.setenv('GATEWAY_AI_BASE_URL', 'https://ai.example/v1')
+    monkeypatch.setenv('GATEWAY_AI_API_KEY', 'fixture-ai-secret')
+    monkeypatch.setenv('GATEWAY_AI_MODEL', 'fixture-ai')
+    monkeypatch.setenv('GATEWAY_OCR_BASE_URL', 'https://ocr.example/v1')
+    monkeypatch.setenv('GATEWAY_OCR_API_KEY', 'fixture-ocr-secret')
+    requests = []
+    upstream = SimpleNamespace(respond=lambda _: httpx.Response(200, json={}))
+
+    def transport(request):
+        requests.append(request)
+        return upstream.respond(request)
+
+    app = create_gateway_app(tmp_path / 'gateway.sqlite', ai_transport=httpx.MockTransport(transport))
+    store = app.state.store
+    store.create_account('engineer', 'StrongPass123', ai_calls=30)
+    token = store.authenticate('engineer', 'StrongPass123')['token']
+    return TestClient(app), store, token, upstream, requests
+
+
+@pytest.mark.parametrize(('mode', 'payload', 'code', 'units'), [
+    ('ocr', {'model': 'fixture'}, 'UPSTREAM_OCR_PAGES_UNKNOWN', 3),
+    ('ocr', {'usage_info': {'pages_processed': 0}, 'pages': []}, 'UPSTREAM_OCR_PAGES_UNKNOWN', 3),
+    ('ocr', {'usage_info': {'pages_processed': 2**63}}, 'UPSTREAM_INVALID_USAGE', 3),
+    ('json', {'usage': {'prompt_tokens': 2**63}}, 'UPSTREAM_INVALID_USAGE', 1),
+    ('sse', {'usage': {'completion_tokens': 2**63}}, 'UPSTREAM_INVALID_USAGE', 1),
+])
+def test_unknown_or_unstorable_usage_keeps_the_original_reservation(metered_gateway, mode, payload, code, units):
+    client, store, token, upstream, requests = metered_gateway
+    endpoint = '/api/gateway/v1/ai/v1/'
+    if mode == 'ocr':
+        endpoint += 'ocr'
+        body = {'document': {'type': 'document_url', 'document_url': 'https://files.example/doc.pdf'}, 'pages': [0, 1, 2]}
+    else:
+        endpoint += 'chat/completions'
+        body = {'messages': [], 'stream': mode == 'sse'}
+    if mode == 'sse':
+        upstream.respond = lambda _: httpx.Response(
+            200, headers={'content-type': 'text/event-stream'}, content=f'data: {json.dumps(payload)}\n\ndata: [DONE]\n\n',
+        )
+    else:
+        upstream.respond = lambda _: httpx.Response(200, json=payload)
+    headers = {'Authorization': f'Bearer {token}', 'Idempotency-Key': 'pending-usage'}
+    response = client.post(endpoint, headers=headers, json=body)
+    if mode == 'sse':
+        assert response.status_code == 200
+    else:
+        assert response.status_code == 502 and response.json()['detail']['code'] == code
+    usage = store.account_usage('engineer')['ai_calls'][0]
+    assert (usage['state'], usage['units']) == ('reconcile_required', units)
+    with store.transaction(write=False) as db:
+        response_json = db.execute('SELECT response_json FROM ai_usages').fetchone()['response_json']
+    assert json.loads(response_json)['code'] == code
+    assert usage['prompt_tokens'] == usage['completion_tokens'] == 0
+    replay = client.post(endpoint, headers=headers, json=body)
+    assert replay.status_code == 409 and replay.json()['detail']['code'] == 'IDEMPOTENCY_RECONCILE_REQUIRED'
+    assert len(requests) == 1
+
+
+def test_ocr_counts_reported_pages_or_returned_list_and_stores_large_valid_tokens(metered_gateway):
+    client, store, token, upstream, _ = metered_gateway
+    largest = 2**63 - 1
+    body = {'document': {'type': 'document_url', 'document_url': 'https://files.example/doc.pdf'}, 'pages': [0, 1, 2]}
+    for key, payload in (
+        ('pages', {'pages': [{}, {}], 'usage_info': {'prompt_tokens': largest}}),
+        ('count', {'usage_info': {'pages_processed': 3, 'completion_tokens': largest}}),
+    ):
+        upstream.respond = lambda _: httpx.Response(200, json=payload)
+        response = client.post('/api/gateway/v1/ai/v1/ocr',
+                               headers={'Authorization': f'Bearer {token}', 'Idempotency-Key': key}, json=body)
+        assert response.status_code == 200, response.text
+    summary = store.account_summary('engineer')
+    assert summary['ai_used_calls'] == 5
+    assert summary['ai_total_tokens'] == 2 * largest
+
+
+@pytest.mark.parametrize(('endpoint', 'body'), [
+    ('chat/completions', {'messages': []}),
+    ('ocr', {'document': {'type': 'image_url', 'image_url': 'https://files.example/image.png'}}),
+])
+@pytest.mark.parametrize(('status', 'expected_replay'), [(502, 409), (504, 409), (429, 502)])
+def test_ai_and_ocr_proxy_retains_indeterminate_http_responses(metered_gateway, endpoint, body, status, expected_replay):
+    client, store, token, upstream, requests = metered_gateway
+    upstream.respond = lambda _: httpx.Response(status)
+    url = '/api/gateway/v1/ai/v1/' + endpoint
+    headers = {'Authorization': f'Bearer {token}', 'Idempotency-Key': 'sent-request'}
+    assert client.post(url, headers=headers, json=body).status_code == 502
+    assert client.post(url, headers=headers, json=body).status_code == expected_replay
+    calls = store.account_usage('engineer')['ai_calls']
+    if expected_replay == 409:
+        assert len(requests) == 1
+        assert calls[0]['state'] == 'reconcile_required' and calls[0]['units'] == 1
+        with store.transaction(write=False) as db:
+            telemetry = db.execute('SELECT telemetry_json FROM ai_usages').fetchone()['telemetry_json']
+        assert json.loads(telemetry)['upstream_status'] == status
+    else:
+        assert len(requests) == 2 and not calls
+
+
+def test_ai_credentials_reject_controls_and_transport_errors_omit_bearer(metered_gateway, monkeypatch):
+    from backend.gateway.upstream import UpdateUpstreamAiRequest, UpstreamManager
+
+    client, store, token, upstream, requests = metered_gateway
+    manager = UpstreamManager(store.path.parent, store.path.parent / 'hpc.json')
+    ai_origin = 'https://ai.example'
+    ocr_origin = 'https://ocr.example'
+    invalid = '\tfixture-invalid-key\n'
+    config = {'base_url': ai_origin + '/v1', 'model': 'fixture-ai', 'ocr_base_url': ocr_origin + '/v1'}
+    for field in ('api_key', 'ocr_api_key'):
+        with pytest.raises(GatewayError) as denied:
+            manager.save_ai(UpdateUpstreamAiRequest(**config, **{field: invalid}))
+        assert denied.value.code == 'INVALID_UPSTREAM_KEY'
+        assert 'fixture-invalid-key' not in str(denied.value)
+        assert not manager.ai_path.exists()
+    atomic_private(manager.ai_path, {**config, 'api_key': invalid, 'ocr_api_key': invalid,
+                                    'api_key_origin': ai_origin, 'ocr_key_origin': ocr_origin})
+    resolved = manager.resolve_ai()
+    assert not resolved['available'] and not resolved['ocr_available']
+    assert resolved['key'] == resolved['ocr_key'] == ''
+    manager.ai_path.unlink()
+    with monkeypatch.context() as env:
+        env.setenv('GATEWAY_AI_API_KEY', invalid)
+        env.setenv('GATEWAY_OCR_API_KEY', invalid)
+        env.delenv('MISTRAL_API_KEY', raising=False)
+        assert not manager.resolve_ai()['available'] and not manager.resolve_ai()['ocr_available']
+
+    def illegal_header(request):
+        raise httpx.LocalProtocolError(f"Illegal header value {request.headers['Authorization']!r}", request=request)
+
+    upstream.respond = illegal_header
+    response = client.post('/api/gateway/v1/ai/v1/chat/completions',
+                           headers={'Authorization': f'Bearer {token}'}, json={'messages': []})
+    assert response.status_code == 503 and 'fixture-ai-secret' not in response.text
+    with store.transaction(write=False) as db:
+        row = db.execute('SELECT state, response_json FROM ai_usages').fetchone()
+    assert row['state'] == 'reconcile_required'
+    assert json.loads(row['response_json']) == {'_reconcile_required': True, 'code': 'UPSTREAM_DISCONNECTED'}
+    with pytest.raises(GatewayError) as probe:
+        manager.probe_ai(transport=httpx.MockTransport(illegal_header))
+    assert probe.value.code == 'AI_PROBE_UNREACHABLE'
+    assert 'fixture-ai-secret' not in str(probe.value)
+    assert len(requests) == 1
 
 
 def test_review2_issue5_legacy_upstream_keys_without_origin_paused_independently_until_rebound(tmp_path: Path, monkeypatch):

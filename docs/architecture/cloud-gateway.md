@@ -53,15 +53,17 @@
    docker compose down
    cp -a ./gateway-data ./gateway-data.bak
    ```
-2. 创建命名卷并将旧数据库、超算预算账本、上游配置及 `jobs/` 暂存目录完整拷入命名卷（保留文件权限）：
+2. 创建新版容器并读取实际挂载的卷名。将旧数据库、超算预算账本、上游配置及 `jobs/` 暂存目录拷入该卷，保留文件权限。
    ```sh
-   docker volume create cablesim-gateway-data
+   docker compose create --build cablesim-gateway &&
+   container=$(docker compose ps --all --quiet cablesim-gateway) &&
+   volume=$(docker inspect --format '{{range .Mounts}}{{if and (eq .Type "volume") (eq .Destination "/var/lib/cablesim-gateway")}}{{.Name}}{{end}}{{end}}' "$container") &&
+   test -n "$volume" &&
    docker run --rm \
      -v "$(pwd)/gateway-data:/from:ro" \
-     -v cablesim-gateway-data:/to \
+     -v "$volume:/to" \
      python:3.12-slim cp -a /from/. /to/
    ```
-   （注意：若由 Compose 自动创建带项目前缀的卷名如 `<project>_cablesim-gateway-data`，请先执行 `docker compose up --no-start` 创建目标卷，再用 `docker volume ls` 确认卷名后执行上述复制。）
 3. 启动新版网关容器：
    ```sh
    docker compose up -d --build

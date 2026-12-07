@@ -83,7 +83,7 @@ def discover_job(name,created):
     # Query both live and historical allocation records after an interrupted SSH reply.
     live=command(['squeue','--noheader','--name',name,'--format','%F'])
     ids={line.strip() for line in live.splitlines() if line.strip().isdigit()}
-    history=command(['sacct','-X','-n','-P','--starttime',created[:19].replace('T','T'),
+    history=command(['sacct','-X','-n','-P','--starttime',created[:19],
                      '--name',name,'--format','JobID,JobName%80'])
     for line in history.splitlines():
         fields=line.split('|')
@@ -92,6 +92,46 @@ def discover_job(name,created):
             if match:ids.add(match.group(1))
     if len(ids)>1:raise RuntimeError('SUBMISSION_AMBIGUOUS: multiple allocation IDs for one submission token')
     return next(iter(ids),None)
+
+
+def reconcile_receipt(record, saved, token):
+    if saved.get('token', token) != token:
+        raise ValueError('SUBMISSION_TOKEN_CONFLICT')
+    if saved.get('job_id'):
+        return {**saved, 'outcome': 'accepted'}
+    if saved['state'] == 'rejected' and saved.get('rejection_confirmed'):
+        return {**saved, 'outcome': 'not_submitted'}
+    try:
+        found = discover_job('csp-' + UUID(token).hex[:24], saved['created'])
+    except (RuntimeError, subprocess.SubprocessError, OSError):
+        found = None
+    if not found:
+        return {**saved, 'state': 'submission_unknown', 'outcome': 'reconcile_required',
+                'reconciliation_checked': True, 'message': 'Slurm has not confirmed an allocation.'}
+    saved = {**saved, 'state': 'submitted', 'outcome': 'accepted', 'job_id': found}
+    saved.pop('message', None)
+    atomic(record, saved)
+    return saved
+
+
+def sbatch_rejected(result):
+    if result.returncode != 1:
+        return False
+    # A transport error can use the same prefix as a controller rejection.
+    rejections = (
+        'Invalid account or account/partition combination specified',
+        'Invalid partition name specified',
+        'Requested node configuration is not available',
+        'Job violates accounting/QOS policy',
+        'Invalid job array specification',
+        'Invalid generic resource (gres) specification',
+        'Invalid time limit',
+        'Access/permission denied',
+    )
+    return any(
+        line.startswith('sbatch: error: Batch job submission failed: ' + reason)
+        for reason in rejections for line in result.stderr.splitlines()
+    )
 
 
 def submit(root,request_path):
@@ -103,21 +143,7 @@ def submit(root,request_path):
         if record.exists():
             saved=read(record)
             if saved['request']!=request:raise RuntimeError('SUBMISSION_TOKEN_CONFLICT')
-            if saved.get('job_id'):return {**saved,'outcome':'accepted'}
-            if saved['state']=='rejected':return {**saved,'outcome':'not_submitted'}
-            try:
-                found=discover_job(name,saved['created'])
-            except Exception as exc:
-                saved.update(state='submission_unknown',outcome='reconcile_required',message=str(exc))
-                return saved
-            if found:
-                saved.update(job_id=found,state='submitted',outcome='accepted')
-                try:atomic(record,saved)
-                except OSError:pass
-            else:
-                saved.update(state='submission_unknown',outcome='reconcile_required',
-                             message='Submission intent exists; accounting has not confirmed an allocation. No resubmission.')
-            return saved
+            return reconcile_receipt(record,saved,token)
         plan=read(root/'plan.json');indices=request['indices'];resources=plan['execution']
         if not indices or len(indices)!=len(set(indices)) or any(type(i)is not int or not 0<=i<len(plan['samples']) for i in indices):
             raise PreSubmitValidationError('Invalid array indices')
@@ -176,7 +202,7 @@ def submit(root,request_path):
         try:
             result=subprocess.run(args,capture_output=True,text=True,timeout=45)
         except FileNotFoundError as exc:
-            saved.update(state='rejected',outcome='not_submitted',message=str(exc))
+            saved.update(state='rejected',outcome='not_submitted',rejection_confirmed=True,message=str(exc))
             atomic(record,saved)
             return saved
         except (subprocess.TimeoutExpired,OSError) as exc:
@@ -185,14 +211,14 @@ def submit(root,request_path):
             try:atomic(record,saved)
             except OSError:pass
             return saved
-        if result.returncode:
-            saved.update(state='rejected',outcome='not_submitted',message=result.stderr[-3000:] or result.stdout[-3000:])
+        if sbatch_rejected(result):
+            saved.update(state='rejected',outcome='not_submitted',rejection_confirmed=True,message=result.stderr[-3000:])
             atomic(record,saved)
             return saved
         job=result.stdout.strip().split(';')[0]
-        if not job.isdigit():
+        if result.returncode or not job.isdigit():
             saved.update(state='submission_unknown',outcome='reconcile_required',
-                         message='SUBMISSION_UNKNOWN: sbatch returned an unrecognized identifier')
+                         message='SUBMISSION_UNKNOWN: sbatch did not confirm an allocation')
             try:atomic(record,saved)
             except OSError:pass
             return saved
@@ -223,11 +249,30 @@ def cancel(root,token):
 
 
 def accounting(root,token):
-    saved=read(root/'submissions'/str(UUID(token))/'submission.json')
-    job=saved.get('job_id')
-    if not job:return saved
+    token = str(UUID(token))
+    folder = root / 'submissions' / token
+    record = folder / 'submission.json'
+    saved = read(record) if record.is_file() else {}
+    if not saved.get('job_id'):
+        with lock(folder / 'submit.lock'):
+            if not record.is_file():
+                return {'token': token, 'state': 'submission_unknown', 'outcome': 'reconcile_required',
+                        'reconciliation_checked': True, 'message': 'Remote submission receipt is unavailable.'}
+            saved = reconcile_receipt(record, read(record), token)
+    if saved.get('token', token) != token:
+        raise ValueError('SUBMISSION_TOKEN_CONFLICT')
+    if not saved.get('job_id'):
+        return saved
+    return account_allocation(root, token, saved)
+
+
+def account_allocation(root,token,saved):
+    job=saved['job_id']
     fields=['JobID','State','AllocCPUS','ElapsedRaw','CPUTimeRAW','MaxRSS','NodeList','ExitCode','Start','End']
-    raw=command(['sacct','--array','-n','-P','-j',job,'--format',','.join(fields)])
+    try:
+        raw=command(['sacct','--array','-n','-P','-j',job,'--format',','.join(fields)])
+    except (RuntimeError,subprocess.SubprocessError,OSError):
+        return {**saved, 'outcome': 'accepted', 'terminal': False, 'accounting_available': False}
     records=[]
     for line in raw.splitlines():
         values=line.split('|')

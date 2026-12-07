@@ -199,6 +199,8 @@ print(json.dumps(parts))'''
                 saved=folder/'submission.json'
                 if saved.is_file():return read(saved)
                 raise ValueError('该提交已结算且未产生作业；重新运行须使用明确的新重试标识。')
+            if not reservation['_newly_reserved']:
+                return self._poll(directory,token)
             submit_invoked=False
             outcome='not_submitted'
             accepted_job_id=None
@@ -273,13 +275,48 @@ print(json.dumps(parts))'''
                 raise
 
     def poll(self,directory,token):
+        directory = Path(directory)
+        token = str(UUID(token))
+        with locked(directory / 'submissions' / token / 'client.lock', blocking=True):
+            return self._poll(directory, token)
+
+    def _poll(self,directory,token):
         directory=Path(directory);plan=read(directory/'plan.json');remote=self.root+'/'+plan['id']
         folder=directory/'submissions'/str(UUID(token))
         try:
-            result=self.call('accounting',remote,token)
-            atomic(folder/'accounting.json',result)
-            if result.get('job_id') and 'actual_cpu_seconds' in result:
-                self.ledger.record(token,jobs=[result['job_id']],actual_seconds=result['actual_cpu_seconds'],terminal=result['terminal'])
+            try:
+                result=self.call('accounting',remote,token)
+            except RuntimeError as exc:
+                if not str(exc).startswith('FileNotFoundError:'):
+                    raise
+                # The previous agent reports a missing receipt as an error.
+                self.install_agent()
+                result=self.call('accounting',remote,token)
+            needs_upgrade = (
+                result.get('state') in ('submitting', 'submission_unknown') and not result.get('reconciliation_checked')
+                or result.get('state') == 'rejected' and not result.get('rejection_confirmed')
+            )
+            if needs_upgrade:
+                # Existing workspaces can still have the earlier agent installed.
+                self.install_agent()
+                result=self.call('accounting',remote,token)
+            if result.get('token', token) != token:
+                raise ValueError('SUBMISSION_TOKEN_CONFLICT')
+            if result.get('job_id'):
+                terminal = bool(result.get('terminal'))
+                self.ledger.record(token,jobs=[result['job_id']],actual_seconds=result.get('actual_cpu_seconds'),terminal=terminal)
+            elif result.get('state') == 'rejected' and result.get('rejection_confirmed'):
+                self.ledger.release(token)
+                result = {**result, 'outcome': 'not_submitted'}
+            elif result.get('outcome') == 'not_submitted':
+                result = {**result, 'state': 'submission_unknown', 'outcome': 'reconcile_required'}
+            try:
+                atomic(folder/'accounting.json',result)
+                if result.get('job_id') or result.get('outcome') == 'not_submitted':
+                    atomic(folder/'submission.json',result)
+            except OSError:
+                # The caller can still apply the confirmed result to its account ledger.
+                result = {**result, 'persistence_warning': 'Local accounting receipt could not be saved.'}
             return result
         except RemoteDisconnected as exc:
             previous=read(directory/'execution.json') if (directory/'execution.json').is_file() else {}
