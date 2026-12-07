@@ -74,7 +74,7 @@ try{
     }
     await completion.getByRole('button',{name:'保存并预检',exact:true}).click();
     const preflight=page.getByRole('dialog',{name:'运行前预检'});
-    await expect(preflight.getByText('你的工况在适用范围内 ✓',{exact:true})).toBeVisible({timeout:180000});
+    await expect(preflight.getByText('工况在方法适用范围内',{exact:true})).toBeVisible({timeout:180000});
     const url=new URL(page.url()),sid=url.pathname.split('/')[2],wid=url.searchParams.get('workspace');
     const saved=(await request(base,`/api/workspaces/${wid}/studies`)).find(row=>row.id===sid);
     assert.equal(saved.definition.driver.minimum,400);

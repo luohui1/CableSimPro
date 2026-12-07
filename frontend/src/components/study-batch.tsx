@@ -494,7 +494,7 @@ export function StudyBatch({
             )}
           </Toolbar>
           {readOnly && (
-            <StaleBanner description="固定运行只读；批量参数编辑需返回当前研究。" />
+            <StaleBanner description="历史运行只读；修改批量参数请回到当前研究。" />
           )}
           <div className="input-form-grid">
             <Select
@@ -1084,6 +1084,7 @@ export function StudyBatch({
         method="批量仿真 · 超算 Slurm"
         loading={check.isPending}
         error={check.error}
+        onRetry={() => check.mutate()}
         data={
           check.data
             ? {

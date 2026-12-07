@@ -46,6 +46,7 @@ class ResidentWorker:
     def __init__(self, entry, root, environment, python_executable):
         executable, launch_env = worker_launch(python_executable, environment)
         self.entry=entry
+        Path(root).mkdir(parents=True, exist_ok=True)
         self.allowed_root=Path(root).resolve();self.closed=False
         self.mailbox=Path(tempfile.mkdtemp(prefix='csp-worker-',dir=root))
         self.stop=Event();self.completed=Event();self.lock=Lock();self.error=None
@@ -115,6 +116,14 @@ class ResidentRunner:
         self.root=Path(root);self.workers={};self.lock=Lock()
 
     @staticmethod
+    def _close_worker(worker):
+        try:
+            worker.close()
+        except FileNotFoundError:
+            if worker.mailbox.exists():
+                raise
+
+    @staticmethod
     def supports(entry):
         functions={n.name for n in ast.parse(Path(entry).read_bytes()).body if isinstance(n,ast.FunctionDef)}
         return {'resident_main','resident_warmup'}<=functions
@@ -142,15 +151,18 @@ class ResidentRunner:
         key=(str(entry),sha256(raw).hexdigest(),env.get('CABLESIM_WORKER_RELEASE',''),str(selected),environment_digest)
         with self.lock:
             worker=self.workers.get(key)
-            if worker and worker.completed.is_set():worker.close();del self.workers[key];worker=None
+            if worker and (worker.completed.is_set() or not worker.mailbox.is_dir()):
+                self._close_worker(worker)
+                del self.workers[key]
+                worker=None
             if worker is None:
                 for old_key in list(self.workers):
-                    if old_key[0]==key[0] or len(self.workers)>=2:self.workers.pop(old_key).close()
+                    if old_key[0]==key[0] or len(self.workers)>=2:self._close_worker(self.workers.pop(old_key))
                 self.root.mkdir(parents=True,exist_ok=True)
                 worker=ResidentWorker(entry,self.root,env,python_executable);self.workers[key]=worker
         return worker
 
     def close(self):
         with self.lock:
-            for worker in self.workers.values():worker.close()
+            for worker in self.workers.values():self._close_worker(worker)
             self.workers.clear()

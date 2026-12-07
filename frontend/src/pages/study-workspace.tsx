@@ -99,7 +99,7 @@ function savedRunEntry(context: ReturnType<typeof useStudy>, search: { run: stri
     if (destination) return <Redirect to="/types/$wid/$module/$tab" params={{ wid: study.workspace, ...destination }}
       search={{ run: search.run, theme: search.theme }} replace />;
   } catch (error) {
-    return state(<ErrorState title="保存运行入口无法核对" description={message(error)} action={<Button onClick={context.refresh}>重新读取</Button>} />);
+    return state(<ErrorState title="运行记录无法核对" description={message(error)} action={<Button onClick={context.refresh}>重新读取</Button>} />);
   }
   return null;
 }
@@ -431,17 +431,31 @@ export function StudyWorkspace(): ReactElement {
           savedRun={methodHistorical ? run : undefined}
           definition={methodHistorical ? ((optionalRecord(run?.snapshot).study_definition || optionalRecord(run?.snapshot).definition) as StudyDefinition) : undefined} />;
   // 答案条：先回答这次计算的结论（选型推荐 / 允许电流与最热导体），切换底部页签时保持可见
-  const answer = pendingRun || !run ? null
+  const analyses = enabled.filter(key => !moduleBehavior.input.has(key) && key !== 'report' && (key !== 'thermal-field' || calculatedModule === key))
+    .map(key => ({value:key,label:key === calculatedModule ? (capabilityEntry?.analysis==='ampacity_correction' ? text(capabilityEntry.title) : taskName(study.definition, study.task)) : moduleDefinitions[key]?.label || (key === 'method-compare' ? '方法对比' : key)}));
+  const latestRun = optionalRecord(study.raw.latest_run);
+  const latestRunId = text(latestRun.id);
+  const latestRunModule = text(optionalRecord(latestRun.snapshot).module);
+  const otherModuleLabel = moduleDefinitions[latestRunModule]?.label ||
+    analyses.find(item => item.value === latestRunModule)?.label ||
+    (latestRunModule === 'method-compare' ? '方法对比' : latestRunModule);
+  const moduleEmptyState = !pendingRun && !run && latestRunId && latestRunModule && latestRunModule !== module
+    ? <EmptyState
+        title="载流量尚未运行"
+        description={`本研究最近一次运行在「${otherModuleLabel}」，结果在该模块查看。`}
+        action={<Button onClick={() => void navigate({ params: { sid, module: latestRunModule, tab: studyEntryTab(latestRunModule) }, search: { ...currentSearch(), run: latestRunId, case: undefined, delivery: '', generate: false } })}>查看该运行</Button>}
+      />
+    : undefined;
+  const answer = pendingRun ? null
+    : module === 'ampacity' ? <StudyResults run={run ? shownRun : undefined} onSelect={inputProps.onSelect} part="conclusion" emptyState={moduleEmptyState} />
+    : !run ? null
     : savedMethod.capability === 'iec-thermal-field' && module !== 'report' ? <FemConclusionBar run={run} />
     : module === "selection" && view && !selectionError ? <StudySelection theme={theme} run={run} selectedId={selectedRow?.id} onSelect={selectCandidate} dirty={context.dirty} part="conclusion" />
-      : module === 'ampacity' ? <StudyResults run={shownRun} onSelect={inputProps.onSelect} part="conclusion" />
-        : moduleBehavior.resultConclusion.has(module) ? <SavedRunConclusion run={run} />
+      : moduleBehavior.resultConclusion.has(module) ? <SavedRunConclusion run={run} />
         : null;
   // 命令栏：只放“做什么”——保存、运行、交付；最右侧给出当前状态
   const runnable = moduleBehavior.runnable.has(module) ||
     (module === "method-compare" && (!!study.definition.modules?.["method-compare"] || calculatedModule === "method-compare") && !search.compare);
-  const analyses = enabled.filter(key => !moduleBehavior.input.has(key) && key !== 'report' && (key !== 'thermal-field' || calculatedModule === key))
-    .map(key => ({value:key,label:key === calculatedModule ? (capabilityEntry?.analysis==='ampacity_correction' ? text(capabilityEntry.title) : taskName(study.definition, study.task)) : moduleDefinitions[key].label}));
   const currentAnalysis = module === 'report' || moduleBehavior.input.has(module) ? calculatedModule : module;
   const inputCalculationModule = snapshotInput && savedInputReady
     ? text(optionalRecord(run!.snapshot).module) || rootModule(optionalRecord(optionalRecord(run!.snapshot).definition) as StudyDefinition)
@@ -752,7 +766,7 @@ export function StudyWorkspace(): ReactElement {
               "sheath-losses",
               "electrothermal",
             ].includes(module) ? (
-            <StudyResults run={run} onSelect={inputProps.onSelect} part="details" />
+            <StudyResults run={run} onSelect={inputProps.onSelect} part="details" emptyState={module === 'ampacity' ? moduleEmptyState : undefined} />
           ) : module === "selection" && tab === "results" ? (
             selectionError ? (
               <ErrorState

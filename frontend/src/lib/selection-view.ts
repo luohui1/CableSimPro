@@ -23,7 +23,7 @@ export type SelectionRow = {
 };
 export function selectionView(run: Record<string, unknown>) {
   if (run.integrity !== "verified")
-    throw new ApiError(409, "运行完整性未通过，拒绝显示数值");
+    throw new ApiError(409, "运行记录校验未通过，不显示数值");
   const snapshot = record(run.snapshot, "运行快照");
   const definition = record(snapshot.definition, "运行定义");
   const driver = record(definition.driver, "选型任务");

@@ -20,10 +20,10 @@ async function execute(kind,module,tab) {
   await page.getByRole('button',{name:'预检并运行',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'运行前预检'});
   await dialog.waitFor();
-  await page.waitForFunction(()=>{const d=document.querySelector('[role=dialog]');return d?.textContent.includes('你的工况在适用范围内') || d?.textContent.includes('预检失败') || d?.textContent.includes('需要修正')},null,{timeout:900000});
+  await page.waitForFunction(()=>{const d=document.querySelector('[role=dialog]');return d?.textContent.includes('工况在方法适用范围内') || d?.textContent.includes('预检失败') || d?.textContent.includes('需要修正')},null,{timeout:900000});
   const body=await dialog.innerText();
   await fs.writeFile(path.join(output,kind+'-preflight.txt'),body);
-  assert(body.includes('你的工况在适用范围内'),body);
+  assert(body.includes('工况在方法适用范围内'),body);
   if(kind==='fem') {
     assert(body.includes('核时预算上限') && body.includes('节点'),'Mesh and budget required');
     await dialog.getByRole('checkbox').check();

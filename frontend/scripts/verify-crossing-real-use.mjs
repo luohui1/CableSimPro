@@ -35,7 +35,7 @@ async function useInstalledMethod(){const inspector=page.getByLabel('属性',{ex
   await click(page.getByRole('option').filter({hasText:'IEC 60287'}).filter({hasNotText:'保存版本'}).first());
   await click(inspector.getByRole('tab',{name:'输入',exact:true}));
 }
-async function run(study,name){await click(page.getByRole('button',{name:'预检并运行',exact:true}));const dialog=page.getByRole('dialog',{name:'运行前预检',exact:true});await expect(dialog).toContainText('你的工况在适用范围内',{timeout:180000});await click(dialog.getByRole('button',{name:'确认并运行',exact:true}));await expect(dialog).toBeHidden({timeout:180000});let rid;
+async function run(study,name){await click(page.getByRole('button',{name:'预检并运行',exact:true}));const dialog=page.getByRole('dialog',{name:'运行前预检',exact:true});await expect(dialog).toContainText('工况在方法适用范围内',{timeout:180000});await click(dialog.getByRole('button',{name:'确认并运行',exact:true}));await expect(dialog).toBeHidden({timeout:180000});let rid;
   await expect.poll(async()=>{const runs=await api(`/api/workspaces/${study.workspace}/studies/${study.id}/runs`);rid=runs.items.find(row=>row.status==='succeeded'&&row.freshness==='current')?.id;return !!rid;},{timeout:180000}).toBe(true);
   const saved=await api(`/api/workspaces/${study.workspace}/studies/${study.id}/runs/${rid}`);await fs.writeFile(path.join(out,name+'.json'),JSON.stringify(saved,null,2));return saved;
 }

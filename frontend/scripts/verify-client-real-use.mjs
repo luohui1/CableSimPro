@@ -91,7 +91,7 @@ try {
   const saved = await get(`/api/workspaces/${workspace}`), savedStudy = await get(`/api/workspaces/${workspace}/studies/${study}`);
   assert.equal(saved.domain.name, projectName); assert.equal(savedStudy.definition.method.plugin_id, 'cablesim.iec60287');
   evidence.actions.push({ action: '填写工程名后实际保存新询价', workspace, study, name: saved.domain.name, method: savedStudy.definition.method });
-  await expect(preflight.getByText('你的工况在适用范围内 ✓', { exact: true })).toBeVisible({ timeout: 180000 });
+  await expect(preflight.getByText('工况在方法适用范围内', { exact: true })).toBeVisible({ timeout: 180000 });
   await preflight.getByRole('button', { name: '确认并运行', exact: true }).click();
   await expect(page.locator('.study-selection-table').first()).toBeVisible({ timeout: 180000 });
   const runs = await get(`/api/workspaces/${workspace}/studies/${study}/runs`);

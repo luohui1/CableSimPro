@@ -87,7 +87,7 @@ try{
     const command=page.getByRole('toolbar',{name:'工程命令'});
     evidence.commandButtons=await command.getByRole('button').allTextContents();
     await click(command.getByRole('button',{name:/运行|预检/}).first());
-    await expect(preflight.getByText('你的工况在适用范围内 ✓',{exact:true})).toBeVisible({timeout:180000});
+    await expect(preflight.getByText('工况在方法适用范围内',{exact:true})).toBeVisible({timeout:180000});
   });
   await step('06-selection',`运行真实IEC选型，读取是否满足${targetCurrent} A`,async()=>{
     await click(preflight.getByRole('button',{name:'确认并运行',exact:true}));
@@ -105,7 +105,7 @@ try{
   });
   await step('07-basis','展开热路与标准常数出处，核对最热候选',async()=>{
     await click(page.getByRole('tab',{name:'结果详情',exact:true}));
-    const details=page.locator('details').filter({has:page.locator('summary').getByText('热路 · K·m/W',{exact:true})});
+    const details=page.locator('details').filter({has:page.locator('summary').getByText('热阻 · K·m/W',{exact:true})});
     await click(details.locator('summary'));
     await click(page.locator('details').filter({has:page.locator('summary').getByText('材料常数与标准出处',{exact:false})}).locator('summary'));
     await expect(page.getByRole('table',{name:'材料常数与标准出处'})).toContainText('IEC 60287');

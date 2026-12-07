@@ -209,7 +209,7 @@ export function StudyRunControl({
             <p>输入完整性与范围：{inputCheck ? inputCheck.input_ready === true ? '已通过输入检查' : '请修正下列缺项' : preflight.isPending ? '正在本机检查' : '等待检查'}</p>
             <p><SolverLocation pluginId={configuration?.method.plugin_id || ''} capability={capability} /></p>
             {remoteOnly && availability.data?.configured === true && <p>原生环境：{preflight.data?.local_only ? '输入修正后检查' : preflight.isPending ? '正在检查' : preflight.data?.ready === true ? '已通过超算原生预检' : preflight.data ? '未通过，请核对下列说明' : '尚未完成检查'}</p>}
-            {(availability.error || preflight.error) && !preflight.isPending && <Button variant="ghost" size="compact" onClick={() => preflight.mutate()}>重新检查</Button>}
+            {availability.error && !preflight.error && !preflight.isPending && <Button variant="ghost" size="compact" onClick={() => preflight.mutate()}>重新检查</Button>}
           </section>}
           {remoteBudget && <section aria-label="超算核时预算" className="input-section">
           <strong>提交 {text(remoteBudget.partition)} · 本次核时预算上限 {Number(remoteBudget.upper_core_hours).toFixed(3)} 核时</strong>
@@ -244,6 +244,7 @@ export function StudyRunControl({
         }
         loading={preflight.isPending}
         error={preflight.error}
+        onRetry={() => preflight.mutate()}
         data={readablePreflight(preflight.data, parameterSchema)}
         ack={ack}
         onAck={setAck}

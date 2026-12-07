@@ -67,7 +67,7 @@ try{
   });
   await step('真实插件运行与零负荷场标识',async()=>{
     await page.getByRole('button',{name:'预检并运行',exact:true}).click();const dialog=page.getByRole('dialog',{name:'运行前预检',exact:true});
-    await expect(dialog).toContainText('你的工况在适用范围内',{timeout:180000});await dialog.getByRole('button',{name:'确认并运行',exact:true}).click();await expect(dialog).toBeHidden({timeout:180000});
+    await expect(dialog).toContainText('工况在方法适用范围内',{timeout:180000});await dialog.getByRole('button',{name:'确认并运行',exact:true}).click();await expect(dialog).toBeHidden({timeout:180000});
     let rid;await expect.poll(async()=>{const runs=await api(`/api/workspaces/${wid}/studies/${sid}/runs`);rid=runs.items.find(row=>row.status==='succeeded')?.id;return !!rid;},{timeout:180000}).toBe(true);
     const run=await api(`/api/workspaces/${wid}/studies/${sid}/runs/${rid}`);report.run={id:run.id,input_digest:run.input_digest,output_digest:run.output_digest,status:run.status,version_status:run.version_status};await fs.writeFile(path.join(out,'run.json'),JSON.stringify(run,null,2));
     const current=run.output.cases[0].results.find(row=>row.key==='ampacity'&&row.status==='available');assert.ok(Math.abs(current.value-565.476149)<0.1);report.currentA=current.value;

@@ -38,11 +38,11 @@ export function StudyHeatDetail({ run, cases, initialCase }: { run?: Row; cases:
   const [caseId, setCaseId] = useState(initialCase || options[0]?.id || '');
   const [cable, setCable] = useState('');
   const current = runCases.find(c => text(c.case_id) === caseId);
-  if (!run) return <EmptyState title="尚无运行" description="运行后在这里查看损耗、热路与互热。" />;
+  if (!run) return <EmptyState title="尚无运行" description="运行后显示损耗、热阻与互热。" />;
   const correction=optionalRecord(current?.artifacts)['x-cablesim.gb50217-correction'];
   if (correction) return <StudyCorrection artifact={optionalRecord(correction)} historical={run.freshness!=='current'} part="details" />;
   const trace = optionalRecord(optionalRecord(current?.artifacts)[TRACE]);
-  if (!current || !Object.keys(trace).length) return <EmptyState title="此工况没有计算轨迹" description="所用方法未输出 IEC 60287 计算轨迹，无法展示热路详情。" />;
+  if (!current || !Object.keys(trace).length) return <EmptyState title="此工况没有计算轨迹" description="所用方法未输出 IEC 60287 计算轨迹，无法展示热阻详情。" />;
 
   const values = operating(current);
   const cables = [...new Set([...values.keys()].filter(k => k.startsWith('conductor_temperature|')).map(k => k.split('|')[1]))];
@@ -93,7 +93,7 @@ export function StudyHeatDetail({ run, cases, initialCase }: { run?: Row; cases:
       </div>)}
     </section></StudyDetailGroup>
 
-    <StudyDetailGroup id="heat:ladder" title="热路 · K·m/W"><section className="heat-section" aria-label="热路">
+    <StudyDetailGroup id="heat:ladder" title="热阻 · K·m/W"><section className="heat-section" aria-label="热路">
       <h3>热路 <span className="muted">K·m/W</span></h3>
       <ol className="thermal-ladder">
         <li className="ladder-end is-hot">导体<b>{fmt(v('conductor_temperature') === undefined ? undefined : v('conductor_temperature')! - K)} °C</b></li>

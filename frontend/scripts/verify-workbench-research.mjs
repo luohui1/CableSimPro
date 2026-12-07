@@ -359,7 +359,7 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
   async function run(previous) {
     await page.getByRole('button', { name: '预检并运行', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '运行前预检' });
-    await expect(dialog).toContainText('你的工况在适用范围内', { timeout: 90000 });
+    await expect(dialog).toContainText('工况在方法适用范围内', { timeout: 90000 });
     if (await dialog.getByRole('checkbox').count()) await dialog.getByRole('checkbox').check();
     await capture('run-preflight');
     await dialog.getByRole('button', { name: '确认并运行', exact: true }).click();
