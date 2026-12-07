@@ -273,6 +273,21 @@ export function StudyWorkspace(): ReactElement {
   const sectionTable = isSectionInputTable(module, tab);
   const snapshotInput = inputModule && !!search.run;
   const savedInputReady = !!run && !context.loadingRuns && !context.runError && !pendingRun && run.integrity === 'verified';
+  const hasInspector = module !== "report" && !(snapshotInput && !savedInputReady);
+  const explorerRef = usePanelRef();
+  const inspectorRef = usePanelRef();
+  const [explorerCollapsed, setExplorerCollapsed] = useState(false);
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
+  const panelLayout = useDefaultLayout({
+    id: hasInspector ? "cablesim:study-workspace:3pane" : "cablesim:study-workspace:2pane",
+    panelIds: hasInspector ? ["explorer", "workspace", "inspector"] : ["explorer", "workspace"],
+    storage: safeLayoutStorage,
+  });
+  useEffect(() => {
+    if ((search.inspector === "method" || search.inspector === "agent" || inputSelection) && inspectorRef.current?.isCollapsed()) {
+      inspectorRef.current.expand();
+    }
+  }, [search.inspector, inputSelection, inspectorRef]);
   const candidateInput = snapshotInput && sectionTable && selectionContext;
   const sectionCaseInput = useQuery({
     queryKey: ['drawing-saved-input', run?.id, fieldCase],
@@ -468,21 +483,6 @@ export function StudyWorkspace(): ReactElement {
     ? text(optionalRecord(run!.snapshot).module) || rootModule(optionalRecord(optionalRecord(run!.snapshot).definition) as StudyDefinition)
     : calculatedModule;
   const reportReason = !run ? '先运行研究，取得保存结果' : context.dirty ? '先保存修改并重新运行' : selectedPresentation.historical ? '旧结果保持为历史，请先重算' : !['succeeded','partial'].includes(text(run.status)) ? '等待运行成功后生成' : undefined;
-  const hasInspector = module !== "report" && !(snapshotInput && !savedInputReady);
-  const explorerRef = usePanelRef();
-  const inspectorRef = usePanelRef();
-  const [explorerCollapsed, setExplorerCollapsed] = useState(false);
-  const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
-  const panelLayout = useDefaultLayout({
-    id: hasInspector ? "cablesim:study-workspace:3pane" : "cablesim:study-workspace:2pane",
-    panelIds: hasInspector ? ["explorer", "workspace", "inspector"] : ["explorer", "workspace"],
-    storage: safeLayoutStorage,
-  });
-  useEffect(() => {
-    if ((search.inspector === "method" || search.inspector === "agent" || inputSelection) && inspectorRef.current?.isCollapsed()) {
-      inspectorRef.current.expand();
-    }
-  }, [search.inspector, inputSelection, inspectorRef]);
   const inspectorNode = !hasInspector ? undefined : (
     <WorkbenchInspector
       relationPanel={<RelationPanel kind="study" id={sid} />}
