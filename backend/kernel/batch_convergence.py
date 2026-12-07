@@ -228,7 +228,8 @@ class Refinements:
                           parameters=parameters,driver={'kind':'single'},verification=None,crosschecks=[],modules={})
         with self.store.db() as db:revision=db.execute('SELECT revision FROM workspaces WHERE id=?',(wid,)).fetchone()['revision']
         identifier=str(uuid4());stamp=utc_now()
-        estimate=allocation_estimate(self.research.executor.resources(plugin.manifest,1),1,read(self.research.executor.profile))
+        profile_cfg=self.research.executor.allocation_profile() if hasattr(self.research.executor,'allocation_profile') else read(self.research.executor.profile)
+        estimate=allocation_estimate(self.research.executor.resources(plugin.manifest,1),1,profile_cfg)
         # Reserve enough headroom for a fresh mesh preflight and one solved level.
         per_step=2*estimate['upper_core_hours']
         if per_step>body.max_core_hours:raise HTTPException(422,f'核时预算不足；一次预检及运行预算上限为 {per_step:.3f} 核时。')

@@ -200,7 +200,7 @@ print(json.dumps(parts))'''
                 if saved.is_file():return read(saved)
                 raise ValueError('该提交已结算且未产生作业；重新运行须使用明确的新重试标识。')
             request={'token':token,'indices':indices,'task_groups':groups,'retry':retry,'profile':{k:v for k,v in self.configuration.items()
-                if k in ('python','control_python','getdp','elmer','elmer_build','comsol','library_paths','partition','modules')}}
+                if k in ('python','control_python','getdp','elmer','elmer_build','comsol','library_paths','partition','gres','modules')}}
             atomic(folder/'request.json',request)
             try:
                 remote=self.stage(directory)

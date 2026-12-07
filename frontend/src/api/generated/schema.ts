@@ -2074,6 +2074,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud-account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Account */
+        get: operations["get_account_api_cloud_account_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud-account/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Login Account */
+        post: operations["login_account_api_cloud_account_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud-account/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Logout Account */
+        post: operations["logout_account_api_cloud_account_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{wid}/domain": {
         parameters: {
             query?: never;
@@ -4009,7 +4060,7 @@ export interface components {
              * Property
              * @enum {string}
              */
-            property: "density" | "volumetric_heat_capacity" | "electrical_resistivity_20" | "relative_permittivity" | "thermal_resistivity";
+            property: "density" | "volumetric_heat_capacity" | "electrical_resistivity_20" | "relative_permittivity" | "loss_tangent" | "thermal_resistivity";
             /**
              * Resource Id
              * Format: uuid
@@ -5356,6 +5407,110 @@ export interface components {
             /** Layers */
             layers: components["schemas"]["CircularLayer"][];
         };
+        /** CloudAccountResponse */
+        CloudAccountResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "signed_out" | "signed_in" | "expired";
+            /** Gateway Url */
+            gateway_url: string;
+            /** Gateway Reachable */
+            gateway_reachable?: boolean | null;
+            /** Session Expires At */
+            session_expires_at?: string | null;
+            account?: components["schemas"]["CloudAccountSummary"] | null;
+            capabilities?: components["schemas"]["CloudCapabilities"] | null;
+            /** Notice */
+            notice?: string | null;
+        };
+        /** CloudAccountSummary */
+        CloudAccountSummary: {
+            /** Username */
+            username: string;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "disabled" | "expired";
+            /** Expires At */
+            expires_at: string;
+            /** Hpc Limit Core Hours */
+            hpc_limit_core_hours: number;
+            /** Hpc Used Core Hours */
+            hpc_used_core_hours: number;
+            /** Hpc Remaining Core Hours */
+            hpc_remaining_core_hours: number;
+            /** Ai Limit Calls */
+            ai_limit_calls: number;
+            /** Ai Used Calls */
+            ai_used_calls: number;
+            /** Ai Remaining Calls */
+            ai_remaining_calls: number;
+            /**
+             * Ai Total Tokens
+             * @default 0
+             */
+            ai_total_tokens?: number;
+            /**
+             * Note
+             * @default
+             */
+            note?: string;
+        };
+        /** CloudCapabilities */
+        CloudCapabilities: {
+            /** Hpc Available */
+            hpc_available: boolean;
+            /**
+             * Hpc Cluster
+             * @default 国家超算互联网 · 东方超算云
+             */
+            hpc_cluster?: string;
+            /**
+             * Hpc Partition
+             * @default dg83
+             */
+            hpc_partition?: string;
+            /** Remote Plugins */
+            remote_plugins?: string[];
+            /** Remote Capabilities */
+            remote_capabilities?: {
+                [key: string]: string[];
+            };
+            /** Slurm Limits */
+            slurm_limits?: {
+                [key: string]: number;
+            };
+            /** Ai Available */
+            ai_available: boolean;
+            /**
+             * Ai Provider Name
+             * @default
+             */
+            ai_provider_name?: string;
+            /** Ocr Available */
+            ocr_available: boolean;
+            /** Provider Model */
+            provider_model?: string | null;
+            /** Ocr Model */
+            ocr_model?: string | null;
+        };
+        /** CloudLoginRequest */
+        CloudLoginRequest: {
+            /**
+             * Gateway Url
+             * @default
+             */
+            gateway_url?: string;
+            /** Username */
+            username: string;
+            /** Password */
+            password: string;
+        };
         /** Commit */
         Commit: {
             /**
@@ -5867,6 +6022,15 @@ export interface components {
              * @description Human reason/context, especially when editing or resolving ambiguity.
              */
             reason: string;
+        };
+        /** DeclaredMaterialProperty */
+        DeclaredMaterialProperty: {
+            /** Value */
+            value: number;
+            /** Reference */
+            reference: string;
+            /** Unit */
+            unit?: string | null;
         };
         /** DeclaredParameter */
         DeclaredParameter: {
@@ -7688,7 +7852,7 @@ export interface components {
              * Property
              * @enum {string}
              */
-            property: "density" | "volumetric_heat_capacity" | "electrical_resistivity_20" | "relative_permittivity" | "thermal_resistivity";
+            property: "density" | "volumetric_heat_capacity" | "electrical_resistivity_20" | "relative_permittivity" | "loss_tangent" | "thermal_resistivity";
             /**
              * Resource Id
              * Format: uuid
@@ -7703,7 +7867,7 @@ export interface components {
              * Parameter
              * @enum {string}
              */
-            parameter: "density" | "volumetric_heat_capacity" | "electrical_resistivity_20" | "relative_permittivity" | "thermal_resistivity";
+            parameter: "density" | "volumetric_heat_capacity" | "electrical_resistivity_20" | "relative_permittivity" | "loss_tangent" | "thermal_resistivity";
             selection: components["schemas"]["backend__kernel__resource_data__Selection"];
         };
         /** MaterialTemperatureState */
@@ -10058,7 +10222,7 @@ export interface components {
             /** Material Properties */
             material_properties?: {
                 [key: string]: {
-                    [key: string]: components["schemas"]["DeclaredParameter"];
+                    [key: string]: components["schemas"]["DeclaredMaterialProperty"];
                 };
             };
         };
@@ -17434,6 +17598,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentErrorResponse"];
+                };
+            };
+        };
+    };
+    get_account_api_cloud_account_get: {
+        parameters: {
+            query?: {
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudAccountResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    login_account_api_cloud_account_login_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudAccountResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    logout_account_api_cloud_account_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudAccountResponse"];
                 };
             };
         };

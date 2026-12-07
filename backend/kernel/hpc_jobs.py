@@ -335,7 +335,8 @@ def make_router(research,batches=None):
                 batch_id,token=map(lambda value:str(UUID(value)),identifier.split(':'))
                 with research.store.db() as db:row=db.execute('SELECT id FROM dataset_runs WHERE id=?',(batch_id,)).fetchone()
                 if row is None:raise HTTPException(404,'数据集不存在。')
-                return SlurmBackend(batches.profile,batches.ledger_path).cancel(batches.root/batch_id,token)
+                remote=batches.remote_backend() if hasattr(batches,'remote_backend') else SlurmBackend(batches.profile,batches.ledger_path)
+                return remote.cancel(batches.root/batch_id,token)
             identifier=str(UUID(identifier))
             with research.store.db() as db:row=db.execute('SELECT workspace,study FROM study_runs WHERE id=?',(identifier,)).fetchone()
             if row is None:raise HTTPException(404,'研究运行不存在。')
@@ -370,7 +371,8 @@ def make_router(research,batches=None):
                 if batches is None:raise HTTPException(404,'数据集服务未注册。')
                 batch_id,token=map(lambda value:str(UUID(value)),identifier.split(':'))
                 if identifier not in {row['id'] for row in dataset_jobs(batches)}:raise HTTPException(404,'数据集作业不存在。')
-                remote=SlurmBackend(batches.profile,batches.ledger_path);remote.install_agent()
+                remote=batches.remote_backend() if hasattr(batches,'remote_backend') else SlurmBackend(batches.profile,batches.ledger_path)
+                if hasattr(remote,'install_agent'):remote.install_agent()
                 return remote.poll(batches.root/batch_id,token)
             identifier=str(UUID(identifier))
             with research.store.db() as db:row=db.execute('SELECT snapshot FROM study_runs WHERE id=?',(identifier,)).fetchone()
@@ -392,7 +394,8 @@ def make_router(research,batches=None):
         method=snapshot['definition']['method'];plugin,_=research.resolve(method)
         if not research.executor.required(method['plugin_id'],method['capability']):raise HTTPException(422,'此方法未配置超算。')
         count=len(snapshot['cases'])
-        budget=allocation_estimate(research.executor.resources(plugin.manifest,count),count,read(research.executor.profile))
+        profile_cfg=research.executor.allocation_profile() if hasattr(research.executor,'allocation_profile') else read(research.executor.profile)
+        budget=allocation_estimate(research.executor.resources(plugin.manifest,count),count,profile_cfg)
         limits=[c.get('parameters',{}).get('mesh',{}).get('max_nodes') for c in snapshot['cases']]
         return {'estimated_nodes':None,'node_limit':max((n for n in limits if n is not None),default=None),
                 'estimate_status':'mesh_preflight_required','budget_core_hours':budget['upper_core_hours'],'case_count':count}

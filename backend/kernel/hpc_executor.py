@@ -31,22 +31,33 @@ class HpcExecutor:
         try:yield
         finally:_CHECK_CONTEXT.reset(token)
 
-    def __init__(self, local=None, *, profile=None, root=None, ledger=None, operation=None):
+    def __init__(self, local=None, *, profile=None, root=None, ledger=None, operation=None, session_path=None, gateway_transport=None):
+        from .cloud_account import data_root
+        base_data=data_root()
         self.local=local or Executor()
         self.registry=self.local.registry
-        self.profile=Path(profile or ROOT/'.data/hpc/config.json')
-        self.root=Path(root or ROOT/'.data/hpc/research-runs')
-        self.ledger=Path(ledger or ROOT/'.data/hpc/budget.sqlite')
+        self.profile=Path(profile or base_data/'hpc/config.json')
+        self.root=Path(root or base_data/'hpc/research-runs')
+        self.ledger=Path(ledger or base_data/'hpc/budget.sqlite')
         self.operation=operation
+        self.session_path=Path(session_path) if session_path else None
+        self.gateway_transport=gateway_transport
 
     def for_operation(self,identifier):
-        return HpcExecutor(self.local,profile=self.profile,root=self.root,ledger=self.ledger,operation=str(UUID(identifier)))
+        return HpcExecutor(self.local,profile=self.profile,root=self.root,ledger=self.ledger,operation=str(UUID(identifier)),
+                           session_path=self.session_path,gateway_transport=self.gateway_transport)
 
     def verify_release(self,plugin):
         verifier=getattr(self.local,'verify_release',None)
         return verifier(plugin) if verifier else plugin.verify()
 
+    def local_profile_status(self):
+        return self._profile_status(include_gateway=False)
+
     def profile_status(self):
+        return self._profile_status(include_gateway=True)
+
+    def _profile_status(self, *, include_gateway=True):
         """Allowlisted configuration metadata; never probe SSH or construct a backend."""
         try:location=self.profile.resolve().relative_to(ROOT).as_posix()
         except ValueError:location=None
@@ -54,14 +65,29 @@ class HpcExecutor:
                 'remote_plugins':[],'remote_capabilities':{},'configuration_file':location,
                 'configuration_note':'宿主读取此超算配置文件；连接参数在文件中配置。' if location else
                                      '宿主使用外部指定的超算配置文件；连接参数在文件中配置。'}
+        plugin_id=lambda value:isinstance(value,str) and re.fullmatch(PLUGIN_ID_PATTERN,value)
+        capability_id=lambda value:isinstance(value,str) and re.fullmatch(r'[a-z][a-z0-9-]*',value)
         try:
-            if not self.profile.is_file():return result
+            if not self.profile.is_file():
+                if include_gateway and self.session_path is not None:
+                    from .cloud_account import active_hpc_gateway
+                    gateway=active_hpc_gateway(self.session_path)
+                    if gateway:
+                        caps=gateway.get('capabilities') or {}
+                        plugins=caps.get('remote_plugins',[]);capabilities=caps.get('remote_capabilities',{})
+                        if (isinstance(plugins,list) and all(plugin_id(v) for v in plugins) and
+                                isinstance(capabilities,dict) and all(plugin_id(k) and isinstance(vs,list) and
+                                    all(capability_id(v) for v in vs) for k,vs in capabilities.items())):
+                            return {'configured':True,'status':'configured','connection_checked':False,
+                                    'remote_plugins':sorted(set(plugins)),
+                                    'remote_capabilities':{k:sorted(set(vs)) for k,vs in sorted(capabilities.items())},
+                                    'configuration_file':None,
+                                    'configuration_note':'当前通过已登录的企业云网关连接超算集群。'}
+                return result
             result['status']='invalid'
             profile=read(self.profile)
             if not isinstance(profile,dict):return result
             plugins=profile.get('remote_plugins',[]);capabilities=profile.get('remote_capabilities',{})
-            plugin_id=lambda value:isinstance(value,str) and re.fullmatch(PLUGIN_ID_PATTERN,value)
-            capability_id=lambda value:isinstance(value,str) and re.fullmatch(r'[a-z][a-z0-9-]*',value)
             if (not isinstance(plugins,list) or not all(plugin_id(value) for value in plugins) or
                     not isinstance(capabilities,dict) or not all(plugin_id(key) and isinstance(values,list) and
                         all(capability_id(value) for value in values) for key,values in capabilities.items())):
@@ -77,11 +103,31 @@ class HpcExecutor:
             result['status']='invalid'
         return result
 
+    def allocation_profile(self):
+        if self.profile.is_file():
+            return read(self.profile)
+        from .cloud_account import active_hpc_gateway
+        gateway=active_hpc_gateway(self.session_path)
+        if gateway:
+            caps=gateway.get('capabilities') or {}
+            limits=caps.get('slurm_limits') or {}
+            return {**limits,'partition':caps.get('hpc_partition','dg83'),
+                    'remote_plugins':caps.get('remote_plugins',[]),
+                    'remote_capabilities':caps.get('remote_capabilities',{})}
+        raise PluginHostError('HPC_NOT_CONFIGURED','超算未配置：请在设置页登录企业账号连接云超算，或由管理员配置本机 SSH 运行环境。',503)
+
     def required(self,plugin_id,capability=None):
-        if os.environ.get('SLURM_JOB_ID') or not self.profile.is_file():return False
-        profile=read(self.profile)
-        return (plugin_id in profile.get('remote_plugins',[]) or
-                capability in profile.get('remote_capabilities',{}).get(plugin_id,[]))
+        if os.environ.get('SLURM_JOB_ID'):return False
+        if self.profile.is_file():
+            profile=read(self.profile)
+            return (plugin_id in profile.get('remote_plugins',[]) or
+                    capability in profile.get('remote_capabilities',{}).get(plugin_id,[]))
+        from .cloud_account import active_hpc_gateway
+        gateway=active_hpc_gateway(self.session_path)
+        if not gateway:return False
+        caps=gateway.get('capabilities') or {}
+        return (plugin_id in caps.get('remote_plugins',[]) or
+                capability in (caps.get('remote_capabilities') or {}).get(plugin_id,[]))
 
     def check(self,plugin_id,capability,cases,*,expected_manifest=None):
         result=self.run(plugin_id,capability,cases,phase='check',expected_manifest=expected_manifest)
@@ -89,7 +135,7 @@ class HpcExecutor:
             manifest=expected_manifest or self.registry.get(plugin_id).manifest
             accepted=[case for case in result.cases if case.status=='succeeded']
             if accepted:
-                estimate=allocation_estimate(self.resources(manifest,len(accepted)),len(accepted),read(self.profile))
+                estimate=allocation_estimate(self.resources(manifest,len(accepted)),len(accepted),self.allocation_profile())
                 for case in accepted:
                     case.evidence={**(case.evidence or {}),'execution_budget':estimate}
             for case in result.cases:
@@ -186,11 +232,20 @@ class HpcExecutor:
         value=read(progress)
         return value.get('state')=='collecting' and any(state in ('FAILED','CANCELLED','TIMEOUT','OUT_OF_MEMORY','NODE_FAIL') for state in value.get('slurm_states',[]))
 
+    def _remote_backend(self):
+        if not self.profile.is_file() and self.session_path is not None:
+            from .cloud_account import active_hpc_gateway
+            from .gateway_hpc import GatewayHpcBackend
+            gateway=active_hpc_gateway(self.session_path)
+            if gateway:
+                return GatewayHpcBackend(gateway,session_path=self.session_path,transport=self.gateway_transport)
+        return SlurmBackend(self.profile,self.ledger)
+
     def collect(self,directory):
         directory=Path(directory);plan=read(directory/'plan.json')
         if digest(plan)!=read(directory/'integrity.json')['plan_sha256']:
             raise PluginHostError('REMOTE_PLAN_CORRUPT','原超算计划完整性不符，未恢复或另行提交。',409)
-        remote=SlurmBackend(self.profile,self.ledger)
+        remote=self._remote_backend()
         try:
             submission=remote.submit(directory,list(range(len(plan.get('samples',[{}])))))
             if not submission.get('job_id'):
@@ -308,7 +363,7 @@ class HpcExecutor:
         atomic(directory/'cancel-request.json',{'operation_id':plan.get('operation_id'),'plan_id':plan['id']})
         submissions=list((directory/'submissions').glob('*/submission.json'))
         if not submissions:return {'state':'cancel_requested','message':'取消请求已保存，等待提交身份确认。'}
-        remote=SlurmBackend(self.profile,self.ledger)
+        remote=self._remote_backend()
         for path in submissions:
             submission=read(path)
             if submission.get('job_id'):remote.cancel(directory,submission['token'])
@@ -325,8 +380,8 @@ class HpcExecutor:
         plan=read(directory/'plan.json')
         if digest(plan)!=read(directory/'integrity.json')['plan_sha256']:
             raise PluginHostError('REMOTE_PLAN_CORRUPT','计划校验失败，未查询作业。',409)
-        remote=SlurmBackend(self.profile,self.ledger);latest=None
-        remote.install_agent()
+        remote=self._remote_backend();latest=None
+        if hasattr(remote,'install_agent'):remote.install_agent()
         for path in (directory/'submissions').glob('*/submission.json'):
             submission=read(path)
             if not submission.get('job_id'):continue

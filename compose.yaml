@@ -1,0 +1,19 @@
+services:
+  cablesim-gateway:
+    build: .
+    container_name: cablesim-cloud-gateway
+    restart: unless-stopped
+    ports:
+      - "${GATEWAY_BIND_PORT:-8200}:8200"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      CABLESIM_GATEWAY_DIR: /var/lib/cablesim-gateway
+      CABLESIM_GATEWAY_DB: /var/lib/cablesim-gateway/gateway.sqlite
+      CABLESIM_GATEWAY_HPC_PROFILE: /var/lib/cablesim-gateway/hpc-config.json
+    volumes:
+      - ./gateway-data:/var/lib/cablesim-gateway
+      - ${HPC_SSH_DIR:-~/.ssh}:/root/.ssh:ro
+    # Manage enterprise accounts:
+    # docker compose exec cablesim-gateway python scripts/gateway_admin.py create-user --username engineer01 --password "<strong-password>" --days 30 --hpc-hours 50 --ai-calls 200

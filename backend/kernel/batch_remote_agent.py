@@ -133,6 +133,9 @@ def submit(root,request_path):
         modules=profile.get('modules',[])
         if any(not re.fullmatch(r'[A-Za-z0-9_.+/-]+',m) for m in modules):raise ValueError('Invalid module')
         if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}',profile['partition']):raise ValueError('Invalid partition')
+        gres=profile.get('gres')
+        if gres is not None and (not isinstance(gres,str) or not re.fullmatch(r'[A-Za-z0-9_.:,-]{1,64}',gres)):
+            raise ValueError('Invalid GRES specification')
         if profile.get('comsol') and profile['comsol']!='/data/app/comsol/62/multiphysics/bin/comsol':raise ValueError('Invalid COMSOL installation')
         config={k:profile[k] for k in ('getdp','elmer','elmer_build','comsol','library_paths') if k in profile}
         config['comsol_lock']=str(Path.home()/'cablesim/comsol.lock')
@@ -153,6 +156,7 @@ def submit(root,request_path):
         atomic(record,saved)
         h,rest=divmod(task_wall,3600);m,s=divmod(rest,60)
         args=['sbatch','--parsable','--job-name',name,'--comment',token,'--partition',profile['partition'],
+              *(['--gres',gres] if gres else []),
               '--nodes','1','--ntasks','1','--cpus-per-task',str(workers),'--no-requeue',
               '--mem',str(resources['slurm_memory_mb'])+'M','--time',f'{h:02d}:{m:02d}:{s:02d}',
               '--array',f'0-{len(groups)-1}%{min(len(groups),resources["slurm_parallelism"])}',

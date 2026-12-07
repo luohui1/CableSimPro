@@ -114,7 +114,8 @@ class StepResponses:
             for path in paths:sys.path.remove(path)
         method=dict(plugin_id=plugin.manifest.id,version=plugin.manifest.version,capability='fem-step-response',release_digest=fingerprint(plugin.manifest.model_dump(mode='json',by_alias=True)))
         if not self.research.executor.required(method['plugin_id'],method['capability']):raise HTTPException(422,'未配置 dg83；拒绝本机求解。')
-        estimate=allocation_estimate(self.research.executor.resources(plugin.manifest,1),1,read(self.research.executor.profile))
+        profile_cfg=self.research.executor.allocation_profile() if hasattr(self.research.executor,'allocation_profile') else read(self.research.executor.profile)
+        estimate=allocation_estimate(self.research.executor.resources(plugin.manifest,1),1,profile_cfg)
         return run,value,controls,method,2*estimate['upper_core_hours']
 
     def source_check(self,wid,sid,identifier):

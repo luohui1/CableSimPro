@@ -17,8 +17,9 @@ class OpenAICompatibleProvider:
     MAX_STREAM_BYTES = 16*1024*1024  # 含 SSE 外壳的原始字节；思考模式每个词元一行，外壳远大于正文
     MAX_ARGUMENT_BYTES = 32*1024
 
-    def __init__(self,settings=None):
+    def __init__(self,settings=None,*,transport=None):
         self.settings=settings
+        self.transport=transport
         self._tls_lock=RLock();self._tls_identity=None;self._tls_context=None
 
     def tls(self):
@@ -58,7 +59,7 @@ class OpenAICompatibleProvider:
             return {'ok':False,'code':'LLM_NOT_CONFIGURED','message':'请先填写模型名与密钥。'}
         started=perf_counter()
         try:
-            with httpx.Client(timeout=httpx.Timeout(timeout_s,connect=min(8.,timeout_s)),follow_redirects=False,verify=self.tls()) as client:
+            with httpx.Client(timeout=httpx.Timeout(timeout_s,connect=min(8.,timeout_s)),transport=self.transport,follow_redirects=False,verify=self.tls()) as client:
                 response=client.post(base.rstrip('/')+'/chat/completions',headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'},
                     json={'model':model,'messages':[{'role':'user','content':'只回复“好”。'}],'max_tokens':8,'stream':False})
             elapsed=round((perf_counter()-started)*1000)
@@ -99,7 +100,7 @@ class OpenAICompatibleProvider:
         received=payload=0
         try:
             timeout=httpx.Timeout(timeout_s,connect=min(5.,timeout_s))
-            with httpx.Client(timeout=timeout,follow_redirects=False,verify=self.tls()) as client:
+            with httpx.Client(timeout=timeout,transport=self.transport,follow_redirects=False,verify=self.tls()) as client:
                 with client.stream('POST',base.rstrip('/')+'/chat/completions',
                     headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'},json=body) as response:
                     if response.status_code!=200:

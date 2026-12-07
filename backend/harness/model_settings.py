@@ -118,16 +118,34 @@ class ModelSettings:
         remember_secret(result['api_key'])
         return result
 
+    def _cloud(self):
+        from backend.kernel.cloud_account import active_ai_provider, cloud_session_path
+        cloud = active_ai_provider(cloud_session_path(self.store.path))
+        if cloud is None or not cloud[0].get('available'):
+            return None
+        provider, token = cloud
+        remember_secret(token)
+        return {
+            'base_url': provider['endpoint'].removesuffix('/chat/completions'),
+            'model': provider['provider_model'],
+            'api_key': token,
+        }
+
     def resolve(self):
-        """The connection the provider uses: saved settings first, then the host environment."""
+        """The connection the provider uses: saved settings first, then active cloud account, then host environment."""
         saved, env = self.saved(), self.environment()
+        cloud = self._cloud()
         if saved.get('base_url') and saved.get('model'):
             key = self.keys.get()
             key_source = self.keys.storage if key else None
-            # 地址未变时沿用环境变量里的密钥，改模型名不必重新输入
+            # 地址未变时沿用环境变量或当前已登录云网关的凭证，改模型名不必重新输入
             if not key and env['api_key'] and env['base_url'].rstrip('/') == saved['base_url'].rstrip('/'):
                 key, key_source = env['api_key'], 'environment'
+            elif not key and cloud and cloud['base_url'].rstrip('/') == saved['base_url'].rstrip('/'):
+                key, key_source = cloud['api_key'], 'cloud_account'
             return {'source': 'settings', 'base_url': saved['base_url'], 'model': saved['model'], 'api_key': key, 'key_source': key_source}
+        if cloud:
+            return {'source': 'cloud_account', 'base_url': cloud['base_url'], 'model': cloud['model'], 'api_key': cloud['api_key'], 'key_source': 'cloud_account'}
         if env['base_url'] and env['model'] and env['api_key']:
             return {'source': 'environment', 'base_url': env['base_url'], 'model': env['model'], 'api_key': env['api_key'], 'key_source': 'environment'}
         return {'source': 'none', 'base_url': env['base_url'], 'model': env['model'] or 'deepseek-flash', 'api_key': env['api_key'], 'key_source': 'environment' if env['api_key'] else None}
@@ -145,8 +163,12 @@ class ModelSettings:
     def public(self):
         current, saved = self.resolve(), self.saved()
         key = current['api_key']
-        return {'source': current['source'], 'base_url': current['base_url'], 'model': current['model'],
-                'has_key': bool(key), 'key_hint': ('…' + key[-4:]) if len(key) >= 8 else None, 'key_source': current['key_source'],
+        via_cloud = current['key_source'] == 'cloud_account'
+        public_source = 'environment' if current['source'] == 'cloud_account' else current['source']
+        public_key_source = 'environment' if via_cloud else current['key_source']
+        hint = None if via_cloud else (('…' + key[-4:]) if len(key) >= 8 else None)
+        return {'source': public_source, 'base_url': current['base_url'], 'model': current['model'],
+                'has_key': bool(key), 'key_hint': hint, 'key_source': public_key_source,
                 'key_storage': self.keys.storage, 'configured': bool(current['base_url'] and current['model'] and key),
                 'instructions': saved.get('instructions', ''), 'model_timeout_s': saved.get('model_timeout_s'),
                 'context_window': saved.get('context_window'), 'max_output_tokens': saved.get('max_output_tokens'),

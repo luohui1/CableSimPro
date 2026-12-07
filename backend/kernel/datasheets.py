@@ -81,9 +81,9 @@ class Documents:
   with self.store.db() as db:return [json.loads(r['metadata']) for r in db.execute('SELECT metadata FROM source_documents ORDER BY created DESC')]
  def page(self,did,number,render=False):
   _,document,_=self.original(did);result,_=self.invoke(document,{'page':number,'render':render},'page');return result
- @staticmethod
- def provider():
-  return datasheet_provider.configuration()
+ def provider(self):
+  from .cloud_account import cloud_session_path
+  return datasheet_provider.configuration(cloud_session_path(self.store.path))
  def provider_input(self,did,scope):
   _,document,_=self.original(did)
   params=scope.model_dump(mode='json');params['ocr']=scope.method=='ocr'
@@ -162,10 +162,12 @@ class Documents:
   calls=progress['calls'];evidence=progress['evidence']
   if payload.get('skip_provider'):
    return '{"candidates":[],"issues":[]}',calls,evidence
+  from .cloud_account import cloud_session_path
+  session_file=cloud_session_path(self.store.path)
   for image in payload['images']:
    response,telemetry=datasheet_provider.request(provider,{'model':provider['ocr_model'],
     'document':{'type':'image_url','image_url':'data:image/png;base64,'+image['png_base64']},
-    'include_blocks':True,'confidence_scores_granularity':'block','table_format':'html'},eid+'-ocr-'+str(image['page']),ocr=True,transport=self.transport)
+    'include_blocks':True,'confidence_scores_granularity':'block','table_format':'html'},eid+'-ocr-'+str(image['page']),ocr=True,transport=self.transport,session_path=session_file)
    calls.append(telemetry)
    if not isinstance(response.get('pages'),list) or len(response['pages'])!=1:fail('OCR_RESPONSE_INVALID','OCR 未返回所选图像的唯一页，已阻止字段提取。',502)
    recognized=response['pages'][0]
@@ -175,7 +177,7 @@ class Documents:
     'response_sha256':telemetry['response_sha256'],'recognized':recognized})
   prompt=payload['prompt']
   if evidence:prompt+='; Separate OCR evidence (coordinates below are image pixels, convert using dimensions and region_pt): '+encoded(evidence)
-  reply,telemetry=datasheet_provider.completion(provider,prompt,eid+'-extract',self.transport)
+  reply,telemetry=datasheet_provider.completion(provider,prompt,eid+'-extract',self.transport,session_path=session_file)
   calls.append(telemetry)
   return reply,calls,evidence
  def get(self,did,eid):

@@ -133,7 +133,7 @@ class Platform:
                         identifier = route.unique_id if len(route.methods) == 1 else route.unique_id + '_' + method.lower()
                         if identifier in self.operations: raise RuntimeError('duplicate platform operation identity')
                         module = (route.tags or [route.path.split('/')[2]])[0]
-                        sensitive = route.path.startswith(('/api/agent/', '/api/database/'))
+                        sensitive = route.path.startswith(('/api/agent/', '/api/database/', '/api/cloud-account'))
                         binary = any(media != 'application/json' for response in route.responses.values()
                                      for media in response.get('content', {}))
                         binary = binary or any(route.path.endswith(suffix) for suffix in ('/file', '/image', '.png', '/full'))

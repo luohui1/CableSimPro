@@ -38,12 +38,16 @@ class Research:
         self.store = store
         self.resident_runner = None
         if executor is None:
+            from .cloud_account import cloud_session_path
             from .hpc_executor import HpcExecutor
             from .verified_executor import VerifiedExecutor
             from ..plugin_host.resident import ResidentRunner
             from pathlib import Path
-            self.resident_runner=ResidentRunner(Path(__file__).resolve().parents[2]/'.tmp/study-workers')
-            executor=HpcExecutor(VerifiedExecutor(process_runner=self.resident_runner))
+            worker_base=(Path(os.environ['CABLESIM_DATA_DIR'])/'study-workers'
+                         if os.environ.get('CABLESIM_DATA_DIR')
+                         else Path(__file__).resolve().parents[2]/'.tmp/study-workers')
+            self.resident_runner=ResidentRunner(worker_base)
+            executor=HpcExecutor(VerifiedExecutor(process_runner=self.resident_runner),session_path=cloud_session_path(store.path))
         self.executor = executor
         self.owner_epoch = str(uuid4())
         self.prepared_candidates = {}

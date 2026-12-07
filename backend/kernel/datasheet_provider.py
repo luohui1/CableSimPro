@@ -10,9 +10,14 @@ from fastapi import HTTPException
 def failure(code,message,status=502):
  raise HTTPException(status,{'code':code,'message':message})
 
-def configuration():
- # An explicitly configured compatible provider remains supported during migration.
+def configuration(session_path=None):
+ # Active signed-in cloud account takes precedence unless explicit generic URL override is set.
  generic=bool(os.environ.get('CABLESIM_DATASHEET_BASE_URL'))
+ if not generic and session_path is not None:
+  from .cloud_account import active_ai_provider
+  cloud=active_ai_provider(session_path)
+  if cloud is not None:
+   return cloud[0]
  base=os.environ.get('CABLESIM_DATASHEET_BASE_URL','https://api.mistral.ai/v1').rstrip('/')
  url=urlsplit(base)
  valid=bool(url.scheme in ('https','http') and url.hostname and not (url.username or url.password or url.query or url.fragment) and (url.scheme=='https' or url.hostname in ('127.0.0.1','localhost')))
@@ -25,9 +30,15 @@ def configuration():
   'available':bool(valid and model and os.environ.get(key_name)),
   '_credential_fingerprint':sha256(os.environ.get(key_name,'').encode()).hexdigest()}
 
-def request(provider,body,request_id,*,ocr=False,transport=None):
- key_name='MISTRAL_API_KEY' if provider.get('ocr_endpoint') else 'CABLESIM_DATASHEET_API_KEY'
- key=os.environ.get(key_name,'')
+def request(provider,body,request_id,*,ocr=False,transport=None,session_path=None):
+ from .cloud_account import CLOUD_SERVICE_NAME,active_ai_provider
+ key=''
+ if session_path is not None and provider.get('service')==CLOUD_SERVICE_NAME:
+  cloud=active_ai_provider(session_path)
+  if cloud is not None:key=cloud[1]
+ if not key and provider.get('service')!=CLOUD_SERVICE_NAME:
+  key_name='MISTRAL_API_KEY' if provider.get('ocr_endpoint') else 'CABLESIM_DATASHEET_API_KEY'
+  key=os.environ.get(key_name,'')
  if sha256(key.encode()).hexdigest()!=provider['_credential_fingerprint']:
   failure('OUTBOUND_DISCLOSURE_CHANGED','服务凭据已更换，未外发；请重新确认。',409)
  endpoint=provider.get('ocr_endpoint') if ocr else provider['endpoint']
@@ -37,7 +48,13 @@ def request(provider,body,request_id,*,ocr=False,transport=None):
   with httpx.Client(timeout=httpx.Timeout(120,connect=15),transport=transport,follow_redirects=False) as client:
    with client.stream('POST',endpoint,headers={'Authorization':'Bearer '+key,'Idempotency-Key':request_id},json=body) as response:
     if response.is_redirect:failure('PROVIDER_REDIRECT_REJECTED','外发服务重定向；已拒绝新地址。')
-    if response.status_code>=400:failure('PROVIDER_HTTP_ERROR','外发服务返回 HTTP '+str(response.status_code)+'；原件保留。')
+    if response.status_code>=400:
+     if provider.get('service')==CLOUD_SERVICE_NAME:
+      try:detail=(json.loads(response.read() or b'{}').get('detail') or {})
+      except ValueError:detail={}
+      if isinstance(detail,dict) and detail.get('message'):
+       failure(str(detail.get('code') or 'PROVIDER_HTTP_ERROR'),str(detail['message']),response.status_code if response.status_code in (401,403,429,503) else 502)
+     failure('PROVIDER_HTTP_ERROR','外发服务返回 HTTP '+str(response.status_code)+'；原件保留。')
     raw=bytearray()
     for chunk in response.iter_bytes():
      raw.extend(chunk)
@@ -59,10 +76,10 @@ def request(provider,body,request_id,*,ocr=False,transport=None):
  except httpx.RequestError:failure('PROVIDER_DISCONNECTED','外发服务连接中断；请检查网络，原件保留。',503)
  except (ValueError,KeyError,TypeError):failure('PROVIDER_RESPONSE_INVALID','提供方响应格式不符，未生成候选。')
 
-def completion(provider,prompt,request_id,transport=None):
+def completion(provider,prompt,request_id,transport=None,*,session_path=None):
  body={'model':provider['provider_model'],'messages':[{'role':'user','content':prompt}],
   'temperature':0,'max_tokens':6000,'response_format':{'type':'json_object'}}
- response,telemetry=request(provider,body,request_id,transport=transport)
+ response,telemetry=request(provider,body,request_id,transport=transport,session_path=session_path)
  try:
   content=response['choices'][0]['message']['content']
   if isinstance(content,list):content=''.join(x.get('text','') for x in content if x.get('type')=='text')

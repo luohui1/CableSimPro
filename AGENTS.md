@@ -41,6 +41,7 @@ python scripts/check_hygiene.py                 # 仓库卫生检查
 python scripts/clean.py [--dry-run]             # 清理本地中间文件
 python scripts/workspace_db.py backup --database .data/cablesim.sqlite --output .data/snapshots/library.sqlite
 python scripts/workspace_db.py restore --database .data/cablesim.sqlite --source .data/snapshots/library.sqlite --sha256 <备份返回的SHA256> --confirm-replace
+python scripts/gateway_admin.py list-users       # 可选企业云网关账号与配额管理CLI（详见 docs/architecture/cloud-gateway.md）
 ```
 
 一键演示需要 Python 3.11+、Node.js 22.12+ 和 npm；首次联网安装依赖。独立 Python 环境、前端构建和演示数据库均放在 `.data/release/`，首次用仓库教学输入生成，后续启动保留已有数据，不读取开发库或测试库。依赖已准备好时可用 `--skip-install`；`--no-browser` 适用于自动检查，Ctrl+C 停服。
