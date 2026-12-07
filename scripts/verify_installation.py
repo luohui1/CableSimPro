@@ -969,7 +969,7 @@ def desktop_cad_preview(gate: InstallationGate) -> dict:
         "parameters": {"cable_type_id": cable_types[0]["id"], "include_exact": False},
     })
     require(result["status"] == "ready" and result["artifacts"], "未生成 CAD 预览工件。")
-    return {"workspace": workspace["name"], "method": result["method"], "artifacts": sorted(result["artifacts"]),
+    return {"workspace": row["name"], "method": result["method"], "artifacts": sorted(result["artifacts"]),
             "request_sha256": result["request_sha256"]}
 
 
@@ -1039,6 +1039,12 @@ def run_desktop_entry_acceptance(args, gate: InstallationGate, output: Path) -> 
 
             cleanup.enter_context(readonly_windows_installation(root))
             tree_before = _snapshot_tree(root)
+            desktop_log = data_dir / "logs/desktop.log"
+            def collect_desktop_log():
+                if desktop_log.is_file():
+                    gate.artifact("desktop.log", desktop_log.read_bytes())
+
+            cleanup.callback(collect_desktop_log)
             launch_job = WindowsJobTree()
             cleanup.callback(launch_job.terminate_and_close)
             guard = (windows_firewall(temporary, bundled_py, gate,
@@ -1105,14 +1111,14 @@ def run_desktop_entry_acceptance(args, gate: InstallationGate, output: Path) -> 
                     tail = log_file.read_text("utf-8", errors="replace")[-3000:] if log_file.is_file() else ""
                     raise RuntimeError(f"{phase_label} 超过等待时限（api_ready={api_ready}, instance={active_instance}）：{tail}")
 
-                with gate.step("桌面入口 CableSimPro.cmd 断网首启：零 pip 子进程、预置种子库加载"):
-                    first_instance, first_launcher = wait_desktop_instance_ready("断网首启")
+                first_phase = "断网首启" if args.require_offline else "首启"
+                with gate.step(f"桌面入口 CableSimPro.cmd {first_phase}：零 pip 子进程、预置种子库加载"):
+                    first_instance, first_launcher = wait_desktop_instance_ready(first_phase)
                     pip_monitor.assert_clean()
                     require(not (data_dir / "programs").exists() and not (root / ".venv").exists(),
                             "桌面预装包首启不应创建 programs/ 离线副本或 .venv。")
                     require((data_dir / "engineering.sqlite").is_file() and (data_dir / "engineering.seed.json").is_file(),
                             "用户数据目录未加载预置种子数据库。")
-                    desktop_log = data_dir / "logs/desktop.log"
                     log_text = desktop_log.read_text("utf-8", errors="replace") if desktop_log.is_file() else ""
                     require("已加载预置发布工程示例" in log_text, "desktop.log 未记录预置种子库加载完成。")
                     require("install_release" not in log_text and "pip install" not in log_text.lower(),
@@ -1158,6 +1164,8 @@ def run_desktop_entry_acceptance(args, gate: InstallationGate, output: Path) -> 
                 with gate.step("发送 WM_CLOSE 关闭桌面窗口并断言 8100/8111 监听全部释放与解压目录零写入"):
                     close_report = _close_desktop_window_and_verify_reaped(gate, data_dir, first_instance,
                                                                           launcher=first_launcher)
+                    close_report["active_job_processes"] = launch_job.active_count()
+                    require(close_report["active_job_processes"] == 0, "首次关窗后桌面 Job 仍有运行中的进程。")
                     tree_after = _snapshot_tree(root)
                     require(tree_after == tree_before, "首启与运行期间修改了解压安装目录文件。")
                     gate.artifact("desktop-close-verification.json", {**close_report, "install_dir_untouched": True})
@@ -1170,6 +1178,8 @@ def run_desktop_entry_acceptance(args, gate: InstallationGate, output: Path) -> 
                     require(len(workspaces_after) >= 2, "热启动后已有工程库未能正常读取。")
                     warm_close = _close_desktop_window_and_verify_reaped(gate, data_dir, second_instance,
                                                                         launcher=second_launcher)
+                    warm_close["active_job_processes"] = launch_job.active_count()
+                    require(warm_close["active_job_processes"] == 0, "热启动关窗后桌面 Job 仍有运行中的进程。")
                     pip_monitor.assert_clean()
                     gate.artifact("desktop-warm-restart.json", {
                         "warm_ready_elapsed_s": warm_elapsed_s,
@@ -1177,8 +1187,6 @@ def run_desktop_entry_acceptance(args, gate: InstallationGate, output: Path) -> 
                         "close": warm_close,
                         "observed_python_processes": pip_monitor.observed_python,
                     })
-                    if (data_dir / "logs/desktop.log").is_file():
-                        gate.artifact("desktop.log", (data_dir / "logs/desktop.log").read_bytes())
 
         gate.result["status"] = "passed"
     except Exception as error:
