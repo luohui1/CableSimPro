@@ -16,6 +16,7 @@ import secrets
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import _thread
@@ -1118,27 +1119,110 @@ def serve(settings: dict, bundle: dict, no_browser: bool, *, stop_on_stdin_eof: 
             signal.signal(signum, handler)
 
 
+_JUNCTION_TAG = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0)
+
+
+def _is_reparse_link(entry: os.DirEntry[str], info: os.stat_result | None = None) -> bool:
+    if entry.is_symlink():
+        return True
+    if _JUNCTION_TAG:
+        st = info if info is not None else entry.stat(follow_symlinks=False)
+        if getattr(st, "st_reparse_tag", 0) == _JUNCTION_TAG:
+            return True
+    return False
+
+
 def verify_in_place_payload(root: Path, *, bundle: dict | None = None,
                             skip_prefixes: tuple[str, ...] = ()) -> dict:
     """Verify the complete manifest payload (backend, site-packages, frontend JS/CSS/WASM, agent) before writing a receipt."""
     loaded = bundle if bundle is not None else manifest(root, check_files=False)
     files = loaded["files"]
-    resolved_root = root.resolve()
-    items = [(name, record) for name, record in files.items()
-             if not (skip_prefixes and name.startswith(skip_prefixes))]
+    target_records: dict[str, dict] = {}
+    needed_dirs: set[str] = set()
+    for name, record in files.items():
+        if skip_prefixes and name.startswith(skip_prefixes):
+            continue
+        rel = safe_relative(name)
+        if rel.as_posix() != name:
+            raise RuntimeError("发行文件缺失或摘要不一致：" + name)
+        target_records[name] = record
+        parent = rel.parent
+        while parent != Path("."):
+            parent_posix = parent.as_posix()
+            if parent_posix in needed_dirs:
+                break
+            needed_dirs.add(parent_posix)
+            parent = parent.parent
 
-    def check_one(item: tuple[str, dict]) -> None:
-        name, record = item
-        _verify_file_entry(resolved_root, root, name, record, error_prefix="发行文件缺失或摘要不一致：")
+    if not target_records:
+        return loaded
+    if (not root.exists() or root.is_symlink()
+            or (hasattr(root, "is_junction") and root.is_junction())
+            or not root.is_dir()):
+        raise RuntimeError("发行文件缺失或摘要不一致：" + next(iter(target_records)))
 
+    resolved_root = str(root.resolve())
+    large_files: list[tuple[str, str, str]] = []
+    small_files: list[tuple[str, str, str]] = []
+    seen: set[str] = set()
+    stack: list[tuple[str, str]] = [(resolved_root, "")]
+    while stack:
+        dir_fs, dir_rel = stack.pop()
+        try:
+            scanner = os.scandir(dir_fs)
+        except OSError as exc:
+            prefix = (dir_rel + "/") if dir_rel else ""
+            missing = next((n for n in target_records if n.startswith(prefix)), next(iter(target_records)))
+            raise RuntimeError("发行文件缺失或摘要不一致：" + missing) from exc
+        with scanner as entries:
+            for entry in entries:
+                child_rel = f"{dir_rel}/{entry.name}" if dir_rel else entry.name
+                record = target_records.get(child_rel)
+                if record is not None:
+                    st = entry.stat(follow_symlinks=False)
+                    if (_is_reparse_link(entry, st)
+                            or not entry.is_file(follow_symlinks=False)
+                            or st.st_size != record["size_bytes"]):
+                        raise RuntimeError("发行文件缺失或摘要不一致：" + child_rel)
+                    seen.add(child_rel)
+                    work_item = (child_rel, entry.path, record["sha256"])
+                    if st.st_size >= 1024 * 1024:
+                        large_files.append(work_item)
+                    else:
+                        small_files.append(work_item)
+                elif child_rel in needed_dirs:
+                    if _is_reparse_link(entry) or not entry.is_dir(follow_symlinks=False):
+                        prefix = child_rel + "/"
+                        missing = next((n for n in target_records if n.startswith(prefix)), child_rel)
+                        raise RuntimeError("发行文件缺失或摘要不一致：" + missing)
+                    stack.append((entry.path, child_rel))
+
+    if len(seen) != len(target_records):
+        missing = next(n for n in target_records if n not in seen)
+        raise RuntimeError("发行文件缺失或摘要不一致：" + missing)
+
+    def hash_one(item: tuple[str, str, str]) -> None:
+        rel_name, fs_path, expected_sha = item
+        with open(fs_path, "rb") as stream:
+            actual = file_digest(stream, "sha256").hexdigest()
+        if actual != expected_sha:
+            raise RuntimeError("发行文件缺失或摘要不一致：" + rel_name)
+
+    total = len(large_files) + len(small_files)
     workers = min(8, max(2, os.cpu_count() or 4))
-    if len(items) <= 32:
-        for entry in items:
-            check_one(entry)
+    if total <= 32:
+        for entry_item in large_files:
+            hash_one(entry_item)
+        for entry_item in small_files:
+            hash_one(entry_item)
     else:
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="release-verify") as pool:
-            for _ in pool.map(check_one, items, chunksize=64):
-                pass
+            large_futures = [pool.submit(hash_one, item) for item in large_files]
+            if small_files:
+                for _ in pool.map(hash_one, small_files, chunksize=128):
+                    pass
+            for future in large_futures:
+                future.result()
     return loaded
 
 
