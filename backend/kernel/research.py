@@ -33,6 +33,25 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
 
+def runtime_scratch_root():
+    from pathlib import Path
+    import tempfile
+    data_dir = os.environ.get('CABLESIM_DATA_DIR', '').strip()
+    if data_dir:
+        return Path(data_dir).expanduser().resolve()
+    database = os.environ.get('CABLESIM_DB', '').strip()
+    if database and database != ':memory:' and not database.startswith('file:'):
+        return Path(database).expanduser().resolve().parent
+    datasets = os.environ.get('CABLESIM_DATASETS_DIR', '').strip()
+    if datasets:
+        return Path(datasets).expanduser().resolve().parent
+    return Path(tempfile.gettempdir()).resolve() / 'cablesim'
+
+
+def study_workers_root():
+    return runtime_scratch_root() / 'study-workers'
+
+
 class Research:
     def __init__(self, store, executor=None):
         self.store = store
@@ -41,8 +60,7 @@ class Research:
             from .hpc_executor import HpcExecutor
             from .verified_executor import VerifiedExecutor
             from ..plugin_host.resident import ResidentRunner
-            from pathlib import Path
-            self.resident_runner=ResidentRunner(Path(__file__).resolve().parents[2]/'.tmp/study-workers')
+            self.resident_runner=ResidentRunner(study_workers_root())
             executor=HpcExecutor(VerifiedExecutor(process_runner=self.resident_runner))
         self.executor = executor
         self.owner_epoch = str(uuid4())

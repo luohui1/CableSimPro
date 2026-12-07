@@ -123,3 +123,127 @@ def test_preflight_batches_nine_uncached_factory_candidates(tmp_path,monkeypatch
         assert pre['ready'] and len(pre['cases'])==10
         assert [v for v in calls if v[0]=='model-completion']==[('model-completion',9,'run')]
         assert all(c['evidence']['seal_verification']['status']=='verified' for c in pre['cases'])
+
+
+def test_study_workers_create_and_run_when_program_root_is_unwritable(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from pathlib import Path
+    import subprocess
+    import sys
+    import tempfile
+    from textwrap import dedent
+    from backend.kernel.research import study_workers_root
+    from scripts import build_release
+
+    for key in ('CABLESIM_DATA_DIR', 'CABLESIM_DB', 'CABLESIM_DATASETS_DIR'):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path / 'fallback-temp'))
+    assert study_workers_root() == (tmp_path / 'fallback-temp/cablesim/study-workers').resolve()
+    monkeypatch.setenv('CABLESIM_DATASETS_DIR', str(tmp_path / 'from-datasets/datasets'))
+    assert study_workers_root() == (tmp_path / 'from-datasets/study-workers').resolve()
+    monkeypatch.setenv('CABLESIM_DB', ':memory:')
+    assert study_workers_root() == (tmp_path / 'from-datasets/study-workers').resolve()
+    monkeypatch.setenv('CABLESIM_DB', str(tmp_path / 'from-db/engineering.sqlite'))
+    assert study_workers_root() == (tmp_path / 'from-db/study-workers').resolve()
+
+    @contextmanager
+    def unwritable_tree(root: Path):
+        if os.name == 'nt':
+            subprocess.run(['icacls', str(root), '/inheritance:r', '/grant:r', '*S-1-1-0:(OI)(CI)(RX)'],
+                           check=True, capture_output=True)
+            try:
+                yield
+            finally:
+                subprocess.run(['icacls', str(root), '/reset', '/T', '/Q'], check=True, capture_output=True)
+        else:
+            modes = []
+            for item in sorted([root, *root.rglob('*')], key=lambda p: len(p.parts), reverse=True):
+                modes.append((item, item.stat().st_mode))
+                item.chmod(0o555 if item.is_dir() else 0o444)
+            try:
+                yield
+            finally:
+                for item, mode in reversed(modes):
+                    item.chmod(mode)
+
+    source = Path(__file__).resolve().parents[1]
+    bundle = tmp_path / 'program'
+    data_dir = tmp_path / 'data'
+    temp_dir = tmp_path / 'temp'
+    other_dir = tmp_path / 'other'
+    for directory in (bundle, data_dir, temp_dir, other_dir):
+        directory.mkdir()
+    build_release.copy_sources(source, bundle)
+
+    probe = dedent("""
+        import json
+        import os
+        from pathlib import Path
+        import sys
+
+        bundle = Path(sys.argv[1]).resolve()
+        expected_workers = Path(sys.argv[2]).resolve()
+        synthetic_iec = json.loads(sys.argv[3])
+        mode = sys.argv[4]
+        sys.path.insert(0, str(bundle))
+
+        try:
+            (bundle / '.tmp').mkdir()
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError('Program root remained writable inside worker probe')
+
+        import backend.kernel.research as research_module
+        assert Path(research_module.__file__).resolve().parents[2] == bundle
+
+        if mode == 'env':
+            from backend.main import create_app
+            app = create_app()
+            research = app.state.research
+            close_extra = lambda: (app.state.previews.close(), app.state.workspace_store.close())
+        else:
+            from backend.sqlite_workspace import WorkspaceStore
+            store = WorkspaceStore(sys.argv[5])
+            research = research_module.Research(store)
+            close_extra = store.close
+
+        try:
+            assert research.resident_runner.root.resolve() == expected_workers
+            run = research.executor.run('cablesim.iec60287', 'reference-rating',
+                                        [{'case_id': 'a', 'input': synthetic_iec}])
+            assert run.cases[0].status == 'succeeded'
+            assert run.environment['resident_profiling']['resident'] is True
+            assert expected_workers.is_dir() and any(expected_workers.iterdir())
+            assert not (bundle / '.tmp').exists()
+        finally:
+            research.close()
+            close_extra()
+        assert not any(expected_workers.iterdir())
+    """)
+
+    base_env = {key: os.environ[key] for key in ('PATH', 'SYSTEMROOT', 'WINDIR') if key in os.environ}
+    base_env.update(TMP=str(temp_dir), TEMP=str(temp_dir), TMPDIR=str(temp_dir),
+                    PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1')
+
+    with unwritable_tree(bundle):
+        if hasattr(os, 'geteuid') and os.geteuid() == 0:
+            pytest.skip('root bypasses POSIX mode 0555 directory write checks')
+        with pytest.raises(PermissionError):
+            (bundle / '.tmp').mkdir()
+
+        env_with_db = {**base_env, 'CABLESIM_DB': str(data_dir / 'engineering.sqlite')}
+        first = subprocess.run(
+            [sys.executable, '-I', '-B', '-c', probe, str(bundle), str(data_dir / 'study-workers'),
+             json.dumps(SYNTHETIC_IEC), 'env', ''],
+            cwd=other_dir, env=env_with_db, capture_output=True, text=True, encoding='utf-8', timeout=60,
+        )
+        assert first.returncode == 0, first.stdout + first.stderr
+
+        second = subprocess.run(
+            [sys.executable, '-I', '-B', '-c', probe, str(bundle), str(temp_dir / 'cablesim/study-workers'),
+             json.dumps(SYNTHETIC_IEC), 'temp', str(other_dir / 'workspace.sqlite')],
+            cwd=other_dir, env=base_env, capture_output=True, text=True, encoding='utf-8', timeout=60,
+        )
+        assert second.returncode == 0, second.stdout + second.stderr
+

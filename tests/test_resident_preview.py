@@ -1,5 +1,6 @@
 """Resident previews retain run isolation and stop their controlled process tree."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -44,7 +45,7 @@ def test_resident_restarts_worker_after_mailbox_root_is_removed(tmp_path):
         first_mailbox = first_worker.mailbox
         assert first.returncode == 0
 
-        shutil.rmtree(root)
+        shutil.rmtree(root, ignore_errors=os.name == 'nt')
 
         second = run(runner, path, tmp_path / 'second')
         second_worker = next(iter(runner.workers.values()))
@@ -53,6 +54,7 @@ def test_resident_restarts_worker_after_mailbox_root_is_removed(tmp_path):
         assert result['count'] == 1
         assert second_worker.mailbox != first_mailbox
         assert second_worker.mailbox.is_dir()
+        assert not first_mailbox.exists()
     finally:
         runner.close()
 

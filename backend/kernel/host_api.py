@@ -184,10 +184,11 @@ def host_call(function, *args, **kwargs):
 
 class Previews:
     def __init__(self, research):
+        from .research import runtime_scratch_root
         self.research, self.cache, self.guard = research, OrderedDict(), Lock()
-        self.jobs = Path(__file__).resolve().parents[2] / '.tmp' / 'cad-jobs'
-        self.jobs.mkdir(parents=True, exist_ok=True)
-        self.runner = ResidentRunner(self.jobs.parent / 'cad-workers')
+        root = runtime_scratch_root()
+        self.jobs = root / 'cad-jobs'
+        self.runner = ResidentRunner(root / 'cad-workers')
 
     def close(self):
         self.runner.close()
@@ -214,6 +215,7 @@ class Previews:
             prepared = perf_counter()
             executor = self.research.executor
             if not (hasattr(executor, 'required') and executor.required(plugin.manifest.id)):
+                self.jobs.mkdir(parents=True, exist_ok=True)
                 executor = Executor(registry=self.research.executor.registry,
                                     jobs_root=self.jobs, process_runner=self.runner)
             try:
