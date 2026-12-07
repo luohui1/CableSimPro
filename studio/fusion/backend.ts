@@ -32,7 +32,7 @@ export interface BackendProposal {
 }
 export interface DecisionReceipt { status: 'approved' | 'rejected'; receipt?: Record<string, any> }
 export interface ProposalState { proposal: BackendProposal; status: 'pending' | 'approved' | 'rejected'; receipt?: Record<string, any>; session?: string }
-export interface WorkbenchContext { workspace_id: string; study_id?: string; label?: string }
+export interface WorkbenchContext { workspace_id: string; study_id?: string; label?: string; run_id?: string; case_id?: string }
 
 export class BackendError extends Error {
   code: string;

@@ -1,4 +1,9 @@
 import { ApiError, array, message, optionalRecord, text } from "@/api/client";
+import {
+  countUniqueEditablePreflightFields,
+  isOutsidePreflightScope,
+  rawPreflightIssues,
+} from "@/lib/study-flow-steps";
 import { Dialog } from "./ui/dialog";
 import { Button } from "./ui/button";
 import { ErrorState, LoadingState } from "./states";
@@ -7,11 +12,6 @@ import type { ReactNode } from "react";
 export function needsScopeConfirmation(data?: Record<string, unknown>) {
   return data?.partial === true || [data?.cases, data?.crosschecks].some(rows =>
     Array.isArray(rows) && rows.some(raw => optionalRecord(raw).status !== "succeeded"));
-}
-function outsideScope(item: Record<string, unknown>, issue?: Record<string, unknown>) {
-  const error = optionalRecord(item.error);
-  return item.status === 'not_applicable' || text(error.code).includes('APPLICAB') ||
-    /不覆盖|未覆盖|不适用|不接受/.test(text(issue?.message) || text(error.message));
 }
 export function PreflightDialog({
   open,
@@ -57,7 +57,8 @@ export function PreflightDialog({
   const cases = data && Array.isArray(data.cases) ? array(data.cases, "预检工况").map(optionalRecord) : [];
   const checks = [...cases, ...(Array.isArray(data?.crosschecks) ? data.crosschecks.map(optionalRecord) : [])];
   const failed = checks.filter(item => item.status !== "succeeded");
-  const outOfScope = failed.filter(item => outsideScope(item));
+  const outOfScope = failed.filter(item => countUniqueEditablePreflightFields([item]) === 0 && rawPreflightIssues(item).every(issue => isOutsidePreflightScope(item, issue)));
+  const editableFieldCount = countUniqueEditablePreflightFields(checks);
   const confirm = requireConfirmation || !!onCheck || needsScopeConfirmation(data);
   const retryableError = !(error instanceof ApiError) || error.status >= 500;
   return (
@@ -95,7 +96,7 @@ export function PreflightDialog({
       ) : (
         <div className="run-checks" data-preflight-dialog="true">
           {data && (data.local_only !== true || failed.length > 0 || data.input_ready === false) && <StatusMark kind={failed.length || (data.local_only === true ? data.input_ready !== true : data.ready !== true) ? "error" : "current"} label={
-            failed.length ? (outOfScope.length === failed.length ? `有 ${failed.length} 项超出范围` : `有 ${failed.length} 项需要修正`) :
+            failed.length ? (outOfScope.length === failed.length ? `有 ${failed.length} 项超出范围` : `有 ${editableFieldCount || failed.length} 项需要修正`) :
             data.ready === true ? "工况在方法适用范围内" : "当前没有可运行工况"
           } />}
           {cases.some(
@@ -106,26 +107,28 @@ export function PreflightDialog({
               !(Array.isArray(optionalRecord(item.error).issues) &&
                 (optionalRecord(item.error).issues as unknown[]).some(issue => text(optionalRecord(issue).path))),
           ) && <span className="muted">具体缺项位置未提供，请检查输入。</span>}
-          {checks.map((item, index) => (
+          {checks.map((item, index) => {
+            const baseLabel = text(item.name) || text(item.label) || caseLabel?.(text(item.case_id), index) || `工况 ${index + 1}`;
+            const caseEditableCount = countUniqueEditablePreflightFields([item]);
+            const groupLabel = caseEditableCount > 0 ? `${baseLabel} · 缺 ${caseEditableCount} 项` : baseLabel;
+            return (
             <div key={text(item.case_id) || index} className="preflight-case-block">
               <StatusMark
                 kind={item.status === "succeeded" ? "current" : "error"}
-                label={text(item.name) || text(item.label) || caseLabel?.(text(item.case_id), index) || `工况 ${index + 1}`}
+                label={groupLabel}
               />
               {item.status !== "succeeded" && (
                 <div className="preflight-issue-list">
-                  {(Array.isArray(optionalRecord(item.error).issues) && (optionalRecord(item.error).issues as unknown[]).length
-                    ? (optionalRecord(item.error).issues as unknown[])
-                    : [item.error]).map((raw, issueIndex) => {
-                      const issue = optionalRecord(raw), path = text(issue.path) || text(optionalRecord(item.error).path);
+                  {rawPreflightIssues(item).map((issue, issueIndex) => {
+                      const path = text(issue.path) || text(optionalRecord(item.error).path);
                       const targetLabel = missingLabel(path);
                       return (
                         <div key={issueIndex} className="preflight-issue-row">
                           <div className="preflight-issue-copy">
                             {targetLabel && <span className="preflight-issue-target">{targetLabel}</span>}
-                            <p>{text(issue.message) || '输入不符合当前方法要求'}</p>
+                            <p>{text(issue.message) || text(optionalRecord(item.error).message) || '输入不符合当前方法要求'}</p>
                           </div>
-                          {!outsideScope(item, issue) && (
+                          {!isOutsidePreflightScope(item, issue) && (
                             <Button
                               variant="outline"
                               size="compact"
@@ -141,7 +144,8 @@ export function PreflightDialog({
                 </div>
               )}
             </div>
-          ))}
+            );
+          })}
           {Array.isArray(data?.method_scopes) && <details><summary>查看方法适用范围</summary>{
             data.method_scopes.map((scope, index) => (
               <ul key={index}>

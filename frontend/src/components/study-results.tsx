@@ -52,12 +52,16 @@ type ResultRow = {
 };
 export function StudyResults({
   run,
+  caseId,
+  onCaseChange,
   onSelect,
   onAskAgent,
   part = "all",
   emptyState,
 }: {
   run?: Record<string, unknown>;
+  caseId?: string;
+  onCaseChange?: (caseId: string) => void;
   onSelect: (selection: InputSelection) => void;
   onAskAgent?: (payload: StudyMetricExplainInput) => void;
   emptyState?: ReactNode;
@@ -77,13 +81,41 @@ export function StudyResults({
   } catch (error) {
     return <ErrorState title="运行结果不可用" description={message(error)} />;
   }
+  const activeChosen = caseId ?? chosen;
   const selected =
-    cases.find((value) => value.case_id === chosen) ||
+    cases.find((value) => value.case_id === activeChosen) ||
     cases.find((value) => value.status === "succeeded") ||
     cases[0];
   if (!selected) return <EmptyState description="" title="运行没有输出工况" />;
-  if (selected.status !== "succeeded")
-    return (
+  const snapshot = optionalRecord(run.snapshot);
+  const sourceDetail =
+    displayName(
+      text(
+        optionalRecord(optionalRecord(snapshot.definition).method).plugin_id,
+      ),
+    ) +
+    " · " +
+    savedRunLabel(run);
+  const caseSelector =
+    cases.length > 1 ? (
+      <Select
+        label="运行工况"
+        value={text(selected.case_id)}
+        onChange={(nextCaseId) => {
+          if (onCaseChange) onCaseChange(nextCaseId);
+          else setChosen(nextCaseId);
+        }}
+        options={cases.map((value) => ({
+          value: text(value.case_id),
+          label:
+            savedCaseLabel(run, text(value.case_id)) +
+            " · " +
+            (value.status === "succeeded" ? "成功" : "未成功"),
+        }))}
+      />
+    ) : null;
+  if (selected.status !== "succeeded") {
+    const failedState = (
       <ErrorState
         title="所选工况未成功"
         description={
@@ -91,7 +123,21 @@ export function StudyResults({
         }
       />
     );
-  const snapshot = optionalRecord(run.snapshot);
+    if (part === "conclusion") return failedState;
+    return (
+      <div className="input-module">
+        {cases.length > 1 && (
+          <Toolbar>
+            <h2>结果明细</h2>
+            <SourceBadge kind="calculation" detail={sourceDetail} />
+            <div className="spacer" />
+            {caseSelector}
+          </Toolbar>
+        )}
+        {failedState}
+      </div>
+    );
+  }
   const correction=optionalRecord(selected.artifacts)['x-cablesim.gb50217-correction'];
   if (correction) return <StudyCorrection artifact={optionalRecord(correction)} historical={run.freshness==='historical'||isVersionStale(run)} part={part} />;
   const rows: ResultRow[] = (
@@ -303,7 +349,7 @@ export function StudyResults({
       {part === "all" && conclusion}
       <Toolbar>
         <h2>结果明细</h2>
-        <SourceBadge kind="calculation" detail={displayName(text(optionalRecord(optionalRecord(snapshot.definition).method).plugin_id)) + " · " + savedRunLabel(run)} />
+        <SourceBadge kind="calculation" detail={sourceDetail} />
         <div className="spacer" />
         {ratings.length > 1 && (
           <Select
@@ -316,20 +362,7 @@ export function StudyResults({
             }))}
           />
         )}
-        {cases.length > 1 && (
-          <Select
-            label="运行工况"
-            value={text(selected.case_id)}
-            onChange={setChosen}
-            options={cases.map((value) => ({
-              value: text(value.case_id),
-              label:
-                savedCaseLabel(run, text(value.case_id)) +
-                " · " +
-                (value.status === "succeeded" ? "成功" : "未成功"),
-            }))}
-          />
-        )}
+        {caseSelector}
       </Toolbar>
       {onAskAgent && explainTargets.length > 0 && (
         <div className="study-explain-strip" role="group" aria-label="问 Agent 解释关键数值">

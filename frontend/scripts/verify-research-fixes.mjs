@@ -60,7 +60,12 @@ async function checkRequired(){
  await expect(page.locator('[data-field-path="/electromagnetic_options"]').first()).toBeVisible();
  await expect(page.locator('.study-method-config')).toContainText('必填');
  await capture('fem-required',['sim-4','sim-13']);
- // 先收起右侧检查器，确认“前往填写”能自动展开检查器、打开对应参数分组并聚焦字段
+ // 先在 1366×768 下检查步骤条与“前往填写”按钮边界不越界，并收起检查器验证键盘触发自动展开与聚焦
+ await page.setViewportSize({width:1366,height:768});
+ const flowLocate=page.getByRole('navigation',{name:'研究流程步骤'}).getByRole('button',{name:/^前往填写（缺/});
+ await expect(flowLocate).toBeVisible();
+ const flowBounds=await flowLocate.evaluate(node=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,viewportWidth:innerWidth,overflow:document.documentElement.scrollWidth>innerWidth};});
+ assert(!flowBounds.overflow && flowBounds.left>=0 && flowBounds.right<=flowBounds.viewportWidth,JSON.stringify(flowBounds));
  const inspectorToggle=page.locator('.topbar-actions button[aria-controls="inspector"]');
  if(await inspectorToggle.count() && (await inspectorToggle.getAttribute('aria-expanded'))==='true'){
    await inspectorToggle.click();
@@ -71,9 +76,12 @@ async function checkRequired(){
  await expect(dialog).toBeVisible();
  report.preflight=await request(base,`/api/workspaces/${created.workspace}/studies/${created.id}/preflight?expected_revision=${workspace.revision}&expected_study_revision=${created.revision}`);
  console.log('缺项预检：'+JSON.stringify(report.preflight.cases?.map(item=>item.error)));
- await expect(dialog.getByRole('button',{name:/^前往填写/}).first()).toBeVisible();
+ const dialogLocate=dialog.getByRole('button',{name:/^前往填写/}).first();
+ await expect(dialogLocate).toBeVisible();
+ await expect(dialog).toContainText(/工况\s*1\s*·\s*缺\s*\d+\s*项/);
  report.preflightButtons=await dialog.getByRole('button').allTextContents();
- await dialog.getByRole('button',{name:/^前往填写/}).first().click();
+ await dialogLocate.focus();
+ await page.keyboard.press('Enter');
  await expect(dialog).toHaveCount(0);
  if(await inspectorToggle.count())await expect(inspectorToggle).toHaveAttribute('aria-expanded','true');
  await expect.poll(()=>page.evaluate(()=>document.activeElement?.closest('[data-field-path]')?.getAttribute('data-field-path'))).toMatch(/^\/electromagnetic_options/);

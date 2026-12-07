@@ -19,6 +19,8 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './
 import { Dialog } from './ui/dialog';
 import { Button } from './ui/button';
 import { LoadingState } from './states';
+import { StudyErrorState as ErrorState } from './study-error-state';
+import type { SavedCaseInputState } from '@/lib/study-active-run';
 import './workbench-inspector.css';
 
 /** 输入字段按路径归类，决定保存时的说明（电缆 / 敷设 / 工况）。 */
@@ -62,7 +64,7 @@ function Groups({ groups }: { groups: PropertyGroup[] }) {
  * 工作窗口右侧检查器：所选对象（截面中的电缆、排管、介质，或结果表中的候选）在上，
  * 工况始终可改，计算方法在最下。字段直接编辑，进入同一份模型草稿。
  */
-export function WorkbenchInspector({ view = "input", onView, methodPanel, agentPanel, relationPanel, document, historical, selection, candidate, method, activeRun }: {
+export function WorkbenchInspector({ view = "input", onView, methodPanel, agentPanel, relationPanel, document, historical, inputStatus = "ready", onRetryInput, selection, candidate, method, activeRun }: {
   /** 右侧“改输入”分两页：输入（所选对象、工况）与方法（方法参数、问询条件、扫描设置）。 */
   view?: "input" | "method" | "agent";
   onView?: (view: "input" | "method" | "agent") => void;
@@ -72,6 +74,8 @@ export function WorkbenchInspector({ view = "input", onView, methodPanel, agentP
   relationPanel?: ReactNode;
   document?: DomainDocument;
   historical: boolean;
+  inputStatus?: SavedCaseInputState;
+  onRetryInput?: () => void;
   selection?: InputSelection;
   candidate?: { title: string; groups: PropertyGroup[] };
   method: { name: string; version: string; hpc: boolean; kind: string; run: string };
@@ -186,8 +190,20 @@ export function WorkbenchInspector({ view = "input", onView, methodPanel, agentP
         )}
       </Accordion>
     )}
-    {/* 没有领域模型的研究仍可配置方法工况。 */}
-    {!document && <div className="inspector-conditions"><StudyCrossingInputs historical={historical} /></div>}
+    {/* 历史工况输入按需核验：读取中或核验失败时明确呈现状态，绝不回退基础模型；仅无领域模型的研究渲染方法工况。 */}
+    {!document && historical && inputStatus === "loading" && (
+      <LoadingState title="正在读取该工况保存输入" />
+    )}
+    {!document && historical && inputStatus === "unavailable" && (
+      <ErrorState
+        title="该工况输入未取得"
+        description="保存工况输入缺失或未通过摘要核验，不显示基础模型替代。"
+        action={onRetryInput && <Button variant="outline" size="compact" onClick={onRetryInput}>重新读取</Button>}
+      />
+    )}
+    {!document && (!historical || inputStatus === "no_domain") && (
+      <div className="inspector-conditions"><StudyCrossingInputs historical={historical} /></div>
+    )}
     {document && <div className="inspector-layers"><span>敷设参数</span><Button size="compact" variant="ghost" onClick={() => setSection(true)}>{historical?'查看':'编辑'}</Button></div>}
     <Dialog open={section} onOpenChange={setSection} title="编辑工程模型" description="坐标与介质修改进入输入草稿；独立研究只保存到本研究，工程共用输入保存后影响相关研究。" initialFocus="form">
       <div role="tablist" aria-label="模型参数"><Button variant={sectionTab==='coordinates'?'primary':'ghost'} onClick={()=>setSectionTab('coordinates')}>坐标与尺寸</Button><Button variant={sectionTab==='media'?'primary':'ghost'} onClick={()=>setSectionTab('media')}>介质参数</Button></div>

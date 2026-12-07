@@ -206,3 +206,33 @@ test('a historical result card retains the saved method version and never infers
   assert.match(shown.card.view.tier_note!, /保存记录未声明/);
   assert.equal(shown.card.view.freshness, 'historical');
 });
+
+test('switching active run and case within the same study conversation updates workbench context without conflict', async () => {
+  const prompts: string[] = [];
+  faux.setResponses([
+    context => { prompts.push(JSON.stringify(context)); return fauxAssistantMessage([fauxText('已核对最新运行。')]); },
+    context => { prompts.push(JSON.stringify(context)); return fauxAssistantMessage([fauxText('已核对历史第 1 次运行工况 B。')]); },
+  ]);
+  const wid = '11111111-1111-4111-8111-111111111111';
+  const sid = '22222222-2222-4222-8222-222222222222';
+  const first = await sidecar.agent.send(undefined, '当前运行结论', {
+    workspace_id: wid,
+    study_id: sid,
+    label: '载流量 · 第 2 次运行（当前） · 工况 1',
+    run_id: 'run-2',
+    case_id: 'case-a',
+  });
+  await sidecar.agent.idle(first.session);
+  assert.ok(prompts[0].includes('run-2') && prompts[0].includes('case-a'));
+
+  const second = await sidecar.agent.send(first.session, '切到历史运行再看', {
+    workspace_id: wid,
+    study_id: sid,
+    label: '载流量 · 第 1 次运行（历史） · 工况 2',
+    run_id: 'run-1',
+    case_id: 'case-b',
+  });
+  assert.equal(second.session, first.session);
+  await sidecar.agent.idle(first.session);
+  assert.ok(prompts[1].includes('run-1') && prompts[1].includes('case-b'));
+});

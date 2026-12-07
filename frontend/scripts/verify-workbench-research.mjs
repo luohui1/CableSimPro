@@ -437,7 +437,16 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
     for (const actionName of ['出计算书', '参数扫描', '对比运行']) {
       await expect(nextSteps.getByRole('button', { name: actionName, exact: true })).toBeVisible();
     }
-    check('计算完成后结果区下方提供出计算书、参数扫描、对比运行下一步操作', true);
+    const savedRunPageUrl = page.url();
+    await nextSteps.getByRole('button', { name: '参数扫描', exact: true }).click();
+    await page.waitForURL(next => next.pathname.includes('/sweep/') && next.searchParams.get('inspector') === 'method');
+    await page.goto(savedRunPageUrl);
+    await expect(nextSteps).toBeVisible();
+    await nextSteps.getByRole('button', { name: '对比运行', exact: true }).click();
+    await page.waitForURL(next => next.pathname.includes('/method-compare/inputs') && !next.searchParams.get('run'));
+    await page.goto(savedRunPageUrl);
+    await expect(conclusion).toBeVisible();
+    check('计算完成后结果区下方提供出计算书、参数扫描、对比运行下一步操作并跳转到目标页', true);
   });
   await independent('05-temperature-and-loss-details', async () => {
     for (const [label, shot] of [['温度与电流', '05-layer-temperatures'], ['损耗', '05-losses']]) {
@@ -489,10 +498,19 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
     await page.waitForURL(next => next.searchParams.get('run') === first.id);
     await expect(page.locator('.topbar-history-banner')).toContainText('正在查看第 1 次运行（历史）');
     await expect(page.getByRole('region', { name: '历史运行输入快照', exact: true })).toContainText('0.8');
-    await page.locator('.topbar-history-banner').getByRole('button', { name: '回到最新', exact: true }).click();
+    const historyBannerBounds = await page.locator('.topbar-history-banner').evaluate(node => {
+      const r = node.getBoundingClientRect();
+      return { left: r.left, right: r.right, width: r.width, viewportWidth: innerWidth, overflow: document.documentElement.scrollWidth > innerWidth };
+    });
+    expect(historyBannerBounds.overflow).toBe(false);
+    expect(historyBannerBounds.left).toBeGreaterThanOrEqual(0);
+    expect(historyBannerBounds.right).toBeLessThanOrEqual(historyBannerBounds.viewportWidth);
+    const returnLatestBtn = page.locator('.topbar-history-banner').getByRole('button', { name: '回到最新', exact: true });
+    await returnLatestBtn.focus();
+    await page.keyboard.press('Enter');
     await page.waitForURL(next => !next.searchParams.get('run'));
     await expect(page.locator('.topbar-history-banner')).toHaveCount(0);
-    check('历史运行顶栏提示、输入快照摘要与回到最新保持单一运行身份', true);
+    check('历史运行顶栏提示、1366 控件边界、输入快照摘要与键盘回到最新保持单一运行身份', true);
   });
   const resultUrl = page.url();
   await independent('07-compare-saved-runs', async () => {

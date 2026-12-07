@@ -244,6 +244,40 @@ function installMinimalDom() {
       else this.attributes.delete('inert');
     },
     ownerDocument: null,
+    get parentElement() {
+      return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null;
+    },
+    focus() {
+      for (let cur = this; cur; cur = cur.parentElement) {
+        if (cur.hasAttribute?.('inert') || cur.inert) return;
+      }
+      if (this.ownerDocument) this.ownerDocument.activeElement = this;
+    },
+    matches(selector) {
+      const parts = String(selector).split(',').map(s => s.trim()).filter(Boolean);
+      return parts.some(part => {
+        if (part === '[data-field-path]') return this.attributes.has('data-field-path');
+        if (part === '[role="combobox"]') return this.getAttribute('role') === 'combobox';
+        if (part === '[tabindex="0"]') return this.getAttribute('tabindex') === '0';
+        return this.tagName === part.toUpperCase();
+      });
+    },
+    querySelectorAll(selector) {
+      const all = flattenSubtree(this).filter(n => n !== this && n.nodeType === 1);
+      if (selector === '[role="dialog"] [data-preflight-dialog="true"]') {
+        return all.filter(n => {
+          if (n.getAttribute('data-preflight-dialog') !== 'true') return false;
+          for (let p = n.parentElement; p; p = p.parentElement) {
+            if (p.getAttribute('role') === 'dialog') return true;
+          }
+          return false;
+        });
+      }
+      return all.filter(n => n.matches(selector));
+    },
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] || null;
+    },
     appendChild(child) {
       this._text = '';
       if (child && typeof child === 'object') child.parentNode = this;
@@ -265,6 +299,7 @@ function installMinimalDom() {
     setAttribute(key, value) {
       const str = String(value);
       this.attributes.set(key, str);
+      if (key === 'data-field-path') this.dataset.fieldPath = str;
       if (key !== 'inert') this[key] = str;
     },
     getAttribute(key) {
@@ -314,6 +349,12 @@ function installMinimalDom() {
     createTextNode(value) {
       return { nodeType: 3, nodeValue: String(value), ownerDocument: doc };
     },
+    querySelectorAll(selector) {
+      return doc.body.querySelectorAll(selector);
+    },
+    querySelector(selector) {
+      return doc.body.querySelector(selector);
+    },
     addEventListener() {},
     removeEventListener() {},
   };
@@ -356,6 +397,7 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
     params: { sid: 'study-1', module: 'ampacity', tab: 'results' },
     search: { run: '', theme: 'light', workspace: 'ws-1' },
     context: null,
+    navigations: [],
   };
 
   const stubModules = new Map([
@@ -364,7 +406,7 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
       export const studyModuleRoute = {
         useParams: () => state.params,
         useSearch: () => state.search,
-        useNavigate: () => () => Promise.resolve(),
+        useNavigate: () => (arg) => { state.navigations.push(arg); return Promise.resolve(); },
       };
       export const studyRootRoute = studyModuleRoute;
     `],
@@ -397,10 +439,25 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
       export const EmptyState = ({ title }) => React.createElement('div', null, title);
       export const InlineEmpty = ({ title }) => React.createElement('div', null, title);
       export const LoadingState = ({ title }) => React.createElement('div', null, title);
-      export const StudyErrorState = ({ description }) => React.createElement('div', null, description);
+      export const StudyErrorState = ({ title, description }) =>
+        React.createElement('div', null, [title, description].filter(Boolean).join(' · '));
       export const studyErrorDescription = (value) => String(value || '');
-      export const WorkbenchInspector = () =>
-        React.createElement('aside', null, 'inspector', React.createElement('button', { type: 'button', 'data-testid': 'inspector-inner-btn' }, '检查器内部项'));
+      export const WorkbenchInspector = ({ document: docModel, historical, inputStatus }) => {
+        const cable = docModel?.cable_types?.[0];
+        const load = docModel?.load_cases?.[0];
+        const firstCurrent = load ? Object.values(load.currents || {})[0] : undefined;
+        return React.createElement(
+          'aside',
+          null,
+          'inspector',
+          React.createElement('button', { type: 'button', 'data-testid': 'inspector-inner-btn' }, '检查器内部项'),
+          historical && !docModel && inputStatus === 'loading' ? '检查器:正在读取该工况保存输入' : null,
+          historical && !docModel && inputStatus === 'unavailable' ? '检查器:该工况输入未取得' : null,
+          cable ? React.createElement('span', { 'data-testid': 'inspector-cable-label' }, String(cable.label || '')) : null,
+          firstCurrent !== undefined ? React.createElement('span', { 'data-testid': 'inspector-load-current' }, String(firstCurrent) + ' A') : null,
+          cable ? React.createElement('input', { 'data-field-path': '/cable_types/' + cable.id + '/rating/u0' }) : null,
+        );
+      };
       export const RelationPanel = () => null;
       export const ProjectExplorer = () =>
         React.createElement('nav', null, 'explorer', React.createElement('button', { type: 'button', 'data-testid': 'explorer-inner-btn' }, '工程树内部项'));
@@ -408,7 +465,8 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
       export const useInView = () => [{ current: null }, false];
       export const singleAnswer = () => true;
       export const AddStudyDialog = () => null;
-      export const StudyDrawing = () => React.createElement('div', null, 'drawing');
+      export const StudyDrawing = ({ document: docModel }) =>
+        React.createElement('div', { 'data-testid': 'study-drawing' }, 'drawing:' + String(docModel?.cable_types?.[0]?.label || 'none'));
       export const StudySelection = () => null;
       export const selectedProperties = () => [];
       export const StudyReport = () => null;
@@ -436,6 +494,8 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
       export const SimulationSetup = () => null;
       export const StudyRunControl = () => React.createElement('button', null, '预检并运行');
       export const StudyPhysicsComparison = () => null;
+      export const StudyCompare = () => React.createElement('div', null, 'compare-stub');
+      export const AgentPanel = () => null;
       export const WorkbenchSplitter = () => null;
     `],
   ]);
@@ -474,6 +534,8 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
     ['@/components/simulation-setup', 'virtual:presentation-stubs'],
     ['@/components/study-run-control', 'virtual:presentation-stubs'],
     ['@/components/study-physics-comparison', 'virtual:presentation-stubs'],
+    ['@/components/study-compare', 'virtual:presentation-stubs'],
+    ['@/features/agent/agent-panel', 'virtual:presentation-stubs'],
     ['@/components/workbench-splitter', 'virtual:presentation-stubs'],
     ['@/lib/use-deferred-start', 'virtual:presentation-stubs'],
   ]);
@@ -1250,4 +1312,263 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
   });
   assert.equal(shellRootEl.hasAttribute('data-collapsed'), false, '存储写入失败后触发 resize 不得重置用户刚手动展开的侧栏状态');
   await React.act(async () => { manualShellRoot.unmount(); });
+
+  // 7. WP5 阻断 6 & 5：未配置方法对比不借用其他模块运行、交付完成须核验 sources 命中 activeRun.runId、交付页点击方法参数缺项跳回计算模块检查器
+  const wp5Store = new Map();
+  globalThis.localStorage = {
+    getItem: key => (wp5Store.has(key) ? wp5Store.get(key) : null),
+    setItem: (key, val) => { wp5Store.set(key, String(val)); },
+    removeItem: key => { wp5Store.delete(key); },
+  };
+  globalThis.localStorage.removeItem(key3Pane);
+  globalThis.localStorage.removeItem(key3PaneLegacy);
+  globalThis.localStorage.removeItem(key2Pane);
+  globalThis.__PANEL_GROUP_WIDTH__ = 1366;
+
+  const wp5Container = doc.createElement('div');
+  doc.body.appendChild(wp5Container);
+  const wp5Root = createRoot(wp5Container);
+  const renderWp5Pass = async () => {
+    await React.act(async () => {
+      wp5Root.render(
+        React.createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          React.createElement(StudyWorkspace),
+        ),
+      );
+    });
+    return collectText(wp5Container);
+  };
+
+  // 7a. 未配置 method-compare 时，即使研究在 ampacity 有 completedRun，顶栏与步骤条“计算”均保持未运行/待运行，绝不借用其他模块运行显示“已计算”
+  state.params = { sid: 'study-1', module: 'method-compare', tab: 'inputs' };
+  state.search = { run: '', theme: 'light', workspace: 'ws-1' };
+  state.context = makeContext({ runs: [completedRun], latestRun: completedRun });
+  await renderWp5Pass();
+  const compareCalcStep = findNode(wp5Container, n => n.getAttribute('data-step') === 'calculation');
+  assert.ok(compareCalcStep, 'method-compare 应渲染流程步骤条“计算”项');
+  assert.match(collectText(compareCalcStep), /待运行/, '未配置 method-compare 时步骤条“计算”不得借用其他运行显示已计算');
+  assert.doesNotMatch(collectText(compareCalcStep), /已计算/);
+
+  // 7b. 交付页仅凭非空 search.delivery 不能标为“已生成”；只有已加载交付记录 sources 命中当前 activeRun.runId 才标为“已生成”
+  state.params = { sid: 'study-1', module: 'report', tab: 'preview' };
+  state.search = { run: '', delivery: 'unverified-delivery-999', theme: 'light', workspace: 'ws-1' };
+  queryClient.setQueryData(['deliveries', 'ws-1'], [
+    { id: 'other-book', sources: [{ run_id: 'other-run-id' }] },
+  ]);
+  await renderWp5Pass();
+  let deliveryStepNode = findNode(wp5Container, n => n.getAttribute('data-step') === 'delivery');
+  assert.ok(deliveryStepNode, 'report 页应渲染流程步骤条“交付”项');
+  assert.match(collectText(deliveryStepNode), /可出书/, '未经 sources 核验的 search.delivery 不得标为已生成');
+  assert.doesNotMatch(collectText(deliveryStepNode), /已生成/);
+
+  queryClient.setQueryData(['deliveries', 'ws-1'], [
+    { id: 'verified-book', sources: [{ run_id: 'run-1' }] },
+  ]);
+  await renderWp5Pass();
+  deliveryStepNode = findNode(wp5Container, n => n.getAttribute('data-step') === 'delivery');
+  assert.match(collectText(deliveryStepNode), /已生成/, '已加载且 sources 命中 activeRun.runId 的交付记录应标为已生成');
+
+  // 7c. 在交付页（无检查器）点击方法参数缺项时，须跳回产生该缺项的计算模块（ampacity）并打开 method 检查器，不能停留在 report
+  state.navigations.length = 0;
+  state.params = { sid: 'study-1', module: 'report', tab: 'preview' };
+  state.search = { run: '', delivery: '', theme: 'light', workspace: 'ws-1' };
+  state.context = makeContext({ runs: [] });
+  const contractKey = ['input-contract', baseDefinition.method.plugin_id, baseDefinition.method.capability, baseDefinition.method.release_digest];
+  queryClient.setQueryData(contractKey, {
+    parameter_schema: {
+      type: 'object',
+      required: ['electromagnetic_options'],
+      properties: {
+        electromagnetic_options: {
+          type: 'object',
+          title: '电磁求解选项',
+          required: ['frequency_hz'],
+          properties: { frequency_hz: { type: 'number', title: '频率' } },
+        },
+      },
+    },
+  });
+  queryClient.setQueryData(['study-flow-preflight', 'ws-1', 'study-1', 1, 1, ''], {
+    ready: false,
+    input_ready: false,
+    local_only: true,
+    cases: [
+      {
+        case_id: 'case-0',
+        status: 'failed',
+        error: {
+          code: 'INPUT_INVALID',
+          issues: [{ path: '/parameters/electromagnetic_options', message: '未填写' }],
+        },
+      },
+    ],
+  });
+  queryClient.setQueryData(['deliveries', 'ws-1'], []);
+  await renderWp5Pass();
+  const locateMissingBtn = findNode(
+    wp5Container,
+    n => n.tagName === 'BUTTON' && collectText(n).includes('前往填写（缺 1 项）'),
+  );
+  assert.ok(locateMissingBtn, '交付页存在方法参数缺项时步骤条应显示“前往填写（缺 1 项）”');
+  await React.act(async () => {
+    getReactProps(locateMissingBtn).onClick();
+  });
+  assert.ok(state.navigations.length >= 1, '点击“前往填写”应触发路由跳转');
+  const navTarget = state.navigations.at(-1);
+  assert.equal(navTarget.params?.module, 'ampacity', '在交付页点击方法参数缺项必须跳转到计算模块而非停留 report');
+  assert.equal(navTarget.params?.tab, 'results');
+  assert.equal(navTarget.search?.inspector, 'method');
+
+  // 7d. 预审 2 阻断 4：目标页保存了折叠检查器布局（inspector: 0）时，从无检查器的交付页点击型号缺项跳转后，必须在目标页挂载后按实际 inspectorRef 展开移除 inert，再把焦点送到目标字段
+  state.navigations.length = 0;
+  globalThis.localStorage.setItem(
+    key3Pane,
+    JSON.stringify({ explorer: 17, workspace: 83, inspector: 0 }),
+  );
+  doc.activeElement = null;
+  state.params = { sid: 'study-1', module: 'report', tab: 'preview' };
+  state.search = { run: '', delivery: '', theme: 'light', workspace: 'ws-1' };
+  state.context = makeContext({ runs: [] });
+  queryClient.setQueryData(['study-flow-preflight', 'ws-1', 'study-1', 1, 1, ''], {
+    ready: false,
+    input_ready: false,
+    local_only: true,
+    cases: [
+      {
+        case_id: 'case-0',
+        status: 'failed',
+        error: {
+          code: 'INPUT_INVALID',
+          issues: [{ path: '/cable_types/cable-1/rating/u0', message: '相电压未填写' }],
+        },
+      },
+    ],
+  });
+  await renderWp5Pass();
+  assert.equal(
+    findNode(wp5Container, n => n.getAttribute('id') === 'inspector'),
+    null,
+    '交付页为双栏布局，此时尚无 #inspector 面板',
+  );
+  const reportMissingBtn = findNode(
+    wp5Container,
+    n => n.tagName === 'BUTTON' && collectText(n).includes('前往填写（缺 1 项）'),
+  );
+  assert.ok(reportMissingBtn, '交付页应显示型号缺项的“前往填写（缺 1 项）”按钮');
+  await React.act(async () => {
+    getReactProps(reportMissingBtn).onClick();
+  });
+  const cableNav = state.navigations.at(-1);
+  assert.ok(cableNav, '点击型号缺项应触发跨页导航');
+  assert.equal(cableNav.params?.module, 'ampacity');
+  assert.equal(cableNav.search?.inspector, 'input', '型号缺项使用 input 检查器页签');
+
+  // 模拟路由器提交跳转：挂载目标页 3pane（初始从 localStorage 读取 inspector: 0 折叠布局）
+  state.params = cableNav.params;
+  state.search = { ...state.search, ...cableNav.search };
+  await renderWp5Pass();
+
+  const mountedInspector = findNode(wp5Container, n => n.getAttribute('id') === 'inspector');
+  assert.ok(mountedInspector, '跳转到目标计算页后应挂载 #inspector 面板');
+  assert.equal(
+    mountedInspector.hasAttribute('inert'),
+    false,
+    '目标页挂载后必须根据实际 inspectorRef 展开并移除 inert 属性',
+  );
+  assert.ok(
+    mountedInspector.offsetWidth > 0,
+    '目标页折叠的检查器面板应已实际展开为正宽度',
+  );
+  assert.ok(doc.activeElement, '展开移除 inert 后应将键盘焦点送到目标输入控件');
+  assert.equal(
+    doc.activeElement.getAttribute('data-field-path'),
+    '/cable_types/cable-1/rating/u0',
+    '焦点必须准确落到 #inspector 内的目标型号额定电压字段',
+  );
+
+  // 7e. 预审 2 阻断 2：查看多工况历史运行时，右侧属性栏与模型视图共同使用已核验的工况输入，未取得时显示明确不可用状态，绝不回退基础模型
+  const baseHistDomain = structuredClone(domain);
+  baseHistDomain.cable_types[0].label = 'YJL02 1×185（基础模型）';
+  baseHistDomain.load_cases = [{ id: 'load-1', currents: { 'circuit-1': 300 } }];
+
+  const caseBHistDomain = structuredClone(domain);
+  caseBHistDomain.cable_types[0].label = 'YJL02 1×400（工况B）';
+  caseBHistDomain.load_cases = [{ id: 'load-1', currents: { 'circuit-1': 620 } }];
+
+  const histRun1 = {
+    id: 'run-hist-multi',
+    workspace: 'ws-1',
+    study: 'study-1',
+    sequence: 1,
+    status: 'succeeded',
+    integrity: 'verified',
+    freshness: 'historical',
+    input_digest: 'd'.repeat(64),
+    snapshot: {
+      module: '',
+      definition: baseDefinition,
+      workspace_state: { domain: baseHistDomain },
+      cases: [
+        {
+          case_id: 'case-a',
+          input_ref: {
+            url: '/api/workspaces/ws-1/studies/study-1/runs/run-hist-multi/cases/case-a/input',
+            sha256: '1'.repeat(64),
+          },
+        },
+        {
+          case_id: 'case-b',
+          input_ref: {
+            url: '/api/workspaces/ws-1/studies/study-1/runs/run-hist-multi/cases/case-b/input',
+            sha256: '2'.repeat(64),
+          },
+        },
+      ],
+    },
+    output: {
+      cases: [
+        { case_id: 'case-a', status: 'succeeded', results: [] },
+        { case_id: 'case-b', status: 'succeeded', results: [] },
+      ],
+    },
+  };
+  const latestRun2 = {
+    ...completedRun,
+    id: 'run-latest-2',
+    sequence: 2,
+  };
+
+  // 先模拟工况 B 输入尚未取得（无缓存且无浏览器 origin 发起请求 -> status: unavailable）
+  state.params = { sid: 'study-1', module: 'ampacity', tab: 'results' };
+  state.search = { run: 'run-hist-multi', case: 'case-b', view: 'section', theme: 'light', workspace: 'ws-1' };
+  state.context = makeContext({ runs: [histRun1, latestRun2], latestRun: latestRun2 });
+  const unhydratedText = await renderWp5Pass();
+  assert.match(unhydratedText, /检查器:该工况输入未取得/, '历史属性栏在工况输入未取得时必须显示不可用状态');
+  assert.match(unhydratedText, /该工况输入未取得/, '历史模型视图与快照摘要均应显示不可用提示');
+  assert.doesNotMatch(unhydratedText, /1×185/, '任何历史视图均不得回退显示基础模型 1×185');
+
+  // 写入已核验的工况 B 输入后，历史快照摘要、右侧属性栏和模型画布统一显示工况 B 的 1×400 与 620 A
+  queryClient.setQueryData(['drawing-saved-input', 'run-hist-multi', 'case-b'], {
+    ...histRun1,
+    snapshot: {
+      ...histRun1.snapshot,
+      cases: [
+        histRun1.snapshot.cases[0],
+        { ...histRun1.snapshot.cases[1], input: caseBHistDomain },
+      ],
+    },
+  });
+  const hydratedText = await renderWp5Pass();
+  const inspectorCableNode = findNode(wp5Container, n => n.getAttribute('data-testid') === 'inspector-cable-label');
+  const inspectorLoadNode = findNode(wp5Container, n => n.getAttribute('data-testid') === 'inspector-load-current');
+  const drawingNode = findNode(wp5Container, n => n.getAttribute('data-testid') === 'study-drawing');
+  assert.equal(collectText(inspectorCableNode), 'YJL02 1×400（工况B）', '历史属性栏应展示工况 B 的核验型号');
+  assert.equal(collectText(inspectorLoadNode), '620 A', '历史属性栏应展示工况 B 的核验负荷');
+  assert.equal(collectText(drawingNode), 'drawing:YJL02 1×400（工况B）', '历史模型画布应展示工况 B 的核验模型');
+  assert.doesNotMatch(hydratedText, /1×185/, '加载工况 B 后全页不得残留基础模型 1×185');
+
+  doc.body.removeChild(wp5Container);
+  await React.act(async () => { wp5Root.unmount(); });
 });

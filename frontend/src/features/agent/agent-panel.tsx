@@ -36,6 +36,7 @@ export function AgentPanel({
       className="agent-panel"
       aria-label="Agent"
       data-active-run-id={activeRun?.runId || undefined}
+      data-active-case-id={activeRun?.caseId || undefined}
       data-active-module={activeRun?.module || undefined}
       data-active-historical={activeRun?.isHistorical ? 'true' : undefined}
     >

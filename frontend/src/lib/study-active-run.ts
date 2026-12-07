@@ -1,8 +1,10 @@
 import { numeric, optionalRecord, text } from "@/api/client";
 import type { StudyDefinition, StudyRow } from "@/api/research";
+import { savedCaseLabel } from "@/components/study-run-label";
 import { displayName } from "@/lib/display-names";
 import { entityLabel, savedDomain, type DomainDocument } from "@/lib/domain-fields";
 import { engineeringQuantity, formatDateTime } from "@/lib/format";
+import { selectionView } from "@/lib/selection-view";
 import { rootModule } from "@/lib/study-config";
 import { isVersionStale } from "@/lib/version-status";
 
@@ -11,14 +13,41 @@ export type RunSnapshotItem = {
   value: string;
 };
 
+export type RunSnapshotInputStatus = "ready" | "loading" | "unavailable";
+
+export type SavedCaseInputState =
+  | "ready"
+  | "loading"
+  | "unavailable"
+  | "no_domain";
+
+export type SavedCaseDomainResult = {
+  domain: DomainDocument | undefined;
+  status: SavedCaseInputState;
+  effectiveRun: Record<string, unknown> | undefined;
+  resolvedCaseId: string;
+  caseInputDigest: string;
+};
+
 export type RunSnapshotSummary = {
   runId: string;
+  caseId: string;
+  caseLabel: string;
   sequence: number | null;
   createdText: string;
   methodName: string;
   methodVersion: string;
   items: RunSnapshotItem[];
   inputDigest: string;
+  caseInputDigest: string;
+  inputStatus: RunSnapshotInputStatus;
+};
+
+export type ExtractSnapshotOptions = {
+  hydratedRun?: Record<string, unknown>;
+  inputLoading?: boolean;
+  inputError?: boolean;
+  caseLabel?: string;
 };
 
 export type StudyActiveRun = {
@@ -77,20 +106,258 @@ function formatSnapshotQuantity(
     : formatted.text;
 }
 
-/** 仅从保存运行的固定 snapshot 提取摘要，绝不读取当前编辑态或编造缺失值。 */
+/** 校验工况 ID 是否存在于当前保存运行中，缺失或越界时回退到该运行的默认有效工况。 */
+export function resolveValidatedCaseId(
+  run: Record<string, unknown> | undefined,
+  requestedCaseId?: string,
+): string {
+  if (!run) return "";
+  const outputCases = Array.isArray(optionalRecord(run.output).cases)
+    ? (optionalRecord(run.output).cases as unknown[]).map(optionalRecord)
+    : [];
+  const snapshotCases = Array.isArray(optionalRecord(run.snapshot).cases)
+    ? (optionalRecord(run.snapshot).cases as unknown[]).map(optionalRecord)
+    : [];
+  const knownIds = new Set(
+    [...outputCases, ...snapshotCases]
+      .map((item) => text(item.case_id))
+      .filter(Boolean),
+  );
+  if (
+    requestedCaseId &&
+    (knownIds.size === 0 || knownIds.has(requestedCaseId))
+  ) {
+    return requestedCaseId;
+  }
+  const driverKind = text(
+    optionalRecord(
+      optionalRecord(optionalRecord(run.snapshot).definition).driver,
+    ).kind,
+  );
+  if (driverKind === "selection") {
+    try {
+      const sel = selectionView(run);
+      if (
+        sel.recommendation?.id &&
+        (knownIds.size === 0 || knownIds.has(sel.recommendation.id))
+      ) {
+        return sel.recommendation.id;
+      }
+      return "";
+    } catch {
+      /* 选型视图不可用时回退至保存工况顺序 */
+    }
+  }
+  const convergenceRef = text(
+    optionalRecord(run.convergence).reference_case_id,
+  );
+  if (
+    convergenceRef &&
+    (knownIds.size === 0 || knownIds.has(convergenceRef))
+  ) {
+    const refCase = outputCases.find(
+      (item) => text(item.case_id) === convergenceRef,
+    );
+    if (!refCase || refCase.status === "succeeded") {
+      return convergenceRef;
+    }
+  }
+  const succeeded = outputCases.find((item) => item.status === "succeeded");
+  if (succeeded && text(succeeded.case_id)) return text(succeeded.case_id);
+  if (outputCases[0] && text(outputCases[0].case_id))
+    return text(outputCases[0].case_id);
+  return text(snapshotCases[0]?.case_id);
+}
+
+/**
+ * 按 runId + caseId 解析并核验保存运行的工况领域输入：
+ * 只要 snapshot.cases 非空，就严格读取对应工况的已核验 input，绝不回退到基础 savedDomain(run)。
+ */
+export function resolveSavedCaseDomain(
+  run: Record<string, unknown> | undefined,
+  caseId = "",
+  options: Pick<
+    ExtractSnapshotOptions,
+    "hydratedRun" | "inputLoading" | "inputError"
+  > = {},
+): SavedCaseDomainResult {
+  if (!run) {
+    return {
+      domain: undefined,
+      status: options.inputLoading ? "loading" : "unavailable",
+      effectiveRun: undefined,
+      resolvedCaseId: caseId,
+      caseInputDigest: "",
+    };
+  }
+  const integrityInvalid =
+    run.integrity !== undefined && run.integrity !== "verified";
+  let effectiveRun = run;
+  let hasHydrateError = Boolean(options.inputError);
+  if (options.hydratedRun) {
+    const hydrated = options.hydratedRun;
+    const hydratedValid =
+      hydrated.integrity === "verified" &&
+      text(hydrated.id) === text(run.id) &&
+      text(hydrated.workspace) === text(run.workspace) &&
+      text(hydrated.study) === text(run.study) &&
+      text(hydrated.input_digest) === text(run.input_digest);
+    if (hydratedValid) {
+      effectiveRun = hydrated;
+    } else {
+      hasHydrateError = true;
+    }
+  }
+
+  const snapshot = optionalRecord(effectiveRun.snapshot);
+  const cases = Array.isArray(snapshot.cases)
+    ? (snapshot.cases as unknown[]).map(optionalRecord)
+    : [];
+  const resolvedCaseId = caseId || resolveValidatedCaseId(effectiveRun);
+  const matchedCase =
+    cases.length > 0
+      ? resolvedCaseId
+        ? cases.find((row) => text(row.case_id) === resolvedCaseId)
+        : cases.length === 1
+          ? cases[0]
+          : undefined
+      : undefined;
+  const caseInputDigest = text(optionalRecord(matchedCase?.input_ref).sha256);
+
+  if (integrityInvalid || hasHydrateError) {
+    return {
+      domain: undefined,
+      status: "unavailable",
+      effectiveRun,
+      resolvedCaseId,
+      caseInputDigest,
+    };
+  }
+
+  if (cases.length > 0) {
+    if (!matchedCase) {
+      return {
+        domain: undefined,
+        status: "unavailable",
+        effectiveRun,
+        resolvedCaseId,
+        caseInputDigest,
+      };
+    }
+    const rawInput = matchedCase.input;
+    if (rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)) {
+      const caseDomain = optionalRecord(rawInput);
+      if (caseDomain.schema_version === "cablesim.domain/1") {
+        return {
+          domain: caseDomain as DomainDocument,
+          status: "ready",
+          effectiveRun,
+          resolvedCaseId,
+          caseInputDigest,
+        };
+      }
+      if (
+        typeof caseDomain.schema_version === "string" &&
+        caseDomain.schema_version.length > 0
+      ) {
+        return {
+          domain: undefined,
+          status: "no_domain",
+          effectiveRun,
+          resolvedCaseId,
+          caseInputDigest,
+        };
+      }
+      return {
+        domain: undefined,
+        status: "unavailable",
+        effectiveRun,
+        resolvedCaseId,
+        caseInputDigest,
+      };
+    }
+    if (matchedCase.input_ref && options.inputLoading) {
+      return {
+        domain: undefined,
+        status: "loading",
+        effectiveRun,
+        resolvedCaseId,
+        caseInputDigest,
+      };
+    }
+    return {
+      domain: undefined,
+      status: "unavailable",
+      effectiveRun,
+      resolvedCaseId,
+      caseInputDigest,
+    };
+  }
+
+  if (caseId) {
+    return {
+      domain: undefined,
+      status: "unavailable",
+      effectiveRun,
+      resolvedCaseId,
+      caseInputDigest: "",
+    };
+  }
+  const baseDomain = savedDomain(effectiveRun);
+  if (baseDomain) {
+    return {
+      domain: baseDomain,
+      status: "ready",
+      effectiveRun,
+      resolvedCaseId,
+      caseInputDigest: "",
+    };
+  }
+  const definitionInput = optionalRecord(
+    optionalRecord(snapshot.study_definition || snapshot.definition)
+      .method_input,
+  );
+  if (
+    typeof definitionInput.schema_version === "string" &&
+    definitionInput.schema_version.length > 0 &&
+    definitionInput.schema_version !== "cablesim.domain/1"
+  ) {
+    return {
+      domain: undefined,
+      status: "no_domain",
+      effectiveRun,
+      resolvedCaseId,
+      caseInputDigest: "",
+    };
+  }
+  return {
+    domain: undefined,
+    status: "unavailable",
+    effectiveRun,
+    resolvedCaseId,
+    caseInputDigest: "",
+  };
+}
+
+/** 仅从保存运行的对应工况输入（内联或按需加载并通过摘要校验）提取摘要，绝不回退基础模型或编造缺失值。 */
 export function extractRunSnapshotSummary(
   run: Record<string, unknown> | undefined,
   sequence: number | null,
   caseId = "",
   catalog: readonly Record<string, unknown>[] = [],
+  options: ExtractSnapshotOptions = {},
 ): RunSnapshotSummary | null {
   if (!run) return null;
-  const snapshot = optionalRecord(run.snapshot);
-  if (!Object.keys(snapshot).length) return null;
+  const baseSnapshot = optionalRecord(run.snapshot);
+  if (!Object.keys(baseSnapshot).length) return null;
+
+  const resolved = resolveSavedCaseDomain(run, caseId, options);
+  const effectiveRun = resolved.effectiveRun || run;
+  const snapshot = optionalRecord(effectiveRun.snapshot);
   const definition = optionalRecord(
     snapshot.study_definition || snapshot.definition,
   ) as Partial<StudyDefinition>;
-  const method = optionalRecord(run.method || definition.method);
+  const method = optionalRecord(effectiveRun.method || definition.method);
   const pluginId = text(method.plugin_id);
   const fixedManifest = Object.values(
     optionalRecord(snapshot.method_manifests || snapshot.method_cards),
@@ -109,14 +376,15 @@ export function extractRunSnapshotSummary(
   const cases = Array.isArray(snapshot.cases)
     ? (snapshot.cases as unknown[]).map(optionalRecord)
     : [];
-  const matchedCase =
-    (caseId ? cases.find((row) => text(row.case_id) === caseId) : undefined) ||
-    cases[0];
-  const caseDomain = optionalRecord(matchedCase?.input);
-  const domain: DomainDocument | undefined =
-    caseDomain.schema_version === "cablesim.domain/1"
-      ? (caseDomain as DomainDocument)
-      : savedDomain(run);
+  const resolvedCaseId = resolved.resolvedCaseId;
+  const caseInputDigest = resolved.caseInputDigest;
+  const domain = resolved.domain;
+  const inputStatus: RunSnapshotInputStatus =
+    resolved.status === "ready"
+      ? "ready"
+      : resolved.status === "loading"
+        ? "loading"
+        : "unavailable";
 
   const items: RunSnapshotItem[] = [];
   if (domain) {
@@ -189,34 +457,25 @@ export function extractRunSnapshotSummary(
     }
   }
 
+  const resolvedCaseLabel =
+    options.caseLabel ??
+    (cases.length > 1 && resolvedCaseId
+      ? savedCaseLabel(effectiveRun, resolvedCaseId)
+      : "");
+
   return {
     runId: text(run.id),
+    caseId: resolvedCaseId,
+    caseLabel: resolvedCaseLabel,
     sequence,
     createdText: text(run.created) ? formatDateTime(text(run.created)) : "",
     methodName,
     methodVersion,
     items,
     inputDigest: text(run.input_digest),
+    caseInputDigest,
+    inputStatus,
   };
-}
-
-function resolveDefaultCaseId(
-  run: Record<string, unknown> | undefined,
-  requestedCaseId?: string,
-): string {
-  if (!run) return "";
-  if (requestedCaseId) return requestedCaseId;
-  const outputCases = Array.isArray(optionalRecord(run.output).cases)
-    ? (optionalRecord(run.output).cases as unknown[]).map(optionalRecord)
-    : [];
-  const succeeded = outputCases.find((item) => item.status === "succeeded");
-  if (succeeded && text(succeeded.case_id)) return text(succeeded.case_id);
-  if (outputCases[0] && text(outputCases[0].case_id))
-    return text(outputCases[0].case_id);
-  const snapshotCases = Array.isArray(optionalRecord(run.snapshot).cases)
-    ? (optionalRecord(run.snapshot).cases as unknown[]).map(optionalRecord)
-    : [];
-  return text(snapshotCases[0]?.case_id);
 }
 
 /** 研究工作台单一“当前查看运行”推导：顶栏、结果区、报告、重算、Agent 侧栏共用。 */
@@ -228,6 +487,7 @@ export function resolveStudyActiveRun({
   requestedCaseId = "",
   inputModules = DEFAULT_INPUT_MODULES,
   catalog = [],
+  snapshotOptions,
 }: {
   study: StudyRow;
   runs: readonly Record<string, unknown>[];
@@ -236,6 +496,7 @@ export function resolveStudyActiveRun({
   requestedCaseId?: string;
   inputModules?: ReadonlySet<string>;
   catalog?: readonly Record<string, unknown>[];
+  snapshotOptions?: ExtractSnapshotOptions;
 }): StudyActiveRun {
   const calculatedModule = rootModule(study.definition);
   const isInputOrReport = inputModules.has(module) || module === "report";
@@ -315,9 +576,9 @@ export function resolveStudyActiveRun({
     !!studyLatestModule &&
     studyLatestModule !== analysisModule;
 
-  const caseId = resolveDefaultCaseId(run, requestedCaseId);
+  const caseId = resolveValidatedCaseId(run, requestedCaseId);
   const snapshotSummary = isHistorical
-    ? extractRunSnapshotSummary(run, sequence, caseId, catalog)
+    ? extractRunSnapshotSummary(run, sequence, caseId, catalog, snapshotOptions)
     : null;
 
   return {

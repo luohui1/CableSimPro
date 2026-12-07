@@ -41,7 +41,7 @@ export function StudyRunControl({
   onResult: (id: string, module: string) => void;
   autoPreflight?: boolean;
   onPreflightConsumed?: () => void;
-  onMissing?: (field: string) => void;
+  onMissing?: (field: string, calculationModule?: string) => void;
   onPreflightData?: (data: Record<string, unknown>) => void;
   secondary?: boolean;
   currentInput?: string;
@@ -73,7 +73,8 @@ export function StudyRunControl({
   const activeRun = context.runs.some(item => ["accepted", "queued", "running", "validating"].includes(text(item.status)) && (!item.module || item.module === module));
   const requestKey = `cablesim.pending-run:${context.study.workspace}:${context.study.id}:${module}`;
   const submitGuard = useRef(false);
-  const focusTimer = useRef<number | undefined>(undefined);
+  const fallbackFocusCleanup = useRef<(() => void) | null>(null);
+  useEffect(() => () => fallbackFocusCleanup.current?.(), []);
   const models = useQuery({ queryKey: ["model-versions"], queryFn: ({ signal }) => modelVersions(signal), enabled: open && configuration?.driver?.kind === "selection" });
   const configuredModule = context.study.definition.modules?.[module]
     ? module
@@ -258,10 +259,11 @@ export function StudyRunControl({
         onRun={() => { if (submitGuard.current) return; submitGuard.current = true; execution.mutate(); }}
         onMissing={(field) => {
           setOpen(false);
-          onMissing?.(field);
-          window.clearInterval(focusTimer.current);
-          if (field) {
-            focusPreflightField(field, context.domain);
+          if (onMissing) {
+            onMissing(field, module);
+          } else if (field) {
+            fallbackFocusCleanup.current?.();
+            fallbackFocusCleanup.current = focusPreflightField(field, context.domain);
           }
         }}
       />

@@ -52,6 +52,37 @@ async function sidecarStatus(signal?: AbortSignal): Promise<SidecarStatus> {
 
 export const useAgentSidecarStatus = () => useQuery({ queryKey: ['agent-sidecar-status'], queryFn: ({ signal }) => sidecarStatus(signal), retry: false, staleTime: 30_000 });
 
+export type AgentChatContext = {
+  workspace_id: string;
+  study_id?: string;
+  label?: string;
+  run_id?: string;
+  case_id?: string;
+};
+
+export function buildAgentChatContext({
+  workspaceId,
+  studyId,
+  context,
+  runId,
+  caseId,
+}: {
+  workspaceId?: string;
+  studyId?: string;
+  context?: string;
+  runId?: string;
+  caseId?: string;
+}): AgentChatContext | undefined {
+  if (!workspaceId) return undefined;
+  return {
+    workspace_id: workspaceId,
+    ...(studyId ? { study_id: studyId } : {}),
+    ...(context ? { label: context } : {}),
+    ...(runId ? { run_id: runId } : {}),
+    ...(caseId ? { case_id: caseId } : {}),
+  };
+}
+
 export function buildAgentEmbedQuery({
   theme,
   workspaceId,
@@ -137,23 +168,31 @@ export function AgentEmbed({
     studyId,
     context,
     activeRun?.module,
+    activeRun?.moduleLabel,
     activeRun?.runId,
+    activeRun?.sequence,
     activeRun?.caseId,
+    activeRun?.caseLabel,
     activeRun?.isHistorical,
   ]);
 
   const sendExplain = useMutation({
     retry: false,
     mutationFn: async (request: AgentExplainRequest) => {
+      const chatContext = buildAgentChatContext({
+        workspaceId,
+        studyId,
+        context,
+        runId: activeRun?.runId || request.runId,
+        caseId: activeRun?.caseId || request.caseId,
+      });
       const response = await fetch('/agent-sidecar/api/chat/messages', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           session: activeSession,
           text: request.prompt,
-          context: workspaceId
-            ? { workspace_id: workspaceId, study_id: studyId, label: context }
-            : undefined,
+          context: chatContext,
         }),
       });
       const body = await response.json().catch(() => null);

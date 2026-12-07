@@ -72,46 +72,70 @@ export function matchingFieldPath(
   const { parts: wanted, isParameter } = normalizeErrorTokens(
     pointerParts(errorPath),
   );
+  if (!wanted.length) return undefined;
+  const acceptableTokens = wanted.map((part) => new Set<string>([part]));
   if (!isParameter && domain) {
     let target: unknown = domain;
     for (let index = 0; index < wanted.length; index++) {
       const part = wanted[index];
       if (Array.isArray(target)) {
-        if (!/^(0|[1-9]\d*)$/.test(part)) return undefined;
-        const item = target[Number(part)] as
-          | Record<string, unknown>
-          | undefined;
-        if (!item) return undefined;
-        const identity = item.id ?? item.role ?? item.cable;
-        if (typeof identity === "string") wanted[index] = identity;
+        let itemIndex = -1;
+        if (/^(0|[1-9]\d*)$/.test(part)) {
+          const parsed = Number(part);
+          if (parsed < target.length) itemIndex = parsed;
+        }
+        if (itemIndex === -1) {
+          itemIndex = target.findIndex((entry) => {
+            if (!entry || typeof entry !== "object") return false;
+            const rec = entry as Record<string, unknown>;
+            const identity = rec.id ?? rec.role ?? rec.cable;
+            return typeof identity === "string" && identity === part;
+          });
+        }
+        if (itemIndex === -1) return undefined;
+        const item = target[itemIndex];
+        acceptableTokens[index].add(String(itemIndex));
+        if (item && typeof item === "object") {
+          const rec = item as Record<string, unknown>;
+          const identity = rec.id ?? rec.role ?? rec.cable;
+          if (typeof identity === "string" && identity) {
+            acceptableTokens[index].add(identity);
+          }
+        }
         target = item;
-      } else
+      } else {
         target =
           target && typeof target === "object"
             ? (target as Record<string, unknown>)[part]
             : undefined;
+      }
     }
   }
-  if (!wanted.length) return undefined;
   const partsOf = (path: string) =>
     normalizeErrorTokens(pointerParts(path)).parts;
-  const matches = available
-    .map((path) => ({ path, parts: partsOf(path) }))
-    .filter(
-      (item) =>
-        item.parts.length &&
-        item.parts.every((part, index) => part === wanted[index]),
-    );
-  const exact = matches.find((item) => item.parts.length === wanted.length);
-  if (exact) return exact.path;
+  const parsedAvailable = available.map((path) => ({
+    path,
+    parts: partsOf(path),
+  }));
+  const exactLiteral = parsedAvailable.find(
+    (item) =>
+      item.parts.length === wanted.length &&
+      item.parts.every((part, index) => part === wanted[index]),
+  );
+  if (exactLiteral) return exactLiteral.path;
+  const exactResolved = parsedAvailable.find(
+    (item) =>
+      item.parts.length === acceptableTokens.length &&
+      item.parts.every((part, index) => acceptableTokens[index].has(part)),
+  );
+  if (exactResolved) return exactResolved.path;
   // A parameter-group error may focus its first actual child, without parsing prose.
-  return available.find((path) => {
-    const parts = partsOf(path);
-    return (
-      parts.length > wanted.length &&
-      wanted.every((part, index) => part === parts[index])
-    );
-  });
+  const childMatch = parsedAvailable.find(
+    (item) =>
+      item.parts.length > acceptableTokens.length &&
+      acceptableTokens.every((set, index) => set.has(item.parts[index])),
+  );
+  return childMatch?.path;
 }
 
 export function expandFieldAncestors(node: HTMLElement | null): boolean {
@@ -140,15 +164,61 @@ export function expandFieldAncestors(node: HTMLElement | null): boolean {
   return openedAccordion;
 }
 
-export function focusPreflightField(path: string, domain?: unknown) {
-  if (typeof window !== "undefined") {
+let activeFocusCleanup: (() => void) | null = null;
+
+export function cancelPreflightFieldFocus(): void {
+  activeFocusCleanup?.();
+  activeFocusCleanup = null;
+}
+
+export function focusPreflightField(
+  path: string,
+  domain?: unknown,
+): () => void {
+  cancelPreflightFieldFocus();
+  if (
+    typeof window !== "undefined" &&
+    typeof window.dispatchEvent === "function" &&
+    typeof CustomEvent === "function"
+  ) {
     window.dispatchEvent(
       new CustomEvent("cablesim:focus-field", { detail: { path } }),
     );
   }
   const selector =
     'input,select,textarea,button,[role="combobox"],[tabindex="0"]';
+  let cancelled = false;
+  let rafId: number | undefined;
+  let timer: number | undefined;
+
+  const stop = () => {
+    cancelled = true;
+    if (timer !== undefined && typeof window !== "undefined") {
+      window.clearInterval(timer);
+      timer = undefined;
+    }
+    if (
+      rafId !== undefined &&
+      typeof window !== "undefined" &&
+      typeof window.cancelAnimationFrame === "function"
+    ) {
+      window.cancelAnimationFrame(rafId);
+      rafId = undefined;
+    }
+    if (activeFocusCleanup === stop) {
+      activeFocusCleanup = null;
+    }
+  };
+
   const focus = () => {
+    if (
+      cancelled ||
+      typeof document === "undefined" ||
+      typeof document.querySelector !== "function" ||
+      typeof document.querySelectorAll !== "function"
+    ) {
+      return false;
+    }
     if (document.querySelector('[role="dialog"] [data-preflight-dialog="true"]'))
       return false;
     const nodes = Array.from(
@@ -163,8 +233,21 @@ export function focusPreflightField(path: string, domain?: unknown) {
       (item) => matched !== undefined && item.dataset.fieldPath === matched,
     );
     if (!node) return false;
+    for (
+      let ancestor: HTMLElement | null = node;
+      ancestor;
+      ancestor = ancestor.parentElement
+    ) {
+      if (
+        ancestor.hasAttribute?.("inert") ||
+        Boolean((ancestor as HTMLElement & { inert?: boolean }).inert)
+      ) {
+        return false;
+      }
+    }
     const openedAccordion = expandFieldAncestors(node);
     const applyFocus = () => {
+      if (cancelled) return false;
       const input = node.matches(selector)
         ? node
         : node.querySelector<HTMLElement>(selector);
@@ -173,19 +256,33 @@ export function focusPreflightField(path: string, domain?: unknown) {
       input.scrollIntoView?.({ block: "center" });
       return document.activeElement === input;
     };
-    if (openedAccordion) {
-      requestAnimationFrame(() => {
-        applyFocus();
+    if (openedAccordion && typeof requestAnimationFrame === "function") {
+      rafId = requestAnimationFrame(() => {
+        if (applyFocus()) stop();
       });
       return false;
     }
     return applyFocus();
   };
-  if (focus()) return;
+
+  activeFocusCleanup = stop;
+  if (focus()) {
+    stop();
+    return () => undefined;
+  }
+  if (typeof window === "undefined") {
+    stop();
+    return () => undefined;
+  }
   const started = Date.now();
-  const timer = window.setInterval(() => {
-    if (focus() || Date.now() - started > 4000) {
-      window.clearInterval(timer);
+  timer = window.setInterval(() => {
+    try {
+      if (cancelled || focus() || Date.now() - started > 4000) {
+        stop();
+      }
+    } catch {
+      stop();
     }
   }, 50);
+  return stop;
 }

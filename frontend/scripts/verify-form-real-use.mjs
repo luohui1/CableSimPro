@@ -96,7 +96,7 @@ try {
   const missing = await save(); assert.deepEqual(config(missing).parameters.domain_options.bounds_m, [expected[0], expected[1], null, expected[3]], '空值保留原数组下标，不能缩短或排序');
   const rejected = await preflight(), issue = issues(rejected).find(row => row.path?.endsWith('/bounds_m/2'));
   assert.ok(issue, '真实预检必须返回具体数组下标 /bounds_m/2');
-  await page.getByRole('dialog').getByRole('button', { name: /修正.*截面计算边界/ }).first().click();
+  await page.getByRole('dialog').getByRole('button', { name: /前往填写.*截面计算边界/ }).first().click();
   await expect(range.getByLabel('右', { exact: true })).toBeFocused();
   const location = await page.evaluate(() => { const node = document.activeElement, box = node.getBoundingClientRect(); return { label: node.labels?.[0]?.textContent, path: node.closest('[data-field-path]')?.dataset.fieldPath, visible: box.top >= 0 && box.bottom <= innerHeight }; });
   assert.ok(location.visible); assert.ok(location.path.endsWith('/bounds_m/2'));

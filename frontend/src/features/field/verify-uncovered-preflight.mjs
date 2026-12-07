@@ -27,7 +27,7 @@ try{
   await page.setViewportSize({width,height:width===1366?768:1080});await page.goto(origin+'/saved-preflight-reading');await page.waitForFunction(()=>window.ready);await settle(page);
   await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
   const dialog=page.getByRole('dialog',{name:'运行前预检'});await dialog.waitFor();
-  assert((await dialog.innerText()).includes('当前不覆盖四芯'));assert.equal(await dialog.getByRole('button',{name:/修正.*分层/}).count(),0);
+  assert((await dialog.innerText()).includes('当前不覆盖四芯'));assert.equal(await dialog.getByRole('button',{name:/^前往填写/}).count(),0);
   assert(await dialog.getByRole('button',{name:'确认并运行'}).isDisabled());assert((await dialog.innerText()).includes('当前方法不覆盖此工况'));
   const layout=await dialog.evaluate(node=>{const r=node.getBoundingClientRect();return {width:r.width,left:r.left,right:r.right,top:r.top,bottom:r.bottom,viewportWidth:innerWidth,viewportHeight:innerHeight,overflow:document.documentElement.scrollWidth>innerWidth};});
   assert(!layout.overflow && layout.left>=0 && layout.right<=width && layout.top>=0 && layout.bottom<=layout.viewportHeight,JSON.stringify(layout));

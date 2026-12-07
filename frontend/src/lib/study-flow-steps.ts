@@ -21,6 +21,7 @@ export type StudyFlowDot = "ok" | "running" | "error" | "off";
 export type StudyFlowIssue = {
   path: string;
   step: Exclude<StudyFlowStepId, "delivery">;
+  calculationModule: string;
   label: string;
   message: string;
 };
@@ -32,9 +33,85 @@ export type StudyFlowStep = {
   statusText: string;
   missingCount: number;
   firstMissingPath?: string;
+  firstMissingModule?: string;
   issues: StudyFlowIssue[];
   active: boolean;
 };
+
+/** 预检问题分类：方法不覆盖 / 不适用属于适用范围边界，不能计作可编辑缺项或提供“前往填写”。 */
+export function isOutsidePreflightScope(
+  item: Record<string, unknown>,
+  issue?: Record<string, unknown>,
+): boolean {
+  const error = optionalRecord(item.error);
+  return (
+    item.status === "not_applicable" ||
+    text(error.code).includes("APPLICAB") ||
+    text(issue?.code).includes("APPLICAB") ||
+    /不覆盖|未覆盖|不适用|不接受/.test(
+      text(issue?.message) || text(error.message),
+    )
+  );
+}
+
+export function rawPreflightIssues(
+  item: Record<string, unknown>,
+): Record<string, unknown>[] {
+  if (item.status === "succeeded") return [];
+  const error = optionalRecord(item.error);
+  if (Array.isArray(error.issues) && error.issues.length > 0) {
+    return (error.issues as unknown[]).map(optionalRecord);
+  }
+  return Object.keys(error).length > 0 ? [error] : [{}];
+}
+
+export function editablePreflightIssues(
+  item: Record<string, unknown>,
+): Record<string, unknown>[] {
+  return rawPreflightIssues(item).filter(
+    (issue) => !isOutsidePreflightScope(item, issue),
+  );
+}
+
+export type UniqueEditablePreflightIssue = {
+  item: Record<string, unknown>;
+  issue: Record<string, unknown>;
+  path: string;
+  message: string;
+};
+
+/** 按字段路径（无路径时按错误消息）去重提取可编辑预检缺项，供预检弹窗总计、单工况标题与步骤条共同使用。 */
+export function collectUniqueEditablePreflightIssues(
+  checks: readonly Record<string, unknown>[],
+): UniqueEditablePreflightIssue[] {
+  const collected: UniqueEditablePreflightIssue[] = [];
+  const seenPaths = new Set<string>();
+  const seenUnpathed = new Set<string>();
+  for (const item of checks) {
+    if (item.status === "succeeded") continue;
+    const error = optionalRecord(item.error);
+    for (const issue of editablePreflightIssues(item)) {
+      const path = (text(issue.path) || text(error.path)).trim();
+      const msg = (text(issue.message) || text(error.message)).trim();
+      if (path) {
+        if (seenPaths.has(path)) continue;
+        seenPaths.add(path);
+      } else if (msg) {
+        if (seenUnpathed.has(msg)) continue;
+        seenUnpathed.add(msg);
+      }
+      collected.push({ item, issue, path, message: msg });
+    }
+  }
+  return collected;
+}
+
+/** 汇总可编辑缺项字段数：单工况与跨工况统一复用按字段路径去重逻辑。 */
+export function countUniqueEditablePreflightFields(
+  checks: readonly Record<string, unknown>[],
+): number {
+  return collectUniqueEditablePreflightIssues(checks).length;
+}
 
 export function stepForMissingPath(
   path: string,
@@ -114,7 +191,7 @@ export function contractMissingParameterPaths(
   return missing;
 }
 
-/** 仅从宿主现有预检响应与插件契约参数定义提取缺项，不编造前端校验口径。 */
+/** 仅从宿主现有预检响应与插件契约参数定义提取可编辑缺项，不把方法超范围计作缺字段，也不编造前端校验口径。 */
 export function extractStudyFlowIssues({
   preflightData,
   parameterSchema = {},
@@ -141,11 +218,18 @@ export function extractStudyFlowIssues({
     message: string,
   ) => {
     const normalizedPath = path.trim();
+    if (normalizedPath && seenPaths.has(normalizedPath)) return;
     const key = `${step}::${normalizedPath}::${message}`;
     if (seen.has(key)) return;
     seen.add(key);
     if (normalizedPath) seenPaths.add(normalizedPath);
-    issues.push({ path: normalizedPath, step, label, message });
+    issues.push({
+      path: normalizedPath,
+      step,
+      calculationModule,
+      label,
+      message,
+    });
   };
 
   if (!hasConfiguration) {
@@ -168,28 +252,13 @@ export function extractStudyFlowIssues({
         ? readable.crosschecks.map(optionalRecord)
         : []),
     ];
-    for (const item of checks) {
-      if (item.status === "succeeded") continue;
-      const error = optionalRecord(item.error);
-      const rawIssues =
-        Array.isArray(error.issues) && error.issues.length
-          ? error.issues
-          : Object.keys(error).length
-            ? [error]
-            : [];
-      for (const raw of rawIssues) {
-        const issue = optionalRecord(raw);
-        const path = text(issue.path) || text(error.path);
-        const step = stepForMissingPath(path, calculationModule);
-        const label = path.startsWith("/parameters")
-          ? preflightFieldLabel(path, parameterSchema)
-          : missingInputDestination(path, calculationModule).label;
-        const msg =
-          text(issue.message) ||
-          text(error.message) ||
-          `${label || displayName(path)}需要核对。`;
-        pushIssue(path, step, label, msg);
-      }
+    for (const { path, message } of collectUniqueEditablePreflightIssues(checks)) {
+      const step = stepForMissingPath(path, calculationModule);
+      const label = path.startsWith("/parameters")
+        ? preflightFieldLabel(path, parameterSchema)
+        : missingInputDestination(path, calculationModule).label;
+      const msg = message || `${label || displayName(path)}需要核对。`;
+      pushIssue(path, step, label, msg);
     }
   }
 
@@ -210,6 +279,30 @@ export function extractStudyFlowIssues({
   return issues;
 }
 
+/** 页面层唯一当前步骤：保证步骤条每次最多只有一个按钮带 aria-current="step"。 */
+export function resolveActiveFlowStepId({
+  currentModule = "ampacity",
+  currentView = "",
+  currentInspector = "input",
+  hasRun = false,
+}: {
+  currentModule?: string;
+  currentView?: string;
+  currentInspector?: string;
+  hasRun?: boolean;
+}): StudyFlowStepId {
+  if (currentModule === "report") return "delivery";
+  if (currentModule === "cable") return "cable";
+  if (currentModule === "section") return "section";
+  if (currentModule === "conditions") return "conditions";
+  if (currentInspector === "method") return "calculation";
+  if (currentView === "cable") return "cable";
+  if (hasRun) return "calculation";
+  if (currentView === "section") return "section";
+  if (currentInspector === "input") return "conditions";
+  return "calculation";
+}
+
 export function deriveStudyFlowSteps({
   preflightData,
   preflightLoading = false,
@@ -217,7 +310,6 @@ export function deriveStudyFlowSteps({
   currentParameters = {},
   hasConfiguration = true,
   calculationModule = "ampacity",
-  domain,
   dirty = false,
   dirtyScopes = new Set<string>(),
   run,
@@ -257,15 +349,44 @@ export function deriveStudyFlowSteps({
     includeContractRequired: !preflightChecked || dirty,
   });
 
+  const preflightChecks = preflightData
+    ? [
+        ...(Array.isArray(preflightData.cases)
+          ? preflightData.cases.map(optionalRecord)
+          : []),
+        ...(Array.isArray(preflightData.crosschecks)
+          ? preflightData.crosschecks.map(optionalRecord)
+          : []),
+      ]
+    : [];
+  const allOutOfScope =
+    preflightChecked &&
+    preflightChecks.length > 0 &&
+    preflightData?.ready === false &&
+    preflightChecks.every(
+      (item) =>
+        item.status !== "succeeded" &&
+        countUniqueEditablePreflightFields([item]) === 0 &&
+        rawPreflightIssues(item).every((iss) =>
+          isOutsidePreflightScope(item, iss),
+        ),
+    );
+
+  const activeStepId = resolveActiveFlowStepId({
+    currentModule,
+    currentView,
+    currentInspector,
+    hasRun: !!run,
+  });
+
   const issuesOf = (step: Exclude<StudyFlowStepId, "delivery">) =>
     allIssues.filter((item) => item.step === step);
 
   const buildInputStep = (
     id: "cable" | "section" | "conditions",
     label: string,
-    hasDomainObjects: boolean,
-    active: boolean,
   ): StudyFlowStep => {
+    const active = activeStepId === id;
     const stepIssues = issuesOf(id);
     if (stepIssues.length > 0) {
       return {
@@ -275,6 +396,7 @@ export function deriveStudyFlowSteps({
         statusText: "待补齐",
         missingCount: stepIssues.length,
         firstMissingPath: stepIssues[0]?.path || undefined,
+        firstMissingModule: stepIssues[0]?.calculationModule,
         issues: stepIssues,
         active,
       };
@@ -301,12 +423,12 @@ export function deriveStudyFlowSteps({
         active,
       };
     }
-    if (preflightChecked || hasDomainObjects) {
+    if (preflightChecked) {
       return {
         id,
         label,
         dot: "ok",
-        statusText: preflightChecked ? "就绪" : "已填写",
+        statusText: "就绪",
         missingCount: 0,
         issues: [],
         active,
@@ -323,34 +445,9 @@ export function deriveStudyFlowSteps({
     };
   };
 
-  const cableStep = buildInputStep(
-    "cable",
-    "型号",
-    Boolean(domain?.cable_types?.length),
-    currentModule === "cable" || currentView === "cable",
-  );
-
-  const sectionStep = buildInputStep(
-    "section",
-    "敷设截面",
-    Boolean(domain?.sections?.length),
-    currentModule === "section" ||
-      (currentModule !== "report" &&
-        currentInspector !== "method" &&
-        currentView === "section"),
-  );
-
-  const conditionsStep = buildInputStep(
-    "conditions",
-    "工况",
-    Boolean(domain?.load_cases?.length),
-    currentModule === "conditions" ||
-      (currentModule !== "report" &&
-        currentModule !== "section" &&
-        currentInspector === "input" &&
-        currentView !== "cable" &&
-        currentView !== "section"),
-  );
+  const cableStep = buildInputStep("cable", "型号");
+  const sectionStep = buildInputStep("section", "敷设截面");
+  const conditionsStep = buildInputStep("conditions", "工况");
 
   const calcIssues = issuesOf("calculation");
   const runStatus = text(run?.status);
@@ -359,10 +456,7 @@ export function deriveStudyFlowSteps({
     run.integrity === "verified" &&
     ["succeeded", "partial"].includes(runStatus);
 
-  const calcActive =
-    currentModule !== "report" &&
-    !["cable", "section", "conditions"].includes(currentModule) &&
-    (currentInspector === "method" || !!run);
+  const calcActive = activeStepId === "calculation";
 
   const calculationStep: StudyFlowStep =
     calcIssues.length > 0
@@ -373,6 +467,7 @@ export function deriveStudyFlowSteps({
           statusText: "待补齐",
           missingCount: calcIssues.length,
           firstMissingPath: calcIssues[0]?.path || undefined,
+          firstMissingModule: calcIssues[0]?.calculationModule,
           issues: calcIssues,
           active: calcActive,
         }
@@ -396,45 +491,55 @@ export function deriveStudyFlowSteps({
               issues: [],
               active: calcActive,
             }
-          : !run
+          : !run && allOutOfScope
             ? {
                 id: "calculation",
                 label: "计算",
-                dot: "off",
-                statusText: "待运行",
+                dot: "error",
+                statusText: "不适用",
                 missingCount: 0,
                 issues: [],
                 active: calcActive,
               }
-            : isStaleRun
+            : !run
               ? {
                   id: "calculation",
                   label: "计算",
-                  dot: "running",
-                  statusText: "待重算",
+                  dot: "off",
+                  statusText: "待运行",
                   missingCount: 0,
                   issues: [],
                   active: calcActive,
                 }
-              : runVerified
+              : isStaleRun
                 ? {
                     id: "calculation",
                     label: "计算",
-                    dot: "ok",
-                    statusText: "已计算",
+                    dot: "running",
+                    statusText: "待重算",
                     missingCount: 0,
                     issues: [],
                     active: calcActive,
                   }
-                : {
-                    id: "calculation",
-                    label: "计算",
-                    dot: "error",
-                    statusText: "失败",
-                    missingCount: 0,
-                    issues: [],
-                    active: calcActive,
-                  };
+                : runVerified
+                  ? {
+                      id: "calculation",
+                      label: "计算",
+                      dot: "ok",
+                      statusText: "已计算",
+                      missingCount: 0,
+                      issues: [],
+                      active: calcActive,
+                    }
+                  : {
+                      id: "calculation",
+                      label: "计算",
+                      dot: "error",
+                      statusText: "失败",
+                      missingCount: 0,
+                      issues: [],
+                      active: calcActive,
+                    };
 
   const deliveryReady = runVerified && !isHistorical && !isStaleRun && !dirty;
   const deliveryStep: StudyFlowStep = {
@@ -448,7 +553,7 @@ export function deriveStudyFlowSteps({
         : "待计算",
     missingCount: 0,
     issues: [],
-    active: currentModule === "report",
+    active: activeStepId === "delivery",
   };
 
   return [

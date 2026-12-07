@@ -12,15 +12,16 @@ export function StudyFlowBar({
 }: {
   steps: readonly StudyFlowStep[];
   onSelectStep: (step: StudyFlowStep) => void;
-  onFocusMissing?: (path: string) => void;
+  onFocusMissing?: (path: string, calculationModule?: string) => void;
 }) {
   const missingSteps = steps.filter((step) => step.missingCount > 0);
   const totalMissing = missingSteps.reduce(
     (sum, step) => sum + step.missingCount,
     0,
   );
-  const firstMissingPath = missingSteps.find((step) => step.firstMissingPath)
-    ?.firstMissingPath;
+  const firstMissingStep = missingSteps.find((step) => step.firstMissingPath);
+  const firstMissingPath = firstMissingStep?.firstMissingPath;
+  const firstMissingModule = firstMissingStep?.firstMissingModule;
 
   return (
     <nav className="study-flow-bar" aria-label="研究流程步骤">
@@ -71,7 +72,7 @@ export function StudyFlowBar({
           <Button
             size="compact"
             variant="outline"
-            onClick={() => onFocusMissing(firstMissingPath)}
+            onClick={() => onFocusMissing(firstMissingPath, firstMissingModule)}
           >
             <Icon name="action/locate" />
             前往填写（缺 {totalMissing} 项）
@@ -97,6 +98,7 @@ export function RunSnapshotSummaryCard({
           {summary.sequence !== null
             ? `第 ${summary.sequence} 次运行输入快照`
             : "该运行当时的输入快照"}
+          {summary.caseLabel ? ` · ${summary.caseLabel}` : ""}
         </strong>
         {summary.createdText && (
           <span className="study-snapshot-meta">{summary.createdText}</span>
@@ -114,7 +116,15 @@ export function RunSnapshotSummaryCard({
           </Button>
         )}
       </div>
-      {summary.items.length > 0 ? (
+      {summary.inputStatus === "loading" ? (
+        <span className="study-snapshot-meta" role="status">
+          正在读取该工况保存输入…
+        </span>
+      ) : summary.inputStatus === "unavailable" ? (
+        <span className="study-snapshot-meta" role="status">
+          该工况输入未取得
+        </span>
+      ) : summary.items.length > 0 ? (
         <dl className="study-snapshot-grid">
           {summary.items.map((item) => (
             <div key={item.label}>
@@ -224,6 +234,9 @@ export function StudyStartGuide({
     (byId.get("section")?.missingCount || 0);
   const condMissing = byId.get("conditions")?.missingCount || 0;
   const calcMissing = byId.get("calculation")?.missingCount || 0;
+  const modelReady =
+    byId.get("cable")?.dot === "ok" && byId.get("section")?.dot === "ok";
+  const condReady = byId.get("conditions")?.dot === "ok";
 
   return (
     <section className="study-start-guide" aria-label="开始研究引导">
@@ -238,7 +251,7 @@ export function StudyStartGuide({
           <div className="study-start-step-copy">
             <span className="study-start-step-title">
               <span
-                className={`status-dot is-${modelMissing > 0 ? "error" : "ok"}`}
+                className={`status-dot is-${modelMissing > 0 ? "error" : modelReady ? "ok" : "off"}`}
                 aria-hidden="true"
               />
               核对型号与敷设
@@ -262,7 +275,7 @@ export function StudyStartGuide({
           <div className="study-start-step-copy">
             <span className="study-start-step-title">
               <span
-                className={`status-dot is-${condMissing > 0 ? "error" : "ok"}`}
+                className={`status-dot is-${condMissing > 0 ? "error" : condReady ? "ok" : "off"}`}
                 aria-hidden="true"
               />
               确认环境与负荷工况

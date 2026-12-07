@@ -26,7 +26,7 @@ import { taskName, STATUS_WORDS } from '@/lib/status-vocabulary';
 import { deliveries } from '@/api/delivery';
 import { inputContractQuery } from '@/api/input-contracts';
 import { preferences, savePreferences } from '@/lib/preferences';
-import { resolveStudyActiveRun, formatAgentActiveContext } from '@/lib/study-active-run';
+import { extractRunSnapshotSummary, resolveSavedCaseDomain, resolveStudyActiveRun, formatAgentActiveContext } from '@/lib/study-active-run';
 import { deriveStudyFlowSteps, type StudyFlowStep } from '@/lib/study-flow-steps';
 import { StudyFlowBar, RunSnapshotSummaryCard, StudyNextSteps, StudyStartGuide } from '@/components/study-flow-bar';
 import { savedCaseLabel } from '@/components/study-run-label';
@@ -75,7 +75,7 @@ import { StudyResults } from "@/components/study-results";
 import { SimulationSetup } from "@/components/simulation-setup";
 import { StudyRunControl } from "@/components/study-run-control";
 import { StudyPhysicsComparison } from "@/components/study-physics-comparison";
-import { entityLabel, savedDomain, type DomainDocument } from "@/lib/domain-fields";
+import { entityLabel, type DomainDocument } from "@/lib/domain-fields";
 import type { StudyDefinition } from "@/api/research";
 import type { CadImage } from '@/features/cad/types';
 import { caseRun, hydrateCaseInputs } from '@/features/cad/saved-field-controls';
@@ -181,7 +181,25 @@ export function StudyWorkspace(): ReactElement {
   const [reportImage, setReportImage] = useState<{runId: string; image: CadImage}>();
   const [geometryProposal, setGeometryProposal] = useState<GeometryProposal>();
   const geometryRequest = useRef<AbortController | null>(null);
+  const focusCleanupRef = useRef<(() => void) | null>(null);
+  const [pendingInspectorFocus, setPendingInspectorFocus] = useState<{
+    field: string;
+    scrollId?: string;
+    expand: boolean;
+    targetModule: string;
+    targetTab: string;
+  } | null>(null);
   useEffect(() => () => geometryRequest.current?.abort(), [sid, module]);
+  useEffect(() => {
+    setPendingInspectorFocus(null);
+  }, [sid]);
+  useEffect(
+    () => () => {
+      focusCleanupRef.current?.();
+      focusCleanupRef.current = null;
+    },
+    [sid, module, tab],
+  );
   useEffect(() => {
     setPreflightSnapshot(undefined);
     setAgentExplain(null);
@@ -211,6 +229,14 @@ export function StudyWorkspace(): ReactElement {
     [study, runs, module, search.run, search.case, catalog.data],
   );
   const run = activeRun.run;
+  const activeRunKey = `${activeRun.runId}:${activeRun.caseId}`;
+  const lastActiveRunKey = useRef(activeRunKey);
+  useEffect(() => {
+    if (lastActiveRunKey.current !== activeRunKey) {
+      lastActiveRunKey.current = activeRunKey;
+      setAgentExplain(null);
+    }
+  }, [activeRunKey]);
   const activeModuleForCheck =
     module === "report" ||
     moduleBehavior.input.has(module) ||
@@ -280,6 +306,52 @@ export function StudyWorkspace(): ReactElement {
     staleTime: 15000,
     queryFn: ({ signal }) => deliveries(study.workspace, signal),
   });
+  const inputModule = moduleBehavior.input.has(module);
+  const sectionTable = isSectionInputTable(module, tab);
+  const snapshotInput = inputModule && !!search.run;
+  const viewingOldInput = activeRun.viewingHistorical || snapshotInput;
+  const activeCaseRow = (Array.isArray(optionalRecord(run?.snapshot).cases)
+    ? (optionalRecord(run?.snapshot).cases as unknown[])
+    : []
+  )
+    .map(optionalRecord)
+    .find((item) => text(item.case_id) === activeRun.caseId);
+  const hasInlineActiveCaseInput =
+    optionalRecord(activeCaseRow?.input).schema_version === "cablesim.domain/1";
+  const historicalCaseInputEnabled =
+    hasBrowserOrigin &&
+    (activeRun.isHistorical || viewingOldInput) &&
+    !!run &&
+    !context.loadingRuns &&
+    !context.runError &&
+    run.integrity === "verified" &&
+    !["accepted", "queued", "running", "validating"].includes(text(run.status)) &&
+    !!activeRun.caseId &&
+    !hasInlineActiveCaseInput;
+  const historicalCaseInput = useQuery({
+    queryKey: ["drawing-saved-input", text(run?.id), activeRun.caseId || undefined],
+    enabled: historicalCaseInputEnabled,
+    retry: false,
+    queryFn: ({ signal }) =>
+      hydrateCaseInputs(caseRun(run!, activeRun.caseId), signal),
+  });
+  const savedCaseResolution = useMemo(
+    () =>
+      resolveSavedCaseDomain(run, activeRun.caseId, {
+        hydratedRun: historicalCaseInput.data,
+        inputLoading:
+          historicalCaseInputEnabled && historicalCaseInput.isPending,
+        inputError: Boolean(historicalCaseInput.error),
+      }),
+    [
+      run,
+      activeRun.caseId,
+      historicalCaseInput.data,
+      historicalCaseInputEnabled,
+      historicalCaseInput.isPending,
+      historicalCaseInput.error,
+    ],
+  );
   const enabled = [
     "cable",
     "section",
@@ -313,8 +385,11 @@ export function StudyWorkspace(): ReactElement {
   if (run && !pendingRun && selectionContext)
     try {
       view = selectionView(run);
-      selectedRow = search.case ? view.rows.find(row => row.id === search.case) : view.recommendation;
-      if (search.case && !selectedRow) throw Error('所选候选不存在于这次保存运行，请返回候选结果重新选择。');
+      if (search.case && !view.rows.some(row => row.id === search.case))
+        throw Error('所选候选不存在于这次保存运行，请返回候选结果重新选择。');
+      selectedRow = activeRun.caseId
+        ? view.rows.find(row => row.id === activeRun.caseId)
+        : undefined;
       if (selectedRow && ![optionalRecord(run.output).cases, optionalRecord(run.snapshot).cases].every(cases =>
         Array.isArray(cases) && cases.filter(value => optionalRecord(value).case_id === selectedRow!.id).length === 1))
         throw Error('所选候选缺少对应的保存工况或输入，不能显示其他候选。');
@@ -325,10 +400,12 @@ export function StudyWorkspace(): ReactElement {
   const trialPlugin=(catalog.data || []).find(row=>optionalRecord(row.method).plugin_id===trialPin.plugin_id);
   const trialCapability=(Array.isArray(trialPlugin?.capabilities)?trialPlugin.capabilities:[]).map(optionalRecord).find(cap=>cap.id===trialPin.capability);
   const preview = useStudyPreview({module,available:trialCapability?.preview===true && text(optionalRecord(trialPlugin?.execution_policy).backend)!=='slurm' &&
-    !(search.run && (run?.freshness==='historical' || isVersionStale(run))) && singleAnswer(study) && module!=='report'});
+    !activeRun.viewingHistorical && !(search.run && (run?.freshness==='historical' || isVersionStale(run))) && singleAnswer(study) && module!=='report'});
   const shownRun=preview.result?.view || run;
-  // 运行若带温度场工件（有限元，或插件输出的 IEC 土壤温度场），画布默认显示真实温度场；选型显示所选或推荐候选的工况
-  const fieldCase = selectionContext && !selectionError ? selectedRow?.id : undefined;
+  // 运行若带温度场工件（有限元，或插件输出的 IEC 土壤温度场），画布统一按 activeRun.caseId 定位当前工况，不另选邻近或内部参考工况
+  const fieldCase = selectionContext
+    ? (!selectionError ? activeRun.caseId || undefined : undefined)
+    : (activeRun.caseId || undefined);
   const savedCandidateDrawing = selectionContext && !!fieldCase;
   const savedFieldCases = (Array.isArray(optionalRecord(run?.output).cases) ? optionalRecord(run?.output).cases as unknown[] : []).map(optionalRecord);
   const hasFemField = savedFieldCases.some(item => {
@@ -359,9 +436,6 @@ export function StudyWorkspace(): ReactElement {
     const objects=fieldView.excluded.length ? fieldView.excluded : (fieldView.geometry?.cables || []).map(cable=>({x:cable.x,z:cable.z,r:cable.shape.radiusM}));
     return fieldView.kind==='fem' && !fullFieldDomain ? focusField(fieldView.points,fieldView.triangles,fieldValues,objects) : {points:fieldView.points,triangles:fieldView.triangles,values:fieldValues};
   },[fieldView,fieldValues,fullFieldDomain]);
-  const inputModule = moduleBehavior.input.has(module);
-  const sectionTable = isSectionInputTable(module, tab);
-  const snapshotInput = inputModule && !!search.run;
   const savedInputReady = !!run && !context.loadingRuns && !context.runError && !pendingRun && run.integrity === 'verified';
   const hasInspector = module !== "report" && !(snapshotInput && !savedInputReady);
   const explorerRef = usePanelRef();
@@ -380,9 +454,56 @@ export function StudyWorkspace(): ReactElement {
       setInspectorCollapsed(panel.isCollapsed());
     }
   }, [hasInspector, search.inspector, inputSelection, inspectorRef]);
+  useEffect(() => {
+    if (!pendingInspectorFocus) return;
+    if (
+      module !== pendingInspectorFocus.targetModule ||
+      tab !== pendingInspectorFocus.targetTab
+    ) {
+      return;
+    }
+    if (pendingInspectorFocus.expand) {
+      if (!hasInspector) return;
+      const panel = inspectorRef.current;
+      if (!panel) return;
+      if (panel.isCollapsed()) {
+        panel.expand();
+        const stillCollapsed = panel.isCollapsed();
+        setInspectorCollapsed(stillCollapsed);
+        if (!stillCollapsed && inspectorCollapsed) {
+          return;
+        }
+      } else if (inspectorCollapsed) {
+        setInspectorCollapsed(false);
+        return;
+      }
+    }
+    const { field, scrollId } = pendingInspectorFocus;
+    setPendingInspectorFocus(null);
+    if (field) {
+      focusCleanupRef.current?.();
+      focusCleanupRef.current = focusPreflightField(
+        field,
+        context.domain || workspace.domain,
+      );
+    } else if (scrollId && typeof document !== "undefined") {
+      document.getElementById(scrollId)?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [
+    pendingInspectorFocus,
+    module,
+    tab,
+    hasInspector,
+    inspectorCollapsed,
+    search.inspector,
+    search.view,
+    context.domain,
+    workspace.domain,
+    inspectorRef,
+  ]);
   const candidateInput = snapshotInput && sectionTable && selectionContext;
   const sectionCaseInput = useQuery({
-    queryKey: ['drawing-saved-input', run?.id, fieldCase],
+    queryKey: ['drawing-saved-input', text(run?.id), fieldCase],
     enabled: candidateInput && savedInputReady && !!fieldCase && !selectionError,
     retry: false,
     queryFn: ({ signal }) => hydrateCaseInputs(caseRun(run!, fieldCase), signal),
@@ -401,7 +522,7 @@ export function StudyWorkspace(): ReactElement {
   const inputDocument = (
     snapshotInput ? (savedInputReady ? candidateInput
       ? !sectionInputError && sectionDocument.schema_version === 'cablesim.domain/1' ? sectionDocument : undefined
-      : savedDomain(run!) : undefined) : context.domain
+      : savedCaseResolution.domain : undefined) : context.domain
   ) as DomainDocument | undefined;
   const inputProps = {
     tab,
@@ -421,16 +542,25 @@ export function StudyWorkspace(): ReactElement {
   const demo = Object.values(provenance).some(
     (value) => optionalRecord(value).kind === "demo",
   );
-  // 工作窗口：模型画布（历史运行显示当时保存的模型）、右侧检查器的方法信息
-  // 查看历史运行（旧运行序号或已过期固定运行）时显示当时保存的模型并只读；刚运行完的当前结果仍可直接继续编辑
-  const viewingOldInput = activeRun.viewingHistorical || (!!search.run && inputModule);
+  // 工作窗口：模型画布与右侧检查器共同使用已按工况核验的保存输入；未通过核验或加载失败时绝不回退基础模型
   const studyInput = optionalRecord((draft?.definition || study.definition).method_input);
-  const canvasDocument = (snapshotInput ? inputDocument : viewingOldInput ? (run ? savedDomain(fieldRun || run) : undefined)
-    : study.definition.input_source === 'study' ? (studyInput.schema_version === 'cablesim.domain/1' ? context.domain : undefined) : context.domain) as DomainDocument | undefined;
+  const canvasDocument = (
+    snapshotInput
+      ? inputDocument
+      : viewingOldInput
+        ? savedCaseResolution.domain
+        : study.definition.input_source === 'study'
+          ? (studyInput.schema_version === 'cablesim.domain/1' ? context.domain : undefined)
+          : context.domain
+  ) as DomainDocument | undefined;
   // S4: the complete simulation contract belongs in the work area when
   // editing its method, rather than inside the narrow properties column.
   const workspaceMethod = search.inspector === 'method' && ['thermal-field','transient','sheath-losses','electrothermal'].includes(module);
-  const showCanvas = module !== "report" && !workspaceMethod && !!canvasDocument && canvasExpanded && !selectionError;
+  const historicalModelWaiting =
+    viewingOldInput &&
+    (savedCaseResolution.status === "loading" ||
+      savedCaseResolution.status === "unavailable");
+  const showCanvas = module !== "report" && !workspaceMethod && (!!canvasDocument || historicalModelWaiting) && canvasExpanded && !selectionError;
   // A maximized result starts without a hidden lazy canvas. Once the engineer
   // opens it, keep the existing canvas mounted across maximize/restore so its
   // local drawing state and the provider's unsaved inputs remain intact.
@@ -445,16 +575,22 @@ export function StudyWorkspace(): ReactElement {
   // saved geometry visible; never replace the complete canvas with a notice.
   const missingTemperatureField = !fieldView && !needsFieldProjection;
   const canvasView = requestedCanvasView === 'field' && missingTemperatureField ? 'section' : requestedCanvasView;
-  const drawingCase = fieldCase || text(fieldView?.case.case_id) || undefined;
+  const drawingCase = fieldCase;
   const needsDrawingInput = ['three', 'section'].includes(canvasView) || savedCandidateDrawing && canvasView === 'cable';
-  const drawingInput = useQuery({queryKey:['drawing-saved-input',run?.id,drawingCase],
+  const drawingInput = useQuery({queryKey:['drawing-saved-input',text(run?.id),drawingCase],
     enabled:!!run && !pendingRun && (savedCandidateDrawing || mountCanvas && needsDrawingInput)
       && (!context.dirty || savedCandidateDrawing) && (!selectionContext || !!fieldCase),
     queryFn:({signal}) => hydrateCaseInputs(caseRun(run!, drawingCase), signal)});
   const loadedDrawingRun = preview.result?.view || drawingInput.data || run;
   const drawingRun = selectionContext ? fieldCase && loadedDrawingRun ? caseRun(loadedDrawingRun, fieldCase) : undefined : loadedDrawingRun;
   const savedDrawingCase = (Array.isArray(optionalRecord(drawingRun?.snapshot).cases) ? optionalRecord(drawingRun?.snapshot).cases as unknown[] : []).map(optionalRecord).find(row => row.case_id === drawingCase);
-  const drawingDocument = optionalRecord(savedDrawingCase?.input).schema_version === 'cablesim.domain/1' ? savedDrawingCase!.input as DomainDocument : savedCandidateDrawing ? undefined : canvasDocument;
+  const drawingDocument = viewingOldInput
+    ? canvasDocument
+    : optionalRecord(savedDrawingCase?.input).schema_version === 'cablesim.domain/1'
+      ? savedDrawingCase!.input as DomainDocument
+      : savedCandidateDrawing
+        ? undefined
+        : canvasDocument;
   // 运行后把导体温度直接标在截面电缆上：选型取当前选中或推荐的候选工况
   const annotations = shownRun && !pendingRun && (!selectionContext || !!fieldCase) ? conductorAnnotations(shownRun, fieldCase) : undefined;
   const shownDefinition = viewingOldInput ? optionalRecord(optionalRecord(run?.snapshot).definition) as StudyDefinition : draft?.definition || study.definition;
@@ -516,6 +652,9 @@ export function StudyWorkspace(): ReactElement {
   function selectCandidate(row: SelectionRow) {
     void navigate({ search: { ...currentSearch(), run: text(run?.id), case: row.id }, replace: true });
   }
+  function selectCase(nextCaseId: string) {
+    void navigate({ search: { ...currentSearch(), case: nextCaseId }, replace: true });
+  }
   // The old generic run links landed type calculations in ampacity/batch.
   // Preserve explicit reports, evidence tabs, model and method deep links.
   const legacyRunEntry = (module === 'ampacity' && tab === 'results' || module === 'batch' && tab === 'space')
@@ -568,7 +707,7 @@ export function StudyWorkspace(): ReactElement {
   const answer = pendingRun || !run ? null
     : savedMethod.capability === 'iec-thermal-field' && module !== 'report' ? <FemConclusionBar run={run} />
     : module === "selection" && view && !selectionError ? <StudySelection theme={theme} run={run} selectedId={selectedRow?.id} onSelect={selectCandidate} dirty={context.dirty} part="conclusion" />
-    : module === 'ampacity' ? <StudyResults run={shownRun} onSelect={inputProps.onSelect} part="conclusion" />
+    : module === 'ampacity' ? <StudyResults run={shownRun} caseId={activeRun.caseId} onCaseChange={selectCase} onSelect={inputProps.onSelect} part="conclusion" />
     : moduleBehavior.resultConclusion.has(module) ? <SavedRunConclusion run={run} />
         : null;
   // 命令栏：只放“做什么”——保存、运行、交付；最右侧给出当前状态
@@ -594,8 +733,22 @@ export function StudyWorkspace(): ReactElement {
     else if (fieldPath.startsWith("/load_cases") || fieldPath.startsWith("/criteria")) dirtyScopes.add("conditions");
     else dirtyScopes.add("section");
   }
-  const effectiveCaseId = fieldCase || activeRun.caseId;
+  const effectiveCaseId = activeRun.caseId;
   const effectiveCaseLabel = selectedRow?.name || (run && effectiveCaseId ? savedCaseLabel(run, effectiveCaseId) : "");
+  const historicalSnapshotSummary = activeRun.isHistorical
+    ? extractRunSnapshotSummary(
+        run,
+        activeRun.sequence,
+        effectiveCaseId,
+        (catalog.data || []).map(optionalRecord),
+        {
+          hydratedRun: historicalCaseInput.data,
+          inputLoading: historicalCaseInputEnabled && historicalCaseInput.isPending,
+          inputError: Boolean(historicalCaseInput.error),
+          caseLabel: effectiveCaseLabel || undefined,
+        },
+      )
+    : null;
   const activeModuleLabel =
     analyses.find((item) => item.value === currentAnalysis)?.label ||
     definition?.label ||
@@ -620,14 +773,9 @@ export function StudyWorkspace(): ReactElement {
     caseLabel: effectiveCaseLabel,
     isHistorical: activeRun.isHistorical,
   };
-  const flowStepRun =
-    run ??
-    (module === "method-compare" && !study.definition.modules?.["method-compare"]
-      ? activeRun.studyLatestRun
-      : undefined);
   const flowSteps = deriveStudyFlowSteps({
-    preflightData: preflightSnapshot || localPreflight.data,
-    preflightLoading: localPreflight.isPending && !hasCurrentVerifiedRun && !flowStepRun,
+    preflightData: context.dirty ? undefined : (preflightSnapshot || localPreflight.data),
+    preflightLoading: localPreflight.isPending && !hasCurrentVerifiedRun && !run,
     parameterSchema: optionalRecord(activeContract.data?.parameter_schema),
     currentParameters: optionalRecord(activeConfigForCheck?.parameters),
     hasConfiguration: !!activeConfigForCheck,
@@ -635,18 +783,11 @@ export function StudyWorkspace(): ReactElement {
     domain: context.domain,
     dirty: context.dirty,
     dirtyScopes,
-    run: flowStepRun,
-    isHistorical: flowStepRun === run ? activeRun.isHistorical : false,
-    isStaleRun:
-      flowStepRun === run
-        ? activeRun.isStaleRun
-        : Boolean(
-            flowStepRun &&
-              (flowStepRun.freshness === "historical" ||
-                isVersionStale(flowStepRun)),
-          ),
+    run,
+    isHistorical: activeRun.isHistorical,
+    isStaleRun: activeRun.isStaleRun,
     pendingRun,
-    hasCurrentDelivery: !!matchedDeliveryId || (module === "report" && !!search.delivery),
+    hasCurrentDelivery: !!matchedDeliveryId,
     currentModule: module,
     currentView: canvasView,
     currentInspector: search.inspector || "input",
@@ -669,9 +810,17 @@ export function StudyWorkspace(): ReactElement {
       search: { ...currentSearch(), run: "", case: undefined, delivery: "" },
     });
   }
-  function handleMissingField(field: string) {
-    expandInspector();
-    const targetCalc = inputModule ? calculatedModule : module;
+  function handleMissingField(field: string, sourceCalculationModule?: string) {
+    const fallbackCalc =
+      module === "report" ||
+      inputModule ||
+      (module === "method-compare" && !study.definition.modules?.["method-compare"])
+        ? calculatedModule
+        : module;
+    const targetCalc =
+      sourceCalculationModule && sourceCalculationModule !== "report" && !moduleBehavior.input.has(sourceCalculationModule)
+        ? sourceCalculationModule
+        : activeModuleForCheck || fallbackCalc;
     const { module: destination, tab: nextTab } = missingInputDestination(
       field,
       targetCalc,
@@ -682,39 +831,66 @@ export function StudyWorkspace(): ReactElement {
       field.startsWith("/modules/") ||
       field.startsWith("/crosschecks/") ||
       destination === targetCalc;
+    const targetModule =
+      destination === "cable" || destination === "conditions"
+        ? targetCalc
+        : destination;
     const resolvedTab =
-      nextTab === "parameters" || nextTab === "settings"
-        ? studyEntryTab(destination)
+      targetModule !== destination ||
+      nextTab === "parameters" ||
+      nextTab === "settings"
+        ? studyEntryTab(targetModule)
         : nextTab;
+    const targetWorkspaceMethod =
+      isParam &&
+      ["thermal-field", "transient", "sheath-losses", "electrothermal"].includes(
+        targetModule,
+      );
+    const shouldExpandInspector =
+      destination !== "section" && !targetWorkspaceMethod;
+    setCanvasExpanded(true);
+    setDockMax(false);
+    setPendingInspectorFocus({
+      field,
+      expand: shouldExpandInspector,
+      targetModule,
+      targetTab: resolvedTab,
+    });
     void navigate({
-      params: { sid, module: destination, tab: resolvedTab },
+      params: { sid, module: targetModule, tab: resolvedTab },
       search: {
         ...currentSearch(),
         run: "",
         case: undefined,
         delivery: "",
-        ...(destination === "cable" ? { view: "cable" as const } : {}),
+        ...(destination === "cable"
+          ? { view: "cable" as const }
+          : destination === "section"
+            ? { view: "section" as const }
+            : {}),
         inspector: isParam ? "method" : "input",
       },
-    }).then(() => {
-      if (field) focusPreflightField(field, context.domain || workspace.domain);
     });
   }
   function handleSelectFlowStep(step: StudyFlowStep) {
     if (step.firstMissingPath) {
-      handleMissingField(step.firstMissingPath);
+      handleMissingField(step.firstMissingPath, step.firstMissingModule);
       return;
     }
     if (step.id === "cable") {
-      expandInspector();
       setCanvasExpanded(true);
       setDockMax(false);
       const firstCable = context.domain?.cable_types?.[0]?.id;
+      const targetTab = studyEntryTab(currentAnalysis);
+      setPendingInspectorFocus({
+        field: firstCable ? `/cable_types/${firstCable}/rating/u0` : "",
+        expand: true,
+        targetModule: currentAnalysis,
+        targetTab,
+      });
       void navigate({
-        params: { sid, module: currentAnalysis, tab: studyEntryTab(currentAnalysis) },
+        params: { sid, module: currentAnalysis, tab: targetTab },
         search: { ...currentSearch(), view: "cable", inspector: "input" },
-      }).then(() => {
-        if (firstCable) focusPreflightField(`/cable_types/${firstCable}/rating/u0`, context.domain);
       });
       return;
     }
@@ -728,31 +904,42 @@ export function StudyWorkspace(): ReactElement {
       return;
     }
     if (step.id === "conditions") {
-      expandInspector();
       const firstLoad = context.domain?.load_cases?.[0];
       const firstCircuit = firstLoad ? Object.keys(firstLoad.currents || {})[0] : "";
+      const targetTab = studyEntryTab(currentAnalysis);
+      setPendingInspectorFocus({
+        field:
+          firstLoad && firstCircuit
+            ? `/load_cases/${firstLoad.id}/currents/${firstCircuit}`
+            : "",
+        scrollId:
+          firstLoad && firstCircuit ? undefined : "inspector-conditions",
+        expand: true,
+        targetModule: currentAnalysis,
+        targetTab,
+      });
       void navigate({
-        params: { sid, module: currentAnalysis, tab: studyEntryTab(currentAnalysis) },
+        params: { sid, module: currentAnalysis, tab: targetTab },
         search: { ...currentSearch(), inspector: "input" },
-      }).then(() => {
-        if (firstLoad && firstCircuit) {
-          focusPreflightField(`/load_cases/${firstLoad.id}/currents/${firstCircuit}`, context.domain);
-        } else {
-          document.getElementById("inspector-conditions")?.scrollIntoView({ block: "nearest" });
-        }
       });
       return;
     }
     if (step.id === "calculation") {
+      const targetTab = studyEntryTab(currentAnalysis);
       if (!run) {
-        expandInspector();
+        setPendingInspectorFocus({
+          field: "",
+          expand: true,
+          targetModule: currentAnalysis,
+          targetTab,
+        });
         void navigate({
-          params: { sid, module: currentAnalysis, tab: studyEntryTab(currentAnalysis) },
+          params: { sid, module: currentAnalysis, tab: targetTab },
           search: { ...currentSearch(), inspector: methodPanel ? "method" : "input" },
         });
       } else {
         void navigate({
-          params: { sid, module: currentAnalysis, tab: studyEntryTab(currentAnalysis) },
+          params: { sid, module: currentAnalysis, tab: targetTab },
           search: currentSearch(),
         });
       }
@@ -837,6 +1024,12 @@ export function StudyWorkspace(): ReactElement {
       methodPanel={methodPanel}
       document={canvasDocument}
       historical={viewingOldInput}
+      inputStatus={viewingOldInput ? savedCaseResolution.status : "ready"}
+      onRetryInput={
+        viewingOldInput && historicalCaseInputEnabled
+          ? () => void historicalCaseInput.refetch()
+          : undefined
+      }
       selection={inputSelection}
       candidate={module === "selection" && selectedRow ? { title: selectedRow.name, groups: selectedProperties(selectedRow) } : undefined}
       method={methodInfo}
@@ -1101,6 +1294,8 @@ export function StudyWorkspace(): ReactElement {
               ) : canvasView === 'field' && needsFieldProjection && fieldProjection.isPending ? <LoadingState title="正在读取保存场图" />
                 : canvasView === 'field' && fieldProjection.error ? <ErrorState title="场图读取失败" description={message(fieldProjection.error)} action={<Button onClick={() => void fieldProjection.refetch()}>重新读取</Button>} />
                 : canvasView === 'field' ? <InlineEmpty title="该保存运行没有温度场" />
+                : viewingOldInput && savedCaseResolution.status === "loading" ? <LoadingState title="正在读取该工况保存输入" />
+                : viewingOldInput && savedCaseResolution.status === "unavailable" ? <ErrorState title="该工况输入未取得" description="保存工况输入缺失或未通过摘要核验，不能显示基础模型作为替代。" action={historicalCaseInputEnabled ? <Button onClick={() => void historicalCaseInput.refetch()}>重新读取</Button> : undefined} />
                 : needsDrawingInput && drawingInput.isFetching && !drawingInput.data ? <LoadingState title="正在读取保存工况的模型输入" />
                 : needsDrawingInput && drawingInput.error ? <ErrorState description={message(drawingInput.error)} action={<Button onClick={() => void drawingInput.refetch()}>重新读取</Button>} />
                 : savedCandidateDrawing && !drawingDocument ? <ErrorState title="保存候选模型不可用" description="所选工况没有可核对的模型输入，不能显示当前工程作为替代。" action={<Button onClick={() => void drawingInput.refetch()}>重新读取</Button>} /> : (
@@ -1142,9 +1337,9 @@ export function StudyWorkspace(): ReactElement {
               {recalculate}
             </div>
           )}
-          {activeRun.isHistorical && activeRun.snapshotSummary && (
+          {activeRun.isHistorical && historicalSnapshotSummary && (
             <RunSnapshotSummaryCard
-              summary={activeRun.snapshotSummary}
+              summary={historicalSnapshotSummary}
               onReturnToLatest={activeRun.canReturnToLatest ? returnToLatestRun : undefined}
             />
           )}
@@ -1193,6 +1388,20 @@ export function StudyWorkspace(): ReactElement {
           ) : inputModule ? (
             run?.integrity !== "verified" ? (
               <ErrorState description="固定运行输入未通过完整性校验" />
+            ) : snapshotInput && savedCaseResolution.status === "loading" ? (
+              <LoadingState title="正在读取该工况保存输入" />
+            ) : snapshotInput && savedCaseResolution.status === "unavailable" ? (
+              <ErrorState
+                title="该工况输入未取得"
+                description="保存工况输入缺失或未通过摘要核验，不能显示基础模型作为替代。"
+                action={
+                  historicalCaseInputEnabled ? (
+                    <Button onClick={() => void historicalCaseInput.refetch()}>
+                      重新读取
+                    </Button>
+                  ) : undefined
+                }
+              />
             ) : module === "cable" ? (
               <CableInputs {...inputProps} />
             ) : module === "conditions" ? (
@@ -1222,10 +1431,11 @@ export function StudyWorkspace(): ReactElement {
             <StudyValidation run={run} />
           ) : ["selection", "ampacity"].includes(module) && tab === "detail" ? (
             <StudyHeatDetail
-              key={`${run?.id || "none"}-${selectedRow?.id || ""}`}
+              key={`${run?.id || "none"}-${activeRun.caseId}`}
               run={run}
               cases={(view?.rows || []).map((row) => ({ id: row.id, label: row.name }))}
-              initialCase={selectedRow?.id || view?.recommendation?.id}
+              initialCase={activeRun.caseId}
+              onCaseChange={selectCase}
             />
           ) : !run && ["transient", "sheath-losses"].includes(module) && !moduleConfiguration(study.definition, module) ? (
             <SimulationSetup module={module} />
@@ -1251,7 +1461,7 @@ export function StudyWorkspace(): ReactElement {
               "sheath-losses",
               "electrothermal",
             ].includes(module) ? (
-            <StudyResults run={run} onSelect={inputProps.onSelect} onAskAgent={handleAskAgent} part="details" emptyState={startGuideEmptyState} />
+            <StudyResults run={run} caseId={activeRun.caseId} onCaseChange={selectCase} onSelect={inputProps.onSelect} onAskAgent={handleAskAgent} part="details" emptyState={startGuideEmptyState} />
           ) : module === "selection" && tab === "results" ? (
             selectionError ? (
               <ErrorState
@@ -1304,9 +1514,10 @@ export function StudyWorkspace(): ReactElement {
                   replace: true,
                 })
               }
-              onDelivery={(id) =>
-                navigate({ search: previous => ({ ...previous, delivery: id, generate: false }), replace: true })
-              }
+              onDelivery={(id) => {
+                void workspaceDeliveries.refetch();
+                return navigate({ search: previous => ({ ...previous, delivery: id, generate: false }), replace: true });
+              }}
             />
           ) : (
             <EmptyState
