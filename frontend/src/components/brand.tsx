@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { preferences } from '@/lib/preferences';
 import { Button } from './ui/button';
-import intro from '@/assets/brand/logo-intro.mp4';
 
-const INTRO_SEEN_KEY = 'cablesim:brand-intro-seen';
-const INTRO_MAX_MS = 1800;
-const INTRO_REDUCED_MS = 800;
+export const INTRO_SEEN_KEY = 'cablesim:brand-intro-seen';
+export const INTRO_TOTAL_MS = 1400;
+export const INTRO_REDUCED_MS = 300;
+
+let sessionSeen = false;
 
 const STRANDS = [0, 60, 120, 180, 240, 300].map(angle => {
   const r = (angle * Math.PI) / 180;
@@ -22,21 +23,27 @@ export function isBrandReducedMotion(): boolean {
   );
 }
 
-function hasSeenBrandIntro(): boolean {
-  if (typeof window === 'undefined') return true;
+export function hasSeenBrandIntro(storage: Pick<Storage, 'getItem'> | undefined = typeof window !== 'undefined' ? window.sessionStorage : undefined): boolean {
+  if (!storage && typeof window === 'undefined') return true;
+  if (sessionSeen) return true;
   try {
-    return window.localStorage.getItem(INTRO_SEEN_KEY) === '1';
+    return storage?.getItem(INTRO_SEEN_KEY) === '1';
   } catch {
-    return true;
+    return sessionSeen;
   }
 }
 
-function markBrandIntroSeen(): void {
+export function markBrandIntroSeen(storage: Pick<Storage, 'setItem'> | undefined = typeof window !== 'undefined' ? window.sessionStorage : undefined): void {
+  sessionSeen = true;
   try {
-    if (typeof window !== 'undefined') window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    storage?.setItem(INTRO_SEEN_KEY, '1');
   } catch {
-    /* Private browsing: keep session-only dismissal. */
+    /* Private browsing: keep session-only dismissal in memory. */
   }
+}
+
+export function resetBrandIntroMemory(): void {
+  sessionSeen = false;
 }
 
 /** 品牌标记：电缆截面 + 信号线，颜色只取 --brand-* 与 --conductor 令牌，随主题切换。 */
@@ -72,13 +79,10 @@ export function BrandLogo({ theme, compact = false }: { theme: 'light' | 'dark';
   </Link>;
 }
 
-/** 首次进入应用的品牌开屏：≤ 2s，可跳过，prefers-reduced-motion 时直接显示静态 logo。 */
+/** 首次进入应用的品牌开屏：全窗口底色、淡入→停留→淡出 ≤ 1.6s、右下角跳过、同一会话只播一次。 */
 export function BrandIntro({ theme }: { theme: 'light' | 'dark' }) {
   const [visible, setVisible] = useState(() => !hasSeenBrandIntro());
   const [reduced, setReduced] = useState(isBrandReducedMotion);
-  const [videoFailed, setVideoFailed] = useState(false);
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const cardRef = useRef<HTMLDivElement>(null);
   const dismiss = useCallback(() => {
     markBrandIntroSeen();
     setVisible(false);
@@ -90,64 +94,41 @@ export function BrandIntro({ theme }: { theme: 'light' | 'dark' }) {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
     const syncReduced = () => setReduced(isBrandReducedMotion());
     media.addEventListener('change', syncReduced);
-    const timer = window.setTimeout(dismiss, reduced ? INTRO_REDUCED_MS : INTRO_MAX_MS);
+    const timer = window.setTimeout(dismiss, reduced ? INTRO_REDUCED_MS : INTRO_TOTAL_MS);
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         dismiss();
       }
     };
-    const onPointer = (event: PointerEvent) => {
-      if (cardRef.current && !cardRef.current.contains(event.target as Node)) {
-        dismiss();
-      }
-    };
     window.addEventListener('keydown', onKey, true);
-    window.addEventListener('pointerdown', onPointer, true);
     return () => {
       window.clearTimeout(timer);
       media.removeEventListener('change', syncReduced);
       window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('pointerdown', onPointer, true);
     };
   }, [visible, reduced, dismiss]);
 
-  useEffect(() => {
-    const element = videoRef.current;
-    if (!visible || reduced || videoFailed || theme === 'dark' || !element) return;
-    element.playbackRate = 2.0;
-    element.play().catch(() => setVideoFailed(true));
-  }, [visible, reduced, videoFailed, theme]);
-
   if (!visible) return null;
-  const staticOnly = reduced || videoFailed || theme === 'dark';
 
   return (
-    <div className="brand-intro" role="region" aria-label="品牌开屏" data-static={staticOnly ? 'true' : undefined}>
-      <div ref={cardRef} className="brand-intro-card">
-        {staticOnly ? (
-          <div className="brand-intro-static">
-            <BrandMark className="brand-intro-mark" />
-            <span className="brand-intro-wordmark">Cable<span>Sim</span>Pro</span>
-          </div>
-        ) : (
-          <video
-            ref={videoRef}
-            className="brand-intro-video"
-            src={intro}
-            muted
-            playsInline
-            preload="auto"
-            aria-label="CableSimPro 品牌动效"
-            onLoadedMetadata={event => { event.currentTarget.playbackRate = 2.0; }}
-            onEnded={dismiss}
-            onError={() => setVideoFailed(true)}
-          />
-        )}
-        <Button variant="ghost" size="compact" className="brand-intro-skip" onClick={dismiss}>
-          跳过
-        </Button>
+    <div
+      className="brand-intro"
+      role="region"
+      aria-label="品牌开屏"
+      data-theme={theme}
+      data-reduced={reduced ? 'true' : undefined}
+    >
+      <div className="brand-intro-center">
+        <BrandMark className="brand-intro-mark" />
+        <span className="brand-intro-name">CableSimPro</span>
+        <span className="brand-intro-progress" aria-hidden="true">
+          <span className="brand-intro-progress-bar" />
+        </span>
       </div>
+      <Button variant="ghost" size="compact" className="brand-intro-skip" onClick={dismiss}>
+        跳过
+      </Button>
     </div>
   );
 }

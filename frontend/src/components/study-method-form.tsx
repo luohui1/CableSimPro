@@ -171,6 +171,8 @@ export function StudyMethodForm({
           ].join(":"),
           label:
             text(entry.name) + " · " + text(cap.title) + " · " + method.version,
+          description:
+            text(entry.name) + " · " + text(cap.title),
           method,
         },
       ];
@@ -189,6 +191,8 @@ export function StudyMethodForm({
         displayName(configuration.method.plugin_id) +
         " · 保存版本 " +
         configuration.method.version,
+      description:
+        displayName(configuration.method.plugin_id) + " · 保存版本",
       method: configuration.method,
     });
   const root = contract?.parameter_schema || {};
@@ -215,7 +219,7 @@ export function StudyMethodForm({
           <SelectContent>{available.map(item=><SelectItem key={item.value} value={item.value}>{displayText(item.label)}</SelectItem>)}</SelectContent>
         </Select>
       </div>
-      <p id={`${methodId}-name`} className="study-method-current-name">{displayText(available.find(item=>item.value===savedKey)!.label)}</p>
+      <p id={`${methodId}-name`} className="study-method-current-name">{displayText(available.find(item=>item.value===savedKey)!.description)}</p>
       {!!error && (
         <ErrorState
           title="方法参数定义不可用"
