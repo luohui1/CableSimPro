@@ -34,11 +34,11 @@ export const VIDEOS: Record<VideoKind, VideoSpec> = {
   overview: {
     kind: 'overview',
     num: '01',
-    tabLabel: '平台全链路总览',
+    tabLabel: '云端账户与 AI 模型',
     windowTitle: 'demo / product-overview.mp4',
-    title: '平台实机总览：型号设计、载流量校核、Agent 协同与电缆热模型',
-    duration: '02:00.3',
-    summary: '串联厂家 Excel 结构表入库、全系列核对与规格书、110 kV 直埋敏感性对比、Agent 受控提案审阅及 5×5 电缆热模型验证矩阵。',
+    title: '平台实机总览：首页、云端账户与 AI 模型设置',
+    duration: '02:00',
+    summary: '从首页进入账户页，查看云端账户状态、AI 与超算额度和网关连通性，再在设置中确认 Agent 由云端账户提供的模型。',
     slug: 'product-overview',
     poster: overviewCover,
     docHref: '/docs/',
@@ -49,9 +49,9 @@ export const VIDEOS: Record<VideoKind, VideoSpec> = {
     num: '02',
     tabLabel: '制造企业快速上手',
     windowTitle: 'quickstart / factory-walkthrough.mp4',
-    title: '制造企业实操：从厂家 Excel 结构表到正式产品规格书',
-    duration: '03:00.6',
-    summary: '五步向导导入 YJV22 结构表、逐项核查原表行号、11 个规格批量国标核对与载流量计算、3×240 缺项明确拦截及 3×300 多章节规格书导出。',
+    title: '制造企业实操：导入结构表、批量核对与载流量计算',
+    duration: '03:01',
+    summary: '导入人民电缆示例结构表的表3 YJV22，核对列映射与系列声明后保存 11 个草稿规格；批量国标核对与 IEC 载流量计算中 3×50 超出 IEC 图 6 适用范围被明确拒算，3×240 得到 479.4 A，并查看草稿规格书。',
     slug: 'quickstart-factory',
     poster: factoryCover,
     docHref: '/docs/quickstart/factory/',
@@ -63,8 +63,8 @@ export const VIDEOS: Record<VideoKind, VideoSpec> = {
     tabLabel: '科研院所快速上手',
     windowTitle: 'quickstart / research-walkthrough.mp4',
     title: '科研院所实操：110 kV 品字形直埋载流量校核、敏感性对比与计算书',
-    duration: '02:10.4',
-    summary: '锁定型号版本新建研究，预检求解 944.8 A，修改土壤热阻率至 1.5 K·m/W 重算 801.1 A，双列核对 SI 输入差异并在线预览下载 PDF 计算书。',
+    duration: '02:10',
+    summary: '新建 110 kV 品字形直埋载流量研究，预检并运行得到 944.8 A；土壤热阻率改为 1.5 K·m/W 后重算得到 801.1 A，对比两次运行的输入与结果差异，并预览、下载 PDF 计算书。',
     slug: 'quickstart-research',
     poster: researchCover,
     docHref: '/docs/quickstart/research/',
@@ -75,9 +75,9 @@ export const VIDEOS: Record<VideoKind, VideoSpec> = {
     num: '04',
     tabLabel: 'AI 工程智能体实操',
     windowTitle: 'guide / agent-walkthrough.mp4',
-    title: '工程智能体（Agent）实操：只读快照调取、待审提案卡与四级签栏计算书',
-    duration: '02:03.3',
-    summary: '演示只读工具调取保存运行 748.3 A、“待你审阅”字段级修改卡片、拒绝原因抽屉、人工单步接受重算及带独立追溯页的正式 PDF 计算书。',
+    title: '工程智能体（Agent）实操：解释两次保存运行的载流量变化',
+    duration: '02:03',
+    summary: '在研究页打开 Agent，用云端模型基于本研究两次保存运行解释允许电流从 944.8 A 降到 801.1 A 的原因；Agent 只读取和解释，写入或重算需人工确认。',
     slug: 'guide-agent',
     poster: agentCover,
     docHref: '/docs/guide/agent/',
@@ -109,7 +109,7 @@ function PlayerSurface({ spec }: { spec: VideoSpec }) {
           className="block h-full w-full bg-black object-contain"
         >
           <source src={mp4Url} type="video/mp4" />
-          <track kind="subtitles" srcLang="zh-CN" label="简体中文" src={vttUrl} default />
+          <track kind="subtitles" srcLang="zh-CN" label="简体中文" src={vttUrl} />
         </video>
       ) : (
         <button
