@@ -20,14 +20,18 @@ const WIDTH_KEY = 'cablesim:shell:sidebar-width-px';
 const MIN_WIDTH = 220, MAX_WIDTH = 400, COMPACT_VIEWPORT = 1440;
 // 没调过宽度时按屏幕给默认值：大屏宽一些，工程与型号名称少截断
 const defaultWidth = () => (typeof window !== 'undefined' && window.innerWidth >= 1600 ? 280 : 240);
-const defaultCollapsed = () => {
+function readStored(key: string) { try { return typeof window !== 'undefined' ? window.localStorage.getItem(key) : null; } catch { return null; } }
+function store(key: string, value: string) { try { if (typeof window !== 'undefined') window.localStorage.setItem(key, value); } catch { /* 隐私模式下只保留本次会话 */ } }
+function readStoredCollapsed(): boolean | null {
   const stored = readStored(COLLAPSED_KEY);
-  if (stored === 'true' || stored === 'false') return stored === 'true';
+  return stored === 'true' || stored === 'false' ? stored === 'true' : null;
+}
+const defaultCollapsed = () => {
+  const stored = readStoredCollapsed();
+  if (stored !== null) return stored;
   return typeof window !== 'undefined' && window.innerWidth < COMPACT_VIEWPORT;
 };
 const clampWidth = (value: number) => Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, value)) / 4) * 4;
-function readStored(key: string) { try { return localStorage.getItem(key); } catch { return null; } }
-function store(key: string, value: string) { try { localStorage.setItem(key, value); } catch { /* 隐私模式下只保留本次会话 */ } }
 
 /** 宽度以 4px 级距写 data 属性；样式与 tokens 保留在 CSS，拖拽不重渲染内容。 */
 function applyWidth(element: HTMLElement | null, width: number) {
@@ -49,13 +53,14 @@ export function ShellLayout() {
   }, [queryClient, idle]);
   // 首帧同步读出收起状态和宽度（未手动指定时，<1440px 默认折叠全局侧栏），不在 effect 里跳帧。
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
+  const manualCollapsed = useRef(readStoredCollapsed() !== null);
   const [animating, setAnimating] = useState(false);
   const width = useRef(clampWidth(Number(readStored(WIDTH_KEY)) || defaultWidth()));
   useLayoutEffect(() => applyWidth(shell.current, width.current), []);
   useEffect(() => {
     const media = window.matchMedia(`(max-width: ${COMPACT_VIEWPORT - 1}px)`);
     const syncViewport = () => {
-      if (readStored(COLLAPSED_KEY) === null) setCollapsed(media.matches);
+      if (!manualCollapsed.current && readStoredCollapsed() === null) setCollapsed(media.matches);
     };
     media.addEventListener('change', syncViewport);
     window.addEventListener('resize', syncViewport);
@@ -66,6 +71,7 @@ export function ShellLayout() {
   }, []);
   // 过渡只在用户主动开合的那一次加上，平时不挂，窗口缩放不会触发一串中间尺寸。
   const toggle = useCallback(() => {
+    manualCollapsed.current = true;
     setAnimating(true);
     setCollapsed(value => { store(COLLAPSED_KEY, String(!value)); return !value; });
     window.setTimeout(() => setAnimating(false), 260);

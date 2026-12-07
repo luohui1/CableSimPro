@@ -284,11 +284,12 @@ export function StudyWorkspace(): ReactElement {
   const [explorerCollapsed, setExplorerCollapsed] = useState(() => panelLayout.defaultLayout?.explorer === 0);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(() => panelLayout.defaultLayout?.inspector === 0);
   useEffect(() => {
-    if ((search.inspector === "method" || search.inspector === "agent" || inputSelection) && inspectorRef.current?.isCollapsed()) {
-      inspectorRef.current.expand();
-      setInspectorCollapsed(false);
+    const panel = inspectorRef.current;
+    if (hasInspector && (search.inspector === "method" || search.inspector === "agent" || inputSelection) && panel?.isCollapsed()) {
+      panel.expand();
+      setInspectorCollapsed(panel.isCollapsed());
     }
-  }, [search.inspector, inputSelection, inspectorRef]);
+  }, [hasInspector, search.inspector, inputSelection, inspectorRef]);
   const candidateInput = snapshotInput && sectionTable && selectionContext;
   const sectionCaseInput = useQuery({
     queryKey: ['drawing-saved-input', run?.id, fieldCase],
@@ -601,11 +602,10 @@ export function StudyWorkspace(): ReactElement {
                   if (!panel) return;
                   if (panel.isCollapsed()) {
                     panel.expand();
-                    setExplorerCollapsed(false);
                   } else {
                     panel.collapse();
-                    setExplorerCollapsed(true);
                   }
+                  setExplorerCollapsed(panel.isCollapsed());
                 }}
               >
                 工程树
@@ -622,11 +622,10 @@ export function StudyWorkspace(): ReactElement {
                     if (!panel) return;
                     if (panel.isCollapsed()) {
                       panel.expand();
-                      setInspectorCollapsed(false);
                     } else {
                       panel.collapse();
-                      setInspectorCollapsed(true);
                     }
+                    setInspectorCollapsed(panel.isCollapsed());
                   }}
                 >
                   检查器
@@ -660,10 +659,22 @@ export function StudyWorkspace(): ReactElement {
               orientation="horizontal"
               className="workbench-frame study-resizable-frame"
               defaultLayout={panelLayout.defaultLayout}
+              onLayoutChange={(layout) => {
+                if (typeof layout.explorer === "number") {
+                  setExplorerCollapsed(explorerRef.current ? explorerRef.current.isCollapsed() : layout.explorer === 0);
+                }
+                if (typeof layout.inspector === "number") {
+                  setInspectorCollapsed(inspectorRef.current ? inspectorRef.current.isCollapsed() : layout.inspector === 0);
+                }
+              }}
               onLayoutChanged={(layout, meta) => {
                 panelLayout.onLayoutChanged(layout, meta);
-                if (typeof layout.explorer === "number") setExplorerCollapsed(layout.explorer === 0);
-                if (typeof layout.inspector === "number") setInspectorCollapsed(layout.inspector === 0);
+                if (typeof layout.explorer === "number") {
+                  setExplorerCollapsed(explorerRef.current ? explorerRef.current.isCollapsed() : layout.explorer === 0);
+                }
+                if (typeof layout.inspector === "number") {
+                  setInspectorCollapsed(inspectorRef.current ? inspectorRef.current.isCollapsed() : layout.inspector === 0);
+                }
               }}
             >
               <ResizablePanel
@@ -675,7 +686,7 @@ export function StudyWorkspace(): ReactElement {
                 collapsible
                 collapsedSize={0}
                 inert={explorerCollapsed || undefined}
-                onResize={(size) => setExplorerCollapsed(size.inPixels < 4)}
+                onResize={(size) => setExplorerCollapsed(explorerRef.current ? explorerRef.current.isCollapsed() : size.inPixels < 4)}
               >
                 <ProjectExplorer workspaceId={study.workspace} projectName={projectName} document={savedCandidateDrawing ? drawingDocument : canvasDocument} modelLabel={savedCandidateDrawing ? '保存候选模型（只读）' : viewingOldInput ? '历史运行模型' : independentInput ? '本研究模型（独立输入）' : '工程模型'} activeStudy={sid} activeRow={study} activeState={presentation} activeModelSearch={selectionContext && run && fieldCase ? { run: text(run.id), case: fieldCase } : undefined} view={showCanvas ? canvasView : ""} theme={theme} onCreate={() => setCreating(true)} />
               </ResizablePanel>
@@ -944,7 +955,7 @@ export function StudyWorkspace(): ReactElement {
                     collapsible
                     collapsedSize={0}
                     inert={inspectorCollapsed || undefined}
-                    onResize={(size) => setInspectorCollapsed(size.inPixels < 4)}
+                    onResize={(size) => setInspectorCollapsed(inspectorRef.current ? inspectorRef.current.isCollapsed() : size.inPixels < 4)}
                   >
                     {inspectorNode}
                   </ResizablePanel>

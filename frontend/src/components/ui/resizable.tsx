@@ -15,11 +15,27 @@ import {
 } from "react-resizable-panels";
 import { cn } from "@/lib/cn";
 
-function isFiniteNumberArray(value: unknown): value is number[] {
+const LAYOUT_TOTAL_PERCENT = 100;
+const LAYOUT_TOTAL_TOLERANCE = 0.5;
+
+function isValidLayoutRatios(entries: ReadonlyArray<readonly [string, unknown]>): boolean {
+  if (entries.length === 0) return false;
+  let total = 0;
+  let workspaceSize: number | undefined;
+  const seen = new Set<string>();
+  for (const [id, size] of entries) {
+    if (id.length === 0 || seen.has(id)) return false;
+    if (typeof size !== "number" || !Number.isFinite(size) || size < 0) {
+      return false;
+    }
+    seen.add(id);
+    total += size;
+    if (id === "workspace") workspaceSize = size;
+  }
   return (
-    Array.isArray(value) &&
-    value.length > 0 &&
-    value.every((item) => typeof item === "number" && Number.isFinite(item))
+    Math.abs(total - LAYOUT_TOTAL_PERCENT) <= LAYOUT_TOTAL_TOLERANCE &&
+    workspaceSize !== undefined &&
+    workspaceSize > 0
   );
 }
 
@@ -27,23 +43,30 @@ function isFiniteNumberArray(value: unknown): value is number[] {
  * react-resizable-panels@4.24.0 useDefaultLayout stores Layout objects (Record<panelId, number>)
  * and migrates legacy v2/v3 objects (Record<panelIdsCsv, { layout: number[] }>).
  */
-function isValidStoredLayout(value: unknown): boolean {
+export function isValidStoredLayout(value: unknown): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
   }
   const entries = Object.entries(value);
   if (entries.length === 0) return false;
-  if (entries.every(([id, size]) => id.length > 0 && typeof size === "number" && Number.isFinite(size))) {
-    return true;
+  if (entries.every(([, item]) => typeof item === "number")) {
+    return isValidLayoutRatios(entries);
   }
-  return entries.every(
-    ([id, item]) =>
-      id.length > 0 &&
-      typeof item === "object" &&
-      item !== null &&
-      !Array.isArray(item) &&
-      isFiniteNumberArray((item as { layout?: unknown }).layout),
-  );
+  return entries.every(([idCsv, item]) => {
+    if (
+      idCsv.length === 0 ||
+      typeof item !== "object" ||
+      item === null ||
+      Array.isArray(item)
+    ) {
+      return false;
+    }
+    const layout = (item as { layout?: unknown }).layout;
+    if (!Array.isArray(layout)) return false;
+    const panelIds = idCsv.split(",");
+    if (panelIds.length !== layout.length) return false;
+    return isValidLayoutRatios(panelIds.map((id, index) => [id, layout[index]] as const));
+  });
 }
 
 export const safeLayoutStorage: LayoutStorage = {

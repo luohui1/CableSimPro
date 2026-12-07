@@ -116,10 +116,67 @@ test('StudyWorkspace 与 StudyEntry 的所有 React Hook 均位于任何条件 r
 function installMinimalDom() {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   globalThis.HTMLIFrameElement = class HTMLIFrameElement {};
+  globalThis.Node = {
+    DOCUMENT_POSITION_DISCONNECTED: 1,
+    DOCUMENT_POSITION_PRECEDING: 2,
+    DOCUMENT_POSITION_FOLLOWING: 4,
+  };
   globalThis.MutationObserver = class MutationObserver {
     observe() {}
     disconnect() {}
     takeRecords() { return []; }
+  };
+  const resizeObservers = new Set();
+  globalThis.ResizeObserver = class ResizeObserver {
+    constructor(callback) {
+      this._cb = callback;
+      this._targets = new Set();
+      resizeObservers.add(this);
+    }
+    observe(target) { this._targets.add(target); }
+    unobserve(target) { this._targets.delete(target); }
+    disconnect() { this._targets.clear(); resizeObservers.delete(this); }
+  };
+  globalThis.__PANEL_GROUP_WIDTH__ = 1300;
+  globalThis.__NOTIFY_PANEL_GROUP_RESIZE__ = () => {
+    for (const observer of [...resizeObservers]) {
+      const entries = [...observer._targets].map(target => ({
+        target,
+        borderBoxSize: [{ inlineSize: target.offsetWidth, blockSize: target.offsetHeight }],
+      }));
+      if (entries.length > 0) observer._cb(entries);
+    }
+  };
+  globalThis.getComputedStyle = () => ({
+    display: 'flex',
+    direction: 'ltr',
+    fontSize: '16px',
+    zIndex: '0',
+    getPropertyValue: () => '0',
+  });
+  globalThis.matchMedia = () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  const panelWeight = (panel) => {
+    const fg = Number.parseFloat(panel.style?.flexGrow);
+    if (Number.isFinite(fg)) return fg;
+    const fb = Number.parseFloat(panel.style?.flexBasis);
+    if (Number.isFinite(fb)) return fb;
+    return 1;
+  };
+  const rootOf = (node) => {
+    let cur = node;
+    while (cur?.parentNode) cur = cur.parentNode;
+    return cur;
+  };
+  const flattenSubtree = (node, out = []) => {
+    out.push(node);
+    for (const child of node.children || []) {
+      if (child && typeof child === 'object') flattenSubtree(child, out);
+    }
+    return out;
   };
   const makeNode = (tag) => ({
     nodeType: 1,
@@ -132,6 +189,46 @@ function installMinimalDom() {
     children: [],
     parentNode: null,
     _text: '',
+    get offsetHeight() { return 768; },
+    get offsetTop() { return 0; },
+    get offsetWidth() {
+      const groupWidth = globalThis.__PANEL_GROUP_WIDTH__ ?? 1300;
+      if (this.attributes.has('data-group')) return groupWidth;
+      if (this.attributes.has('data-panel') && this.parentNode?.attributes?.has('data-group')) {
+        const panels = this.parentNode.children.filter(c => c?.attributes?.has('data-panel'));
+        const weights = panels.map(panelWeight);
+        const total = weights.reduce((sum, w) => sum + w, 0);
+        const idx = panels.indexOf(this);
+        if (idx === -1) return 0;
+        return total > 0 ? (weights[idx] / total) * groupWidth : groupWidth / Math.max(1, panels.length);
+      }
+      return groupWidth;
+    },
+    get offsetLeft() {
+      if (this.attributes.has('data-panel') && this.parentNode?.attributes?.has('data-group')) {
+        const panels = this.parentNode.children.filter(c => c?.attributes?.has('data-panel'));
+        const idx = panels.indexOf(this);
+        let left = 0;
+        for (let i = 0; i < idx; i++) left += panels[i].offsetWidth;
+        return left;
+      }
+      return 0;
+    },
+    getBoundingClientRect() {
+      const left = this.offsetLeft;
+      const width = this.offsetWidth;
+      return { left, top: 0, width, height: 768, right: left + width, bottom: 768, x: left, y: 0 };
+    },
+    compareDocumentPosition(other) {
+      if (!other || other === this) return 0;
+      const root = rootOf(this);
+      if (!root || root !== rootOf(other)) return 1;
+      const order = flattenSubtree(root);
+      const a = order.indexOf(this);
+      const b = order.indexOf(other);
+      if (a === -1 || b === -1) return 1;
+      return a < b ? 4 : 2;
+    },
     get textContent() {
       return this._text + this.children.map(c => (c.nodeType === 3 ? c.nodeValue : c.textContent)).join('');
     },
@@ -326,15 +423,20 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
       export const ConditionsInputs = () => null;
       export const SectionInputs = () => null;
       export const StudyMethodForm = () => React.createElement('div', null, 'method-form');
-      export const StudyResults = ({ run, part }) =>
-        React.createElement('div', null, run ? 'results-' + part + ':' + run.id : 'results-empty');
+      export const StudyResults = ({ run, part, onSelect }) =>
+        React.createElement('div', null,
+          run ? 'results-' + part + ':' + run.id : 'results-empty',
+          part === 'details' && onSelect
+            ? React.createElement('button', {
+                type: 'button',
+                'data-testid': 'select-input-btn',
+                onClick: () => onSelect({ kind: 'cable', index: 0 }),
+              }, '选中电缆输入')
+            : null);
       export const SimulationSetup = () => null;
       export const StudyRunControl = () => React.createElement('button', null, '预检并运行');
       export const StudyPhysicsComparison = () => null;
       export const WorkbenchSplitter = () => null;
-      export const ResizablePanelGroup = ({ children }) => React.createElement('div', null, children);
-      export const ResizablePanel = ({ children }) => React.createElement('div', null, children);
-      export const ResizableHandle = () => null;
     `],
   ]);
 
@@ -396,7 +498,6 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
           const key = normalized.startsWith(srcPrefix)
             ? '@/' + normalized.slice(srcPrefix.length)
             : normalized;
-          if (key === '@/components/ui/resizable') return '\0virtual:resizable-with-real-hooks';
           if (id === '@tanstack/react-router') return '\0virtual:tanstack-router-shell';
           if (key === '@/components/workbench-sidebar') return '\0virtual:workbench-sidebar-shell';
           if (redirectedImports.has(key)) return '\0' + redirectedImports.get(key);
@@ -417,51 +518,10 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
           if (id === 'virtual:workbench-sidebar-shell' || id === '\0virtual:workbench-sidebar-shell') {
             return `
               import React from 'react';
-              export const WorkbenchSidebar = () =>
+              export const WorkbenchSidebar = ({ onCollapse }) =>
                 React.createElement('aside', { className: 'workbench-sidebar', 'aria-label': '导航' },
+                  React.createElement('button', { type: 'button', 'aria-label': '侧栏切换', 'data-testid': 'sidebar-collapse-btn', onClick: () => onCollapse?.() }, '侧栏'),
                   React.createElement('button', { type: 'button', 'aria-label': '新建', 'data-testid': 'sidebar-new-btn' }, '新建'));
-            `;
-          }
-          if (id === 'virtual:resizable-with-real-hooks' || id === '\0virtual:resizable-with-real-hooks') {
-            return `
-              import React, { useImperativeHandle, useRef } from 'react';
-              export { useDefaultLayout, usePanelRef } from 'react-resizable-panels';
-              export { safeLayoutStorage } from '/src/components/ui/resizable.tsx?real';
-              export const ResizablePanelGroup = ({ id, defaultLayout, onLayoutChanged, children }) => {
-                globalThis.__LAST_PANEL_GROUP__ = { id, defaultLayout, onLayoutChanged };
-                return React.createElement('div', {
-                  id,
-                  'data-default-layout': defaultLayout ? JSON.stringify(defaultLayout) : 'default',
-                }, children);
-              };
-              export const ResizablePanel = ({ id, panelRef, inert, defaultSize, children }) => {
-                const collapsedRef = useRef(false);
-                useImperativeHandle(panelRef, () => ({
-                  isCollapsed: () => collapsedRef.current,
-                  collapse: () => {
-                    collapsedRef.current = true;
-                    globalThis.__LAST_PANEL_GROUP__?.onLayoutChanged?.(
-                      { [id]: 0 },
-                      { isUserInteraction: true },
-                    );
-                  },
-                  expand: () => {
-                    collapsedRef.current = false;
-                    globalThis.__LAST_PANEL_GROUP__?.onLayoutChanged?.(
-                      { [id]: parseFloat(String(defaultSize)) || 20 },
-                      { isUserInteraction: true },
-                    );
-                  },
-                }), [id, defaultSize]);
-                return React.createElement('div', {
-                  id,
-                  'data-panel': 'true',
-                  'data-default-size': String(defaultSize || ''),
-                  inert,
-                }, children);
-              };
-              export const ResizableHandle = ({ id, 'aria-label': ariaLabel }) =>
-                React.createElement('div', { id, role: 'separator', tabIndex: 0, 'aria-label': ariaLabel });
             `;
           }
           const clean = id.startsWith('\0') ? id.slice(1) : id;
@@ -542,8 +602,12 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
 
   const container = doc.createElement('div');
   const root = createRoot(container);
+  let rootMounted = true;
   t.after(async () => {
-    await React.act(async () => { root.unmount(); });
+    if (rootMounted) {
+      rootMounted = false;
+      await React.act(async () => { root.unmount(); });
+    }
     queryClient.clear();
   });
 
@@ -702,28 +766,190 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
   assert.ok(reopenedTabStops.includes('explorer-inner-btn'), '重新展开后 Tab 可再次进入工程树');
   assert.ok(reopenedTabStops.includes('inspector-inner-btn'), '重新展开后 Tab 可再次进入检查器');
 
-  // 6. Item 2：safeLayoutStorage.getItem 校验 react-resizable-panels@4.24.0 布局格式，缓存值为 "{" 时按默认布局打开不抛错
-  const { safeLayoutStorage } = await server.ssrLoadModule('/src/components/ui/resizable.tsx?real');
+  // 5b. WP3 第四轮回归（阻断 1）：空间不足导致 expand() 未生效时，零宽面板必须保持 aria-expanded="false" 与 inert，不重新进入 Tab 顺序
+  // 先在 1300 px 下收起两栏（0 / 100 / 0）
+  await React.act(async () => {
+    getReactProps(explorerToggle).onClick();
+    getReactProps(inspectorToggle).onClick();
+  });
+  assert.equal(explorerToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(explorerPanel.hasAttribute('inert'), true);
+  assert.equal(inspectorPanel.hasAttribute('inert'), true);
+
+  // 缩窄可用宽度到 880 px（176 + 720 = 896 > 880），此时连工程树按钮请求展开也无法满足最小宽度
+  globalThis.__PANEL_GROUP_WIDTH__ = 880;
+  await React.act(async () => {
+    globalThis.__NOTIFY_PANEL_GROUP_RESIZE__();
+  });
+  await React.act(async () => {
+    getReactProps(explorerToggle).onClick();
+  });
+  assert.equal(explorerPanel.offsetWidth, 0, '880 px 下工程树展开被约束拒绝，实际宽度仍为 0');
+  assert.equal(explorerToggle.getAttribute('aria-expanded'), 'false', '工程树展开未生效时 aria-expanded 须保持 false');
+  assert.equal(explorerToggle.getAttribute('aria-label'), '展开工程树');
+  assert.equal(explorerPanel.hasAttribute('inert'), true, '工程树展开未生效时须继续保持 inert');
+  assert.equal(collectTabbableTestIds(container).includes('explorer-inner-btn'), false, '零宽工程树不得进入 Tab 顺序');
+
+  // 放宽到 1100 px（工程树 176 + 工作区 720 = 896 <= 1100，但再加检查器 240 = 1136 > 1100）：
+  // 依次展开工程树（成功）与检查器（空间不足被库拒绝），复现审阅中的精确场景
+  globalThis.__PANEL_GROUP_WIDTH__ = 1100;
+  await React.act(async () => {
+    globalThis.__NOTIFY_PANEL_GROUP_RESIZE__();
+  });
+  await React.act(async () => {
+    getReactProps(explorerToggle).onClick();
+  });
+  assert.ok(explorerPanel.offsetWidth >= 175, '1100 px 下工程树单独展开应成功');
+  assert.equal(explorerToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(explorerPanel.hasAttribute('inert'), false);
+
+  await React.act(async () => {
+    getReactProps(inspectorToggle).onClick();
+  });
+  assert.equal(inspectorPanel.offsetWidth, 0, '1100 px 下工程树已展开时检查器展开被库拒绝，实际宽度仍为 0');
+  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'false', '检查器按钮展开未生效时 aria-expanded 须保持 false');
+  assert.equal(inspectorToggle.getAttribute('aria-label'), '展开检查器');
+  assert.equal(inspectorPanel.hasAttribute('inert'), true, '检查器按钮展开未生效时须保持 inert');
+  const tightTabStops = collectTabbableTestIds(container);
+  assert.ok(tightTabStops.includes('explorer-inner-btn'), '已展开的工程树可由 Tab 访问');
+  assert.equal(tightTabStops.includes('inspector-inner-btn'), false, '展开失败的零宽检查器不得重新进入 Tab 顺序');
+
+  // 自动展开路径（search.inspector = 'method' / 'agent' 与 inputSelection）在 1100 px 空间不足时同样不得移除 inert
+  state.search = { ...state.search, inspector: 'method' };
+  await renderPass();
+  assert.equal(inspectorPanel.offsetWidth, 0);
+  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'false', '自动展开（inspector=method）未生效时 aria-expanded 须保持 false');
+  assert.equal(inspectorPanel.hasAttribute('inert'), true, '自动展开（inspector=method）未生效时须保持 inert');
+
+  state.search = { ...state.search, inspector: 'agent' };
+  await renderPass();
+  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'false', '自动展开（inspector=agent）未生效时 aria-expanded 须保持 false');
+  assert.equal(inspectorPanel.hasAttribute('inert'), true, '自动展开（inspector=agent）未生效时须保持 inert');
+
+  state.search = { run: 'run-1', theme: 'light', workspace: 'ws-1' };
+  await renderPass();
+  const selectInputBtn = findNode(container, n => n.getAttribute('data-testid') === 'select-input-btn');
+  assert.ok(selectInputBtn, '结果区应渲染触发 inputSelection 的控件');
+  await React.act(async () => {
+    getReactProps(selectInputBtn).onClick();
+  });
+  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'false', '自动展开（inputSelection）未生效时 aria-expanded 须保持 false');
+  assert.equal(inspectorPanel.hasAttribute('inert'), true, '自动展开（inputSelection）未生效时须保持 inert');
+  assert.equal(collectTabbableTestIds(container).includes('inspector-inner-btn'), false, '自动展开失败后零宽检查器仍被 Tab 跳过');
+
+  // 恢复到 1300 px 后点击检查器按钮即可正常展开
+  globalThis.__PANEL_GROUP_WIDTH__ = 1300;
+  await React.act(async () => {
+    globalThis.__NOTIFY_PANEL_GROUP_RESIZE__();
+  });
+  await React.act(async () => {
+    getReactProps(inspectorToggle).onClick();
+  });
+  assert.ok(inspectorPanel.offsetWidth >= 239, '恢复 1300 px 后检查器可正常展开');
+  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(inspectorPanel.hasAttribute('inert'), false);
+  rootMounted = false;
+  await React.act(async () => { root.unmount(); });
+
+  // 6. Item 2 & 第四轮阻断 2：safeLayoutStorage 对当前格式与旧版 layout 数组共用比例校验（有限、非负、总和 100±0.5、workspace > 0；全零拒绝；0/100/0 保留）
+  const { safeLayoutStorage, isValidStoredLayout } = await server.ssrLoadModule('/src/components/ui/resizable.tsx?real');
   const key3Pane = 'react-resizable-panels:cablesim:study-workspace:3pane:explorer:workspace:inspector';
+  const key2Pane = 'react-resizable-panels:cablesim:study-workspace:2pane:explorer:workspace';
   const key3PaneLegacy = 'react-resizable-panels:cablesim:study-workspace:3pane';
-  for (const bad of ['{', '', 'null', '123', 'true', '"str"', '{}', '[]', '[17,59,24]', '{"explorer":"17"}', '{"explorer":null}']) {
+  assert.equal(isValidStoredLayout({ explorer: Number.NaN, workspace: 100, inspector: 0 }), false);
+  assert.equal(isValidStoredLayout({ explorer: Number.POSITIVE_INFINITY, workspace: 100, inspector: 0 }), false);
+  for (const bad of [
+    '{',
+    '',
+    'null',
+    '123',
+    'true',
+    '"str"',
+    '{}',
+    '[]',
+    '[17,59,24]',
+    '{"explorer":"17"}',
+    '{"explorer":null}',
+    '{"explorer":0,"workspace":0,"inspector":0}',
+    '{"explorer":-10,"workspace":110,"inspector":0}',
+    '{"explorer":100,"workspace":0,"inspector":0}',
+    '{"explorer":40,"workspace":0,"inspector":60}',
+    '{"explorer":40,"inspector":60}',
+    '{"explorer":17,"workspace":59,"inspector":23.4}',
+    '{"explorer":17,"workspace":59,"inspector":24.6}',
+    '{"explorer":10,"workspace":20,"inspector":30}',
+  ]) {
     globalThis.localStorage.setItem(key3Pane, bad);
-    assert.equal(safeLayoutStorage.getItem(key3Pane), null, `损坏或结构不符的布局缓存 ${bad} 应返回 null`);
+    assert.equal(safeLayoutStorage.getItem(key3Pane), null, `不合法的当前格式布局缓存 ${bad} 应返回 null`);
+  }
+  for (const badLegacy of [
+    '{"explorer,workspace,inspector":{"layout":[0,0,0]}}',
+    '{"explorer,workspace,inspector":{"layout":[-10,110,0]}}',
+    '{"explorer,workspace,inspector":{"layout":[40,0,60]}}',
+    '{"explorer,inspector":{"layout":[40,60]}}',
+    '{"explorer,workspace,inspector":{"layout":[17,59,23.4]}}',
+    '{"explorer,workspace,inspector":{"layout":[17,59,24.6]}}',
+    '{"explorer,workspace,inspector":{"layout":[20,80]}}',
+  ]) {
+    globalThis.localStorage.setItem(key3PaneLegacy, badLegacy);
+    assert.equal(safeLayoutStorage.getItem(key3PaneLegacy), null, `不合法的旧版布局缓存 ${badLegacy} 应返回 null`);
   }
   const validV4 = '{"explorer":20,"workspace":56,"inspector":24}';
   globalThis.localStorage.setItem(key3Pane, validV4);
   assert.equal(safeLayoutStorage.getItem(key3Pane), validV4, '合法 v4 布局对象应原样返回');
+  const validRoundedV4 = '{"explorer":17.2,"workspace":58.6,"inspector":24}';
+  globalThis.localStorage.setItem(key3Pane, validRoundedV4);
+  assert.equal(safeLayoutStorage.getItem(key3Pane), validRoundedV4, '总和在 100±0.5 容差内的合法布局应原样返回');
+  const validDualCollapsedV4 = '{"explorer":0,"workspace":100,"inspector":0}';
+  globalThis.localStorage.setItem(key3Pane, validDualCollapsedV4);
+  assert.equal(safeLayoutStorage.getItem(key3Pane), validDualCollapsedV4, '合法双侧收起 0/100/0 布局应保留');
+  const valid2PaneCollapsed = '{"explorer":0,"workspace":100}';
+  globalThis.localStorage.setItem(key2Pane, valid2PaneCollapsed);
+  assert.equal(safeLayoutStorage.getItem(key2Pane), valid2PaneCollapsed, '两栏模式下工程树收起 0/100 布局应保留');
   const validLegacy = '{"explorer,workspace,inspector":{"layout":[20,56,24]}}';
   globalThis.localStorage.setItem(key3PaneLegacy, validLegacy);
   assert.equal(safeLayoutStorage.getItem(key3PaneLegacy), validLegacy, '合法 v4 兼容旧版布局对象应允许读取迁移');
+  const validLegacyDualCollapsed = '{"explorer,workspace,inspector":{"layout":[0,100,0]}}';
+  globalThis.localStorage.setItem(key3PaneLegacy, validLegacyDualCollapsed);
+  assert.equal(safeLayoutStorage.getItem(key3PaneLegacy), validLegacyDualCollapsed, '旧版合法双侧收起 0/100/0 布局应允许读取迁移');
 
-  // 缓存值为 "{" 时挂载全新 StudyWorkspace 按默认布局打开且不抛错
-  globalThis.localStorage.setItem(key3Pane, '{');
-  globalThis.localStorage.setItem(key3PaneLegacy, '{');
-  const corruptLayoutContainer = doc.createElement('div');
-  const corruptLayoutRoot = createRoot(corruptLayoutContainer);
+  // 缓存值为 "{" 或全零 {"explorer":0,"workspace":0,"inspector":0} 时挂载全新 StudyWorkspace 均回退默认布局（两栏展开），不误收起两侧
+  for (const invalidRaw of ['{', '{"explorer":0,"workspace":0,"inspector":0}']) {
+    globalThis.localStorage.setItem(key3Pane, invalidRaw);
+    globalThis.localStorage.setItem(key3PaneLegacy, invalidRaw === '{' ? '{' : '{"explorer,workspace,inspector":{"layout":[0,0,0]}}');
+    const corruptLayoutContainer = doc.createElement('div');
+    const corruptLayoutRoot = createRoot(corruptLayoutContainer);
+    await React.act(async () => {
+      corruptLayoutRoot.render(
+        React.createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          React.createElement(StudyWorkspace),
+        ),
+      );
+    });
+    const groupEl = findNode(corruptLayoutContainer, n => n.getAttribute('id') === 'study-workspace-3pane');
+    const expEl = findNode(corruptLayoutContainer, n => n.getAttribute('id') === 'explorer');
+    const inspEl = findNode(corruptLayoutContainer, n => n.getAttribute('id') === 'inspector');
+    const expBtn = findNode(corruptLayoutContainer, n => n.tagName === 'BUTTON' && n.getAttribute('aria-controls') === 'explorer');
+    const inspBtn = findNode(corruptLayoutContainer, n => n.tagName === 'BUTTON' && n.getAttribute('aria-controls') === 'inspector');
+    assert.ok(groupEl && expEl && inspEl && expBtn && inspBtn, `缓存为 ${invalidRaw} 时 StudyWorkspace 应正常挂载`);
+    assert.ok(expEl.offsetWidth > 0 && inspEl.offsetWidth > 0, `缓存为 ${invalidRaw} 时应回退默认三栏展开布局而非零宽收起`);
+    assert.equal(expBtn.getAttribute('aria-expanded'), 'true');
+    assert.equal(inspBtn.getAttribute('aria-expanded'), 'true');
+    assert.equal(expEl.hasAttribute('inert'), false);
+    assert.equal(inspEl.hasAttribute('inert'), false);
+    await React.act(async () => { corruptLayoutRoot.unmount(); });
+  }
+
+  // 缓存为合法双侧收起 {"explorer":0,"workspace":100,"inspector":0} 时挂载全新 StudyWorkspace 应保留双侧收起状态
+  globalThis.localStorage.setItem(key3Pane, validDualCollapsedV4);
+  globalThis.localStorage.removeItem(key3PaneLegacy);
+  const dualCollapsedContainer = doc.createElement('div');
+  const dualCollapsedRoot = createRoot(dualCollapsedContainer);
   await React.act(async () => {
-    corruptLayoutRoot.render(
+    dualCollapsedRoot.render(
       React.createElement(
         QueryClientProvider,
         { client: queryClient },
@@ -731,11 +957,19 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
       ),
     );
   });
-  const groupEl = findNode(corruptLayoutContainer, n => n.getAttribute('id') === 'study-workspace-3pane');
-  assert.ok(groupEl, '缓存损坏时 StudyWorkspace 应正常挂载');
-  assert.equal(groupEl.getAttribute('data-default-layout'), 'default', '缓存值为 "{" 时应回退到默认布局');
-  await React.act(async () => { corruptLayoutRoot.unmount(); });
+  const dcExpEl = findNode(dualCollapsedContainer, n => n.getAttribute('id') === 'explorer');
+  const dcInspEl = findNode(dualCollapsedContainer, n => n.getAttribute('id') === 'inspector');
+  const dcExpBtn = findNode(dualCollapsedContainer, n => n.tagName === 'BUTTON' && n.getAttribute('aria-controls') === 'explorer');
+  const dcInspBtn = findNode(dualCollapsedContainer, n => n.tagName === 'BUTTON' && n.getAttribute('aria-controls') === 'inspector');
+  assert.equal(dcExpEl.offsetWidth, 0, '合法 0/100/0 缓存下工程树应保持收起');
+  assert.equal(dcInspEl.offsetWidth, 0, '合法 0/100/0 缓存下检查器应保持收起');
+  assert.equal(dcExpBtn.getAttribute('aria-expanded'), 'false');
+  assert.equal(dcInspBtn.getAttribute('aria-expanded'), 'false');
+  assert.equal(dcExpEl.hasAttribute('inert'), true);
+  assert.equal(dcInspEl.hasAttribute('inert'), true);
+  await React.act(async () => { dualCollapsedRoot.unmount(); });
   globalThis.localStorage.removeItem(key3Pane);
+  globalThis.localStorage.removeItem(key2Pane);
   globalThis.localStorage.removeItem(key3PaneLegacy);
 
   // 7. BrandIntro 全窗口开屏：sessionStorage 会话单次播放、≤1.6s、减弱动态 300ms、焦点离屏即收屏
@@ -937,4 +1171,83 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
     /className="sidebar-new"[^>]*aria-label="新建"|aria-label="新建"[^>]*className="sidebar-new"/,
     'WorkbenchSidebar 的“新建”触发按钮必须设置稳定的 aria-label="新建"',
   );
+
+  // 11. WP3 第四轮建议（shell-layout.tsx:57）：localStorage 写入失败时，本次挂载期间记住用户手动切换，仅在尚无手动选择时跟随断点
+  let sidebarWriteFailures = 0;
+  let compactViewportMatches = true;
+  globalThis.innerWidth = 1280;
+  const compactMediaListeners = new Set();
+  globalThis.matchMedia = (query) => {
+    if (String(query).includes('max-width')) {
+      return {
+        get matches() { return compactViewportMatches; },
+        addEventListener(_type, fn) { compactMediaListeners.add(fn); },
+        removeEventListener(_type, fn) { compactMediaListeners.delete(fn); },
+      };
+    }
+    return {
+      matches: false,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+  };
+  globalThis.localStorage = {
+    getItem: () => null,
+    setItem: () => {
+      sidebarWriteFailures += 1;
+      const err = new Error('QuotaExceededError');
+      err.name = 'QuotaExceededError';
+      throw err;
+    },
+    removeItem: () => {},
+  };
+
+  const manualShellContainer = doc.createElement('div');
+  const manualShellRoot = createRoot(manualShellContainer);
+  await React.act(async () => {
+    manualShellRoot.render(
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(ShellLayout),
+      ),
+    );
+  });
+  const shellRootEl = findNode(manualShellContainer, n => String(n.getAttribute('class') || '').includes('shell-workbench'));
+  assert.ok(shellRootEl, '应渲染 .shell-workbench 外壳容器');
+  assert.equal(shellRootEl.hasAttribute('data-collapsed'), true, '1280 px 初次挂载无存储偏好时应默认折叠侧栏');
+
+  // 尚无手动选择时：放大到 1600 px 与缩回 1280 px 均跟随断点
+  globalThis.innerWidth = 1600;
+  compactViewportMatches = false;
+  await React.act(async () => {
+    for (const fn of [...compactMediaListeners]) fn();
+    globalThis.dispatchWindowEvent('resize', {});
+  });
+  assert.equal(shellRootEl.hasAttribute('data-collapsed'), false, '尚无手动选择时放大到 ≥1440 px 应跟随断点自动展开');
+
+  globalThis.innerWidth = 1280;
+  compactViewportMatches = true;
+  await React.act(async () => {
+    for (const fn of [...compactMediaListeners]) fn();
+    globalThis.dispatchWindowEvent('resize', {});
+  });
+  assert.equal(shellRootEl.hasAttribute('data-collapsed'), true, '尚无手动选择时缩回 <1440 px 应跟随断点自动折叠');
+
+  // 用户在 1280 px 下手动展开侧栏，此时 localStorage.setItem 抛错失败（readStored 仍返回 null）
+  const sidebarCollapseBtn = findNode(manualShellContainer, n => n.getAttribute('data-testid') === 'sidebar-collapse-btn');
+  assert.ok(sidebarCollapseBtn, '应渲染侧栏切换触发按钮');
+  await React.act(async () => {
+    getReactProps(sidebarCollapseBtn).onClick();
+  });
+  assert.ok(sidebarWriteFailures >= 1, '手动切换侧栏应尝试写入 localStorage 并命中抛错分支');
+  assert.equal(shellRootEl.hasAttribute('data-collapsed'), false, '手动切换后侧栏应立即展开');
+
+  // 随后触发多次 resize 与断点监听回调：本次挂载已记录手动切换，不得按 <1440 px 断点重置回折叠态
+  await React.act(async () => {
+    globalThis.dispatchWindowEvent('resize', {});
+    for (const fn of [...compactMediaListeners]) fn();
+  });
+  assert.equal(shellRootEl.hasAttribute('data-collapsed'), false, '存储写入失败后触发 resize 不得重置用户刚手动展开的侧栏状态');
+  await React.act(async () => { manualShellRoot.unmount(); });
 });
