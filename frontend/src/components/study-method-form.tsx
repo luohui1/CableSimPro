@@ -220,7 +220,7 @@ export function StudyMethodForm({
           title="方法参数定义不可用"
           description={message(error)}
           action={
-            <Button size="compact" onClick={() => contracts.refetch()}>重新读取契约</Button>
+            <Button size="compact" onClick={() => contracts.refetch()}>重新读取</Button>
           }
         />
       )}

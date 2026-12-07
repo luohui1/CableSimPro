@@ -93,8 +93,8 @@ export function StudyHeatDetail({ run, cases, initialCase }: { run?: Row; cases:
       </div>)}
     </section></StudyDetailGroup>
 
-    <StudyDetailGroup id="heat:ladder" title="热阻 · K·m/W"><section className="heat-section" aria-label="热路">
-      <h3>热路 <span className="muted">K·m/W</span></h3>
+    <StudyDetailGroup id="heat:ladder" title="热阻 · K·m/W"><section className="heat-section" aria-label="热阻">
+      <h3>热阻 <span className="muted">K·m/W</span></h3>
       <ol className="thermal-ladder">
         <li className="ladder-end is-hot">导体<b>{fmt(v('conductor_temperature') === undefined ? undefined : v('conductor_temperature')! - K)} °C</b></li>
         {ladder.map(([label, value]) => value === undefined || value === 0 ? null : <li key={label}><b className="numeric">{value.toFixed(3)}</b><span>{label}</span></li>)}

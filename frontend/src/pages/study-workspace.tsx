@@ -446,12 +446,11 @@ export function StudyWorkspace(): ReactElement {
         action={<Button onClick={() => void navigate({ params: { sid, module: latestRunModule, tab: studyEntryTab(latestRunModule) }, search: { ...currentSearch(), run: latestRunId, case: undefined, delivery: '', generate: false } })}>查看该运行</Button>}
       />
     : undefined;
-  const answer = pendingRun ? null
-    : module === 'ampacity' ? <StudyResults run={run ? shownRun : undefined} onSelect={inputProps.onSelect} part="conclusion" emptyState={moduleEmptyState} />
-    : !run ? null
+  const answer = pendingRun || !run ? null
     : savedMethod.capability === 'iec-thermal-field' && module !== 'report' ? <FemConclusionBar run={run} />
     : module === "selection" && view && !selectionError ? <StudySelection theme={theme} run={run} selectedId={selectedRow?.id} onSelect={selectCandidate} dirty={context.dirty} part="conclusion" />
-      : moduleBehavior.resultConclusion.has(module) ? <SavedRunConclusion run={run} />
+    : module === 'ampacity' ? <StudyResults run={shownRun} onSelect={inputProps.onSelect} part="conclusion" />
+    : moduleBehavior.resultConclusion.has(module) ? <SavedRunConclusion run={run} />
         : null;
   // 命令栏：只放“做什么”——保存、运行、交付；最右侧给出当前状态
   const runnable = moduleBehavior.runnable.has(module) ||

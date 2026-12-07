@@ -573,7 +573,7 @@ export function StudyCompare({
                 <Button
                   size="compact"
                   disabled={!method || contracts.isPending || !!contracts.error}
-                  title={!method ? '请选择与基准不同的方法版本' : contracts.isPending ? '正在读取方法参数定义' : contracts.error ? '方法输入契约读取失败，请重新选择或重试' : undefined}
+                  title={!method ? '请选择与基准不同的方法版本' : contracts.isPending ? '正在读取方法参数定义' : contracts.error ? '方法参数定义读取失败，请重新选择或重试' : undefined}
                   onClick={configure}
                 >
                   采用对照方法

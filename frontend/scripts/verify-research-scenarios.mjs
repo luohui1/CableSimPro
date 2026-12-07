@@ -231,7 +231,7 @@ try {
   assert.equal(preserved.method.plugin_id,'cablesim.iec60287');
   assert.ok(Object.keys(preserved.parameters).length,'契约服务故障不丢保存参数');
   await page.unroute('**/api/input-contracts');
-  await page.getByRole('button',{name:'重新读取契约',exact:true}).click();
+  await page.getByRole('button',{name:'重新读取',exact:true}).click();
   await expect(page.getByText('方法参数定义不可用',{exact:true})).toHaveCount(0);
   } else {
     const savedWorkspace=await request(base,`/api/workspaces/${wid}`);
