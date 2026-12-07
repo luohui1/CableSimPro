@@ -79,6 +79,11 @@
 .drawing-object-label rect{fill:var(--panel);stroke:none}
 .drawing-object-label text{fill:var(--text);font:inherit}
 .drawing-object-label.is-limiting text{font-weight:var(--weight-strong)}
+.drawing-object-label[data-result-label] .drawing-temp-capsule{fill:var(--capsule-glass-bg);stroke:var(--card-glass-border);stroke-width:1;filter:var(--capsule-glass-shadow)}
+.drawing-object-label[data-result-label] .drawing-temp-capsule-edge{fill:none;stroke:var(--card-glass-edge);stroke-width:1}
+.drawing-object-label[data-result-label] .drawing-temp-dot{fill:var(--temperature-3)}
+.drawing-object-label[data-result-label] .drawing-temp-dot.is-limiting{fill:var(--temperature-4)}
+.drawing-object-label[data-result-label] text{font-size:var(--text-note);font-weight:var(--weight-strong);fill:var(--text)}
 .drawing-limit-mark{fill:var(--text)}
 .composition-gallery .canvas-gallery-stage{width:min(100%,calc(var(--space-12)*18));height:calc(var(--space-12)*9);flex:none;align-self:center}
 .composition-gallery[data-height=compact] .canvas-gallery-stage{height:calc(var(--space-12)*6)}
