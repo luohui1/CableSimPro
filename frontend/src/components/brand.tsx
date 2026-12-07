@@ -1,12 +1,65 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { preferences } from '@/lib/preferences';
-import intro from '@/assets/brand/logo-intro.mp4';
+import { Button } from './ui/button';
+
+export const INTRO_SEEN_KEY = 'cablesim:brand-intro-seen';
+export const INTRO_TOTAL_MS = 1400;
+export const INTRO_REDUCED_MS = 300;
+
+let sessionSeen = false;
 
 const STRANDS = [0, 60, 120, 180, 240, 300].map(angle => {
   const r = (angle * Math.PI) / 180;
   return [50 + 11.2 * Math.cos(r), 50 + 11.2 * Math.sin(r)];
 });
+
+export function isBrandReducedMotion(): boolean {
+  if (typeof window === 'undefined') return true;
+  return (
+    preferences().reducedMotion ||
+    document.documentElement.dataset.reducedMotion === 'true' ||
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+function now(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+}
+
+function containsNode(root: HTMLElement | null, target: EventTarget | null): boolean {
+  if (!root || !target || typeof target !== 'object') return false;
+  if (typeof root.contains === 'function' && 'nodeType' in target) {
+    return root.contains(target as Node);
+  }
+  return root === target;
+}
+
+export function hasSeenBrandIntro(storage?: Pick<Storage, 'getItem'>): boolean {
+  if (sessionSeen) return true;
+  if (!storage && typeof window === 'undefined') return true;
+  try {
+    const target = storage ?? window.sessionStorage;
+    return target?.getItem(INTRO_SEEN_KEY) === '1';
+  } catch {
+    return sessionSeen;
+  }
+}
+
+export function markBrandIntroSeen(storage?: Pick<Storage, 'setItem'>): void {
+  sessionSeen = true;
+  if (!storage && typeof window === 'undefined') return;
+  try {
+    const target = storage ?? window.sessionStorage;
+    target?.setItem(INTRO_SEEN_KEY, '1');
+  } catch {
+    /* Private browsing or blocked storage getter: keep session-only dismissal in memory. */
+  }
+}
+
+export function resetBrandIntroMemory(): void {
+  sessionSeen = false;
+}
 
 /** 品牌标记：电缆截面 + 信号线，颜色只取 --brand-* 与 --conductor 令牌，随主题切换。 */
 export function BrandMark({ className = 'brand-mark' }: { className?: string }) {
@@ -33,21 +86,107 @@ export function BrandWordmark() {
   return <span className="brand-wordmark">Cable<span>Sim</span>Pro</span>;
 }
 
-let introPlayed = false;
-
-/** 片头只占标记的位置，字标在播放、媒体失败和静态模式下都保持可见。 */
+/** 常驻侧栏品牌标志；首次进入开屏由常驻外壳 BrandIntro 独立呈现。 */
 export function BrandLogo({ theme, compact = false }: { theme: 'light' | 'dark'; compact?: boolean }) {
-  const video = useRef<HTMLVideoElement>(null);
-  const still = compact || theme === 'dark' || preferences().reducedMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const [playing, setPlaying] = useState(!still && !introPlayed);
-  useEffect(() => {
-    const element = video.current;
-    if (!element || still || !playing) return;
-    introPlayed = true;
-    element.play().catch(() => setPlaying(false));
-  }, [still, playing]);
   return <Link to="/" search={{ theme }} className="brand-logo" aria-label="CableSimPro 首页">
-    <span className="brand-symbol"><BrandMark />{!still && playing && <video ref={video} src={intro} muted playsInline preload="auto" aria-hidden="true" onEnded={() => setPlaying(false)} onError={() => setPlaying(false)} />}</span>
+    <span className="brand-symbol"><BrandMark /></span>
     {!compact && <BrandWordmark />}
   </Link>;
+}
+
+/** 首次进入应用的品牌开屏：全窗口底色、淡入→停留→淡出 ≤ 1.6s、右下角跳过、同一会话只播一次。 */
+export function BrandIntro({ theme }: { theme: 'light' | 'dark' }) {
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const shownAtRef = useRef<number | null>(null);
+  const tabLeavingRef = useRef(false);
+  const [visible, setVisible] = useState(() => {
+    if (hasSeenBrandIntro()) return false;
+    shownAtRef.current = now();
+    return true;
+  });
+  const [reduced, setReduced] = useState(isBrandReducedMotion);
+  const dismiss = useCallback(() => {
+    markBrandIntroSeen();
+    setVisible(false);
+  }, []);
+
+  useEffect(() => {
+    if (!visible) return;
+    markBrandIntroSeen();
+    const firstShownAt = (shownAtRef.current ??= now());
+    const totalMs = reduced ? INTRO_REDUCED_MS : INTRO_TOTAL_MS;
+    const remainingMs = Math.max(0, totalMs - (now() - firstShownAt));
+    if (remainingMs <= 0) {
+      dismiss();
+      return;
+    }
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const syncReduced = () => setReduced(isBrandReducedMotion());
+    media.addEventListener('change', syncReduced);
+    const timer = window.setTimeout(dismiss, remainingMs);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        dismiss();
+      }
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (
+        overlayRef.current &&
+        target &&
+        target !== window &&
+        target !== document &&
+        target !== document.body &&
+        target !== document.documentElement &&
+        !containsNode(overlayRef.current, target)
+      ) {
+        dismiss();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('focusin', onFocusIn, true);
+    return () => {
+      window.clearTimeout(timer);
+      media.removeEventListener('change', syncReduced);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('focusin', onFocusIn, true);
+    };
+  }, [visible, reduced, dismiss]);
+
+  if (!visible) return null;
+
+  return (
+    <div
+      ref={overlayRef}
+      className="brand-intro"
+      role="region"
+      aria-label="品牌开屏"
+      data-theme={theme}
+      data-reduced={reduced ? 'true' : undefined}
+      onKeyDown={(event) => {
+        if (event.key === 'Tab') {
+          tabLeavingRef.current = true;
+        }
+      }}
+      onBlur={(event) => {
+        const leavingByTab = tabLeavingRef.current;
+        tabLeavingRef.current = false;
+        if (leavingByTab || (event.relatedTarget && !containsNode(event.currentTarget, event.relatedTarget))) {
+          dismiss();
+        }
+      }}
+    >
+      <div className="brand-intro-center">
+        <BrandMark className="brand-intro-mark" />
+        <span className="brand-intro-name">CableSimPro</span>
+        <span className="brand-intro-progress" aria-hidden="true">
+          <span className="brand-intro-progress-bar" />
+        </span>
+      </div>
+      <Button variant="ghost" size="compact" className="brand-intro-skip" onClick={dismiss}>
+        跳过
+      </Button>
+    </div>
+  );
 }

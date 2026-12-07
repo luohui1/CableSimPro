@@ -16,7 +16,7 @@ type Slot = (element: HTMLElement | null) => void;
 
 /**
  * 常驻侧栏，按对象类别排（FRONTEND_REQUIREMENTS §2.3）：首页 · 工作（工程、型号设计）· 资源 · 记录 · 方法。
- * 工作台里也保持展开；工程内部的模型、研究、交付在工作窗口左侧的工程浏览器中。
+ * <1440 px 视口默认折叠、手动偏好优先；工程内部的模型、研究、交付在工作窗口左侧的工程浏览器中。
  */
 const LAST_KEY = 'cablesim.last-workbench';
 const rememberWorkbench = (href: string) => { try { window.sessionStorage.setItem(LAST_KEY, href); } catch { /* 无痕窗口：不记 */ } };
@@ -92,7 +92,7 @@ export function WorkbenchSidebar({ theme, onTheme, onSlot, collapsed, onCollapse
       <ToggleGroupItem value="workbench">工作台</ToggleGroupItem><ToggleGroupItem value="agent">Agent</ToggleGroupItem>
     </ToggleGroup>
     <DropdownMenu>
-      <DropdownMenuTrigger asChild><Button variant="secondary" className="sidebar-new"><Icon name="action/add" /><span>新建</span></Button></DropdownMenuTrigger>
+      <DropdownMenuTrigger asChild><Button variant="secondary" className="sidebar-new" aria-label="新建"><Icon name="action/add" /><span>新建</span></Button></DropdownMenuTrigger>
       <DropdownMenuContent align="start">
         <DropdownMenuItem onSelect={() => setCreate(true)}>新建研究</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => void navigate({ to: '/types', search: { theme, create: true } })}>新建型号</DropdownMenuItem>

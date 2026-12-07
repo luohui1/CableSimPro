@@ -21,7 +21,8 @@ import { savedDomain } from '@/lib/domain-fields';
 import { array } from '@/api/client';
 import './study-method-form.css';
 import { Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { focusParameterField, nullableParameter } from '@/lib/study-parameter-form';
+import { focusParameterField, nullableParameter, parameterGroupTable, resolveParameterGroup } from '@/lib/study-parameter-form';
+import type { ExtraParameterControl } from './buzzform-contract-fields';
 import { contractFields } from '@/lib/heavy-components';
 const ContractFields = contractFields.Component;
 export { rootModule, moduleConfiguration } from "@/lib/study-config";
@@ -136,7 +137,7 @@ export function StudyMethodForm({
         const parameters=Object.fromEntries(Object.entries(optionalRecord(expand(schema,schema).properties)).flatMap(([key,raw])=>{
           const field=expand(raw,schema);return Object.hasOwn(field,'default') ? [[key,structuredClone(field.default)]] : [];
         }));
-        const config={title:definition.title,method:chosen.method,task:chosen.task,input_source:'domain',parameters,driver:{kind:'single'},crosschecks:[],input_sources:{'/parameters':{kind:'derived',reference:`已封签插件输入契约默认值 · 发行摘要 ${chosen.method.release_digest}`,reviewed:false}}} as Configuration;
+        const config={title:definition.title,method:chosen.method,task:chosen.task,input_source:'domain',parameters,driver:{kind:'single'},crosschecks:[],input_sources:{'/parameters':{kind:'derived',reference:`方法默认参数 · 版本校验码 ${chosen.method.release_digest}`,reviewed:false}}} as Configuration;
         context.editDefinition({...definition,modules:{...definition.modules,[module]:config}});
       }}>为该模块建立方法配置</Button></> : <EmptyState title="尚无适用于此模块的已安装方法" description="安装相应插件后可建立配置；现有研究仍可使用。" />}
     </div>;
@@ -170,6 +171,8 @@ export function StudyMethodForm({
           ].join(":"),
           label:
             text(entry.name) + " · " + text(cap.title) + " · " + method.version,
+          description:
+            text(entry.name) + " · " + text(cap.title),
           method,
         },
       ];
@@ -188,6 +191,8 @@ export function StudyMethodForm({
         displayName(configuration.method.plugin_id) +
         " · 保存版本 " +
         configuration.method.version,
+      description:
+        displayName(configuration.method.plugin_id) + " · 保存版本",
       method: configuration.method,
     });
   const root = contract?.parameter_schema || {};
@@ -214,7 +219,7 @@ export function StudyMethodForm({
           <SelectContent>{available.map(item=><SelectItem key={item.value} value={item.value}>{displayText(item.label)}</SelectItem>)}</SelectContent>
         </Select>
       </div>
-      <p id={`${methodId}-name`} className="study-method-current-name">{displayText(available.find(item=>item.value===savedKey)!.label)}</p>
+      <p id={`${methodId}-name`} className="study-method-current-name">{displayText(available.find(item=>item.value===savedKey)!.description)}</p>
       {!!error && (
         <ErrorState
           title="方法参数定义不可用"
@@ -244,15 +249,11 @@ export function StudyMethodForm({
             </Tooltip>
           </div></StudyDetailGroup>
           {historical ? <dl className="report-sources" aria-label="保存运行实际方法参数">{savedParameterRows(root,parameters,references || {}).map(([label,value],index)=><div key={index}><dt>{label}</dt><dd>{value}</dd></div>)}</dl> : <>
-          {selects.map(({key,field,choices}) => <div key={key} data-field-path={'/'+key}><Select label={displayName(key,text(field.title) || key)+(Array.isArray(optionalRecord(root).required)&&(optionalRecord(root).required as string[]).includes(key) ? '（必填）' : '')} value={text(parameters[key] ?? field.default ?? field.const)} placeholder="请选择" disabled={context.saving || optionalRecord(field['x-bind']).read_only === true} options={[{value:'',label:'请选择'},...choices]} onChange={value=>{
-            const next: Record<string,unknown>={...optionalRecord(configuration.parameters)};if(value)next[key]=value;else delete next[key];
-            update({...configuration,parameters:next,input_sources:{...configuration.input_sources,['/parameters/'+key]:{kind:'user',reference:'工程师按方法参数定义填写',reviewed:false}}});
-          }} /></div>)}
           {Array.isArray(optionalRecord(root).required) && (optionalRecord(root).required as string[]).map(key=>{
             const field=expand(optionalRecord(optionalRecord(root).properties)[key],root);
             return field.type==='object' && !Object.keys(optionalRecord(parameters[key])).length ? <div key={key} className="method-required-group" data-field-path={'/'+key}>
               <p role="alert">{text(field.title) || displayName(key)}必填；请填写下方参数。</p>
-              {Object.keys(requiredDefaults(field,root)).length>0 && <Button size="compact" onClick={()=>update({...configuration,parameters:{...configuration.parameters,[key]:requiredDefaults(field,root)},input_sources:{...configuration.input_sources,['/parameters/'+key]:{kind:'derived',reference:'采用方法默认值，需工程师确认',reviewed:false}}})}>采用此组插件默认值</Button>}
+              {Object.keys(requiredDefaults(field,root)).length>0 && <Button size="compact" onClick={()=>update({...configuration,parameters:{...configuration.parameters,[key]:requiredDefaults(field,root)},input_sources:{...configuration.input_sources,['/parameters/'+key]:{kind:'derived',reference:'采用方法默认值，需工程师确认',reviewed:false}}})}>采用此组默认参数</Button>}
             </div> : null;
           })}
           <Suspense fallback={<LoadingState title="正在读取参数表单" />}><ContractFields
@@ -262,6 +263,61 @@ export function StudyMethodForm({
             root={selectLayout.root}
             values={parameters}
             prefix=""
+            extraControls={(() => {
+              const declaredGroups = parameterGroupTable(optionalRecord(selectLayout.root)['x-groups']);
+              const requiredKeys = Array.isArray(optionalRecord(root).required) ? (optionalRecord(root).required as string[]) : [];
+              return selects.map(({key, field, choices}, index): ExtraParameterControl => {
+                const isRequired = requiredKeys.includes(key);
+                const declaredGroup = text(field['x-group']);
+                const group = declaredGroups.get(declaredGroup);
+                const resolved = resolveParameterGroup({
+                  declaredTitle: group?.title,
+                  declaredGroup,
+                  declaredOrder: group?.order,
+                  required: isRequired,
+                  nullable: nullableParameter(field),
+                });
+                const labelText = displayName(key, text(field.title) || key) + (isRequired ? '（必填）' : '');
+                const order = typeof field['x-order'] === 'number' ? field['x-order'] : index;
+                return {
+                  key,
+                  path: '/' + key,
+                  group: resolved.group,
+                  groupOrder: resolved.groupOrder,
+                  order,
+                  node: (
+                    <div
+                      key={key}
+                      className="parameter-extra-control"
+                      data-field-path={'/' + key}
+                      data-wide-label={labelText.length > 8 ? 'true' : undefined}
+                      title={text(field.description) || undefined}
+                    >
+                      <Select
+                        label={labelText}
+                        value={text(parameters[key] ?? field.default ?? field.const)}
+                        placeholder="请选择"
+                        disabled={context.saving || optionalRecord(field['x-bind']).read_only === true}
+                        options={[{value: '', label: '请选择'}, ...choices]}
+                        onChange={value => {
+                          const next: Record<string, unknown> = {...optionalRecord(configuration.parameters)};
+                          if (value) next[key] = value;
+                          else delete next[key];
+                          update({
+                            ...configuration,
+                            parameters: next,
+                            input_sources: {
+                              ...configuration.input_sources,
+                              ['/parameters/' + key]: {kind: 'user', reference: '工程师按方法参数定义填写', reviewed: false},
+                            },
+                          });
+                        }}
+                      />
+                    </div>
+                  ),
+                };
+              });
+            })()}
             draftFields={context.draft?.parameterFields}
             onDraftChange={context.editParameterText}
             sources={configuration.input_sources || {}}

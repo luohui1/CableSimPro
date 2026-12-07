@@ -19,6 +19,41 @@ export function parameterSchema(raw: unknown, root: unknown): ObjectValue {
 
 export const nullableParameter = (field: ObjectValue) => field.type === 'null' || Array.isArray(field.anyOf) && field.anyOf.some(item => object(item).type === 'null');
 
+/** Parse `x-groups` metadata (either `[{ id, title, order }]` or `{ [id]: { title, order } }`). */
+export function parameterGroupTable(value: unknown): Map<string, { title: string; order: number }> {
+  const num = (raw: unknown) => (typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined);
+  const str = (raw: unknown) => (typeof raw === 'string' ? raw : '');
+  const rows = Array.isArray(value)
+    ? value.map(object).map((row, index) => [str(row.id), { title: str(row.title), order: num(row.order) ?? index }] as const)
+    : Object.entries(object(value)).map(([id, row], index) => [id, { title: str(object(row).title), order: num(object(row).order) ?? index }] as const);
+  return new Map(rows.filter(([id]) => id));
+}
+
+/** Group method parameters by declared category; fall back to 必填参数 / 可选参数 when uncategorized. */
+export function resolveParameterGroup({
+  declaredTitle,
+  declaredGroup,
+  declaredOrder,
+  parent,
+  required,
+  nullable,
+}: {
+  declaredTitle?: string;
+  declaredGroup?: string;
+  declaredOrder?: number;
+  parent?: string;
+  required?: boolean;
+  nullable?: boolean;
+}): { group: string; groupOrder: number } {
+  const category = (declaredTitle || declaredGroup || parent || '').trim();
+  if (category) {
+    return { group: category, groupOrder: declaredOrder ?? 500 };
+  }
+  return required && !nullable
+    ? { group: '必填参数', groupOrder: 1000 }
+    : { group: '可选参数', groupOrder: 1001 };
+}
+
 export function declaredParameterDefaults(schema: unknown, root: unknown = schema): ObjectValue {
   const field = parameterSchema(schema, root), required = Array.isArray(field.required) ? field.required : [];
   return Object.fromEntries(Object.entries(object(field.properties)).flatMap(([key, raw]) => {
@@ -116,7 +151,7 @@ export function parameterErrors(schema: unknown, value: unknown, root: unknown =
     if (typeof value !== 'string') return fail(`请填写${label}`);
     if (required && !value.trim() || typeof field.minLength === 'number' && value.length < field.minLength) fail(`请填写${label}`);
     else if (typeof field.maxLength === 'number' && value.length > field.maxLength) fail(`${label}文字过长`);
-    else if (typeof field.pattern === 'string' && !new RegExp(field.pattern).test(value)) fail(`${label}格式不符合方法契约`);
+    else if (typeof field.pattern === 'string' && !new RegExp(field.pattern).test(value)) fail(`${label}格式不符合参数要求`);
   }
   return errors;
 }
@@ -140,6 +175,15 @@ export function focusParameterField(root: HTMLElement | null, path?: string) {
   const input = node?.matches('input,textarea,button,select') ? node : node?.querySelector<HTMLElement>('input,textarea,button,select');
   const target = input || root.querySelector<HTMLElement>('[aria-invalid="true"]');
   if (!target) return;
-  for (let parent: HTMLElement | null = target; parent && root.contains(parent); parent = parent.parentElement) if (parent.tagName === 'DETAILS') parent.setAttribute('open', '');
-  target.focus(); target.scrollIntoView({ block: 'center' });
+  let openedAccordion = false;
+  for (let parent: HTMLElement | null = target; parent && root.contains(parent); parent = parent.parentElement) {
+    if (parent.tagName === 'DETAILS') parent.setAttribute('open', '');
+    if (parent.dataset.slot === 'accordion-item' && parent.dataset.state === 'closed') {
+      const trigger = parent.querySelector<HTMLElement>('[data-slot="accordion-trigger"]');
+      if (trigger) { trigger.click(); openedAccordion = true; }
+    }
+  }
+  const applyFocus = () => { target.focus(); target.scrollIntoView({ block: 'center' }); };
+  if (openedAccordion) requestAnimationFrame(applyFocus);
+  else applyFocus();
 }

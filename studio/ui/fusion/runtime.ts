@@ -4,14 +4,14 @@
 import { useNavigate } from '@tanstack/react-router';
 import { useExternalStoreRuntime, type AppendMessage, type ThreadMessageLike } from '@assistant-ui/react';
 import { useMutation } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { ChatMessage, ChatStep } from '@shared/types';
 import { STRUCTURE_ATTACHMENT_BYTES, STRUCTURE_ATTACHMENT_COUNT, type StructureAttachmentInput } from '@shared/fusion-types';
 import { reportFailure } from '@/components/notice';
 import { api } from '@/state/api';
 import { chatQuery, queryClient, useChat, useChats, useStatus } from '@/state/queries';
 import { ALL_STARTERS } from './starters';
-import { MESSAGE_SOURCE, notifyPlatformChanged } from './open';
+import { hostContextStore, MESSAGE_SOURCE, notifyPlatformChanged, toFusionChatContext } from './open';
 import { structureAttachments, type SelectedAttachments } from './attachments';
 
 const stepFailed = (step: ChatStep) => step.status === 'failed' || step.status === 'rejected';
@@ -44,9 +44,7 @@ export function useAgentRuntime(sessionId: string | undefined) {
   const notified = useRef(new Set<string>());
   const selected = useRef<SelectedAttachments>(new Map());
   const attachments = useMemo(() => structureAttachments(selected.current), []);
-  const query = new URLSearchParams(window.location.search);
-  const workspace = query.get('workspace');
-  const context = workspace ? { workspace_id: workspace, study_id: query.get('study') || undefined, label: query.get('context') || undefined } : undefined;
+  useSyncExternalStore(hostContextStore.subscribe, hostContextStore.getState, hostContextStore.getState);
   useEffect(() => {
     window.parent.postMessage({ source: MESSAGE_SOURCE, type: 'session', session: sessionId || null }, window.location.origin);
   }, [sessionId]);
@@ -65,7 +63,7 @@ export function useAgentRuntime(sessionId: string | undefined) {
   }, [sessionId, view.data?.items]);
 
   const send = useMutation({
-    mutationFn: async (input: MessageInput) => api.send(input.text, sessionId, input.files, context),
+    mutationFn: async (input: MessageInput) => api.send(input.text, sessionId, input.files, toFusionChatContext(hostContextStore.getState())),
     onSuccess: async (reply, input) => {
       for (const id of input.selected) selected.current.delete(id);
       if (reply.session === sessionId) return;

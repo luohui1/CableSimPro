@@ -97,7 +97,7 @@ const fixture=await import('/src/features/field/layout-fixture.tsx');if(location
     if(width===1366&&theme==='light')await page.screenshot({path:path.join(output,'preflight.png')});
     await page.keyboard.press('Escape');mode='missing';await button.click();await dialog.getByText('初始绝对温度未填写',{exact:false}).waitFor();
     const body=await dialog.innerText();assert(!body.includes('required'));assert(!body.includes('/parameters'));assert(!body.includes('具体缺项位置未提供'));
-    await dialog.getByRole('button',{name:/修正.*(?:近场|局部)网格尺寸/}).click();
+    await dialog.getByRole('button',{name:/前往填写.*(?:近场|局部)网格尺寸/}).click();
     await page.waitForFunction(()=>document.activeElement?.closest('[data-field-path]')?.getAttribute('data-field-path')==='/mesh/size_m',{timeout:12000});
     checks.push({surface:'missing-fields-focus',width,theme,passed:true});
   }

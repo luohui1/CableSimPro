@@ -157,8 +157,13 @@ export function FormalExport({ kind, alternativeKinds = [], triggerLabel = '正�
         {current && <section className="formal-export-wide" aria-label="正式交付预览回执">
           <h3>{current.model.title} · 已固定来源预览</h3>
           <p>文件来源：{Object.keys(current.model.sources).length} 项 · 正文章节：{current.model.sections.filter(section => section.role === 'body').length} 项</p>
-          <p className="muted">来源摘要：{current.model.source_digest.slice(0, 16)}…</p>
-          <p className="muted">交付模型摘要：{current.model.model_digest.slice(0, 16)}…</p>
+          <details className="trace-details">
+            <summary>追溯信息</summary>
+            <dl className="trace-list">
+              <div><dt>来源校验码</dt><dd>{current.model.source_digest}</dd></div>
+              <div><dt>文件模型校验码</dt><dd>{current.model.model_digest}</dd></div>
+            </dl>
+          </details>
           <details>
             <summary>核对章节与签栏</summary>
             <ul>{current.model.sections.map((section, index) =>

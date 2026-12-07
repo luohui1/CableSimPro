@@ -25,20 +25,26 @@ async function fulfill(route, options) { try { await route.fulfill(options); } c
 async function go(route) { await page.goto('about:blank'); await page.goto(base + route); await settle(page); }
 async function shot(name) { await page.screenshot({ path: path.join(out, name + '.png') }); }
 async function shell(label) {
-  await expect(page.locator('.brand-wordmark')).toHaveText('CableSimPro');
-  await expect(page.locator('.brand-wordmark')).toBeVisible();
-  const boxes = await page.locator('.workbench-sidebar').evaluate(sidebar => {
-    const brand = sidebar.querySelector('.brand-wordmark').getBoundingClientRect();
+  const collapsed = await page.locator('.shell-workbench').evaluate(node => node.hasAttribute('data-collapsed'));
+  if (collapsed) {
+    await expect(page.locator('.workbench-sidebar .brand-mark')).toBeVisible();
+  } else {
+    await expect(page.locator('.brand-wordmark')).toHaveText('CableSimPro');
+    await expect(page.locator('.brand-wordmark')).toBeVisible();
+  }
+  const boxes = await page.locator('.workbench-sidebar').evaluate((sidebar, isCollapsed) => {
+    const wordmark = sidebar.querySelector('.brand-wordmark');
+    const brand = wordmark?.getBoundingClientRect();
     const button = sidebar.querySelector('.sidebar-collapse').getBoundingClientRect();
     const footer = sidebar.querySelector('.sidebar-foot').getBoundingClientRect();
     const nav = sidebar.querySelector('.sidebar-scroll').getBoundingClientRect();
     const container = sidebar.querySelector('.sidebar-scroll');
     const current = container.querySelector('.tree-row[aria-current="page"]') || container.querySelector('.module-item[aria-current="page"]');
-    const active = current?.getBoundingClientRect();
+    const active = !isCollapsed && current?.checkVisibility() ? current.getBoundingClientRect() : null;
     const text = [...container.querySelectorAll('.tree-label')].filter(node => node.checkVisibility()).map(node => node.getBoundingClientRect());
-    return { brand: brand.right <= button.left + 1, footer: footer.bottom <= innerHeight && footer.top >= nav.bottom - 1, gutter: getComputedStyle(container).scrollbarGutter,
+    return { brand: isCollapsed || (!!brand && brand.right <= button.left + 1), footer: footer.bottom <= innerHeight && footer.top >= nav.bottom - 1, gutter: getComputedStyle(container).scrollbarGutter,
       activeVisible: !active || active.top >= nav.top - 1 && active.bottom <= nav.bottom + 1, textClear: text.every(box => box.right <= nav.left + container.clientWidth + 1) };
-  });
+  }, collapsed);
   assert.equal(boxes.brand, true, label + ': 字标被遮挡'); assert.equal(boxes.footer, true, label + ': 用户菜单未固定'); assert.equal(boxes.gutter, 'stable');
   assert.equal(boxes.activeVisible, true, label + ': 当前项未滚入可见区域'); assert.equal(boxes.textClear, true, label + ': 滚动条压住名称');
   await assertLayout(page, label, { includeFrames: false });

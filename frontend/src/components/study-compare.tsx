@@ -38,21 +38,26 @@ import { contractDefaults } from "./contract-fields";
 import { Select } from "./ui/select";
 import { Button } from "./ui/button";
 import { StatusMark } from "./status-mark";
+import { Icon } from "./icon";
+import { engineeringQuantity } from "@/lib/format";
 import { downloadCsv, downloadJson } from "@/lib/download";
 import type { CatalogRow } from "@/api/catalogs";
 import { studyRuns, type StudyDefinition } from "@/api/research";
 import { methodCardsQuery } from '@/lib/study-queries';
+import type { StudyMetricExplainInput } from "./study-results";
 export function StudyCompare({
   run,
   tab,
   selectedRuns,
   onComparison,
+  onAskAgent,
   readOnly,
 }: {
   run?: Record<string, unknown>;
   tab: string;
   selectedRuns: string;
   onComparison: (ids: string) => void;
+  onAskAgent?: (payload: StudyMetricExplainInput) => void;
   readOnly: boolean;
 }) {
   const queries = useQueryClient(), context = useStudy(),
@@ -75,6 +80,7 @@ export function StudyCompare({
     [method, setMethod] = useState(""),
     [error, setError] = useState("");
   const [physics, setPhysics] = useState("thermal");
+  const [selectedDiffId, setSelectedDiffId] = useState("");
   const [exporting, setExporting] = useState(false), [exportError, setExportError] = useState('');
   const exportPending = useRef(false);
   const search = useSearch({strict:false});
@@ -380,110 +386,150 @@ export function StudyCompare({
                 : "success"
       }
     >
-      {!readOnly && tab === "inputs" && (
-        <Toolbar>
-          <h2>标准与物理场</h2>
-          <Select
-            label="对比物理"
-            value={physics}
-            onChange={setPhysics}
-            options={[
-              { value: "thermal", label: "热传导／分层土壤" },
-              { value: "electromagnetic_thermal", label: "GetDP电磁热耦合" },
+      <div className="compare-entry-split" aria-label="对比方式">
+        <section className="input-section compare-entry-panel" aria-label="比较已有运行">
+          <Toolbar>
+            <h2>比较已有运行</h2>
+            <div className="spacer" />
+            <Button
+              size="compact"
+              variant={config || rootModule(definition) === 'method-compare' ? 'outline' : 'primary'}
+              disabled={!!compareReason}
+              title={compareReason}
+              onClick={() => chosen.join(',') === selectedRuns ? void comparison.refetch() : onComparison(chosen.join(','))}
+            >
+              比较所选运行
+            </Button>
+          </Toolbar>
+          <p className="muted" role="status">已选 {chosen.length} 个运行。先选基准，再选一至四个对照；历史运行保留原输入和结果。</p>
+          <QueryState query={runList} empty={false} loading="正在读取可比较运行">
+          {availableRuns.length ? <DataTable
+            label="可比较运行"
+            density="standard"
+            rowLabel={(row) => text(row.created)}
+            showGroups={false}
+            groups={[
+              {
+                id: "runs",
+                label: "运行",
+                rows: availableRuns.map((row) => ({ ...row, id: text(row.id) }) as CatalogRow),
+              },
             ]}
-          />
-          <Button
-            size="compact"
-            disabled={
-              catalog.isPending || !!catalog.error || context.saving
-            }
-            title={catalog.isPending ? '正在读取计算方法' : catalog.error ? '请先重新读取计算方法' : context.saving ? '正在保存修改' : undefined}
-            onClick={configurePhysics}
-          >
-            采用物理对比
-          </Button>
-        </Toolbar>
-      )}
-      <section className="input-section">
-        <Toolbar>
-          <h2>比较已保存运行</h2>
-          <div className="spacer" />
-          <Button
-            size="compact"
-            variant={config || rootModule(definition) === 'method-compare' ? 'outline' : 'primary'}
-            disabled={!!compareReason}
-            title={compareReason}
-            onClick={() => chosen.join(',') === selectedRuns ? void comparison.refetch() : onComparison(chosen.join(','))}
-          >
-            比较所选运行
-          </Button>
-        </Toolbar>
-        <p className="muted" role="status">已选 {chosen.length} 个运行。先选基准，再选一至四个对照；历史运行保留原输入和结果。</p>
-        <QueryState query={runList} empty={false} loading="正在读取可比较运行">
-        {availableRuns.length ? <DataTable
-          label="可比较运行"
-          density="standard"
-          rowLabel={(row) => text(row.created)}
-          showGroups={false}
-          groups={[
-            {
-              id: "runs",
-              label: "运行",
-              rows: availableRuns.map((row) => ({ ...row, id: text(row.id) }) as CatalogRow),
-            },
-          ]}
-          columns={[
-            {
-              id: "selected",
-              label: "选择",
-              render: (row) => (
-                <input
-                  type="checkbox"
-                  aria-label={"比较 " + savedRunLabel(row)}
-                  checked={chosen.includes(row.id)}
-                  disabled={!chosen.includes(row.id) && chosen.length >= 5}
-                  title={!chosen.includes(row.id) && chosen.length >= 5 ? '每次最多五个运行，请先取消一个选择' : undefined}
-                  onChange={(event) =>
-                    setChosen((previous) =>
-                      event.target.checked
-                        ? [...previous, row.id]
-                        : previous.filter((id) => id !== row.id),
-                    )
-                  }
-                />
-              ),
-            },
-            {
-              id: "created",
-              label: "保存运行",
-              wrap: true,
-              render: (row) => <>{savedRunLabel(row)}{chosen.includes(row.id) && <span className="muted"> · {chosen[0] === row.id ? '基准' : '对照'}</span>}</>,
-            },
-            {
-              id: "method",
-              label: "方法",
-              wrap: true,
-              render: (row) =>
-                methodLabel(
-                  optionalRecord(
-                    row.method || optionalRecord(optionalRecord(row.snapshot).definition)
-                      .method,
-                  ),row.snapshot),
-            },
-            {
-              id: "status",
-              label: "状态",
-              render: (row) => (
-                <StatusMark
-                  kind={row.freshness === "historical" ? "historical" : row.freshness === "current" ? "saved" : "partial"}
-                  label={row.freshness === 'historical' || row.freshness === 'current' ? statusLabel(row.freshness, '当前性未核验') : '当前性未核验'}
-                />
-              ),
-            },
-          ]}
-        /> : <EmptyState title="尚无通过完整性核验的成功运行" description="至少需要两次成功运行：先计算一次，修改条件后再计算一次。" action={startResearch} />}
-        </QueryState>
-      </section>
+            columns={[
+              {
+                id: "selected",
+                label: "选择",
+                render: (row) => (
+                  <input
+                    type="checkbox"
+                    aria-label={"比较 " + savedRunLabel(row)}
+                    checked={chosen.includes(row.id)}
+                    disabled={!chosen.includes(row.id) && chosen.length >= 5}
+                    title={!chosen.includes(row.id) && chosen.length >= 5 ? '每次最多五个运行，请先取消一个选择' : undefined}
+                    onChange={(event) =>
+                      setChosen((previous) =>
+                        event.target.checked
+                          ? [...previous, row.id]
+                          : previous.filter((id) => id !== row.id),
+                      )
+                    }
+                  />
+                ),
+              },
+              {
+                id: "created",
+                label: "保存运行",
+                wrap: true,
+                render: (row) => <>{savedRunLabel(row)}{chosen.includes(row.id) && <span className="muted"> · {chosen[0] === row.id ? '基准' : '对照'}</span>}</>,
+              },
+              {
+                id: "method",
+                label: "方法",
+                wrap: true,
+                render: (row) =>
+                  methodLabel(
+                    optionalRecord(
+                      row.method || optionalRecord(optionalRecord(row.snapshot).definition)
+                        .method,
+                    ),row.snapshot),
+              },
+              {
+                id: "status",
+                label: "状态",
+                render: (row) => (
+                  <StatusMark
+                    kind={row.freshness === "historical" ? "historical" : row.freshness === "current" ? "saved" : "partial"}
+                    label={row.freshness === 'historical' || row.freshness === 'current' ? statusLabel(row.freshness, '当前性未核验') : '当前性未核验'}
+                  />
+                ),
+              },
+            ]}
+          /> : <EmptyState title="尚无通过完整性核验的成功运行" description="至少需要两次成功运行：先计算一次，修改条件后再计算一次。" action={startResearch} />}
+          </QueryState>
+        </section>
+        {!readOnly && tab === "inputs" && (
+          <section className="input-section compare-entry-panel" aria-label="运行方法校核">
+            <Toolbar>
+              <h2>运行方法校核</h2>
+            </Toolbar>
+            <p className="muted">固定当前工程输入，选择另一方法版本或物理场方法交叉校核，共用下方差异表。</p>
+            <Toolbar>
+              <h3>同输入方法</h3>
+              <Select
+                label="对照方法版本"
+                value={method}
+                onChange={setMethod}
+                options={methods.map((value) => ({
+                  value: key(value.method),
+                  disabled: key(value.method) === key(config?.method || definition.method),
+                  label:
+                    methodLabel(value.method) +
+                    " · " +
+                    value.method.version + (key(value.method) === key(config?.method || definition.method) ? '（当前基准版本）' : ''),
+                }))}
+              />
+              <Button
+                size="compact"
+                variant="outline"
+                disabled={!method || contracts.isPending || !!contracts.error}
+                title={!method ? '请选择与基准不同的方法版本' : contracts.isPending ? '正在读取方法参数定义' : contracts.error ? '方法参数定义读取失败，请重新选择或重试' : undefined}
+                onClick={configure}
+              >
+                采用对照方法
+              </Button>
+            </Toolbar>
+            {contracts.error && (
+              <ErrorState
+                title="方法契约读取失败"
+                description={message(contracts.error)}
+              />
+            )}
+            <Toolbar>
+              <h3>标准与物理场</h3>
+              <Select
+                label="对比物理"
+                value={physics}
+                onChange={setPhysics}
+                options={[
+                  { value: "thermal", label: "热传导／分层土壤" },
+                  { value: "electromagnetic_thermal", label: "GetDP电磁热耦合" },
+                ]}
+              />
+              <Button
+                size="compact"
+                variant="outline"
+                disabled={
+                  catalog.isPending || !!catalog.error || context.saving
+                }
+                title={catalog.isPending ? '正在读取计算方法' : catalog.error ? '请先重新读取计算方法' : context.saving ? '正在保存修改' : undefined}
+                onClick={configurePhysics}
+              >
+                采用物理对比
+              </Button>
+            </Toolbar>
+          </section>
+        )}
+      </div>
       {ids.length > 0 && (
         <QueryState query={comparison} empty={false}>
           <span className="muted">
@@ -553,40 +599,6 @@ export function StudyCompare({
               />
             )}
           </section>
-          {!readOnly && (
-            <>
-              <Toolbar>
-                <h2>同输入方法</h2>
-                <Select
-                  label="对照方法版本"
-                  value={method}
-                  onChange={setMethod}
-                  options={methods.map((value) => ({
-                    value: key(value.method),
-                    disabled: key(value.method) === key(config?.method || definition.method),
-                    label:
-                      methodLabel(value.method) +
-                      " · " +
-                      value.method.version + (key(value.method) === key(config?.method || definition.method) ? '（当前基准版本）' : ''),
-                  }))}
-                />
-                <Button
-                  size="compact"
-                  disabled={!method || contracts.isPending || !!contracts.error}
-                  title={!method ? '请选择与基准不同的方法版本' : contracts.isPending ? '正在读取方法参数定义' : contracts.error ? '方法参数定义读取失败，请重新选择或重试' : undefined}
-                  onClick={configure}
-                >
-                  采用对照方法
-                </Button>
-              </Toolbar>
-              {contracts.error && (
-                <ErrorState
-                  title="方法契约读取失败"
-                  description={message(contracts.error)}
-                />
-              )}
-            </>
-          )}
           {config && (
             <>
               <section className="input-section">
@@ -725,6 +737,34 @@ export function StudyCompare({
           <Toolbar>
             <h2>结果差异</h2>
             <div className="spacer" />
+            {onAskAgent && rows.length > 0 && (
+              <Button
+                size="compact"
+                variant="outline"
+                onClick={() => {
+                  const targetRow = rows.find((item) => text(item.id) === selectedDiffId) || rows[0];
+                  if (!targetRow) return;
+                  const quantityName = text(targetRow.title) || displayName(text(targetRow.key));
+                  const entityName = savedEntityLabel(sourceFor(targetRow.comparisonRun) || run || {}, text(targetRow.case_id), text(targetRow.entity));
+                  const diffKey = text(targetRow.unit) === "K" ? "temperature_difference" : text(targetRow.key);
+                  const baseFmt = engineeringQuantity(text(targetRow.key), numeric(targetRow.baseline), text(targetRow.unit));
+                  const compFmt = engineeringQuantity(text(targetRow.key), numeric(targetRow.value), text(targetRow.unit));
+                  const diffFmt = engineeringQuantity(diffKey, numeric(targetRow.difference), text(targetRow.unit));
+                  onAskAgent({
+                    runId: text(targetRow.comparisonRun || targetRow.baselineRun || run?.id),
+                    caseId: text(targetRow.case_id),
+                    caseLabel: displayName(text(targetRow.condition)),
+                    metricName: `${quantityName}差异（${entityName}）`,
+                    valueText: `基准 ${baseFmt.text} → 对照 ${compFmt.text}（差值 ${diffFmt.text}）`,
+                    unit: diffFmt.unit,
+                    prompt: `请解释方法对比中「${entityName}」的「${quantityName}」差异：基准 ${baseFmt.text} ${baseFmt.unit}，对照 ${compFmt.text} ${compFmt.unit}，差值 ${diffFmt.text} ${diffFmt.unit}。请说明造成差异的输入或方法假设来源。`,
+                  });
+                }}
+              >
+                <Icon name="agent/agent" />
+                解释差异
+              </Button>
+            )}
             <Button
               size="compact"
               loading={exporting}
@@ -740,6 +780,7 @@ export function StudyCompare({
             rowLabel={(row) => text(row.key)}
             groups={[{ id: "differences", label: "结果", rows }]}
             showGroups={false}
+            onSelect={(row) => setSelectedDiffId(text(row.id))}
             columns={[
               {
                 id: "quantity",

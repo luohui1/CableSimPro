@@ -23,7 +23,19 @@ import { StudyErrorState as ErrorState } from './study-error-state';
 import { Toolbar } from "./toolbar";
 import { ConclusionStrip } from "./conclusion-strip";
 import { EngineeringValue } from "./engineering-value";
+import { Button } from "./ui/button";
+import { Icon } from "./icon";
 import type { InputSelection } from "./study-inputs";
+
+export type StudyMetricExplainInput = {
+  runId: string;
+  caseId: string;
+  caseLabel: string;
+  metricName: string;
+  valueText: string;
+  unit: string;
+  prompt: string;
+};
 
 type ResultRow = {
   id: string;
@@ -40,12 +52,18 @@ type ResultRow = {
 };
 export function StudyResults({
   run,
+  caseId,
+  onCaseChange,
   onSelect,
+  onAskAgent,
   part = "all",
   emptyState,
 }: {
   run?: Record<string, unknown>;
+  caseId?: string;
+  onCaseChange?: (caseId: string) => void;
   onSelect: (selection: InputSelection) => void;
+  onAskAgent?: (payload: StudyMetricExplainInput) => void;
   emptyState?: ReactNode;
   /** conclusion：只渲染结论（工作窗口答案条）；details：只渲染明细。 */
   part?: "all" | "conclusion" | "details";
@@ -63,13 +81,41 @@ export function StudyResults({
   } catch (error) {
     return <ErrorState title="运行结果不可用" description={message(error)} />;
   }
+  const activeChosen = caseId ?? chosen;
   const selected =
-    cases.find((value) => value.case_id === chosen) ||
+    cases.find((value) => value.case_id === activeChosen) ||
     cases.find((value) => value.status === "succeeded") ||
     cases[0];
   if (!selected) return <EmptyState description="" title="运行没有输出工况" />;
-  if (selected.status !== "succeeded")
-    return (
+  const snapshot = optionalRecord(run.snapshot);
+  const sourceDetail =
+    displayName(
+      text(
+        optionalRecord(optionalRecord(snapshot.definition).method).plugin_id,
+      ),
+    ) +
+    " · " +
+    savedRunLabel(run);
+  const caseSelector =
+    cases.length > 1 ? (
+      <Select
+        label="运行工况"
+        value={text(selected.case_id)}
+        onChange={(nextCaseId) => {
+          if (onCaseChange) onCaseChange(nextCaseId);
+          else setChosen(nextCaseId);
+        }}
+        options={cases.map((value) => ({
+          value: text(value.case_id),
+          label:
+            savedCaseLabel(run, text(value.case_id)) +
+            " · " +
+            (value.status === "succeeded" ? "成功" : "未成功"),
+        }))}
+      />
+    ) : null;
+  if (selected.status !== "succeeded") {
+    const failedState = (
       <ErrorState
         title="所选工况未成功"
         description={
@@ -77,7 +123,21 @@ export function StudyResults({
         }
       />
     );
-  const snapshot = optionalRecord(run.snapshot);
+    if (part === "conclusion") return failedState;
+    return (
+      <div className="input-module">
+        {cases.length > 1 && (
+          <Toolbar>
+            <h2>结果明细</h2>
+            <SourceBadge kind="calculation" detail={sourceDetail} />
+            <div className="spacer" />
+            {caseSelector}
+          </Toolbar>
+        )}
+        {failedState}
+      </div>
+    );
+  }
   const correction=optionalRecord(selected.artifacts)['x-cablesim.gb50217-correction'];
   if (correction) return <StudyCorrection artifact={optionalRecord(correction)} historical={run.freshness==='historical'||isVersionStale(run)} part={part} />;
   const rows: ResultRow[] = (
@@ -259,12 +319,37 @@ export function StudyResults({
     />
   );
   if (part === "conclusion") return conclusion;
+  const activeCaseId = text(selected.case_id);
+  const activeCaseLabel = savedCaseLabel(run, activeCaseId);
+  const thermalRow = rows.find((row) => groupOf(row) === "thermal" && row.value !== null);
+  const lossRow = rows.find((row) => groupOf(row) === "losses" && row.value !== null);
+  const explainTargets = ([
+    rating && rating.value !== null ? { key: "ampacity", shortLabel: "允许电流", row: rating } : null,
+    hottest && hottest.value !== null ? { key: "temperature", shortLabel: "最高温度", row: hottest } : null,
+    thermalRow ? { key: "thermal", shortLabel: "热阻", row: thermalRow } : null,
+    lossRow ? { key: "losses", shortLabel: "损耗", row: lossRow } : null,
+  ].filter(Boolean)) as { key: string; shortLabel: string; row: ResultRow }[];
+
+  const triggerExplain = (row: ResultRow) => {
+    if (!onAskAgent || row.value === null) return;
+    const formatted = engineeringQuantity(row.key, row.value, row.unit);
+    onAskAgent({
+      runId: text(run.id),
+      caseId: activeCaseId,
+      caseLabel: activeCaseLabel,
+      metricName: `${row.label}（${row.entity}）`,
+      valueText: formatted.text,
+      unit: formatted.unit,
+      prompt: `请解释本次保存运行（${savedRunLabel(run)}，${activeCaseLabel}）中「${row.entity}」的「${row.label}」数值 ${formatted.text}${formatted.unit && formatted.unit !== "—" ? " " + formatted.unit : ""} 的物理含义、主要影响因素及核对要点。`,
+    });
+  };
+
   return (
     <div className="input-module">
       {part === "all" && conclusion}
       <Toolbar>
         <h2>结果明细</h2>
-        <SourceBadge kind="calculation" detail={displayName(text(optionalRecord(optionalRecord(snapshot.definition).method).plugin_id)) + " · " + savedRunLabel(run)} />
+        <SourceBadge kind="calculation" detail={sourceDetail} />
         <div className="spacer" />
         {ratings.length > 1 && (
           <Select
@@ -277,21 +362,24 @@ export function StudyResults({
             }))}
           />
         )}
-        {cases.length > 1 && (
-          <Select
-            label="运行工况"
-            value={text(selected.case_id)}
-            onChange={setChosen}
-            options={cases.map((value) => ({
-              value: text(value.case_id),
-              label:
-                savedCaseLabel(run, text(value.case_id)) +
-                " · " +
-                (value.status === "succeeded" ? "成功" : "未成功"),
-            }))}
-          />
-        )}
+        {caseSelector}
       </Toolbar>
+      {onAskAgent && explainTargets.length > 0 && (
+        <div className="study-explain-strip" role="group" aria-label="问 Agent 解释关键数值">
+          <span className="muted"><Icon name="agent/agent" />问 Agent 解释：</span>
+          {explainTargets.map((target) => (
+            <Button
+              key={target.key}
+              size="compact"
+              variant="ghost"
+              aria-label={`问 Agent 解释${target.shortLabel}`}
+              onClick={() => triggerExplain(target.row)}
+            >
+              {target.shortLabel}
+            </Button>
+          ))}
+        </div>
+      )}
       {[["temperature", "温度与电流"], ["losses", "损耗"], ["thermal", "热阻"], ["electrical", "电气参数"]].map(([id, label]) => {
         const values = rows.filter(row => groupOf(row) === id);
         if (!values.length) return null;

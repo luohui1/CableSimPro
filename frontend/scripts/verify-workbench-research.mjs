@@ -167,6 +167,12 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
     await page.getByRole('button', { name: '建立研究', exact: true }).first().click();
     await page.waitForURL(/\/studies\/[^/?]+\/ampacity\/results/);
     await expect(page.getByRole('button', { name: '预检并运行', exact: true })).toBeVisible();
+    const flowBar = page.getByRole('navigation', { name: '研究流程步骤', exact: true });
+    await expect(flowBar).toBeVisible();
+    for (const stepLabel of ['型号', '敷设截面', '工况', '计算', '交付']) {
+      await expect(flowBar.getByRole('button', { name: new RegExp('^' + stepLabel) })).toBeVisible();
+    }
+    check('研究页顶部显示型号→敷设截面→工况→计算→交付五步流程条', true);
     const treeName = page.locator('.project-explorer .explorer-study-name b').filter({ hasText: tag });
     await expect(treeName).toBeVisible();
     check('工程树显示完整研究名称', await treeName.evaluate(node => node.scrollWidth <= node.clientWidth + 1
@@ -183,6 +189,8 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
       expect(savedProject?.name).toBe('直埋线路 · ' + tag);
       expect(projectStudies.some(item => item.id === createdSid && item.workspace === createdWid)).toBe(true);
       const sidebar = page.locator('.workbench-sidebar');
+      const autoCollapsed = await page.locator('.shell-workbench').evaluate(node => node.hasAttribute('data-collapsed'));
+      if (autoCollapsed) await sidebar.locator('.sidebar-collapse').click();
       const currentProject = sidebar.locator('a.tree-object').filter({ hasText: savedProject.name });
       await expect(currentProject).toHaveCount(1);
       await expect(currentProject).toHaveAttribute('aria-current', 'page');
@@ -225,8 +233,54 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
         runCount: savedRuns.items.length, visibleStatus: stateText });
       await studyLink.click();
       await page.waitForURL(next => next.pathname === `/studies/${createdSid}/ampacity/results` && next.searchParams.get('workspace') === createdWid);
+      if (autoCollapsed) await sidebar.locator('.sidebar-collapse').click();
       await expect(page.getByRole('button', { name: '预检并运行', exact: true })).toBeVisible();
       check('新工程目录可用键盘进入并用鼠标返回同一研究', new URL(page.url()).searchParams.get('workspace') === createdWid);
+
+      const explorerBtn = page.locator('.topbar-actions button[aria-controls="explorer"]');
+      const inspectorBtn = page.locator('.topbar-actions button[aria-controls="inspector"]');
+      await expect(explorerBtn).toHaveAttribute('aria-expanded', 'true');
+      await expect(inspectorBtn).toHaveAttribute('aria-expanded', 'true');
+      await explorerBtn.focus();
+      await page.keyboard.press('Enter');
+      await inspectorBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(explorerBtn).toHaveAttribute('aria-expanded', 'false');
+      await expect(inspectorBtn).toHaveAttribute('aria-expanded', 'false');
+      await expect(page.locator('#explorer')).toHaveAttribute('inert', '');
+      await expect(page.locator('#inspector')).toHaveAttribute('inert', '');
+      const collapsedStops = [];
+      await inspectorBtn.focus();
+      for (let i = 0; i < 28; i++) {
+        await page.keyboard.press('Tab');
+        collapsedStops.push(await page.evaluate(() => {
+          const el = document.activeElement;
+          return {
+            inExplorer: Boolean(el?.closest('#explorer')),
+            inWorkspace: Boolean(el?.closest('#workspace')),
+            inInspector: Boolean(el?.closest('#inspector')),
+          };
+        }));
+      }
+      check('键盘收起工程树与检查器后 Tab 跳过两栏隐藏内容',
+        collapsedStops.every(stop => !stop.inExplorer && !stop.inInspector) && collapsedStops.some(stop => stop.inWorkspace),
+        { sampleStops: collapsedStops.length });
+      await explorerBtn.focus();
+      await page.keyboard.press('Enter');
+      await inspectorBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(explorerBtn).toHaveAttribute('aria-expanded', 'true');
+      await expect(inspectorBtn).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.locator('#explorer')).not.toHaveAttribute('inert');
+      await expect(page.locator('#inspector')).not.toHaveAttribute('inert');
+      await page.locator('#study-explorer-handle').focus();
+      await page.keyboard.press('Shift+Tab');
+      const reenteredExplorer = await page.evaluate(() => Boolean(document.activeElement?.closest('#explorer')));
+      await page.locator('#study-inspector-handle').focus();
+      await page.keyboard.press('Tab');
+      const reenteredInspector = await page.evaluate(() => Boolean(document.activeElement?.closest('#inspector')));
+      check('键盘重新展开两栏后 Tab 可再次进入工程树与检查器', reenteredExplorer && reenteredInspector,
+        { reenteredExplorer, reenteredInspector });
     }
   });
   const url = new URL(page.url());
@@ -378,6 +432,21 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
     await expect(conclusion).toBeVisible();
     await expect(conclusion).toContainText(/允许|载流量/);
     await expect(conclusion).toContainText(/最热|温限/);
+    const nextSteps = page.getByRole('navigation', { name: '下一步操作', exact: true });
+    await expect(nextSteps).toBeVisible();
+    for (const actionName of ['出计算书', '参数扫描', '对比运行']) {
+      await expect(nextSteps.getByRole('button', { name: actionName, exact: true })).toBeVisible();
+    }
+    const savedRunPageUrl = page.url();
+    await nextSteps.getByRole('button', { name: '参数扫描', exact: true }).click();
+    await page.waitForURL(next => next.pathname.includes('/sweep/') && next.searchParams.get('inspector') === 'method');
+    await page.goto(savedRunPageUrl);
+    await expect(nextSteps).toBeVisible();
+    await nextSteps.getByRole('button', { name: '对比运行', exact: true }).click();
+    await page.waitForURL(next => next.pathname.includes('/method-compare/inputs') && !next.searchParams.get('run'));
+    await page.goto(savedRunPageUrl);
+    await expect(conclusion).toBeVisible();
+    check('计算完成后结果区下方提供出计算书、参数扫描、对比运行下一步操作并跳转到目标页', true);
   });
   await independent('05-temperature-and-loss-details', async () => {
     for (const [label, shot] of [['温度与电流', '05-layer-temperatures'], ['损耗', '05-losses']]) {
@@ -421,10 +490,33 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
     const preserved = await api(prefix + '/runs/' + first.id);
     expect(preserved.input_digest).toBe(first.input_digest);
     expect(second.input_digest).not.toBe(first.input_digest);
+    // 验证切换到历史第 1 次运行时：顶栏、结果区快照摘要与回到最新单一来源联动
+    await page.getByRole('button', { name: '运行记录', exact: true }).click();
+    const drawer = page.getByRole('dialog', { name: '运行记录', exact: true });
+    await expect(drawer).toBeVisible();
+    await drawer.getByRole('button', { name: /第\s*1\s*次运行|运行\s*1/ }).first().click();
+    await page.waitForURL(next => next.searchParams.get('run') === first.id);
+    await expect(page.locator('.topbar-history-banner')).toContainText('正在查看第 1 次运行（历史）');
+    await expect(page.getByRole('region', { name: '历史运行输入快照', exact: true })).toContainText('0.8');
+    const historyBannerBounds = await page.locator('.topbar-history-banner').evaluate(node => {
+      const r = node.getBoundingClientRect();
+      return { left: r.left, right: r.right, width: r.width, viewportWidth: innerWidth, overflow: document.documentElement.scrollWidth > innerWidth };
+    });
+    expect(historyBannerBounds.overflow).toBe(false);
+    expect(historyBannerBounds.left).toBeGreaterThanOrEqual(0);
+    expect(historyBannerBounds.right).toBeLessThanOrEqual(historyBannerBounds.viewportWidth);
+    const returnLatestBtn = page.locator('.topbar-history-banner').getByRole('button', { name: '回到最新', exact: true });
+    await returnLatestBtn.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForURL(next => !next.searchParams.get('run'));
+    await expect(page.locator('.topbar-history-banner')).toHaveCount(0);
+    check('历史运行顶栏提示、1366 控件边界、输入快照摘要与键盘回到最新保持单一运行身份', true);
   });
   const resultUrl = page.url();
   await independent('07-compare-saved-runs', async () => {
     await choose('分析', '方法对比');
+    await expect(page.getByRole('region', { name: '比较已有运行', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: '运行方法校核', exact: true })).toBeVisible();
     const table = page.getByRole('table', { name: '可比较运行', exact: true });
     await expect(table).toBeVisible();
     const choices = table.getByRole('checkbox');
@@ -689,10 +781,13 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
         ['签发日期（可选）', metadata.issued_on ?? ''], ['页眉（可选）', metadata.header], ['页脚（可选）', metadata.footer],
       ]) await expect(field(label)).toHaveValue(value);
       await expect(download).toBeEnabled();
-      const sources = page.locator('dl.report-sources');
+      const sourcesView = page.locator('.report-sources-view');
+      const traceToggle = sourcesView.locator('details.trace-details > summary');
+      await expect(traceToggle).toHaveText('追溯信息');
+      await traceToggle.click();
       for (const identity of [second.id, before.run.input_digest, before.run.output_digest,
         preview.source_digest, preview.model_digest, exports[0].headers['x-artifact-sha256']])
-        await expect(sources).toContainText(identity);
+        await expect(sourcesView).toContainText(identity);
       await expect(page.locator('.button-primary:visible')).toHaveCount(1);
       await capture('08-formal-sources-complete-identities');
       await reportTabs.getByRole('tab', { name: '预览', exact: true }).click();

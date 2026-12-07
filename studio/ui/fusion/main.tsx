@@ -6,14 +6,13 @@ import '@fontsource/ibm-plex-mono/400.css';
 import '../styles/app.css';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createHashHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
-import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { queryClient, useHostEvents } from '@/state/queries';
 import { useTheme } from '@/state/theme';
 import { AgentPage } from './agent-page';
-import { MESSAGE_SOURCE } from './open';
+import { applyHostMessage, MESSAGE_SOURCE } from './open';
 
 type Theme = 'light' | 'dark';
 const asTheme = (value: unknown): Theme => (value === 'dark' ? 'dark' : 'light');
@@ -25,17 +24,17 @@ function setTheme(theme: Theme) {
 }
 setTheme(asTheme(new URLSearchParams(window.location.search).get('theme')));
 
+function handleHostMessage(event: MessageEvent) {
+  if (event.origin !== window.location.origin || event.source !== window.parent) return;
+  const message = event.data as { source?: string; type?: string; theme?: unknown };
+  if (message?.source !== MESSAGE_SOURCE) return;
+  if (message.type === 'theme') setTheme(asTheme(message.theme));
+  else if (message.type === 'active-run') applyHostMessage(message);
+}
+window.addEventListener('message', handleHostMessage);
+
 function Root() {
   useHostEvents();
-  useEffect(() => {
-    const listen = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin || event.source !== window.parent) return;
-      const message = event.data as { source?: string; type?: string; theme?: unknown };
-      if (message?.source === MESSAGE_SOURCE && message.type === 'theme') setTheme(asTheme(message.theme));
-    };
-    window.addEventListener('message', listen);
-    return () => window.removeEventListener('message', listen);
-  }, []);
   return <><Outlet /><Toaster position="top-right" /></>;
 }
 

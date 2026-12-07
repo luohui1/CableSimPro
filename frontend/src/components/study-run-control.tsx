@@ -16,7 +16,7 @@ import { Button } from "./ui/button";
 import { PreflightDialog, needsScopeConfirmation } from "./preflight-dialog";
 import { modelVersions } from "@/api/research";
 import { displayName } from "@/lib/display-names";
-import { missingInputDestination, matchingFieldPath } from "@/lib/missing-input";
+import { missingInputDestination, focusPreflightField } from "@/lib/missing-input";
 import type { components } from "@/api/generated/schema";
 import { ErrorState } from "./states";
 import { inputContractQuery } from '@/api/input-contracts';
@@ -32,6 +32,7 @@ export function StudyRunControl({
   autoPreflight = false,
   onPreflightConsumed,
   onMissing,
+  onPreflightData,
   secondary = false,
   currentInput,
   label = '预检并运行',
@@ -40,7 +41,8 @@ export function StudyRunControl({
   onResult: (id: string, module: string) => void;
   autoPreflight?: boolean;
   onPreflightConsumed?: () => void;
-  onMissing?: (field: string) => void;
+  onMissing?: (field: string, calculationModule?: string) => void;
+  onPreflightData?: (data: Record<string, unknown>) => void;
   secondary?: boolean;
   currentInput?: string;
   label?: string;
@@ -71,7 +73,8 @@ export function StudyRunControl({
   const activeRun = context.runs.some(item => ["accepted", "queued", "running", "validating"].includes(text(item.status)) && (!item.module || item.module === module));
   const requestKey = `cablesim.pending-run:${context.study.workspace}:${context.study.id}:${module}`;
   const submitGuard = useRef(false);
-  const focusTimer = useRef<number | undefined>(undefined);
+  const fallbackFocusCleanup = useRef<(() => void) | null>(null);
+  useEffect(() => () => fallbackFocusCleanup.current?.(), []);
   const models = useQuery({ queryKey: ["model-versions"], queryFn: ({ signal }) => modelVersions(signal), enabled: open && configuration?.driver?.kind === "selection" });
   const configuredModule = context.study.definition.modules?.[module]
     ? module
@@ -97,6 +100,7 @@ export function StudyRunControl({
           ...(source.module ? { module: source.module } : {}),
         }));
       setInputCheck(local);
+      onPreflightData?.(local);
       const remote = await availability.refetch();
       if (remote.data?.conflict) throw new ApiError(409, '超算路由与能力声明冲突，请由管理员修正配置后重新预检。输入已保存。');
       if (remote.error || !remote.data || (remote.data.location === 'slurm' &&
@@ -116,6 +120,7 @@ export function StudyRunControl({
         ),
         "研究预检",
       );
+      onPreflightData?.(value);
       accepted.current = { ...source, lock: text(value.lock_digest) };
       let previous: Record<string, unknown> = {};
       try { previous = optionalRecord(JSON.parse(sessionStorage.getItem(requestKey) || "{}")); } catch { /* Storage is optional; the server remains authoritative. */ }
@@ -254,25 +259,11 @@ export function StudyRunControl({
         onRun={() => { if (submitGuard.current) return; submitGuard.current = true; execution.mutate(); }}
         onMissing={(field) => {
           setOpen(false);
-          onMissing?.(field);
-          // Wait for the exiting dialog's focus scope, then the lazy form.
-          window.clearInterval(focusTimer.current);
-          if (field) {
-            const deadline = Date.now() + 10000;
-            focusTimer.current = window.setInterval(() => {
-              if (Date.now() > deadline || !location.pathname.includes(context.study.id)) { window.clearInterval(focusTimer.current); return; }
-              if (document.querySelector('[role="dialog"]')) return;
-              const nodes = Array.from(document.querySelectorAll<HTMLElement>('[data-field-path]'));
-              const path = matchingFieldPath(field, nodes.map(node => node.dataset.fieldPath || ''), context.domain);
-              const node = nodes.find(node => path !== undefined && node.dataset.fieldPath === path);
-              const input = node?.matches('input,select,textarea,button') ? node : node?.querySelector<HTMLElement>('input,select,textarea,button');
-              if (!input) return;
-              node?.closest('details')?.setAttribute('open', '');
-              input.focus();
-              if (document.activeElement !== input) return;
-              input.scrollIntoView({ block: 'center' });
-              window.clearInterval(focusTimer.current);
-            }, 50);
+          if (onMissing) {
+            onMissing(field, module);
+          } else if (field) {
+            fallbackFocusCleanup.current?.();
+            fallbackFocusCleanup.current = focusPreflightField(field, context.domain);
           }
         }}
       />

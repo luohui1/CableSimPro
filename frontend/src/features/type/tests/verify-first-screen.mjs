@@ -46,7 +46,7 @@ try{
     await expect(page.getByRole('spinbutton',{name:'频率',exact:true}).or(page.getByText('方法参数契约不可用',{exact:true}))).toBeVisible();
     if(await page.getByText('方法参数契约不可用',{exact:true}).isVisible()){
       const reason=await page.locator('[data-type-page=electrical-results] [role=alert]').innerText();
-      assert.match(reason,/宿主依赖校验失败/,'只允许记录当前并行封签冲突，其他参数错误必须失败');
+      assert.match(reason,/运行环境依赖不匹配|宿主依赖校验失败/,'只允许记录当前并行封签冲突，其他参数错误必须失败');
       result.blocked.push({step:'method-contract',reason});
     }else await expect(page.getByRole('spinbutton',{name:'频率',exact:true})).toHaveValue('50');
     const queries=requests.slice(before).filter(r=>r.url.includes('/api/input-contracts'));

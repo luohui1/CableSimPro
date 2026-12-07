@@ -105,3 +105,13 @@
 .study-compare-module .data-table tbody tr { height: calc(var(--space-8) + var(--space-2)); }
 .study-workbench .field-basis { font-size: var(--text-body); }
 .input-section .study-input-explanation { margin: 0; color: var(--text-secondary); font-size: var(--text-body); }
+.inspector-input-accordion { display: flex; flex-direction: column; margin: 0 var(--space-4); }
+.inspector-accordion-trigger { min-height: var(--control-compact); font-size: var(--text-body); font-weight: var(--weight-strong); }
+.inspector-cable-fields { padding-bottom: var(--space-2); }
+.preflight-case-block { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--line); }
+.preflight-case-block:last-of-type { border-bottom: 0; }
+.preflight-issue-list { display: flex; flex-direction: column; gap: var(--space-2); padding-left: var(--space-4); }
+.preflight-issue-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-item); background: var(--fill); }
+.preflight-issue-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: var(--space-1); }
+.preflight-issue-target { font-size: var(--text-note); font-weight: var(--weight-strong); color: var(--text); }
+.preflight-issue-copy p { margin: 0; font-size: var(--text-note); color: var(--text-secondary); }

@@ -3,7 +3,7 @@ import { ToolTimeline, type ToolTimelineItem } from './ai/tool-timeline';
 import { VersionNotice } from './version-notice';
 import { isVersionStale } from '@/lib/version-status';
 import { displayName } from '@/lib/display-names';
-import { optionalRecord, text } from '@/api/client';
+import { numeric, optionalRecord, text } from '@/api/client';
 import { useState } from 'react';
 import { Button } from './ui/button';
 import { RunRecordsComparison } from './run-records-comparison';
@@ -19,14 +19,17 @@ export default function RunRecordsContent({runs, selectedId, onSelect, workspace
 }) {
   const [chosen, setChosen] = useState<string[]>([]);
   const [comparing, setComparing] = useState<string[]>([]);
-  const items: BackgroundRun[] = [...runs].reverse().map(run => {
+  const numberedRuns = runs.map((run, index) =>
+    numeric(run.sequence) !== null ? run : { ...run, sequence: index + 1 },
+  );
+  const items: BackgroundRun[] = [...numberedRuns].reverse().map(run => {
     const status = text(run.status), historical = run.freshness === 'historical' || isVersionStale(run);
     const method = optionalRecord(run.method || optionalRecord(optionalRecord(run.snapshot).definition).method);
     return { id: text(run.id), label: savedRunLabel(run), status: ['accepted','queued'].includes(status) ? 'queued' : ['running','validating'].includes(status) ? 'running' : ['succeeded','partial'].includes(status) ? 'complete' : 'failed',
       detail: [historical ? '历史结果' : '', statusLabel(status), displayName(text(method.plugin_id))].filter(Boolean).join(' · '),
       updatedAt: run.finished ? time(run.finished) : undefined };
   });
-  const selected = runs.find(run => run.id === selectedId) || runs.at(-1);
+  const selected = numberedRuns.find(run => run.id === selectedId) || numberedRuns.at(-1);
   const timeline: ToolTimelineItem[] = selected ? [
     {id:'accepted', verb:'受理运行', status:'complete', time:time(selected.created)},
     ...(selected.finished ? [{id:'finished', verb:statusLabel(text(selected.status)), status:(selected.status === 'failed' ? 'failed' : 'complete') as ToolTimelineItem['status'], time:time(selected.finished)}] : [{id:'current', verb:statusLabel(text(selected.status)), status:(['running','validating'].includes(text(selected.status)) ? 'running' : 'pending') as ToolTimelineItem['status']}]),
@@ -34,7 +37,7 @@ export default function RunRecordsContent({runs, selectedId, onSelect, workspace
   return <div className="run-records-content" aria-label="研究运行记录">
     {selected && <StudyRemoteProgress run={selected} />}
     {workspace && <section aria-label="选择运行对比"><h3>对比两次运行</h3>
-      <div className="run-comparison-choices">{[...runs].reverse().map(run => <label className="inspector-lead" key={text(run.id)}>
+      <div className="run-comparison-choices">{[...numberedRuns].reverse().map(run => <label className="inspector-lead" key={text(run.id)}>
         <input type="checkbox" data-run-id={text(run.id)} aria-label={`对比 ${savedRunLabel(run)} · ${statusLabel(text(run.status))}`} checked={chosen.includes(text(run.id))}
           disabled={!['succeeded','partial','failed'].includes(text(run.status)) || chosen.length === 2 && !chosen.includes(text(run.id))}
           onChange={event => { setChosen(ids => event.target.checked ? [...ids, text(run.id)] : ids.filter(id => id !== run.id)); setComparing([]); }} />

@@ -60,18 +60,33 @@ async function checkRequired(){
  await expect(page.locator('[data-field-path="/electromagnetic_options"]').first()).toBeVisible();
  await expect(page.locator('.study-method-config')).toContainText('必填');
  await capture('fem-required',['sim-4','sim-13']);
+ // 先在 1366×768 下检查步骤条与“前往填写”按钮边界不越界，并收起检查器验证键盘触发自动展开与聚焦
+ await page.setViewportSize({width:1366,height:768});
+ const flowLocate=page.getByRole('navigation',{name:'研究流程步骤'}).getByRole('button',{name:/^前往填写（缺/});
+ await expect(flowLocate).toBeVisible();
+ const flowBounds=await flowLocate.evaluate(node=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,viewportWidth:innerWidth,overflow:document.documentElement.scrollWidth>innerWidth};});
+ assert(!flowBounds.overflow && flowBounds.left>=0 && flowBounds.right<=flowBounds.viewportWidth,JSON.stringify(flowBounds));
+ const inspectorToggle=page.locator('.topbar-actions button[aria-controls="inspector"]');
+ if(await inspectorToggle.count() && (await inspectorToggle.getAttribute('aria-expanded'))==='true'){
+   await inspectorToggle.click();
+   await expect(inspectorToggle).toHaveAttribute('aria-expanded','false');
+ }
  await page.getByRole('button',{name:'预检并运行',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'运行前预检',exact:true});
  await expect(dialog).toBeVisible();
  report.preflight=await request(base,`/api/workspaces/${created.workspace}/studies/${created.id}/preflight?expected_revision=${workspace.revision}&expected_study_revision=${created.revision}`);
  console.log('缺项预检：'+JSON.stringify(report.preflight.cases?.map(item=>item.error)));
- await expect(dialog.getByRole('button',{name:/修正.*后重新预检/}).first()).toBeVisible();
+ const dialogLocate=dialog.getByRole('button',{name:/^前往填写/}).first();
+ await expect(dialogLocate).toBeVisible();
+ await expect(dialog).toContainText(/工况\s*1\s*·\s*缺\s*\d+\s*项/);
  report.preflightButtons=await dialog.getByRole('button').allTextContents();
- await dialog.getByRole('button',{name:/修正.*后重新预检/}).first().click();
+ await dialogLocate.focus();
+ await page.keyboard.press('Enter');
  await expect(dialog).toHaveCount(0);
+ if(await inspectorToggle.count())await expect(inspectorToggle).toHaveAttribute('aria-expanded','true');
  await expect.poll(()=>page.evaluate(()=>document.activeElement?.closest('[data-field-path]')?.getAttribute('data-field-path'))).toMatch(/^\/electromagnetic_options/);
  report.checks.push('有限元电磁必填组直接可见，缺项没有隐入高级折叠');
- report.checks.push('预检缺项中文按钮回到方法页并聚焦电磁输入组');
+ report.checks.push('预检缺项“前往填写”自动展开检查器并聚焦电磁输入组');
 }
 async function checkPreview(){
  await go(url(rating,'ampacity','results','&view=section'));
@@ -99,7 +114,11 @@ try{
  await go(url(rating,'ampacity','results','&inspector=method'));await expect(page.locator('.study-method-config')).toBeVisible();await capture('method',[11,23]);
  await page.getByRole('button',{name:'新建研究',exact:true}).first().click();await expect(page.getByRole('dialog',{name:'新建研究',exact:true})).toBeVisible();await capture('add-study',[5]);await page.keyboard.press('Escape');
  await go(url(rating,'sweep','curve'));await capture('sweep',[6,7,13,24,30]);
- if(phase==='after'){assert.equal(await page.locator('.command-state').innerText(),state,'切子模块不能改变研究状态');report.checks.push('子模块状态一致');}
+ if(phase==='after'){
+   assert.equal(await page.locator('.command-state').innerText(),'未运行','未运行子模块显示自身未运行状态');
+   await expect(page.locator('.topbar-study-latest')).toContainText('研究最近运行');
+   report.checks.push('子模块当前运行与研究级最近运行分离标识');
+ }
  if(sweep){
    await go(url(sweep,'sweep','curve'));await capture('saved-sweep',[13,30]);
    if(phase==='after'){

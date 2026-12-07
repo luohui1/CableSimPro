@@ -31,7 +31,7 @@ function LabeledSelect({
     ? "已保存的选项不在当前可选范围内，请核对后重新选择。" : undefined);
   return (
     <div className="select-field" data-field-path={path}>
-      <label htmlFor={id}>{label}</label>
+      <label htmlFor={id} title={label.length > 8 ? label : undefined}>{label}</label>
       <Primitive.Root
         value={value === "" && hasEmptyChoice ? emptyChoice : value}
         onValueChange={(next) => {

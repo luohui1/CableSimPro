@@ -167,7 +167,7 @@ await walkthrough('simulation', async ({
     expect(card,'方法名称须来自保存 pin 对应的真实方法清单').toBeTruthy();
     const capability=card.capabilities.find(row=>row.id===method.capability);
     const selectedText=(await control.locator(':scope > span').first().innerText()).trim();
-    const completeName=displayText(`${card.name} · ${capability.title} · ${method.version}`);
+    const completeName=displayText(`${card.name} · ${capability.title}`);
     expect(selectedText).toBe(method.version);
     await expect(fullName).toHaveText(completeName);
     await expect(fullName).toBeInViewport({ratio:1});

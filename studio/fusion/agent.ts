@@ -141,7 +141,9 @@ export class FusionAgent {
   #activeContext(live: Live): WorkbenchContext | undefined {
     if (!live.context) return undefined;
     const study = live.adopted.studies.get(live.context.workspace_id);
-    return study ? { workspace_id: live.context.workspace_id, study_id: study, label: '本对话已接受创建的研究' } : live.context;
+    return study && study !== live.context.study_id
+      ? { workspace_id: live.context.workspace_id, study_id: study, label: '本对话已接受创建的研究' }
+      : live.context;
   }
 
   #recorded(manager?: SessionManager): Map<string, RecordedProposal> {
@@ -590,7 +592,12 @@ export class FusionAgent {
       if (live.context && (live.context.workspace_id !== context.workspace_id || live.context.study_id !== context.study_id)) {
         throw new StudioError({ code: 'CONTEXT_CONFLICT', message: '此对话已绑定另一项工作；请新开对话后继续。' }, 409);
       }
-      if (!live.context) {
+      const changed =
+        !live.context ||
+        live.context.label !== context.label ||
+        live.context.run_id !== context.run_id ||
+        live.context.case_id !== context.case_id;
+      if (changed) {
         live.context = context;
         live.manager.appendCustomEntry(CONTEXT_ENTRY, context);
       }

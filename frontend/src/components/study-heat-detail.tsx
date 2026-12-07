@@ -31,7 +31,7 @@ const fmt = (v: number | undefined, digits = 1) => (v === undefined ? '—' : v.
  * 结果详情：损耗构成、IEC 60287 热路、回路间互热温升、计算口径。
  * 全部数值来自插件运行轨迹（x-cablesim.iec60287-trace）与结果；不在前端重算。
  */
-export function StudyHeatDetail({ run, cases, initialCase }: { run?: Row; cases: { id: string; label: string }[]; initialCase?: string }) {
+export function StudyHeatDetail({ run, cases, initialCase, onCaseChange }: { run?: Row; cases: { id: string; label: string }[]; initialCase?: string; onCaseChange?: (caseId: string) => void }) {
   const output = optionalRecord(run?.output);
   const runCases = (Array.isArray(output.cases) ? output.cases : []).map(optionalRecord);
   const options = cases.length ? cases : runCases.map(c => ({ id: text(c.case_id), label: savedCaseLabel(run || {}, text(c.case_id)) }));
@@ -69,7 +69,7 @@ export function StudyHeatDetail({ run, cases, initialCase }: { run?: Row; cases:
 
   return <div className="heat-detail">
     <div className="heat-detail-bar">
-      {options.length > 1 && <Select label="候选" value={caseId} options={options.map(o => ({ value: o.id, label: o.label }))} onChange={value => { setCaseId(value); setCable(''); }} />}
+      {options.length > 1 && <Select label="候选" value={caseId} options={options.map(o => ({ value: o.id, label: o.label }))} onChange={value => { setCaseId(value); setCable(''); onCaseChange?.(value); }} />}
       {cables.length > 1 && <Select label="电缆" value={focus} options={cables.map(id => ({ value: id, label: name(id) + (id === hottest ? '（最热）' : '') }))} onChange={setCable} />}
     </div>
     {!cables.length && <p role="status">{text(optionalRecord(optionalRecord(trace.operating).error).message) || '该保存工况未取得运行温度；材料常数与依据仍可查看。'}</p>}

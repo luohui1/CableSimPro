@@ -4,6 +4,9 @@ import { groupInbox } from '../src/lib/inbox-groups.ts';
 import { formatObjectVersion } from '../src/lib/format.ts';
 import { runOwnerName, runPresentation, scopedRunOrdinals } from '../src/lib/run-presentation.ts';
 import { assetCoverage } from '../src/lib/asset-coverage.ts';
+import { displayName } from '../src/lib/display-names.ts';
+import { ANALYSIS_KINDS, ARTIFACT_KINDS } from '../src/lib/plugin-labels.ts';
+import { parameterGroupTable, resolveParameterGroup } from '../src/lib/study-parameter-form.ts';
 
 const item = (id, patch = {}) => ({ category: 'stale', origin: 'study', title: '研究 ' + id, reason: '方法 1.1.1 → 1.1.2', object: { kind: 'study', id, name: '研究 ' + id, status: { code: 'outdated', label: '已过期' } }, ...patch });
 test('六条同源方法更新合为一组，异源、异原因和未知原因不误合并', () => {
@@ -65,4 +68,25 @@ test('物性以登记项计数、去重，零值有效，冲突和未知不冒�
   assert.equal(assetCoverage({}).total, 0);
   assert.equal(assetCoverage({ ...release, sources: [...release.sources, source({ missing: ['thermal_resistivity'] })] }).covered, 0);
   assert.equal(assetCoverage({ parameters: [{ name: 'thickness', quantity: { value: 1, unit: 'm', dimension: 'length' } }] }).total, 0);
+});
+test('方法参数优先按声明类别分组，无类别时按必填参数与可选参数分组', () => {
+  const table = parameterGroupTable([{ id: 'baseline', title: '基准值与基准条件', order: 0 }, { id: 'evidence', title: '原件出处与人工核对', order: 1 }]);
+  const baseline = table.get('baseline');
+  assert.deepEqual(resolveParameterGroup({ declaredTitle: baseline?.title, declaredGroup: 'baseline', declaredOrder: baseline?.order, required: true }), { group: '基准值与基准条件', groupOrder: 0 });
+  assert.deepEqual(resolveParameterGroup({ parent: '网格设置', required: false }), { group: '网格设置', groupOrder: 500 });
+  assert.deepEqual(resolveParameterGroup({ required: true, nullable: false }), { group: '必填参数', groupOrder: 1000 });
+  assert.deepEqual(resolveParameterGroup({ required: true, nullable: true }), { group: '可选参数', groupOrder: 1001 });
+  assert.deepEqual(resolveParameterGroup({ required: false }), { group: '可选参数', groupOrder: 1001 });
+});
+test('工程师界面术语去除开发黑话，统一为电缆工程短词', () => {
+  assert.equal(displayName('cablesim.domain/1'), '电缆工程输入');
+  assert.equal(displayName('x-cablesim.native-artifact-count'), '结果文件数');
+  assert.equal(displayName('x-cablesim.native-difference'), '与参考解差值');
+  assert.equal(displayName('cablesim.cad'), '三维几何');
+  assert.equal(displayName('artifact_type'), '结果文件类型');
+  assert.equal(displayName('artifact_sha256'), '文件校验码');
+  assert.equal(displayName('release_digest'), '版本校验码');
+  assert.equal(displayName('HOST_DEPENDENCIES_MISMATCH'), '运行环境依赖不匹配');
+  assert.equal(ARTIFACT_KINDS['x-cablesim.native-bundle'], '求解数据包');
+  assert.equal(ANALYSIS_KINDS.geometry_proposal, '几何调整方案');
 });

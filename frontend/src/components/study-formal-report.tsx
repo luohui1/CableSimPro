@@ -237,18 +237,25 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
       action={invalidField ? undefined : <Button type="button" disabled={busy} onClick={refreshSource}>重新读取来源</Button>} />}
     {full.isPending || workspace.isPending ? <LoadingState title="正在读取完整保存运行与当前工程修订" />
       : phase === 'preview' || phase === 'pdf' ? <LoadingState title={phase === 'preview' ? '正在核对文件信息与完整来源' : '正在生成实际 PDF 预览'} />
-      : tab === 'sources' ? <dl className="report-sources">
-        <div><dt>源运行</dt><dd>{savedRunLabel(full.data || run)}</dd></div>
-        <div><dt>运行 ID</dt><dd className="cell-wrap">{rid}</dd></div>
-        <div><dt>工程修订</dt><dd>{typeof revision === 'number' ? revision : '尚未读取'}</dd></div>
-        <div><dt>完整输入摘要</dt><dd className="cell-wrap">{text(full.data?.input_digest) || '尚未读取'}</dd></div>
-        <div><dt>完整输出摘要</dt><dd className="cell-wrap">{text(full.data?.output_digest) || '尚未读取'}</dd></div>
-        {ready && <>
-          <div><dt>来源集合摘要</dt><dd className="cell-wrap">{ready.file.sourceDigest}</dd></div>
-          <div><dt>文件模型摘要</dt><dd className="cell-wrap">{ready.file.modelDigest}</dd></div>
-          <div><dt>PDF 文件摘要</dt><dd className="cell-wrap">{ready.file.artifactDigest}</dd></div>
-        </>}
-      </dl> : tab === 'content' ? <section className="report-sources" aria-label="正式计算书内容">
+      : tab === 'sources' ? <div className="report-sources-view">
+        <dl className="report-sources">
+          <div><dt>源运行</dt><dd>{savedRunLabel(full.data || run)}</dd></div>
+          <div><dt>工程修订</dt><dd>{typeof revision === 'number' ? revision : '尚未读取'}</dd></div>
+        </dl>
+        <details className="trace-details">
+          <summary>追溯信息</summary>
+          <dl className="trace-list">
+            <div><dt>运行记录</dt><dd>{rid}</dd></div>
+            <div><dt>输入校验码</dt><dd>{text(full.data?.input_digest) || '尚未读取'}</dd></div>
+            <div><dt>结果校验码</dt><dd>{text(full.data?.output_digest) || '尚未读取'}</dd></div>
+            {ready && <>
+              <div><dt>来源校验码</dt><dd>{ready.file.sourceDigest}</dd></div>
+              <div><dt>文件模型校验码</dt><dd>{ready.file.modelDigest}</dd></div>
+              <div><dt>PDF 校验码</dt><dd>{ready.file.artifactDigest}</dd></div>
+            </>}
+          </dl>
+        </details>
+      </div> : tab === 'content' ? <section className="report-sources" aria-label="正式计算书内容">
         <h2>保存运行计算书</h2>
         {ready ? <ol>{(Array.isArray(ready.preview.sections) ? ready.preview.sections : []).map(optionalRecord)
           .map((section, index) => <li key={text(section.id) || index}>{text(section.heading)}</li>)}</ol>

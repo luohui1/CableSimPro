@@ -6,8 +6,9 @@ export function SelectField() {
   const { fieldApi, field, label, description, isDisabled, isReadOnly, isInvalid, errors, handleBlur } = useDataField<SelectFieldDef>();
   const { options, isLoading } = useFieldOptions(field.options);
   const hostError = typeof field.meta?.error === 'string' ? field.meta.error : '';
-  return <div data-field={fieldApi.name} data-field-path={String(field.meta?.path || '')} title={typeof description === 'string' && description ? description : undefined}>
-    <Select label={typeof label === 'string' ? label : '参数'} value={typeof fieldApi.state.value === 'string' ? fieldApi.state.value : ''}
+  const labelText = typeof label === 'string' ? label : '参数';
+  return <div data-field={fieldApi.name} data-field-path={String(field.meta?.path || '')} data-wide-label={labelText.length > 8 ? 'true' : undefined} title={typeof description === 'string' && description ? description : undefined}>
+    <Select label={labelText} value={typeof fieldApi.state.value === 'string' ? fieldApi.state.value : ''}
       options={options.map(option => ({ value: option.value, label: String(option.label), disabled: option.disabled }))}
       disabled={isDisabled || isReadOnly} loading={isLoading}
       error={hostError || (isInvalid ? errors.map(error => typeof error === 'string' ? error : error.message).join('；') : undefined)}

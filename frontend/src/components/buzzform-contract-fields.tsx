@@ -1,8 +1,9 @@
-import { useMemo, type ComponentProps } from 'react';
+import { useMemo, type ComponentProps, type ReactNode } from 'react';
 import type { DataField as CoreField } from '@buildnbuzz/form-react';
 import { Form, FormContent, FormFields } from './buzzform/form';
 import { registry } from './buzzform/registry';
 import { ContractFields } from './contract-fields';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './ui/accordion';
 import { optionalRecord, numeric, text } from '@/api/client';
 import { displayName, displayUnit } from '@/lib/display-names';
 import { engineeringQuantity, parameterUnit, significantNumber } from '@/lib/format';
@@ -12,10 +13,29 @@ import { expand } from '@/lib/contract-schema';
 import { KeyedMapEditor, NumberListEditor, ParameterSource, RowsEditor, TupleListEditor } from './structured-parameter';
 import { RangeField, isRangeField } from './ui/range-field';
 import { Select } from './ui/select';
-import { clearParameterDrafts, declaredParameterDefaults, nullableParameter, reindexParameterDrafts } from '@/lib/study-parameter-form';
+import {
+  clearParameterDrafts,
+  declaredParameterDefaults,
+  nullableParameter,
+  parameterGroupTable,
+  reindexParameterDrafts,
+  resolveParameterGroup,
+} from '@/lib/study-parameter-form';
 import { appendFieldPath, pointerParts } from '@/lib/missing-input';
 
-type Props = ComponentProps<typeof ContractFields> & { readOnlyFields?: Readonly<Record<string, string>> };
+export type ExtraParameterControl = {
+  key: string;
+  path: string;
+  group: string;
+  groupOrder: number;
+  order: number;
+  node: ReactNode;
+};
+
+type Props = ComponentProps<typeof ContractFields> & {
+  readOnlyFields?: Readonly<Record<string, string>>;
+  extraControls?: readonly ExtraParameterControl[];
+};
 type Entry = { name: string; path: string; label: string; ownLabel: string; group: string; groupOrder: number; level: 'basic' | 'advanced' | 'expert'; order: number; field?: CoreField; source: Record<string, unknown>; spec?: NumericInput; integer?: boolean; json?: boolean;
   /** 结构化参数：数值列表、对象数组、按模型对象分项的映射；不进入表单引擎，直接按 SI 写回。 */
   structure?: 'range' | 'list' | 'rows' | 'map' | 'object' | 'source' | 'tuples'; keys?: { value: string; label: string }[]; required?: boolean };
@@ -28,13 +48,7 @@ const levelOf = (source: Record<string, unknown>): Entry['level'] => source['x-l
 /** x-bind 绑定类型 → 宿主提供的模型对象选项键（兼容早期的字符串写法）。 */
 const BIND_KEYS: Record<string, string> = { section: 'section_id', load: 'load_case_id', cable_type: 'cable_type_id', material: 'material', cable: 'cable', circuit: 'circuit', duct: 'duct', layer:'layer', region:'region', 'domain.section': 'section_id', 'domain.load_case': 'load_case_id', 'domain.cable_type': 'cable_type_id' };
 const bindKey = (value: unknown) => BIND_KEYS[typeof value === 'string' ? value : text(optionalRecord(value).type)];
-/** 分组标题与顺序：x-groups 可以是 [{id, title, order}] 或 {id: {title, order}}。 */
-function groupTable(value: unknown): Map<string, { title: string; order: number }> {
-  const rows = Array.isArray(value) ? value.map(optionalRecord).map((row, index) => [text(row.id), { title: text(row.title), order: numeric(row.order) ?? index }] as const)
-    : Object.entries(optionalRecord(value)).map(([id, row], index) => [id, { title: text(optionalRecord(row).title), order: numeric(optionalRecord(row).order) ?? index }] as const);
-  return new Map(rows.filter(([id]) => id));
-}
-function compile(schema: unknown, root: unknown, prefix: string, module: string, readOnly: boolean, references: Record<string, { value: string; label: string }[]> = {}, entries: Entry[] = [], parent = '', declared = groupTable(optionalRecord(schema)['x-groups'] ?? optionalRecord(root)['x-groups'])): Entry[] {
+function compile(schema: unknown, root: unknown, prefix: string, module: string, readOnly: boolean, references: Record<string, { value: string; label: string }[]> = {}, entries: Entry[] = [], parent = '', declared = parameterGroupTable(optionalRecord(schema)['x-groups'] ?? optionalRecord(root)['x-groups'])): Entry[] {
   const model = expand(schema, root);
   for (const [key, raw] of Object.entries(optionalRecord(model.properties))) {
     const source = expand(raw, root), path = appendFieldPath(prefix,key);
@@ -88,10 +102,18 @@ function compile(schema: unknown, root: unknown, prefix: string, module: string,
       const range = [spec.min === undefined ? '' : `${spec.minExclusive ? '>' : '≥'} ${rangeValue(spec.min)}`, spec.max === undefined ? '' : `${source.exclusiveMaximum !== undefined ? '<' : '≤'} ${rangeValue(spec.max)}`].filter(Boolean).join('，');
       field = { ...base, type: 'number', min: spec.min, max: spec.max, ui: {suffix: display.unit, hideSteppers: true, rangeHint:range ? `允许范围：${range}${display.unit && display.unit!=='1' ? ' '+display.unit : ''}` : undefined} };
     } else if (source.type === 'boolean') field = {...base, type: 'switch'};
-    else { json = source.type !== 'string'; field = {...base, type: 'text', ...(json ? { placeholder: 'JSON（按方法契约）' } : { minLength: numeric(source.minLength) ?? undefined, maxLength: numeric(source.maxLength) ?? undefined, pattern: text(source.pattern) || undefined })}; }
+    else { json = source.type !== 'string'; field = {...base, type: 'text', ...(json ? { placeholder: 'JSON（按参数格式）' } : { minLength: numeric(source.minLength) ?? undefined, maxLength: numeric(source.maxLength) ?? undefined, pattern: text(source.pattern) || undefined })}; }
     const declaredGroup = text(source['x-group']), group = declared.get(declaredGroup);
-    const entry: Entry = { name, path, label, ownLabel: base.label, group: group?.title || declaredGroup || parent || '基本参数', groupOrder: group?.order ?? Number.MAX_SAFE_INTEGER, level: levelOf(source), order: numeric(source['x-order']) ?? entries.length, source, spec, integer, json, field, structure, keys, required };
-    if (field) field.validate = { onChange: { checks: [{type: 'hostParameter', args: {index: entries.length}, message: `${label}不符合参数契约，请检查必填项、范围或格式。`}] } };
+    const resolvedGroup = resolveParameterGroup({
+      declaredTitle: group?.title,
+      declaredGroup,
+      declaredOrder: group?.order,
+      parent,
+      required,
+      nullable: nullableParameter(source),
+    });
+    const entry: Entry = { name, path, label, ownLabel: base.label, group: resolvedGroup.group, groupOrder: resolvedGroup.groupOrder, level: levelOf(source), order: numeric(source['x-order']) ?? entries.length, source, spec, integer, json, field, structure, keys, required };
+    if (field) field.validate = { onChange: { checks: [{type: 'hostParameter', args: {index: entries.length}, message: `${label}不符合参数要求，请检查必填项、范围或格式。`}] } };
     entries.push(entry);
   }
   return entries;
@@ -107,13 +129,13 @@ function stored(entry: Entry, value: unknown): unknown {
   if (entry.json) return value === '' || value === undefined ? undefined : JSON.parse(String(value));
   if (entry.field?.required && (value === undefined || value === '')) throw new Error('必填');
   if (entry.source.const !== undefined && value !== entry.source.const) throw new Error('固定值');
-  if (Array.isArray(entry.source.enum) && value !== undefined && value !== '' && !entry.source.enum.includes(value)) throw new Error('请选择契约中的选项');
-  if (typeof value === 'string' && (entry.source.minLength !== undefined && value.length < Number(entry.source.minLength) || entry.source.maxLength !== undefined && value.length > Number(entry.source.maxLength))) throw new Error('文本长度不符合契约');
+  if (Array.isArray(entry.source.enum) && value !== undefined && value !== '' && !entry.source.enum.includes(value)) throw new Error('请选择可选范围内的项');
+  if (typeof value === 'string' && (entry.source.minLength !== undefined && value.length < Number(entry.source.minLength) || entry.source.maxLength !== undefined && value.length > Number(entry.source.maxLength))) throw new Error('文本长度超出范围');
   if (entry.source.pattern && typeof value === 'string' && !new RegExp(String(entry.source.pattern)).test(value)) throw new Error('格式');
   return value;
 }
 export function BuzzformContractFields(props: Props) {
-  const { module, schema, root, prefix, values, readOnly, onChange, onDraftChange = () => {}, draftFields = {}, references, fieldErrors = {}, readOnlyFields } = props;
+  const { module, schema, root, prefix, values, readOnly, onChange, onDraftChange = () => {}, draftFields = {}, references, fieldErrors = {}, readOnlyFields, extraControls = [] } = props;
   const entries = useMemo(() => compile(schema, root, prefix, module, readOnly, references).map(entry => {
     const reason = readOnlyFields?.[entry.path];
     return reason && entry.field ? { ...entry, field: { ...entry.field, readOnly: true,
@@ -125,11 +147,27 @@ export function BuzzformContractFields(props: Props) {
     const draft = draftFields[module + entry.path]?.text;
     return [entry.name, draft !== undefined ? entry.spec ? draft === '' ? undefined : Number(draft) : draft : entry.spec ? numeric(value) === null ? undefined : Number(value) * (entry.spec.scale ?? 1) + (entry.spec.offset ?? 0) : entry.json ? (value === undefined || value === null ? '' : JSON.stringify(value)) : value === null && entry.field?.type==='select' ? '__none__' : value];
   }));
-  if (!entries.length) return <EmptyState title="该能力没有单独的方法参数" description="" />;
+  if (!entries.length && !extraControls.length) return <EmptyState title="该能力没有单独的方法参数" description="" />;
   const sorted = [...entries].sort((a, b) => a.groupOrder - b.groupOrder || a.order - b.order);
-  const groupsOf = (items: Entry[]) => [...new Set(items.map(entry => entry.group))].map(group => ({ group, entries: items.filter(entry => entry.group === group) }));
-  const groups = groupsOf(sorted.filter(entry => entry.level === 'basic'));
+  const buildGroups = (items: Entry[], extras: readonly ExtraParameterControl[] = []) => {
+    const map = new Map<string, { group: string; groupOrder: number; entries: Entry[]; extras: ExtraParameterControl[] }>();
+    for (const extra of [...extras].sort((a, b) => a.groupOrder - b.groupOrder || a.order - b.order)) {
+      const row = map.get(extra.group) || { group: extra.group, groupOrder: extra.groupOrder, entries: [], extras: [] };
+      row.groupOrder = Math.min(row.groupOrder, extra.groupOrder);
+      row.extras.push(extra);
+      map.set(extra.group, row);
+    }
+    for (const entry of items) {
+      const row = map.get(entry.group) || { group: entry.group, groupOrder: entry.groupOrder, entries: [], extras: [] };
+      row.groupOrder = Math.min(row.groupOrder, entry.groupOrder);
+      row.entries.push(entry);
+      map.set(entry.group, row);
+    }
+    return [...map.values()].sort((a, b) => a.groupOrder - b.groupOrder);
+  };
+  const groups = buildGroups(sorted.filter(entry => entry.level === 'basic'), prefix === '' ? extraControls : []);
   const advanced = sorted.filter(entry => entry.level !== 'basic');
+  const advancedGroups = buildGroups(advanced);
   const registries = { fields: registry, validators: {hostParameter: (value: unknown, args?: unknown) => { try { stored(entries[Number(optionalRecord(args).index)], value); return true; } catch { return false; } }} };
   const listeners = { onChange: ({fieldApi}: { fieldApi: { name: string; state: { value: unknown } } }) => {
     const entry = entries.find(entry => entry.name === fieldApi.name);
@@ -180,27 +218,51 @@ export function BuzzformContractFields(props: Props) {
       {fieldErrors[entry.path] && entry.structure!=='source' && entry.structure!=='object' && <p className="field-error" role="alert">{fieldErrors[entry.path]}</p>}
     </div>;
   };
-  const parameterGroup = ({ group, entries: items }: { group: string; entries: Entry[] }) => {
+  const groupBody = ({ entries: items, extras }: { group: string; entries: Entry[]; extras: ExtraParameterControl[] }) => {
     const plain = items.filter(entry => entry.field);
     const fields = plain.map(entry => {
       let error=fieldErrors[entry.path];
       if(draftFields[module+entry.path])try{stored(entry,defaults[entry.name]);}catch{error=`请填写有效的${entry.ownLabel}；请核对必填项和范围。`;}
       return {...entry.field!,meta:{...entry.field!.meta,...(error?{error}:{})}};
     });
-    return <section key={group} className="parameter-group" aria-label={group}>
-      <h4>{group}</h4>
+    return <>
+      {extras.length > 0 && <div className="parameter-extra-fields">{extras.map(item => item.node)}</div>}
       {plain.length > 0 && <Form schema={{fields}} defaultValues={Object.fromEntries(plain.map(entry => [entry.name, defaults[entry.name]]))} registries={registries} listeners={listeners}>
         <FormContent as="div"><FormFields className="parameter-fields" /></FormContent>
       </Form>}
       {items.filter(entry => entry.structure).map(structured)}
-    </section>;
+    </>;
   };
-  // 按契约层次分组：每组一个标题 + 名称/数值两列的属性表
+  const renderAccordionGroups = (items: ReturnType<typeof buildGroups>, scope: string) => {
+    if (!items.length) return null;
+    if (prefix !== '') {
+      return items.map(item => (
+        <section key={item.group} className="parameter-group" aria-label={item.group}>
+          <h4>{item.group}</h4>
+          {groupBody(item)}
+        </section>
+      ));
+    }
+    const keys = items.map(item => item.group);
+    return (
+      <Accordion key={`${scope}:${keys.join('|')}`} type="multiple" defaultValue={keys} className="parameter-accordion">
+        {items.map(item => (
+          <AccordionItem key={item.group} value={item.group}>
+            <AccordionTrigger>{item.group}</AccordionTrigger>
+            <AccordionContent forceMount aria-label={item.group}>
+              <div className="parameter-group">{groupBody(item)}</div>
+            </AccordionContent>
+          </AccordionItem>
+        ))}
+      </Accordion>
+    );
+  };
+  // 按参数所属类别折叠分组（无类别则按必填参数 / 可选参数分组）
   return <div className="buzzform-contract" data-contract-form={module}>
-    {groups.map(parameterGroup)}
+    {renderAccordionGroups(groups, 'basic')}
     {advanced.length > 0 && <details className="parameter-advanced">
       <summary>高级参数 <span>{advanced.length}</span></summary>
-      {groupsOf(advanced).map(parameterGroup)}
+      {renderAccordionGroups(advancedGroups, 'advanced')}
     </details>}
   </div>;
 }

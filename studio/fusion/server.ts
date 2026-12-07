@@ -89,12 +89,22 @@ export function createSidecar(options: { backendUrl: string; token: string; home
         if (message.context !== undefined) {
           const value = message.context;
           const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+          const safeId = (item: unknown) =>
+            item === undefined || (typeof item === 'string' && item.length <= 120 && !/[\r\n\0]/.test(item));
           if (!value || typeof value !== 'object' || Array.isArray(value) || !uuid.test(String(value.workspace_id ?? ''))
             || (value.study_id !== undefined && !uuid.test(String(value.study_id)))
-            || (value.label !== undefined && (typeof value.label !== 'string' || value.label.length > 300))) {
+            || (value.label !== undefined && (typeof value.label !== 'string' || value.label.length > 300))
+            || !safeId(value.run_id)
+            || !safeId(value.case_id)) {
             throw new StudioError({ code: 'INPUT_INVALID', message: '当前工作台对象不完整；请重新打开目标页面。' }, 422);
           }
-          context = { workspace_id: value.workspace_id, ...(value.study_id ? { study_id: value.study_id } : {}), ...(value.label ? { label: value.label } : {}) };
+          context = {
+            workspace_id: value.workspace_id,
+            ...(value.study_id ? { study_id: value.study_id } : {}),
+            ...(value.label ? { label: value.label } : {}),
+            ...(value.run_id ? { run_id: value.run_id } : {}),
+            ...(value.case_id ? { case_id: value.case_id } : {}),
+          };
         }
         return send(response, 200, await agent.send(message.session, message.text, context, attachments));
       }

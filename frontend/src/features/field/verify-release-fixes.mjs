@@ -36,7 +36,7 @@ try{
   await p.getByRole('button',{name:'预检并运行',exact:true}).click();await p.waitForTimeout(1000);
   const dialog=p.getByRole('dialog');const body=await dialog.innerText();assert(!body.includes('/parameters'));assert(!body.includes('required'));assert(/(?:近场|局部)网格尺寸/.test(body));
   if(theme==='light')await p.screenshot({path:fileURLToPath(new URL(`after-${width}-7-preflight.png`,out))});
-  const fix=dialog.getByRole('button',{name:/修正.*(?:近场|局部)网格尺寸/});await fix.click();await p.waitForFunction(()=>document.activeElement?.closest('[data-field-path]')?.getAttribute('data-field-path')==='/mesh/size_m',{timeout:12000});
+  const fix=dialog.getByRole('button',{name:/前往填写.*(?:近场|局部)网格尺寸/});await fix.click();await p.waitForFunction(()=>document.activeElement?.closest('[data-field-path]')?.getAttribute('data-field-path')==='/mesh/size_m',{timeout:12000});
   const focused=await p.evaluate(()=>document.activeElement?.closest('[data-field-path]')?.getAttribute('data-field-path'));
   assert.equal(focused,'/mesh/size_m');checks.push({issue:'7',width,theme,focus:focused,passed:true});
   if(theme==='light'){await p.waitForTimeout(500);await p.screenshot({path:fileURLToPath(new URL(`after-${width}-7-focused.png`,out))});}
