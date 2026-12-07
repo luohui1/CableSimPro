@@ -230,6 +230,51 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
       if (autoCollapsed) await sidebar.locator('.sidebar-collapse').click();
       await expect(page.getByRole('button', { name: '预检并运行', exact: true })).toBeVisible();
       check('新工程目录可用键盘进入并用鼠标返回同一研究', new URL(page.url()).searchParams.get('workspace') === createdWid);
+
+      const explorerBtn = page.locator('.topbar-actions button[aria-controls="explorer"]');
+      const inspectorBtn = page.locator('.topbar-actions button[aria-controls="inspector"]');
+      await expect(explorerBtn).toHaveAttribute('aria-expanded', 'true');
+      await expect(inspectorBtn).toHaveAttribute('aria-expanded', 'true');
+      await explorerBtn.focus();
+      await page.keyboard.press('Enter');
+      await inspectorBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(explorerBtn).toHaveAttribute('aria-expanded', 'false');
+      await expect(inspectorBtn).toHaveAttribute('aria-expanded', 'false');
+      await expect(page.locator('#explorer')).toHaveAttribute('inert', '');
+      await expect(page.locator('#inspector')).toHaveAttribute('inert', '');
+      const collapsedStops = [];
+      await inspectorBtn.focus();
+      for (let i = 0; i < 28; i++) {
+        await page.keyboard.press('Tab');
+        collapsedStops.push(await page.evaluate(() => {
+          const el = document.activeElement;
+          return {
+            inExplorer: Boolean(el?.closest('#explorer')),
+            inWorkspace: Boolean(el?.closest('#workspace')),
+            inInspector: Boolean(el?.closest('#inspector')),
+          };
+        }));
+      }
+      check('键盘收起工程树与检查器后 Tab 跳过两栏隐藏内容',
+        collapsedStops.every(stop => !stop.inExplorer && !stop.inInspector) && collapsedStops.some(stop => stop.inWorkspace),
+        { sampleStops: collapsedStops.length });
+      await explorerBtn.focus();
+      await page.keyboard.press('Enter');
+      await inspectorBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(explorerBtn).toHaveAttribute('aria-expanded', 'true');
+      await expect(inspectorBtn).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.locator('#explorer')).not.toHaveAttribute('inert');
+      await expect(page.locator('#inspector')).not.toHaveAttribute('inert');
+      await page.locator('#study-explorer-handle').focus();
+      await page.keyboard.press('Shift+Tab');
+      const reenteredExplorer = await page.evaluate(() => Boolean(document.activeElement?.closest('#explorer')));
+      await page.locator('#study-inspector-handle').focus();
+      await page.keyboard.press('Tab');
+      const reenteredInspector = await page.evaluate(() => Boolean(document.activeElement?.closest('#inspector')));
+      check('键盘重新展开两栏后 Tab 可再次进入工程树与检查器', reenteredExplorer && reenteredInspector,
+        { reenteredExplorer, reenteredInspector });
     }
   });
   const url = new URL(page.url());

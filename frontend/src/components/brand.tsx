@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { preferences } from '@/lib/preferences';
 import { Button } from './ui/button';
@@ -23,22 +23,37 @@ export function isBrandReducedMotion(): boolean {
   );
 }
 
-export function hasSeenBrandIntro(storage: Pick<Storage, 'getItem'> | undefined = typeof window !== 'undefined' ? window.sessionStorage : undefined): boolean {
-  if (!storage && typeof window === 'undefined') return true;
+function now(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+}
+
+function containsNode(root: HTMLElement | null, target: EventTarget | null): boolean {
+  if (!root || !target || typeof target !== 'object') return false;
+  if (typeof root.contains === 'function' && 'nodeType' in target) {
+    return root.contains(target as Node);
+  }
+  return root === target;
+}
+
+export function hasSeenBrandIntro(storage?: Pick<Storage, 'getItem'>): boolean {
   if (sessionSeen) return true;
+  if (!storage && typeof window === 'undefined') return true;
   try {
-    return storage?.getItem(INTRO_SEEN_KEY) === '1';
+    const target = storage ?? window.sessionStorage;
+    return target?.getItem(INTRO_SEEN_KEY) === '1';
   } catch {
     return sessionSeen;
   }
 }
 
-export function markBrandIntroSeen(storage: Pick<Storage, 'setItem'> | undefined = typeof window !== 'undefined' ? window.sessionStorage : undefined): void {
+export function markBrandIntroSeen(storage?: Pick<Storage, 'setItem'>): void {
   sessionSeen = true;
+  if (!storage && typeof window === 'undefined') return;
   try {
-    storage?.setItem(INTRO_SEEN_KEY, '1');
+    const target = storage ?? window.sessionStorage;
+    target?.setItem(INTRO_SEEN_KEY, '1');
   } catch {
-    /* Private browsing: keep session-only dismissal in memory. */
+    /* Private browsing or blocked storage getter: keep session-only dismissal in memory. */
   }
 }
 
@@ -81,7 +96,14 @@ export function BrandLogo({ theme, compact = false }: { theme: 'light' | 'dark';
 
 /** 首次进入应用的品牌开屏：全窗口底色、淡入→停留→淡出 ≤ 1.6s、右下角跳过、同一会话只播一次。 */
 export function BrandIntro({ theme }: { theme: 'light' | 'dark' }) {
-  const [visible, setVisible] = useState(() => !hasSeenBrandIntro());
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const shownAtRef = useRef<number | null>(null);
+  const tabLeavingRef = useRef(false);
+  const [visible, setVisible] = useState(() => {
+    if (hasSeenBrandIntro()) return false;
+    shownAtRef.current = now();
+    return true;
+  });
   const [reduced, setReduced] = useState(isBrandReducedMotion);
   const dismiss = useCallback(() => {
     markBrandIntroSeen();
@@ -91,21 +113,44 @@ export function BrandIntro({ theme }: { theme: 'light' | 'dark' }) {
   useEffect(() => {
     if (!visible) return;
     markBrandIntroSeen();
+    const firstShownAt = (shownAtRef.current ??= now());
+    const totalMs = reduced ? INTRO_REDUCED_MS : INTRO_TOTAL_MS;
+    const remainingMs = Math.max(0, totalMs - (now() - firstShownAt));
+    if (remainingMs <= 0) {
+      dismiss();
+      return;
+    }
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
     const syncReduced = () => setReduced(isBrandReducedMotion());
     media.addEventListener('change', syncReduced);
-    const timer = window.setTimeout(dismiss, reduced ? INTRO_REDUCED_MS : INTRO_TOTAL_MS);
+    const timer = window.setTimeout(dismiss, remainingMs);
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         dismiss();
       }
     };
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (
+        overlayRef.current &&
+        target &&
+        target !== window &&
+        target !== document &&
+        target !== document.body &&
+        target !== document.documentElement &&
+        !containsNode(overlayRef.current, target)
+      ) {
+        dismiss();
+      }
+    };
     window.addEventListener('keydown', onKey, true);
+    window.addEventListener('focusin', onFocusIn, true);
     return () => {
       window.clearTimeout(timer);
       media.removeEventListener('change', syncReduced);
       window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('focusin', onFocusIn, true);
     };
   }, [visible, reduced, dismiss]);
 
@@ -113,11 +158,24 @@ export function BrandIntro({ theme }: { theme: 'light' | 'dark' }) {
 
   return (
     <div
+      ref={overlayRef}
       className="brand-intro"
       role="region"
       aria-label="品牌开屏"
       data-theme={theme}
       data-reduced={reduced ? 'true' : undefined}
+      onKeyDown={(event) => {
+        if (event.key === 'Tab') {
+          tabLeavingRef.current = true;
+        }
+      }}
+      onBlur={(event) => {
+        const leavingByTab = tabLeavingRef.current;
+        tabLeavingRef.current = false;
+        if (leavingByTab || (event.relatedTarget && !containsNode(event.currentTarget, event.relatedTarget))) {
+          dismiss();
+        }
+      }}
     >
       <div className="brand-intro-center">
         <BrandMark className="brand-intro-mark" />

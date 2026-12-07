@@ -116,12 +116,21 @@ test('StudyWorkspace 与 StudyEntry 的所有 React Hook 均位于任何条件 r
 function installMinimalDom() {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   globalThis.HTMLIFrameElement = class HTMLIFrameElement {};
+  globalThis.MutationObserver = class MutationObserver {
+    observe() {}
+    disconnect() {}
+    takeRecords() { return []; }
+  };
   const makeNode = (tag) => ({
     nodeType: 1,
     tagName: String(tag).toUpperCase(),
     style: {},
     dataset: {},
+    attributes: new Map(),
+    listeners: new Map(),
+    props: {},
     children: [],
+    parentNode: null,
     _text: '',
     get textContent() {
       return this._text + this.children.map(c => (c.nodeType === 3 ? c.nodeValue : c.textContent)).join('');
@@ -130,35 +139,70 @@ function installMinimalDom() {
       this.children = [];
       this._text = String(val ?? '');
     },
+    get inert() {
+      return this.attributes.has('inert');
+    },
+    set inert(val) {
+      if (val) this.attributes.set('inert', '');
+      else this.attributes.delete('inert');
+    },
     ownerDocument: null,
     appendChild(child) {
       this._text = '';
+      if (child && typeof child === 'object') child.parentNode = this;
       this.children.push(child);
       return child;
     },
     removeChild(child) {
+      if (child && typeof child === 'object' && child.parentNode === this) child.parentNode = null;
       this.children = this.children.filter(item => item !== child);
       return child;
     },
     insertBefore(child, before) {
+      if (child && typeof child === 'object') child.parentNode = this;
       const idx = this.children.indexOf(before);
       if (idx === -1) this.children.push(child);
       else this.children.splice(idx, 0, child);
       return child;
     },
     setAttribute(key, value) {
-      this[key] = String(value);
+      const str = String(value);
+      this.attributes.set(key, str);
+      if (key !== 'inert') this[key] = str;
+    },
+    getAttribute(key) {
+      return this.attributes.has(key) ? this.attributes.get(key) : null;
+    },
+    hasAttribute(key) {
+      return this.attributes.has(key);
     },
     removeAttribute(key) {
-      delete this[key];
+      this.attributes.delete(key);
+      if (key !== 'inert') delete this[key];
     },
-    addEventListener() {},
-    removeEventListener() {},
+    contains(target) {
+      if (!target) return false;
+      if (target === this) return true;
+      return this.children.some(child =>
+        typeof child.contains === 'function' ? child.contains(target) : child === target,
+      );
+    },
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      list.push(fn);
+      this.listeners.set(type, list);
+    },
+    removeEventListener(type, fn) {
+      const list = this.listeners.get(type) || [];
+      this.listeners.set(type, list.filter(item => item !== fn));
+    },
   });
+  const windowListeners = new Map();
   const doc = {
     nodeType: 9,
     defaultView: globalThis,
     activeElement: null,
+    body: makeNode('body'),
     documentElement: makeNode('html'),
     createElement(tag) {
       const el = makeNode(tag);
@@ -176,11 +220,24 @@ function installMinimalDom() {
     addEventListener() {},
     removeEventListener() {},
   };
+  doc.body.ownerDocument = doc;
   doc.documentElement.ownerDocument = doc;
   globalThis.document = doc;
   globalThis.window = globalThis;
-  globalThis.addEventListener = () => {};
-  globalThis.removeEventListener = () => {};
+  globalThis.addEventListener = (type, fn) => {
+    const list = windowListeners.get(type) || [];
+    list.push(fn);
+    windowListeners.set(type, list);
+  };
+  globalThis.removeEventListener = (type, fn) => {
+    const list = windowListeners.get(type) || [];
+    windowListeners.set(type, list.filter(item => item !== fn));
+  };
+  globalThis.dispatchWindowEvent = (type, event) => {
+    for (const fn of [...(windowListeners.get(type) || [])]) {
+      fn(event);
+    }
+  };
   const store = new Map();
   globalThis.localStorage = {
     getItem: key => (store.has(key) ? store.get(key) : null),
@@ -219,19 +276,24 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
     `],
     ['virtual:presentation-stubs', `
       import React from 'react';
-      export const AppShell = ({ title, customBody, children }) =>
-        React.createElement('div', { 'data-shell': customBody ? 'resizable' : 'early' }, title, customBody || children);
+      export const AppShell = ({ title, actions, command, customBody, children }) =>
+        React.createElement('div', { 'data-shell': customBody ? 'resizable' : 'early' },
+          React.createElement('header', { className: 'topbar' }, title, actions),
+          command,
+          customBody || children);
       export const Redirect = ({ to, params }) =>
         React.createElement('div', { 'data-redirect': to }, params?.module || '');
       export const Dialog = () => null;
-      export const Button = ({ children }) => React.createElement('button', null, children);
-      export const IconButton = ({ label }) => React.createElement('button', null, label);
+      export const Button = ({ children, variant, size, ...rest }) =>
+        React.createElement('button', { type: 'button', ...rest }, children);
+      export const IconButton = ({ label, variant, icon, ...rest }) =>
+        React.createElement('button', { type: 'button', 'aria-label': label, ...rest }, label);
       export const Tabs = ({ children }) => React.createElement('div', null, children);
       export const TabsList = ({ children }) => React.createElement('div', null, children);
-      export const TabsTrigger = ({ children }) => React.createElement('button', null, children);
+      export const TabsTrigger = ({ children }) => React.createElement('button', { type: 'button' }, children);
       export const TabsContent = ({ children }) => React.createElement('div', null, children);
       export const RunRecordsDrawer = () => null;
-      export const CommandBar = ({ status }) => React.createElement('div', null, status || '');
+      export const CommandBar = ({ status, leading }) => React.createElement('div', null, leading, status || '');
       export const StudyGeometryProposal = () => null;
       export const StatusMark = ({ label }) => React.createElement('span', null, label);
       export const InformationNotice = ({ title }) => React.createElement('div', null, title);
@@ -240,9 +302,13 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
       export const LoadingState = ({ title }) => React.createElement('div', null, title);
       export const StudyErrorState = ({ description }) => React.createElement('div', null, description);
       export const studyErrorDescription = (value) => String(value || '');
-      export const WorkbenchInspector = () => React.createElement('aside', null, 'inspector');
+      export const WorkbenchInspector = () =>
+        React.createElement('aside', null, 'inspector', React.createElement('button', { type: 'button', 'data-testid': 'inspector-inner-btn' }, '检查器内部项'));
       export const RelationPanel = () => null;
-      export const ProjectExplorer = () => React.createElement('nav', null, 'explorer');
+      export const ProjectExplorer = () =>
+        React.createElement('nav', null, 'explorer', React.createElement('button', { type: 'button', 'data-testid': 'explorer-inner-btn' }, '工程树内部项'));
+      export const useIdleStart = () => false;
+      export const useInView = () => [{ current: null }, false];
       export const singleAnswer = () => true;
       export const AddStudyDialog = () => null;
       export const StudyDrawing = () => React.createElement('div', null, 'drawing');
@@ -307,18 +373,21 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
     ['@/components/study-run-control', 'virtual:presentation-stubs'],
     ['@/components/study-physics-comparison', 'virtual:presentation-stubs'],
     ['@/components/workbench-splitter', 'virtual:presentation-stubs'],
+    ['@/lib/use-deferred-start', 'virtual:presentation-stubs'],
   ]);
 
   globalThis.__STUDY_WORKSPACE_TEST_STATE__ = state;
   const server = await createServer({
     root: frontendRoot,
     server: { middlewareMode: true, watch: null, hmr: false, ws: false },
+    ssr: { noExternal: ['@tanstack/react-router'] },
     logLevel: 'error',
     plugins: [
       {
         name: 'study-workspace-hook-test-stubs',
         enforce: 'pre',
         resolveId(id, importer) {
+          if (id.endsWith('?real')) return path.join(frontendRoot, id.slice(1, -5));
           const candidate = id.startsWith('.') && importer && !importer.startsWith('\0')
             ? path.resolve(path.dirname(importer), id)
             : id;
@@ -328,19 +397,71 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
             ? '@/' + normalized.slice(srcPrefix.length)
             : normalized;
           if (key === '@/components/ui/resizable') return '\0virtual:resizable-with-real-hooks';
+          if (id === '@tanstack/react-router') return '\0virtual:tanstack-router-shell';
+          if (key === '@/components/workbench-sidebar') return '\0virtual:workbench-sidebar-shell';
           if (redirectedImports.has(key)) return '\0' + redirectedImports.get(key);
           if (stubModules.has(id)) return '\0' + id;
           return null;
         },
         load(id) {
-          if (id === 'virtual:resizable-with-real-hooks' || id === '\0virtual:resizable-with-real-hooks') {
+          if (id === 'virtual:tanstack-router-shell' || id === '\0virtual:tanstack-router-shell') {
             return `
               import React from 'react';
+              export const Link = ({ children, className, ...rest }) => React.createElement('a', { className, href: '/', ...rest }, children);
+              export const Outlet = () => React.createElement('main', { 'data-testid': 'shell-outlet' }, '工作区正文');
+              export const useNavigate = () => () => Promise.resolve();
+              export const useRouterState = ({ select }) => select({ status: 'idle' });
+              export const useSearch = () => ({ theme: 'light' });
+            `;
+          }
+          if (id === 'virtual:workbench-sidebar-shell' || id === '\0virtual:workbench-sidebar-shell') {
+            return `
+              import React from 'react';
+              export const WorkbenchSidebar = () =>
+                React.createElement('aside', { className: 'workbench-sidebar', 'aria-label': '导航' },
+                  React.createElement('button', { type: 'button', 'aria-label': '新建', 'data-testid': 'sidebar-new-btn' }, '新建'));
+            `;
+          }
+          if (id === 'virtual:resizable-with-real-hooks' || id === '\0virtual:resizable-with-real-hooks') {
+            return `
+              import React, { useImperativeHandle, useRef } from 'react';
               export { useDefaultLayout, usePanelRef } from 'react-resizable-panels';
-              export const safeLayoutStorage = { getItem: () => null, setItem: () => {} };
-              export const ResizablePanelGroup = ({ children }) => React.createElement('div', null, children);
-              export const ResizablePanel = ({ children }) => React.createElement('div', null, children);
-              export const ResizableHandle = () => null;
+              export { safeLayoutStorage } from '/src/components/ui/resizable.tsx?real';
+              export const ResizablePanelGroup = ({ id, defaultLayout, onLayoutChanged, children }) => {
+                globalThis.__LAST_PANEL_GROUP__ = { id, defaultLayout, onLayoutChanged };
+                return React.createElement('div', {
+                  id,
+                  'data-default-layout': defaultLayout ? JSON.stringify(defaultLayout) : 'default',
+                }, children);
+              };
+              export const ResizablePanel = ({ id, panelRef, inert, defaultSize, children }) => {
+                const collapsedRef = useRef(false);
+                useImperativeHandle(panelRef, () => ({
+                  isCollapsed: () => collapsedRef.current,
+                  collapse: () => {
+                    collapsedRef.current = true;
+                    globalThis.__LAST_PANEL_GROUP__?.onLayoutChanged?.(
+                      { [id]: 0 },
+                      { isUserInteraction: true },
+                    );
+                  },
+                  expand: () => {
+                    collapsedRef.current = false;
+                    globalThis.__LAST_PANEL_GROUP__?.onLayoutChanged?.(
+                      { [id]: parseFloat(String(defaultSize)) || 20 },
+                      { isUserInteraction: true },
+                    );
+                  },
+                }), [id, defaultSize]);
+                return React.createElement('div', {
+                  id,
+                  'data-panel': 'true',
+                  'data-default-size': String(defaultSize || ''),
+                  inert,
+                }, children);
+              };
+              export const ResizableHandle = ({ id, 'aria-label': ariaLabel }) =>
+                React.createElement('div', { id, role: 'separator', tabIndex: 0, 'aria-label': ariaLabel });
             `;
           }
           const clean = id.startsWith('\0') ? id.slice(1) : id;
@@ -504,30 +625,150 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
   const restoredHtml = await renderPass();
   assert.match(restoredHtml, /results-details:run-1/, '从重定向切回结果页应保持稳定');
 
-  // 5. BrandIntro 全窗口开屏：sessionStorage 会话单次播放、≤1.6s、减弱动态 300ms、无卡片弹窗
+  // 辅助 DOM 查询与 Tab 可达性遍历（遵循 HTML inert 规范：跳过任意 [inert] 子树）
+  function findAllNodes(node, predicate, results = []) {
+    if (!node || node.nodeType !== 1) return results;
+    if (predicate(node)) results.push(node);
+    for (const child of node.children || []) findAllNodes(child, predicate, results);
+    return results;
+  }
+  function findNode(node, predicate) {
+    return findAllNodes(node, predicate)[0] || null;
+  }
+  function collectTabbableTestIds(node, inheritedInert = false, out = []) {
+    if (!node || node.nodeType !== 1) return out;
+    const isInert = inheritedInert || node.hasAttribute('inert');
+    if (isInert) return out;
+    const tag = node.tagName;
+    const tabIdx = node.getAttribute('tabindex');
+    const focusable = (['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'A'].includes(tag) && !node.hasAttribute('disabled'))
+      || (tabIdx !== null && Number(tabIdx) >= 0);
+    if (focusable) {
+      out.push(node.getAttribute('data-testid') || node.getAttribute('aria-label') || node.textContent.trim());
+    }
+    for (const child of node.children || []) collectTabbableTestIds(child, isInert, out);
+    return out;
+  }
+  function getReactProps(domNode) {
+    const key = Object.keys(domNode).find(k => k.startsWith('__reactProps$'));
+    return key ? domNode[key] : null;
+  }
+
+  // 5. Item 3：顶栏“工程树”“检查器”按钮 aria-expanded / aria-controls 与折叠面板 inert + Tab 跳过验证
+  const explorerPanel = findNode(container, n => n.getAttribute('id') === 'explorer');
+  const inspectorPanel = findNode(container, n => n.getAttribute('id') === 'inspector');
+  assert.ok(explorerPanel && inspectorPanel, '应渲染 #explorer 与 #inspector 面板容器');
+  assert.equal(explorerPanel.hasAttribute('inert'), false, '展开态下 #explorer 不应带 inert');
+  assert.equal(inspectorPanel.hasAttribute('inert'), false, '展开态下 #inspector 不应带 inert');
+
+  const explorerToggle = findNode(container, n => n.tagName === 'BUTTON' && n.getAttribute('aria-controls') === 'explorer');
+  const inspectorToggle = findNode(container, n => n.tagName === 'BUTTON' && n.getAttribute('aria-controls') === 'inspector');
+  assert.ok(explorerToggle, '顶栏工程树按钮应设置 aria-controls="explorer"');
+  assert.ok(inspectorToggle, '顶栏检查器按钮应设置 aria-controls="inspector"');
+  assert.equal(explorerToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'true');
+
+  const initialTabStops = collectTabbableTestIds(container);
+  assert.ok(initialTabStops.includes('explorer-inner-btn'), '展开时 Tab 可进入工程树内部控件');
+  assert.ok(initialTabStops.includes('inspector-inner-btn'), '展开时 Tab 可进入检查器内部控件');
+
+  // 键盘收起两栏
+  await React.act(async () => {
+    getReactProps(explorerToggle).onClick();
+    getReactProps(inspectorToggle).onClick();
+  });
+  assert.equal(explorerToggle.getAttribute('aria-expanded'), 'false', '收起后工程树按钮 aria-expanded 应为 false');
+  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'false', '收起后检查器按钮 aria-expanded 应为 false');
+  assert.equal(explorerPanel.hasAttribute('inert'), true, '折叠后 #explorer 应设置 inert');
+  assert.equal(inspectorPanel.hasAttribute('inert'), true, '折叠后 #inspector 应设置 inert');
+
+  const collapsedTabStops = collectTabbableTestIds(container);
+  assert.equal(collapsedTabStops.includes('explorer-inner-btn'), false, '两栏收起后 Tab 应跳过工程树隐藏内容');
+  assert.equal(collapsedTabStops.includes('inspector-inner-btn'), false, '两栏收起后 Tab 应跳过检查器隐藏内容');
+  assert.ok(collapsedTabStops.includes('预检并运行'), '两栏收起后命令栏控件仍可由 Tab 访问');
+  assert.ok(collapsedTabStops.includes('运行记录'), '两栏收起后中间工作区控件仍可由 Tab 访问');
+
+  // 键盘再次展开两栏
+  await React.act(async () => {
+    getReactProps(explorerToggle).onClick();
+    getReactProps(inspectorToggle).onClick();
+  });
+  assert.equal(explorerToggle.getAttribute('aria-expanded'), 'true', '重新展开后工程树按钮 aria-expanded 应恢复 true');
+  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'true', '重新展开后检查器按钮 aria-expanded 应恢复 true');
+  assert.equal(explorerPanel.hasAttribute('inert'), false, '重新展开后 #explorer 应移除 inert');
+  assert.equal(inspectorPanel.hasAttribute('inert'), false, '重新展开后 #inspector 应移除 inert');
+
+  const reopenedTabStops = collectTabbableTestIds(container);
+  assert.ok(reopenedTabStops.includes('explorer-inner-btn'), '重新展开后 Tab 可再次进入工程树');
+  assert.ok(reopenedTabStops.includes('inspector-inner-btn'), '重新展开后 Tab 可再次进入检查器');
+
+  // 6. Item 2：safeLayoutStorage.getItem 校验 react-resizable-panels@4.24.0 布局格式，缓存值为 "{" 时按默认布局打开不抛错
+  const { safeLayoutStorage } = await server.ssrLoadModule('/src/components/ui/resizable.tsx?real');
+  const key3Pane = 'react-resizable-panels:cablesim:study-workspace:3pane:explorer:workspace:inspector';
+  const key3PaneLegacy = 'react-resizable-panels:cablesim:study-workspace:3pane';
+  for (const bad of ['{', '', 'null', '123', 'true', '"str"', '{}', '[]', '[17,59,24]', '{"explorer":"17"}', '{"explorer":null}']) {
+    globalThis.localStorage.setItem(key3Pane, bad);
+    assert.equal(safeLayoutStorage.getItem(key3Pane), null, `损坏或结构不符的布局缓存 ${bad} 应返回 null`);
+  }
+  const validV4 = '{"explorer":20,"workspace":56,"inspector":24}';
+  globalThis.localStorage.setItem(key3Pane, validV4);
+  assert.equal(safeLayoutStorage.getItem(key3Pane), validV4, '合法 v4 布局对象应原样返回');
+  const validLegacy = '{"explorer,workspace,inspector":{"layout":[20,56,24]}}';
+  globalThis.localStorage.setItem(key3PaneLegacy, validLegacy);
+  assert.equal(safeLayoutStorage.getItem(key3PaneLegacy), validLegacy, '合法 v4 兼容旧版布局对象应允许读取迁移');
+
+  // 缓存值为 "{" 时挂载全新 StudyWorkspace 按默认布局打开且不抛错
+  globalThis.localStorage.setItem(key3Pane, '{');
+  globalThis.localStorage.setItem(key3PaneLegacy, '{');
+  const corruptLayoutContainer = doc.createElement('div');
+  const corruptLayoutRoot = createRoot(corruptLayoutContainer);
+  await React.act(async () => {
+    corruptLayoutRoot.render(
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(StudyWorkspace),
+      ),
+    );
+  });
+  const groupEl = findNode(corruptLayoutContainer, n => n.getAttribute('id') === 'study-workspace-3pane');
+  assert.ok(groupEl, '缓存损坏时 StudyWorkspace 应正常挂载');
+  assert.equal(groupEl.getAttribute('data-default-layout'), 'default', '缓存值为 "{" 时应回退到默认布局');
+  await React.act(async () => { corruptLayoutRoot.unmount(); });
+  globalThis.localStorage.removeItem(key3Pane);
+  globalThis.localStorage.removeItem(key3PaneLegacy);
+
+  // 7. BrandIntro 全窗口开屏：sessionStorage 会话单次播放、≤1.6s、减弱动态 300ms、焦点离屏即收屏
   const brand = await server.ssrLoadModule('/src/components/brand.tsx');
+  const { ShellLayout } = await server.ssrLoadModule('/src/components/shell-layout.tsx');
   assert.ok(brand.INTRO_TOTAL_MS <= 1600, `开屏总时长须 ≤1600ms，实际 ${brand.INTRO_TOTAL_MS}`);
   assert.equal(brand.INTRO_REDUCED_MS, 300, 'prefers-reduced-motion 静态显示时长须为 300ms');
 
   const sessionMap = new Map();
   const localMap = new Map();
-  globalThis.sessionStorage = {
-    getItem: key => (sessionMap.has(key) ? sessionMap.get(key) : null),
-    setItem: (key, val) => { sessionMap.set(key, String(val)); },
-    removeItem: key => { sessionMap.delete(key); },
-  };
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    writable: true,
+    value: {
+      getItem: key => (sessionMap.has(key) ? sessionMap.get(key) : null),
+      setItem: (key, val) => { sessionMap.set(key, String(val)); },
+      removeItem: key => { sessionMap.delete(key); },
+    },
+  });
   globalThis.localStorage = {
     getItem: key => (localMap.has(key) ? localMap.get(key) : null),
     setItem: (key, val) => { localMap.set(key, String(val)); },
     removeItem: key => { localMap.delete(key); },
   };
+  const mediaListeners = new Set();
+  let reducedMatches = false;
   globalThis.matchMedia = () => ({
-    matches: false,
-    addEventListener() {},
-    removeEventListener() {},
+    get matches() { return reducedMatches; },
+    addEventListener(_type, fn) { mediaListeners.add(fn); },
+    removeEventListener(_type, fn) { mediaListeners.delete(fn); },
   });
   brand.resetBrandIntroMemory();
-  assert.equal(brand.hasSeenBrandIntro(globalThis.sessionStorage), false);
+  assert.equal(brand.hasSeenBrandIntro(), false);
 
   const introContainer = doc.createElement('div');
   const introRoot = createRoot(introContainer);
@@ -548,4 +789,152 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
   });
   assert.equal(collectText(secondContainer), '', '同一会话内再次挂载不应重复播放开屏');
   await React.act(async () => { secondRoot.unmount(); });
+
+  // 8. Item 6：焦点离开开屏遮罩即刻收屏
+  sessionMap.clear();
+  brand.resetBrandIntroMemory();
+  const focusShellContainer = doc.createElement('div');
+  const focusShellRoot = createRoot(focusShellContainer);
+  await React.act(async () => {
+    focusShellRoot.render(
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(ShellLayout),
+      ),
+    );
+  });
+  assert.ok(findNode(focusShellContainer, n => n.getAttribute('aria-label') === '品牌开屏'), '初始挂载应显示品牌开屏');
+  const outsideBtn = findNode(focusShellContainer, n => n.getAttribute('data-testid') === 'sidebar-new-btn');
+  assert.ok(outsideBtn, '外壳侧栏按钮应存在');
+  await React.act(async () => {
+    globalThis.dispatchWindowEvent('focusin', { target: outsideBtn });
+  });
+  assert.equal(
+    findNode(focusShellContainer, n => n.getAttribute('aria-label') === '品牌开屏'),
+    null,
+    '焦点移到遮罩外控件时应立即收起品牌开屏',
+  );
+  await React.act(async () => { focusShellRoot.unmount(); });
+
+  // 8b. Item 6：开屏计时按首次显示时间算剩余时长（切换 reduced motion 不重新计满时长，守住 ≤1.6s）
+  sessionMap.clear();
+  brand.resetBrandIntroMemory();
+  reducedMatches = false;
+  const scheduledTimeouts = [];
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  let fakePerfNow = 10_000;
+  const origPerfNow = globalThis.performance.now.bind(globalThis.performance);
+  globalThis.performance.now = () => fakePerfNow;
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    scheduledTimeouts.push(Number(ms));
+    return origSetTimeout(fn, Math.min(Number(ms) || 0, 5000), ...args);
+  };
+  try {
+    const timerContainer = doc.createElement('div');
+    const timerRoot = createRoot(timerContainer);
+    await React.act(async () => {
+      timerRoot.render(React.createElement(brand.BrandIntro, { theme: 'dark' }));
+    });
+    assert.ok(scheduledTimeouts.length >= 1, '首次显示应安排收屏计时器');
+    assert.ok(scheduledTimeouts[0] <= 1600, `首次计时应 ≤1600ms，实际 ${scheduledTimeouts[0]}`);
+    // 模拟已显示 500ms 后触发 reduced-motion 变化（从 false -> true -> false），剩余时长必须扣减已流逝 500ms
+    fakePerfNow = 10_500;
+    reducedMatches = true;
+    await React.act(async () => {
+      for (const listener of [...mediaListeners]) listener();
+    });
+    assert.equal(
+      findNode(timerContainer, n => n.getAttribute('aria-label') === '品牌开屏'),
+      null,
+      '已显示 500ms 后切换 reduced-motion（300ms 上限已过）应按剩余时长立即收屏而非重开新计时',
+    );
+    await React.act(async () => { timerRoot.unmount(); });
+
+    // 再验证已显示 200ms 后重算普通模式剩余时长 ≤ 1200ms（总时长守住 1.4s ≤ 1.6s）
+    scheduledTimeouts.length = 0;
+    sessionMap.clear();
+    brand.resetBrandIntroMemory();
+    reducedMatches = true;
+    fakePerfNow = 20_000;
+    const timerContainer2 = doc.createElement('div');
+    const timerRoot2 = createRoot(timerContainer2);
+    await React.act(async () => {
+      timerRoot2.render(React.createElement(brand.BrandIntro, { theme: 'dark' }));
+    });
+    assert.ok(scheduledTimeouts.at(-1) <= 300, '减弱动态初始计时应 ≤300ms');
+    fakePerfNow = 20_200;
+    reducedMatches = false;
+    await React.act(async () => {
+      for (const listener of [...mediaListeners]) listener();
+    });
+    const remaining = scheduledTimeouts.at(-1);
+    assert.ok(remaining <= brand.INTRO_TOTAL_MS - 200 + 5 && 200 + remaining <= 1600, `剩余计时应按首次显示时间扣减且总时长 ≤1600ms，实际剩余 ${remaining}`);
+    await React.act(async () => { timerRoot2.unmount(); });
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+    globalThis.performance.now = origPerfNow;
+    reducedMatches = false;
+  }
+
+  // 9. Item 1：window.sessionStorage 属性 getter 本身抛 SecurityError 时应用外壳仍正常渲染、开屏只播一次
+  brand.resetBrandIntroMemory();
+  let sessionGetterThrows = 0;
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    get() {
+      sessionGetterThrows += 1;
+      const err = new Error('Failed to read the sessionStorage property from Window: Access is denied');
+      err.name = 'SecurityError';
+      throw err;
+    },
+  });
+
+  const secContainer1 = doc.createElement('div');
+  const secRoot1 = createRoot(secContainer1);
+  await React.act(async () => {
+    secRoot1.render(
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(ShellLayout),
+      ),
+    );
+  });
+  assert.ok(sessionGetterThrows >= 1, '应实际触发抛 SecurityError 的 sessionStorage getter');
+  assert.match(collectText(secContainer1), /工作区正文/, 'sessionStorage getter 抛 SecurityError 时应用外壳仍应正常渲染');
+  assert.ok(
+    findNode(secContainer1, n => n.getAttribute('aria-label') === '品牌开屏'),
+    'sessionStorage getter 抛错时首次进入应正常播放一次开屏',
+  );
+  await React.act(async () => { secRoot1.unmount(); });
+
+  const secContainer2 = doc.createElement('div');
+  const secRoot2 = createRoot(secContainer2);
+  await React.act(async () => {
+    secRoot2.render(
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(ShellLayout),
+      ),
+    );
+  });
+  assert.match(collectText(secContainer2), /工作区正文/, '再次挂载时应用外壳仍正常渲染');
+  assert.equal(
+    findNode(secContainer2, n => n.getAttribute('aria-label') === '品牌开屏'),
+    null,
+    'sessionStorage getter 抛 SecurityError 时应回退到模块内 sessionSeen，开屏只播一次',
+  );
+  await React.act(async () => { secRoot2.unmount(); });
+
+  // 10. Item 4：侧栏“新建”触发按钮带稳定 aria-label="新建"（折叠态隐藏文字后仍具稳定可访问名）
+  const sidebarSource = fs.readFileSync(path.join(frontendRoot, 'src/components/workbench-sidebar.tsx'), 'utf8');
+  assert.match(
+    sidebarSource,
+    /className="sidebar-new"[^>]*aria-label="新建"|aria-label="新建"[^>]*className="sidebar-new"/,
+    'WorkbenchSidebar 的“新建”触发按钮必须设置稳定的 aria-label="新建"',
+  );
 });

@@ -1753,15 +1753,36 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     await expectIdentity(saved);
     const typeIndex = await api('/api/design/type-workspaces');
     expect(typeIndex.find(row => row.id === saved.id)?.name).toBe(title);
-    const currentLink = page.getByRole('complementary', { name: '导航', exact: true })
-      .locator('a.tree-object[aria-current="page"]');
-    await expect(currentLink).toHaveCount(1);
-    await expect(currentLink).toHaveText(title);
-    await expect(currentLink).toHaveAttribute('title', title);
-    await expect(currentLink).toBeInViewport({ ratio: 1 });
-    expect(new URL(await currentLink.getAttribute('href'), base).pathname).toBe(`/types/${saved.id}/structure/table`);
-    check('保存改名后当前导航立即采用真实目录名称', true, { workspace: saved.id,
-      name: title, source: saved.domain.provenance['/name'], href: await currentLink.getAttribute('href') });
+    const shell = page.locator('.shell-workbench');
+    const sidebarToggle = page.locator('.workbench-sidebar .sidebar-collapse');
+    const priorCollapsedPref = await page.evaluate(() => localStorage.getItem('cablesim:shell:sidebar-collapsed'));
+    const autoCollapsed = await shell.evaluate(node => node.hasAttribute('data-collapsed'));
+    if (autoCollapsed) {
+      await sidebarToggle.click();
+      await expect.poll(() => shell.evaluate(node => node.hasAttribute('data-collapsed'))).toBe(false);
+      await expect(shell).not.toHaveAttribute('data-animating');
+    }
+    try {
+      const currentLink = page.getByRole('complementary', { name: '导航', exact: true })
+        .locator('a.tree-object[aria-current="page"]');
+      await expect(currentLink).toHaveCount(1);
+      await expect(currentLink).toHaveText(title);
+      await expect(currentLink).toHaveAttribute('title', title);
+      await expect(currentLink).toBeInViewport({ ratio: 1 });
+      expect(new URL(await currentLink.getAttribute('href'), base).pathname).toBe(`/types/${saved.id}/structure/table`);
+      check('保存改名后当前导航立即采用真实目录名称', true, { workspace: saved.id,
+        name: title, source: saved.domain.provenance['/name'], href: await currentLink.getAttribute('href') });
+    } finally {
+      if (autoCollapsed) {
+        await sidebarToggle.click();
+        await expect.poll(() => shell.evaluate(node => node.hasAttribute('data-collapsed'))).toBe(true);
+        await expect(shell).not.toHaveAttribute('data-animating');
+        await page.evaluate(prior => {
+          if (prior === null) localStorage.removeItem('cablesim:shell:sidebar-collapsed');
+          else localStorage.setItem('cablesim:shell:sidebar-collapsed', prior);
+        }, priorCollapsedPref);
+      }
+    }
     await primary('标准核对', '型号名称真实保存后');
     await capture('型号名称-真实保存与独立方案身份');
 
