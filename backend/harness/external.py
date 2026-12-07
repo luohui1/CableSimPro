@@ -286,6 +286,60 @@ def upstream_failure(message, status, code=None):
     return JSONResponse({'error': {'message': message, 'type': 'upstream_error', **({'code': code} if code else {})}}, status_code=status)
 
 
+def completion_events_from_json(value):
+    choices = value.get('choices') if isinstance(value, dict) else None
+    invalid = not isinstance(choices, list) or not choices
+    if not invalid:
+        for choice in choices:
+            message = choice.get('message') if isinstance(choice, dict) else None
+            calls = message.get('tool_calls') if isinstance(message, dict) else None
+            if not isinstance(message, dict) or (calls is not None and (
+                not isinstance(calls, list) or any(
+                    not isinstance(call, dict) or not isinstance(call.get('function'), dict) for call in calls
+                )
+            )):
+                invalid = True
+                break
+    if invalid:
+        yield model_event({'error': {'message': '模型返回了无效响应。', 'type': 'invalid_response'}})
+        yield 'data: [DONE]\n\n'
+        return
+
+    metadata = {
+        'id': value.get('id'),
+        'object': 'chat.completion.chunk',
+        'created': value.get('created'),
+        'model': value.get('model'),
+    }
+    for number, choice in enumerate(choices):
+        message = choice['message']
+        delta = {'role': 'assistant', 'content': message.get('content') or ''}
+        if 'reasoning_content' in message:
+            delta['reasoning_content'] = message['reasoning_content']
+        calls = message.get('tool_calls')
+        if calls:
+            delta['tool_calls'] = [{
+                'index': index,
+                'id': call.get('id'),
+                'type': call.get('type') or 'function',
+                'function': {
+                    'name': call['function'].get('name'),
+                    'arguments': call['function'].get('arguments') or '',
+                },
+            } for index, call in enumerate(calls)]
+        yield model_event({
+            **metadata,
+            'choices': [{
+                'index': choice.get('index', number),
+                'delta': delta,
+                'finish_reason': choice.get('finish_reason'),
+            }],
+        })
+    if value.get('usage') is not None:
+        yield model_event({**metadata, 'choices': [], 'usage': value['usage']})
+    yield 'data: [DONE]\n\n'
+
+
 async def model_response(client, url, content, headers, deadline):
     """Recover one cold connection/gateway failure before a model response starts.
 
@@ -465,6 +519,10 @@ def make_router(harness, link):
         except ValueError:
             return upstream_failure('请求不是 JSON 对象。', 400)
         payload['model'] = current['model']
+        downgraded = current.get('key_source') == 'cloud_account' and payload.get('stream') is True
+        if downgraded:
+            payload['stream'] = False
+            payload.pop('stream_options', None)
         try:
             model_preferences(payload, harness.settings.instructions())
         except ValueError:
@@ -519,12 +577,28 @@ def make_router(harness, link):
                                     'LLM_AUTH_FAILED' if upstream.status_code in (401, 403) else 'LLM_PROVIDER_ERROR')
 
         async def relay():
-            streaming = upstream.headers.get('content-type', '').split(';')[0].strip() == 'text/event-stream'
+            streaming = downgraded or upstream.headers.get('content-type', '').split(';')[0].strip() == 'text/event-stream'
             try:
                 # A provider sending occasional chunks must not extend a single
                 # request indefinitely beyond the engineer's configured limit.
                 async with asyncio.timeout(max(0, deadline - perf_counter())):
-                    if streaming:
+                    if downgraded:
+                        content = await upstream.aread()
+                        if len(content) > MAX_RESPONSE:
+                            yield model_event({'error': {'message': '模型响应超过大小限制，已停止接收。', 'type': 'response_too_large'}})
+                            yield 'data: [DONE]\n\n'
+                        else:
+                            try:
+                                value = json.loads(content)
+                            except ValueError:
+                                value = None
+                            if not isinstance(value, dict):
+                                yield model_event({'error': {'message': '模型返回了无效响应。', 'type': 'invalid_response'}})
+                                yield 'data: [DONE]\n\n'
+                            else:
+                                for chunk in completion_events_from_json(value):
+                                    yield chunk
+                    elif streaming:
                         async for chunk in safe_sse(upstream, (current['api_key'], link.token)):
                             yield chunk
                     else:
@@ -550,7 +624,8 @@ def make_router(harness, link):
             finally:
                 await upstream.aclose()
                 await client.aclose()
-        return StreamingResponse(relay(), media_type=upstream.headers.get('content-type', 'text/event-stream'),
+        media_type = 'text/event-stream' if downgraded else upstream.headers.get('content-type', 'text/event-stream')
+        return StreamingResponse(relay(), media_type=media_type,
                                  headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
 
     @router.api_route('/agent-sidecar/{path:path}', methods=['GET', 'POST'], include_in_schema=False)

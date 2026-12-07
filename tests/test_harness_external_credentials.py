@@ -51,6 +51,86 @@ def test_studio_environment_fallback_and_fragmented_stream_redaction(client, mon
     assert key not in reply.text + info.text + caplog.text and TOKEN not in reply.text
     assert received[0][0]['Authorization'] == 'Bearer ' + key
     assert received[0][1]['model'] == 'studio-env-model'
+    assert received[0][1]['stream'] is True
+
+
+def test_cloud_account_stream_is_downgraded_and_json_becomes_sse(client, monkeypatch):
+    from backend.kernel import cloud_account
+
+    key = 'sentinel-' + uuid4().hex
+    requests = []
+    completion = {
+        'id': 'chatcmpl-cloud-1',
+        'object': 'chat.completion',
+        'created': 1712345678,
+        'model': 'cloud-model',
+        'choices': [{
+            'index': 4,
+            'message': {
+                'role': 'assistant',
+                'content': 'The answer.',
+                'reasoning_content': 'The reasoning.',
+                'tool_calls': [{
+                    'id': 'call-1',
+                    'type': 'function',
+                    'function': {'name': 'lookup', 'arguments': '{"id":"x"}'},
+                }],
+            },
+            'finish_reason': 'tool_calls',
+        }],
+        'usage': {'prompt_tokens': 12, 'completion_tokens': 4, 'total_tokens': 16},
+    }
+
+    def upstream(request):
+        requests.append(request)
+        return httpx.Response(200, json=completion)
+
+    settings = {
+        'base_url': 'https://gateway.example.com/api/gateway/v1/ai/v1',
+        'model': 'cloud-model',
+        'api_key': key,
+        'key_source': 'cloud_account',
+    }
+    monkeypatch.setattr(client.app.state.harness.settings, 'resolve', lambda: settings)
+
+    def build_client(base_url, *, timeout, verify):
+        assert base_url == settings['base_url']
+        return httpx.AsyncClient(transport=httpx.MockTransport(upstream), timeout=timeout,
+                                 follow_redirects=False, verify=verify)
+
+    monkeypatch.setattr(cloud_account, 'build_cloud_async_http_client', build_client)
+    response = client.post('/internal/llm/v1/chat/completions', headers=AUTH, json={
+        'model': 'caller-model',
+        'messages': [{'role': 'user', 'content': 'Answer this.'}],
+        'stream': True,
+        'stream_options': {'include_usage': True},
+    })
+
+    assert response.status_code == 200
+    assert response.headers['content-type'].startswith('text/event-stream')
+    sent = json.loads(requests[0].content)
+    assert sent['model'] == 'cloud-model' and sent['stream'] is False
+    assert 'stream_options' not in sent
+    assert requests[0].headers['Authorization'] == 'Bearer ' + key
+
+    chunks = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: {')]
+    assert chunks[0]['id'] == 'chatcmpl-cloud-1'
+    assert chunks[0]['object'] == 'chat.completion.chunk'
+    assert chunks[0]['created'] == 1712345678 and chunks[0]['model'] == 'cloud-model'
+    choice = chunks[0]['choices'][0]
+    assert choice['index'] == 4 and choice['finish_reason'] == 'tool_calls'
+    assert choice['delta']['role'] == 'assistant'
+    assert choice['delta']['content'] == 'The answer.'
+    assert choice['delta']['reasoning_content'] == 'The reasoning.'
+    assert choice['delta']['tool_calls'] == [{
+        'index': 0,
+        'id': 'call-1',
+        'type': 'function',
+        'function': {'name': 'lookup', 'arguments': '{"id":"x"}'},
+    }]
+    assert chunks[1]['choices'] == [] and chunks[1]['usage'] == completion['usage']
+    assert response.text.endswith('data: [DONE]\n\n')
+    assert key not in response.text and TOKEN not in response.text
 
 
 def test_proxy_redacts_nonstream_success_and_upstream_error(client, monkeypatch, caplog):
