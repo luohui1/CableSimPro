@@ -61,7 +61,16 @@ export function SwitchField() {
   const contentElement = (
     <FieldContent className={alignment === "between" ? "flex-1" : undefined}>
       {label && (
-        <FieldLabel title={typeof description === "string" && description ? description : undefined}
+        <FieldLabel
+          title={
+            typeof description === "string" && description
+              ? typeof label === "string" && label.length > 10
+                ? `${label}\n${description}`
+                : description
+              : typeof label === "string" && label.length > 10
+                ? label
+                : undefined
+          }
           htmlFor={fieldApi.name}
           className="cursor-pointer m-0 font-normal flex-none gap-1 items-baseline"
         >

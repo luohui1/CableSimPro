@@ -54,11 +54,24 @@ export function TextField() {
     <FieldGroup
       data-field={fieldApi.name}
       data-field-path={String(field.meta?.path || '')}
+      data-wide-label={typeof label === "string" && label.length > 8 ? "true" : undefined}
       className={ui?.className}
     >
       <Field data-invalid={isInvalid} data-disabled={isDisabled}>
         {label && (
-          <FieldLabel title={typeof description === "string" && description ? description : undefined} htmlFor={fieldApi.name} className="gap-1 items-baseline">
+          <FieldLabel
+            title={
+              typeof description === "string" && description
+                ? typeof label === "string" && label.length > 8
+                  ? `${label}\n${description}`
+                  : description
+                : typeof label === "string" && label.length > 8
+                  ? label
+                  : undefined
+            }
+            htmlFor={fieldApi.name}
+            className="gap-1 items-baseline"
+          >
             {label}
             {isRequired && ui?.asterisk !== false ? (
               <span className="text-destructive">*</span>

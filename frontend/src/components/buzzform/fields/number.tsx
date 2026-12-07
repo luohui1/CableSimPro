@@ -426,11 +426,23 @@ export function NumberField() {
       data-field={fieldApi.name}
       data-field-path={String(field.meta?.path || '')}
       data-number-wide={(suffix?.length || 0) > 6 || !!precisionHint}
+      data-wide-label={typeof label === "string" && label.length > 8 ? "true" : undefined}
       className={ui?.className}
     >
       <Field data-invalid={isInvalid} data-disabled={isDisabled}>
         {label && (
-          <FieldLabel title={typeof description === "string" && description ? description : undefined} htmlFor={fieldApi.name}>
+          <FieldLabel
+            title={
+              typeof description === "string" && description
+                ? typeof label === "string" && label.length > 8
+                  ? `${label}\n${description}`
+                  : description
+                : typeof label === "string" && label.length > 8
+                  ? label
+                  : undefined
+            }
+            htmlFor={fieldApi.name}
+          >
             {isRequired && ui?.asterisk !== false && (
               <span className="text-destructive mr-1">*</span>
             )}
