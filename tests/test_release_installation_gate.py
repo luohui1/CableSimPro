@@ -71,6 +71,28 @@ def test_detached_cmd_returns_while_owned_child_is_running(tmp_path):
         job.terminate_and_close()
 
 
+def test_desktop_preview_records_workspace_label_from_the_list():
+    from types import SimpleNamespace
+    from scripts.verify_installation import desktop_cad_preview
+
+    def api(method, path, body=None):
+        if path == "/api/workspaces":
+            return [{"id": "workspace", "name": "电缆工程"}]
+        if path == "/api/methods":
+            return [{"method": {"plugin_id": "cablesim.cable-geometry"}}]
+        if path == "/api/workspaces/workspace":
+            return {"id": "workspace", "revision": 2, "domain": {"cable_types": [{"id": "cable"}]}}
+        assert (method, path) == ("POST", "/api/workspaces/workspace/geometry-preview")
+        assert body["parameters"]["cable_type_id"] == "cable"
+        assert body["method"]["capability"] == "concentric-model"
+        return {"status": "ready", "method": body["method"], "artifacts": {"cad_model": {}},
+                "request_sha256": "test"}
+
+    evidence = desktop_cad_preview(SimpleNamespace(api=api))
+    assert evidence["workspace"] == "电缆工程"
+    assert evidence["artifacts"] == ["cad_model"]
+
+
 def test_frontend_http_evidence_rejects_wrong_bytes_and_mime_type(tmp_path):
     frontend = tmp_path / "frontend"
     assets = frontend / "assets"
