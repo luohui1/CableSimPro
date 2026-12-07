@@ -1,8 +1,10 @@
 # Cable Studio
 
+> **主线说明**：`8100`（`frontend/` + `backend/` + `studio/fusion` 边车）是唯一产品主线，Windows 桌面端以它发行。本目录的独立 `8200` 入口已冻结，不再接新功能；保留目录内文件，因 `scripts/release_agent.py` 打包边车时闭包依赖 `studio/host`、`studio/shared`（及 `studio/fusion`、`studio/skills`）。主线融合方式见下文[并入产品主线的 Agent](#并入产品主线的-agent)。
+
 给电缆厂和科研人员用的专业软件，做两件事：**电缆型号**（导入结构表、算参数、按国标核对、改版、出规格书、建三维模型）和**载流量计算**（一款型号在地下直埋或排管敷设下的允许电流，哪根电缆先到温限）。有两种模式，操作同一份数据、走同一套宿主操作：**Agent 模式**是一个对话页，Agent 按技能调用软件的操作去做，结果以卡片呈现；**工作台模式**是专业界面（产品库、断面工作台）。方向、路线和界面规矩见 [ROADMAP.md](ROADMAP.md)。
 
-## 运行
+## 运行（独立 8200，已冻结）
 
 需要 Python 3.11+（安装 `backend/requirements.txt`，其中包含读取结构表的 `openpyxl` 和 `xlrd`）和 Node.js 22.19+；本次在 Python 3.11.8、Node.js 24.13.0 上验证。
 
@@ -128,9 +130,9 @@ Agent 的内核是 pi 的会话层（`@earendil-works/pi-coding-agent` 的 `crea
 
 另外试了：会话落盘后关闭、重开、再发消息；留在文件里的“有调用没结果”的条目，pi-ai 在发给模型前会补上占位结果，不会让模型接口报错；发消息时 `steer` 能在等待审阅期间排队，等这一步做完再送给模型；整个包第一次加载约 5 秒、多占 75 MB，所以宿主启动时后台预加载，不拖慢启动。
 
-## 并入老版本的 Agent
+## 并入产品主线的 Agent
 
-老版本（`backend/`、`frontend/`）的 Agent 路由和工作台内的 Agent 面板使用这里的对话页与 pi 内核。`fusion/` 只管理对话，不调用 `host/operations.ts`，也不打开 Cable Studio 的业务库。工程、研究、运行、型号及交付文件仍由老平台管理。
+`8100`（`frontend/` + `backend/` + `studio/fusion` 边车）是唯一产品主线，Windows 桌面端与离线安装包均以它发行；工作台内的 Agent 路由和面板使用这里的对话页与 pi 内核。`fusion/` 只管理对话，不调用 `host/operations.ts` 的业务写库，也不打开 Cable Studio 的独立业务库；`scripts/release_agent.py` 按源码导入闭包提取 `fusion/`、`skills/` 及所依赖的 `host/`、`shared/`。工程、研究、运行、型号及交付文件统一由 `backend/` 管理。
 
 - **后端工具桥**：`GET /api/agent/external/tools` 返回明确白名单、参数结构和全局 / 工程 / 型号作用域；`POST /api/agent/external/calls` 必须经过 `ToolBroker.execute`。工程相关调用沿用会话、回合、修订校验、预算、脱敏和步骤留痕；全局检索也有独立的持久审计与预算，不为搜索创建虚构工程。批准、拒绝、任意接口、原生求解器不作为模型工具。
 - **提案与继续**：写工具只保存固定提案，卡片列出改前、改后和影响。人的接受 / 拒绝经现有 `POST /api/agent/proposals/{id}/approve` 或 `/reject` 处理；接受后的真实回执交回 pi，才继续下一步。工具顺序执行；等待审阅不消耗执行时间，也不补充调用预算。过期修订、拒绝、停止、重启后尚未确认的决定都不能默默执行写入。

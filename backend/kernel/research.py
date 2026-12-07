@@ -9,7 +9,11 @@ from copy import deepcopy
 from hashlib import sha256
 import json
 import os
+from pathlib import Path
 import platform
+import shutil
+import tempfile
+from time import sleep
 from uuid import uuid4, uuid5, NAMESPACE_URL
 from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
@@ -33,17 +37,44 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
 
+def _resolve_runtime_root(store):
+    raw = getattr(store, 'path', None)
+    text = os.fsdecode(os.fspath(raw)) if isinstance(raw, (str, os.PathLike)) else ''
+    if text and text != ':memory:' and not text.startswith('file:') and Path(text).name:
+        return Path(text).resolve().parent / 'runtime', False
+    return Path(tempfile.mkdtemp(prefix='cablesim-runtime-')), True
+
+
+def _remove_runtime_root(path: Path):
+    for attempt in range(7):
+        if not path.exists():
+            return
+        try:
+            shutil.rmtree(path)
+            return
+        except FileNotFoundError:
+            if not path.exists():
+                return
+        except PermissionError as error:
+            if os.name != 'nt' or getattr(error, 'winerror', None) not in (5, 32) or attempt == 6:
+                raise
+            sleep(.1)
+
+
 class Research:
     def __init__(self, store, executor=None):
         self.store = store
+        self.runtime_root, self._owns_runtime_root = _resolve_runtime_root(store)
+        self._runtime_closers = []
         self.resident_runner = None
         if executor is None:
             from .hpc_executor import HpcExecutor
             from .verified_executor import VerifiedExecutor
             from ..plugin_host.resident import ResidentRunner
-            from pathlib import Path
-            self.resident_runner=ResidentRunner(Path(__file__).resolve().parents[2]/'.tmp/study-workers')
-            executor=HpcExecutor(VerifiedExecutor(process_runner=self.resident_runner))
+            study_jobs = self.runtime_root / 'study-jobs'
+            study_jobs.mkdir(parents=True, exist_ok=True)
+            self.resident_runner = ResidentRunner(self.runtime_root / 'study-workers')
+            executor = HpcExecutor(VerifiedExecutor(jobs_root=study_jobs, process_runner=self.resident_runner))
         self.executor = executor
         self.owner_epoch = str(uuid4())
         self.prepared_candidates = {}
@@ -63,6 +94,8 @@ class Research:
 
     def close(self):
         if hasattr(self,'delivery_jobs'):self.delivery_jobs.close()
+        for closer in tuple(self._runtime_closers):
+            closer()
         # A stopped host must not leave workers holding its staging library.
         self.background.shutdown(wait=True,cancel_futures=True)
         self.read_responses.close()
@@ -71,6 +104,8 @@ class Research:
             self.resident_runner.close()
         seals=getattr(getattr(self.executor,'local',self.executor),'seals',None)
         if seals is not None:seals.close()
+        if self._owns_runtime_root:
+            _remove_runtime_root(self.runtime_root)
 
     def warm_reads(self, stop=None):
         """Warm metadata and one latest display in the managed background task.

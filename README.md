@@ -100,9 +100,9 @@ CableSimPro 系统体系树
 python scripts/run_demo.py
 ```
 
-启动器在 `.data/release/` 下准备独立环境并生成教学示例库，自动打开 <http://127.0.0.1:8100/>（前端、`/api` 与 Agent 边车一体联动；后续启动保留已有数据，按 `Ctrl+C` 退出）。
+`8100`（`frontend/` + `backend/` + `studio/fusion` 边车）是唯一产品主线，Windows 桌面端以它发行。启动器在 `.data/release/` 下准备独立环境并生成教学示例库，自动打开 <http://127.0.0.1:8100/>（前端、`/api` 与 Agent 边车一体联动；后续启动保留已有数据，按 `Ctrl+C` 退出）。
 
-- **离线安装包**：`scripts/build_release.py` 打包 Windows x64 / Linux x86_64 离线 ZIP（内置 Python、固定版本 Node.js 与 Agent 边车），安装端无需联网或管理员权限，详见 [下载与安装](https://luohui1.github.io/CableSimPro/docs/install/)。
+- **桌面端与离线发行**：Windows 桌面端及 Windows x64 / Linux x86_64 离线 ZIP（`scripts/build_release.py`）均以 `8100` 主线发行，内置 Python、固定版本 Node.js 与 `studio/fusion` 边车，安装端无需联网或管理员权限，详见 [下载与安装](https://luohui1.github.io/CableSimPro/docs/install/)。
 - **接入 AI 模型**：在“设置 · AI 模型”配置兼容端点，密钥仅从系统凭据或环境变量读取，不写入工程库，详见 [接入模型](https://luohui1.github.io/CableSimPro/docs/install/model/)。
 - **在线备份与独占恢复**：`scripts/workspace_db.py backup / restore`（附 SHA-256 校验回执与安全副本），详见 [升级与备份恢复](https://luohui1.github.io/CableSimPro/docs/install/upgrade-restore/)。
 
@@ -152,7 +152,7 @@ plugins/（12 个逐文件 SHA-256 封签插件）
 CableSimPro/
 ├── backend/              # FastAPI 宿主：kernel/ 编排与快照交付 · domain/ SI 领域事实 · plugin_host/ v2 执行器 · harness/ Agent 工具层
 ├── frontend/             # 正式 React 工作台与路由（OCCT 原生源码位于 src/features/cad/native/，E2E 回归位于 scripts/）
-├── studio/               # Agent 对话界面与独立 Node 边车服务
+├── studio/               # 8100 内嵌的 studio/fusion Agent 边车与技能；独立 8200 已冻结（保留文件，因 scripts/release_agent.py 闭包依赖 studio/host、studio/shared）
 ├── plugins/              # 12 个第一方插件源码、v2 清单与封签索引 registry.json
 ├── cablesim_sdk/         # 宿主与插件共用的物理与领域工件契约
 ├── plugin-spec/          # v2 插件清单与物理工件 JSON Schema

@@ -47,7 +47,7 @@ class ResidentWorker:
         executable, launch_env = worker_launch(python_executable, environment)
         self.entry=entry
         Path(root).mkdir(parents=True, exist_ok=True)
-        self.allowed_root=Path(root).resolve();self.closed=False
+        self.allowed_root=Path(root).resolve();self.closed=False;self.ready=False
         self.mailbox=Path(tempfile.mkdtemp(prefix='csp-worker-',dir=root))
         self.stop=Event();self.completed=Event();self.lock=Lock();self.error=None
         self.args=[executable,'-I',str(Path(__file__).with_name('resident_worker.py')),str(entry),str(self.mailbox)]
@@ -84,7 +84,7 @@ class ResidentWorker:
         try:
             queued=perf_counter()-began
             was_ready=(self.mailbox/'ready.json').is_file()
-            ready=self._wait(self.mailbox/'ready.json',deadline)
+            ready=self._wait(self.mailbox/'ready.json',deadline);self.ready=True
             task=str(uuid4());done=self.mailbox/'done.json';done.unlink(missing_ok=True)
             pending=self.mailbox/'next.pending'
             pending.write_text(json.dumps({'id':task,'job':str(cwd.resolve()),'environment':environment}),'utf-8')
@@ -137,7 +137,7 @@ class ResidentRunner:
         """Load an opt-in worker without creating or executing an engineering job."""
         worker=self._worker(Path(entry),env,python_executable or sys.executable)
         if worker is None:return False
-        worker._wait(worker.mailbox/'ready.json',monotonic()+timeout)
+        worker._wait(worker.mailbox/'ready.json',monotonic()+timeout);worker.ready=True
         return True
 
     def _worker(self,entry,env,python_executable):
@@ -151,7 +151,8 @@ class ResidentRunner:
         key=(str(entry),sha256(raw).hexdigest(),env.get('CABLESIM_WORKER_RELEASE',''),str(selected),environment_digest)
         with self.lock:
             worker=self.workers.get(key)
-            if worker and (worker.completed.is_set() or not worker.mailbox.is_dir()):
+            if worker and (worker.completed.is_set() or not worker.mailbox.is_dir()
+                           or (worker.ready and not (worker.mailbox/'ready.json').is_file())):
                 self._close_worker(worker)
                 del self.workers[key]
                 worker=None

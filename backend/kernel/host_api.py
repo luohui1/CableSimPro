@@ -2,7 +2,6 @@
 from collections import OrderedDict
 from hashlib import sha256
 import json
-from pathlib import Path
 from threading import Lock
 from time import perf_counter
 from typing import Literal
@@ -185,9 +184,10 @@ def host_call(function, *args, **kwargs):
 class Previews:
     def __init__(self, research):
         self.research, self.cache, self.guard = research, OrderedDict(), Lock()
-        self.jobs = Path(__file__).resolve().parents[2] / '.tmp' / 'cad-jobs'
-        self.jobs.mkdir(parents=True, exist_ok=True)
-        self.runner = ResidentRunner(self.jobs.parent / 'cad-workers')
+        self.jobs = research.runtime_root / 'cad-jobs'
+        self.runner = ResidentRunner(research.runtime_root / 'cad-workers')
+        if hasattr(research, '_runtime_closers'):
+            research._runtime_closers.append(self.close)
 
     def close(self):
         self.runner.close()
@@ -214,6 +214,7 @@ class Previews:
             prepared = perf_counter()
             executor = self.research.executor
             if not (hasattr(executor, 'required') and executor.required(plugin.manifest.id)):
+                self.jobs.mkdir(parents=True, exist_ok=True)
                 executor = Executor(registry=self.research.executor.registry,
                                     jobs_root=self.jobs, process_runner=self.runner)
             try:
