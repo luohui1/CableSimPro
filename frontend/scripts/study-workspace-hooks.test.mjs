@@ -442,7 +442,7 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
       export const StudyErrorState = ({ title, description }) =>
         React.createElement('div', null, [title, description].filter(Boolean).join(' · '));
       export const studyErrorDescription = (value) => String(value || '');
-      export const WorkbenchInspector = ({ document: docModel, historical, inputStatus }) => {
+      export const WorkbenchInspector = ({ document: docModel, historical, inputStatus, selection }) => {
         const cable = docModel?.cable_types?.[0];
         const load = docModel?.load_cases?.[0];
         const firstCurrent = load ? Object.values(load.currents || {})[0] : undefined;
@@ -450,6 +450,7 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
           'aside',
           null,
           'inspector',
+          selection ? React.createElement('span', { 'data-testid': 'inspector-selection' }, '已选结果') : null,
           React.createElement('button', { type: 'button', 'data-testid': 'inspector-inner-btn' }, '检查器内部项'),
           historical && !docModel && inputStatus === 'loading' ? '检查器:正在读取该工况保存输入' : null,
           historical && !docModel && inputStatus === 'unavailable' ? '检查器:该工况输入未取得' : null,
@@ -465,8 +466,8 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
       export const useInView = () => [{ current: null }, false];
       export const singleAnswer = () => true;
       export const AddStudyDialog = () => null;
-      export const StudyDrawing = ({ document: docModel }) =>
-        React.createElement('div', { 'data-testid': 'study-drawing' }, 'drawing:' + String(docModel?.cable_types?.[0]?.label || 'none'));
+      export const StudyDrawing = ({ document: docModel, annotations }) =>
+        React.createElement('div', { 'data-testid': 'study-drawing', 'data-annotations': Object.values(annotations || {}).map(item => item.text).join(',') }, 'drawing:' + String(docModel?.cable_types?.[0]?.label || 'none'));
       export const StudySelection = () => null;
       export const selectedProperties = () => [];
       export const StudyReport = () => null;
@@ -1568,6 +1569,52 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
   assert.equal(collectText(inspectorLoadNode), '620 A', '历史属性栏应展示工况 B 的核验负荷');
   assert.equal(collectText(drawingNode), 'drawing:YJL02 1×400（工况B）', '历史模型画布应展示工况 B 的核验模型');
   assert.doesNotMatch(hydratedText, /1×185/, '加载工况 B 后全页不得残留基础模型 1×185');
+
+  const trialRun = {
+    ...completedRun,
+    snapshot: { ...completedRun.snapshot, cases: [
+      { case_id: 'case-a', input: baseHistDomain },
+      { case_id: 'case-b', input: caseBHistDomain },
+    ] },
+    output: { cases: [
+      { case_id: 'case-a', status: 'succeeded', artifacts: { 'x-cablesim.temperature-field': { source: { binding: 'iec-trace' } } },
+        results: [{ key: 'conductor_temperature', entity: 'cable/a', case: 'operating', status: 'available', value: 343.15 }] },
+      { case_id: 'case-b', status: 'succeeded',
+        results: [{ key: 'conductor_temperature', entity: 'cable/a', case: 'operating', status: 'available', value: 353.15 }] },
+    ] },
+  };
+  await t.test('试用 5：当前载流量运行的截面与标注随工况更新，缺场显示对应状态', async () => {
+    state.context = makeContext({ runs: [trialRun], latestRun: trialRun });
+    state.search = { run: '', case: 'case-a', view: 'section', theme: 'light', workspace: 'ws-1' };
+    await renderWp5Pass();
+    const drawing = () => findNode(wp5Container, n => n.getAttribute('data-testid') === 'study-drawing');
+    assert.match(collectText(drawing()), /基础模型/);
+    assert.equal(drawing().getAttribute('data-annotations'), '70.0 °C');
+    state.search = { ...state.search, case: 'case-b' };
+    await renderWp5Pass();
+    assert.match(collectText(drawing()), /工况B/);
+    assert.equal(drawing().getAttribute('data-annotations'), '80.0 °C');
+    state.search = { ...state.search, view: 'field' };
+    assert.match(await renderWp5Pass(), /该工况没有温度场/);
+    assert.equal(drawing(), null);
+  });
+
+  await t.test('试用 7：切换工况或更换最新运行时清空属性栏选择', async () => {
+    state.search = { ...state.search, case: 'case-a', view: 'section' };
+    await renderWp5Pass();
+    const selectResult = async () => {
+      const button = findNode(wp5Container, n => n.getAttribute('data-testid') === 'select-input-btn');
+      await React.act(async () => { getReactProps(button).onClick(); });
+      assert.ok(findNode(wp5Container, n => n.getAttribute('data-testid') === 'inspector-selection'));
+    };
+    await selectResult();
+    state.search = { ...state.search, case: 'case-b' };
+    assert.doesNotMatch(await renderWp5Pass(), /已选结果/);
+    await selectResult();
+    const nextRun = { ...trialRun, id: 'next-run', sequence: 2 };
+    state.context = makeContext({ runs: [trialRun, nextRun], latestRun: nextRun });
+    assert.doesNotMatch(await renderWp5Pass(), /已选结果/);
+  });
 
   doc.body.removeChild(wp5Container);
   await React.act(async () => { wp5Root.unmount(); });

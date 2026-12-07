@@ -32,10 +32,12 @@ import { focusField } from './study-field-focus';
 import { savedFieldInputs } from '@/features/field/saved-input-summary';
 export function StudyTemperature({
   run,
+  caseId,
   tab,
   onSelect,
 }: {
   run?: Record<string, unknown>;
+  caseId?: string;
   tab: string;
   onSelect: (selection: InputSelection) => void;
 }) {
@@ -46,31 +48,33 @@ export function StudyTemperature({
     queryFn: ({ signal }) => hpcJson(`/workspaces/${text(run?.workspace)}/fields/${text(run?.id)}/view`, { signal, cache:'default' }), retry: false });
   run = view.data ?? run;
   const pendingRun = run && ['accepted','queued','running','validating'].includes(text(run.status)) ? run : undefined;
-  const previous = useQuery({ queryKey: ['field-previous-result', pendingRun?.workspace, pendingRun?.study, pendingRun?.id], enabled: !!pendingRun?.study, retry: false,
+  const previous = useQuery({ queryKey: ['field-previous-result', pendingRun?.workspace, pendingRun?.study, pendingRun?.id], enabled: !!pendingRun?.study && !caseId, retry: false,
     queryFn: async ({ signal }) => {
       const values = await studyRuns(text(pendingRun?.workspace), text(pendingRun?.study), signal, 'summary');
       const saved = values.filter(item => item.id !== pendingRun?.id && ['succeeded','partial'].includes(text(item.status)) &&
         optionalRecord(item.snapshot).module === optionalRecord(pendingRun?.snapshot).module).sort((a,b) => Number(b.sequence)-Number(a.sequence))[0];
       return saved ? hpcJson(`/workspaces/${text(pendingRun?.workspace)}/fields/${text(saved.id)}/view`, { signal }) : null;
     } });
-  if (pendingRun && previous.data) run = {...previous.data, freshness:'historical'};
+  if (pendingRun && !caseId && previous.data) run = {...previous.data, freshness:'historical'};
   const [selected, setSelected] = useState("");
   const [zoom, setZoom] = useState("2");
   const [responseTab,setResponseTab]=useState(false);
   const [fullDomain, setFullDomain] = useState(false);
-  const selectedInputRun = useRef('');
+  const selectedInputCase = useRef('');
   useEffect(() => {
     setZoom("2");
     setSelected("");
     setFullDomain(false);
-  }, [run?.id]);
+    setResponseTab(false);
+    selectedInputCase.current = '';
+  }, [run?.id, caseId]);
   const parsed = useMemo(() => {
     try {
-      return { view: run ? temperatureView(run) : undefined, error: undefined };
+      return { view: run ? temperatureView(run, caseId) : undefined, error: undefined };
     } catch (error) {
       return { view: undefined, error };
     }
-  }, [run]);
+  }, [run, caseId]);
   // Camera controls and selection must reuse the verified display arrays;
   // changing a label should not rebuild contours or upload the mesh again.
   const circles = useMemo(() => (parsed.view?.geometry?.cables || []).map(cable => ({ x: cable.x, z: cable.z, r: cable.shape.radiusM, label: cable.label })), [parsed.view]);
@@ -85,16 +89,18 @@ export function StudyTemperature({
     queryFn: ({ signal }) => hpcJson(`/convergence?workspace=${encodeURIComponent(text(run?.workspace))}${run?.study ? `&study=${encodeURIComponent(text(run.study))}` : ''}`, { signal }), staleTime: 3000, retry: false });
   useEffect(() => {
     if (!run || !parsed.view || parsed.view.kind !== 'fem' || pendingRun || needsSavedView && !view.data || workflows.isPending) return;
-    if (selectedInputRun.current === text(run.id)) return;
+    const savedCaseId = text(parsed.view.case.case_id);
+    const scope = JSON.stringify([run.id, savedCaseId]);
+    if (selectedInputCase.current === scope) return;
     const values = Array.isArray(workflows.data?.items) ? workflows.data.items.map(optionalRecord) : [];
     const workflow = values.find(value => value.rating_run_id === run.id);
-    const selection = savedFieldInputs(run, text(parsed.view.case.case_id), workflow);
-    if (selection) { selectedInputRun.current = text(run.id); onSelect(selection); }
+    const selection = savedFieldInputs(run, savedCaseId, workflow);
+    if (selection) { selectedInputCase.current = scope; onSelect(selection); }
   }, [run, parsed.view, pendingRun, needsSavedView, view.data, workflows.data, workflows.isPending, onSelect]);
   if (needsSavedView && !view.data && view.isPending) return <LoadingState title="读取保存场图与输入" />;
   if (needsSavedView && view.error) return <ErrorState title="保存场图与输入读取失败" description={message(view.error)} action={<Button onClick={() => void view.refetch()}>重新读取</Button>} />;
-  if (pendingRun && !previous.data) return <div className="input-module"><SavedRunProgress run={pendingRun} />
-    {previous.isPending ? <LoadingState title="读取上次保存结果" /> : previous.error ? <ErrorState description={message(previous.error)} /> : <p>运行中，尚无已封存温度场。</p>}</div>;
+  if (pendingRun && (caseId || !previous.data)) return <div className="input-module"><SavedRunProgress run={pendingRun} />
+    {!caseId && previous.isPending ? <LoadingState title="读取上次保存结果" /> : !caseId && previous.error ? <ErrorState description={message(previous.error)} /> : <p>运行中，尚无已封存温度场。</p>}</div>;
   if (!run) return <EmptyState description="" title="尚未运行；请提交超算生成温度场。" />;
   const stepOnly=Object.values(optionalRecord(optionalRecord(optionalRecord(run.snapshot).definition).method)).includes('fem-step-response') &&
     optionalRecord(optionalRecord(optionalRecord(run.snapshot).definition).parameters).operation==='step_response';
@@ -107,7 +113,7 @@ export function StudyTemperature({
       <ErrorState title="温度场不可用" description={message(parsed.error)} />
     );
   const data = parsed.view;
-  if (!data) return <EmptyState description="" title="该运行没有温度场工件" />;
+  if (!data) return <EmptyState description="" title={caseId ? "该工况没有温度场工件" : "该运行没有温度场工件"} />;
   const domain = savedDomain(run);
   const savedAssumptions = optionalRecord(optionalRecord(optionalRecord(data.case.artifacts)['x-cablesim.simulation-bundle']).result).assumptions;
   const modellingNotes = [['接触', '相切外护套'], ['波纹', '波纹护套'], ['范围', '二维均匀环']].flatMap(([label, prefix]) => {
@@ -250,7 +256,7 @@ export function StudyTemperature({
           {optionalRecord(data.field.convergence).display_decimated === true && <a className="button button-compact button-outline" href={`/api/hpc/workspaces/${text(run.workspace)}/fields/${text(run.id)}/full?case_id=${text(data.case.case_id)}`} download>导出全网格</a>}
         </Toolbar>
         {data.kind === "fem" ? <div className="saved-fem-field"><FieldView
-          key={fullDomain ? 'full' : 'cables'} label="有限元温度场" points={focused.points} triangles={focused.triangles}
+          key={`${text(run.id)}:${text(data.case.case_id)}:${fullDomain ? 'full' : 'cables'}`} label="有限元温度场" points={focused.points} triangles={focused.triangles}
           values={focused.values} circles={circles} maskObjects={false} groundZ={data.geometry ? 0 : undefined}
           limit={limit === null ? undefined : { value: limit, label: '导体正常温限' }}
           samplePoint={optionalRecord(data.field.convergence).display_decimated === true ? async point => {
@@ -260,6 +266,7 @@ export function StudyTemperature({
           } : undefined}
           hotspot={{ point: data.hotspot.point, value: data.hotspot.temperature - 273.15, label: "最高温度" }}
         /></div> : <TemperaturePlot
+          key={`${text(run.id)}:${text(data.case.case_id)}`}
           data={data}
           selected={selected}
           onSelect={select}

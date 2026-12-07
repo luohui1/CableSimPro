@@ -386,6 +386,79 @@ test("阻断 1：负荷率按所选回路最大相电流与额定方式取值，
   assert.equal(simultaneousFallback.kpiCards[0].alertText, "运行过载");
 });
 
+test("试用 1：选定回路缺温度、温限校核和损耗时，不借用另一回路的值", () => {
+  const row = (key, entity, value, unit, condition = "operating") =>
+    ({ key, entity, value, unit, case: condition, status: "available" });
+  const selectedCase = {
+    results: [
+      { ...row("ampacity", "circuit/a", null, "A", "rating"), status: "unavailable" },
+      row("ampacity", "circuit/a", 500, "A", "rating-simultaneous"),
+      row("ampacity", "circuit/b", 550, "A", "rating"),
+      row("conductor_temperature", "cable/b", 370, "K"),
+      row("losses.total", "cable/b", 22, "W/m"),
+    ],
+    artifacts: { trace: {
+      operating: { cable_states: [{ entity: "cable/b", circuit: "circuit/b", conductor_temperature_c: 96 }] },
+      simultaneous_rating: { limiting_cable: "cable/b" },
+      goal_checks: [
+        { key: "conductor_temperature", condition: "operating", entity: "cable/b", margin: -7, verdict: "not_satisfied" },
+      ],
+    } },
+  };
+  const result = deriveStudyConclusion({ run: {}, selectedCase, chosenCircuit: "circuit/a" });
+  assert.equal(result.usingSimultaneous, true);
+  assert.equal(result.tempOverLimit, false);
+  assert.equal(result.breakdowns.losses.available, false);
+  assert.deepEqual(result.kpiCards.slice(1).map(({ value, textValue }) => [value, textValue]),
+    [[null, "未输出"], [null, "未输出"], [null, "未输出"]]);
+  assert.ok(result.rows.every(({ key }) => !["conductor_temperature", "losses.total"].includes(key)));
+  const other = deriveStudyConclusion({ run: {}, selectedCase, chosenCircuit: "circuit/b" });
+  assert.deepEqual(other.kpiCards.slice(1).map(({ value }) => value), [370, -7, 22]);
+  assert.equal(other.tempOverLimit, true);
+});
+
+test("试用 2：标量 IEC 品字形的额定温限只出现在允许电流卡", () => {
+  const result = deriveStudyConclusion({
+    run: {},
+    selectedCase: {
+      results: [
+        { key: "ampacity", entity: "circuit/c1", status: "available", value: 600, unit: "A" },
+        { key: "conductor_temperature", entity: "cable/c1-A", status: "available", value: 363.15, unit: "K" },
+      ],
+      artifacts: { "x-cablesim.iec60287-trace": {
+        method: "cablesim.iec60287.single-core-trefoil-buried",
+        rating_components: { temperature_c: 90 },
+      } },
+    },
+  });
+  assert.equal(result.kpiCards[0].label, "允许电流 · 导体温限 90 °C");
+  assert.equal(result.kpiCards[1].textValue, "未输出");
+  assert.equal(result.hottest, undefined);
+});
+
+test("试用 3：研究目标只读相同回路及额定条件的已保存判定", () => {
+  const ratingGoal = { key: "ampacity", entity: "circuit/a", condition: "rating", target: 650, source: "研究目标电流" };
+  const selectedCase = {
+    results: [
+      { key: "ampacity", entity: "circuit/a", case: "rating", status: "unavailable", unit: "A" },
+      { key: "ampacity", entity: "circuit/a", case: "rating-simultaneous", status: "available", value: 500, unit: "A" },
+    ],
+    artifacts: { trace: { goal_checks: [
+      { ...ratingGoal, entity: "circuit/b", verdict: "not_satisfied" },
+      { ...ratingGoal, condition: "rating-simultaneous", verdict: "not_satisfied" },
+      { ...ratingGoal, verdict: "unavailable" },
+    ] } },
+  };
+  const derive = () => deriveStudyConclusion({ run: {}, selectedCase, chosenCircuit: "circuit/a" });
+  const unavailable = derive();
+  assert.equal(unavailable.targetNotSatisfied, false);
+  assert.equal(unavailable.kpiCards[0].sublabelTail, "目标校核不可用");
+  selectedCase.artifacts.trace.goal_checks[2].verdict = "satisfied";
+  assert.equal(derive().targetNotSatisfied, false);
+  selectedCase.artifacts.trace.goal_checks[2].verdict = "not_satisfied";
+  assert.equal(derive().targetNotSatisfied, true);
+});
+
 // Blocking #2: Loss breakdown entity + case + key isolation, losses.total priority, Σ vs 已知分项小计
 test("阻断 2：损耗分解严格按 entity + case + key 取值，不跨实体回退，缺项标为已知分项小计", () => {
   const row = (key, value, entity, caseName = "operating") => ({
@@ -995,7 +1068,7 @@ test("预审反例 1：多回路默认按保存的 target_circuit_id 定位，�
   }
 });
 
-test("预审反例 2：同时额定限制电缆仅用于允许电流说明，最高温度与裕量按运行结果取值", () => {
+test("预审反例 2：同时额定限制电缆用于允许电流说明，温度和裕量取所选回路运行结果", () => {
   const out = deriveStudyConclusion({
     run: {},
     selectedCase: {
@@ -1051,14 +1124,12 @@ test("预审反例 2：同时额定限制电缆仅用于允许电流说明，最
   assert.equal(out.limitingCable, "cable/A");
   // Card 1 subtitle still credits Cable A as the simultaneous rating limiter
   assert.match(out.kpiCards[0].sublabel ?? "", /A/);
-  // Card 2 MUST report Cable B's operating temperature (98 °C = 371.15 K), never Cable A's 70 °C
   const tempCard = out.kpiCards.find((c) => c.id === "conductor_temperature");
-  assert.equal(tempCard?.value, 371.15);
-  // Card 3 MUST report Cable B's margin (-8 K), never Cable A's +20 K
+  assert.equal(tempCard?.value, 343.15);
   const marginCard = out.kpiCards.find((c) => c.id === "temperature_margin");
-  assert.equal(marginCard?.value, -8);
-  assert.equal(out.tempOverLimit, true);
-  assert.match(out.kpiCards[0].alertText ?? "", /温度超限/);
+  assert.equal(marginCard?.value, 20);
+  assert.equal(out.tempOverLimit, false);
+  assert.doesNotMatch(out.kpiCards[0].alertText ?? "", /温度超限/);
 });
 
 test("预审反例 3：运行损耗不借用额定轨迹的 lambda2=0，且仅保存 losses.total 时总损耗卡不漏值", () => {

@@ -266,6 +266,21 @@ test("步骤状态推导：仅从宿主预检与参数契约推导五步状态�
   });
 });
 
+test("试用 8：介质、温限与系统电压跳转工况输入，普通敷设路径仍跳转坐标", async () => {
+  await withViteModules(async (server) => {
+    const { missingInputDestination } = await server.ssrLoadModule("/src/lib/missing-input.ts");
+    for (const field of [
+      "/method_input/sections/0/medium/temperature",
+      "/criteria/max_conductor_temperature",
+      "/circuits/circuit-1/system/voltage",
+    ]) {
+      assert.deepEqual(missingInputDestination(field, "ampacity"),
+        { module: "conditions", tab: "inputs", label: "工况输入" });
+    }
+    assert.equal(missingInputDestination("/sections/0/placements/0/z", "ampacity").module, "section");
+  });
+});
+
 test("缺项聚焦路径匹配与折叠分组展开：支持 /method_input 索引映射及 Accordion 展开", async () => {
   await withViteModules(async (server) => {
     const { matchingFieldPath, expandFieldAncestors } =
@@ -1763,7 +1778,7 @@ test("预审 2 阻断 2：resolveSavedCaseDomain 按工况严格核验输入，�
   );
 });
 
-test("预审 2 阻断 3：选型无推荐不伪造默认候选、收敛参考温度场统一消费 activeRun.caseId、失败工况保留“运行工况”切换入口", async () => {
+test("预审 2 阻断 3：选型无推荐不伪造默认候选、收敛参考温度场统一消费 activeRun.caseId、失败工况保留“运行工况”切换入口", async (t) => {
   const React = (await import("react")).default;
   const { renderToStaticMarkup } = await import("react-dom/server");
 
@@ -1965,6 +1980,24 @@ test("预审 2 阻断 3：选型无推荐不伪造默认候选、收敛参考温
     "选中失败工况时温度场不得借用其他成功工况的场图",
   );
 
+  await t.test("试用 6：底部保存温度场按选定工况显示，缺场时不回退", async () => {
+    const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+    const { StudyTemperature } = await server.ssrLoadModule("/src/components/study-temperature.tsx");
+    const client = new QueryClient();
+    const render = (caseId) => {
+      let tree;
+      function Capture() {
+        tree = StudyTemperature({ run: partialFieldRun, caseId, tab: "field", onSelect() {} });
+        return null;
+      }
+      renderToStaticMarkup(React.createElement(QueryClientProvider, { client }, React.createElement(Capture)));
+      return tree;
+    };
+    assert.equal(render("mesh-fine").props.className, "input-module");
+    assert.equal(render(selectedFailedActive.caseId).props.title, "该工况没有温度场工件");
+    client.clear();
+  });
+
   // 3) StudyResults 切换到失败工况时仍保留“运行工况”选择器，并可触发 onCaseChange 切回成功工况
   const mixedResultsRun = {
     id: "run-mixed-1",
@@ -2056,4 +2089,28 @@ test("预审 2 阻断 3：选型无推荐不伪造默认候选、收敛参考温
   assert.doesNotMatch(recoveredHtml, /所选工况未成功/);
   const recoveredGrid = findResultElement(resultTree, "研究物理量结果 · 电气参数");
   assert.deepEqual(recoveredGrid.props.rows.map((row) => row.value), [515]);
+
+  await t.test("试用 4：结论与明细的同一工具栏可从失败工况切回成功", () => {
+    for (const part of ["conclusion", "details"]) {
+      let selected = "case-fail";
+      let tree;
+      function Capture() {
+        tree = StudyResults({
+          run: mixedResultsRun,
+          caseId: selected,
+          onCaseChange: (caseId) => { selected = caseId; },
+          onSelect() {},
+          part,
+        });
+        return tree;
+      }
+      const render = () => renderToStaticMarkup(React.createElement(Capture));
+      assert.match(render(), /所选工况未成功/);
+      const toolbar = tree.props.children[0];
+      findResultElement(toolbar, "运行工况").props.onChange("case-ok");
+      assert.doesNotMatch(render(), /所选工况未成功/);
+      assert.equal(tree.props.children[0].type, toolbar.type);
+      assert.equal(findResultElement(tree.props.children[0], "运行工况").props.value, "case-ok");
+    }
+  });
 });

@@ -3,6 +3,8 @@ export function missingInputDestination(
   calculation: string,
   currentInput?: string,
 ) {
+  if (/(?:\/sections\/[^/]+\/medium\/|\/criteria\/|\/circuits\/[^/]+\/system\/voltage(?:$|\/))/.test(field))
+    return { module: "conditions", tab: "inputs", label: "工况输入" };
   if (/(?:\/sections\/|sections\.|\/placements\/|placements\.)/.test(field))
     return { module: "section", tab: "coordinates", label: "敷设坐标与尺寸" };
   if (

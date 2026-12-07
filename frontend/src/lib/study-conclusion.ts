@@ -37,6 +37,7 @@ export type StudyKpiMetric = {
   precision?: number;
   primary?: boolean;
   alertText?: string;
+  textValue?: string;
   sublabel?: string;
   sublabelTail?: string;
 };
@@ -70,10 +71,7 @@ function resolveSavedTargetCircuitId(
   const snapshotCases = Array.isArray(snapshot.cases)
     ? (snapshot.cases as unknown[]).map(optionalRecord)
     : [];
-  const savedCase =
-    (caseId ? snapshotCases.find((c) => text(c.case_id) === caseId) : undefined) ??
-    snapshotCases[0] ??
-    {};
+  const savedCase = (caseId ? snapshotCases.find((c) => text(c.case_id) === caseId) : snapshotCases[0]) ?? {};
 
   const explicitTarget =
     text(optionalRecord(selectedCase.parameters).target_circuit_id) ||
@@ -87,7 +85,8 @@ function resolveSavedTargetCircuitId(
     : [];
   const targetGoal = goals.find(
     (goal) =>
-      goal.key === 'ampacity' && text(goal.source) === '研究目标电流' && text(goal.entity),
+      goal.key === 'ampacity' && goal.condition === 'rating' &&
+      text(goal.source) === '研究目标电流' && text(goal.entity),
   );
   return text(targetGoal?.entity);
 }
@@ -105,14 +104,13 @@ function readSavedLoadFromDomain(
   selectedCase: Record<string, unknown>,
   selectedCircuitId: string,
   usingSimultaneous: boolean,
-): { loadCurrent: number | null; circuitCableIds: Set<string> } {
+): { loadCurrent: number | null; circuitCableIds: Set<string>; circuitCount: number } {
   const snapshot = optionalRecord(run.snapshot);
   const caseId = text(selectedCase.case_id);
   const snapshotCases = Array.isArray(snapshot.cases)
     ? (snapshot.cases as unknown[]).map(optionalRecord)
     : [];
-  const savedCase =
-    snapshotCases.find((c) => text(c.case_id) === caseId) ?? snapshotCases[0] ?? {};
+  const savedCase = (caseId ? snapshotCases.find((c) => text(c.case_id) === caseId) : snapshotCases[0]) ?? {};
   const savedInput = optionalRecord(
     Object.keys(optionalRecord(selectedCase.input)).length
       ? selectedCase.input
@@ -142,7 +140,7 @@ function readSavedLoadFromDomain(
     ? (savedInput.load_cases as unknown[]).map(optionalRecord)
     : [];
   if (!loadCases.length || !allCircuits.length) {
-    return { loadCurrent: null, circuitCableIds };
+    return { loadCurrent: null, circuitCableIds, circuitCount: allCircuits.length };
   }
 
   const params = Object.keys(optionalRecord(selectedCase.parameters)).length
@@ -177,6 +175,7 @@ function readSavedLoadFromDomain(
   return {
     loadCurrent: collected.length > 0 ? Math.max(...collected) : null,
     circuitCableIds,
+    circuitCount: allCircuits.length,
   };
 }
 
@@ -246,9 +245,8 @@ export function deriveStudyConclusion({
     (row) => row.key === 'ampacity' && row.case !== 'rating-simultaneous',
   );
   const rating =
-    (requestedCircuit ? ratings.find((row) => row.entityId === requestedCircuit) : undefined) ||
-    ratings[0];
-  const selectedCircuitId = rating?.entityId || requestedCircuit || '';
+    requestedCircuit ? ratings.find((row) => row.entityId === requestedCircuit) : ratings[0];
+  const selectedCircuitId = requestedCircuit || rating?.entityId || '';
   const noRating = !!rating && rating.value === null;
 
   const simultaneous = rows.find(
@@ -278,6 +276,11 @@ export function deriveStudyConclusion({
     .map(optionalRecord)
     .find((row) => text(row.entity) === selectedCircuitId);
   const simultaneousRating = optionalRecord(trace?.simultaneous_rating);
+  const scalarTrefoil =
+    trace?.method === 'cablesim.iec60287.single-core-trefoil-buried' ||
+    (trace?.schema !== 'cablesim.iec60287.group-trace/1' && Array.isArray(trace?.history) &&
+      optionalRecord(selectedCase.artifacts)['x-cablesim.iec60287-trace'] === trace);
+  const thermalNetwork = optionalRecord(selectedCase.artifacts)['x-cablesim.thermal-network-rating'] === trace && !!trace;
 
   // When falling back to full-circuit simultaneous rating, the limiting cable MUST come
   // from the same simultaneous_rating record rather than a refused individual circuit_rating.
@@ -288,10 +291,9 @@ export function deriveStudyConclusion({
         (noRating ? text(optionalRecord(trace?.operating).limiting_cable) : '')
       : text(optionalRecord(trace?.operating).limiting_cable);
 
-  const scopedStates =
-    usingSimultaneous || !selectedCircuitId
-      ? states
-      : states.filter((state) => text(state.circuit) === selectedCircuitId);
+  const scopedStates = selectedCircuitId
+    ? states.filter((state) => text(state.circuit) === selectedCircuitId)
+    : states;
 
   const operating = [...scopedStates].sort(
     (a, b) =>
@@ -309,26 +311,31 @@ export function deriveStudyConclusion({
     ...scopedStates.map((s) => text(s.entity)).filter(Boolean),
     ...domainLoad.circuitCableIds,
   ]);
+  const ratingStates = Array.isArray(circuitRating?.cable_states) ? circuitRating.cable_states : [];
+  for (const state of ratingStates.map(optionalRecord)) {
+    if (text(state.entity)) scopedCableIds.add(text(state.entity));
+  }
+  // The scalar plugins publish these fixed output IDs even for renamed input cables.
+  if ((scalarTrefoil || thermalNetwork) && selectedCircuitId === 'circuit/c1') {
+    for (const phase of ['A', 'B', 'C']) scopedCableIds.add(`cable/c1-${phase}`);
+  }
+  const inCircuit = (entity: string) =>
+    !selectedCircuitId || entity === selectedCircuitId || scopedCableIds.has(entity);
+  const circuitRows = rows.filter((row) => inCircuit(row.entityId));
 
-  const conductorRows = rows.filter(
+  const conductorRows = circuitRows.filter(
     (row) =>
       row.key === 'conductor_temperature' &&
-      row.case !== 'rating' &&
-      row.case !== 'rating-simultaneous' &&
+      (row.case === 'operating' ||
+        (thermalNetwork && !row.case && Array.isArray(optionalRecord(trace?.operating).temperatures_c))) &&
       row.value !== null,
   );
-  const scopedConductorRows =
-    !usingSimultaneous && scopedCableIds.size > 0
-      ? conductorRows.filter((row) => scopedCableIds.has(row.entityId))
-      : conductorRows;
-  const candidateConductorRows =
-    scopedConductorRows.length > 0 ? scopedConductorRows : conductorRows;
 
   // Hottest conductor and its margin MUST reflect actual operating results in the selected
   // scope, never the rating limitingCable (which only describes who reaches limit at ampacity).
   const hottestOperatingStateId =
     text(optionalRecord(trace?.operating).hottest_cable) || text(operating?.entity);
-  const hottest = [...candidateConductorRows].sort((a, b) => {
+  const hottest = conductorRows.sort((a, b) => {
     const diff =
       (engineeringQuantity(b.key, b.value, b.unit).value ?? -Infinity) -
       (engineeringQuantity(a.key, a.value, a.unit).value ?? -Infinity);
@@ -339,36 +346,32 @@ export function deriveStudyConclusion({
   })[0];
 
   const goals = (Array.isArray(trace?.goal_checks) ? trace.goal_checks : []).map(optionalRecord);
-  const ampacityGoal = goals.find(
+  const soleRatedCircuit = !!rating && ratings.length === 1 && domainLoad.circuitCount <= 1 &&
+    !states.some((state) => text(state.circuit) && text(state.circuit) !== selectedCircuitId) &&
+    !rows.some((row) => row.key === 'ampacity' && row.entityId !== selectedCircuitId);
+  const ratingGoals = goals.filter(
     (goal) =>
       goal.key === 'ampacity' &&
-      (!selectedCircuitId || !goal.entity || text(goal.entity) === selectedCircuitId),
+      goal.condition === (rating?.case || 'rating') &&
+      (goal.entity === selectedCircuitId || (!goal.entity && soleRatedCircuit)),
   );
-  const allOperatingTempGoals = goals.filter(
-    (goal) => goal.key === 'conductor_temperature' && goal.condition === 'operating',
-  );
-  const scopedTemperatureChecks = allOperatingTempGoals.filter(
-    (goal) =>
-      usingSimultaneous ||
-      !scopedCableIds.size ||
-      !goal.entity ||
-      scopedCableIds.has(text(goal.entity)),
+  const targetGoal = ratingGoals.find((goal) => goal.source === '研究目标电流');
+  const loadGoal = ratingGoals.find((goal) => isSavedLoadGoalSource(text(goal.source)));
+  const scopedTemperatureChecks = goals.filter(
+    (goal) => goal.key === 'conductor_temperature' && goal.condition === 'operating' &&
+      (goal.entity ? inCircuit(text(goal.entity)) : soleRatedCircuit || !selectedCircuitId),
   );
   const temperatureGoal =
     (hottest?.entityId
-      ? scopedTemperatureChecks.find((goal) => text(goal.entity) === hottest.entityId) ||
-        allOperatingTempGoals.find((goal) => text(goal.entity) === hottest.entityId)
+      ? scopedTemperatureChecks.find((goal) => text(goal.entity) === hottest.entityId)
       : undefined) ||
     [...scopedTemperatureChecks].sort(
-      (a, b) => (numeric(a.margin) ?? Infinity) - (numeric(b.margin) ?? Infinity),
-    )[0] ||
-    [...allOperatingTempGoals].sort(
       (a, b) => (numeric(a.margin) ?? Infinity) - (numeric(b.margin) ?? Infinity),
     )[0];
 
   // Saved operating load: take max phase/cable current for the selected circuit (or across
   // all circuits when using full-circuit simultaneous rating), matching backend main.py:219.
-  const stateCurrents = scopedStates
+  const stateCurrents = (usingSimultaneous ? states : scopedStates)
     .map((s) => numeric(s.current_a))
     .filter((v): v is number => v !== null);
 
@@ -380,7 +383,7 @@ export function deriveStudyConclusion({
       (row) =>
         row.key === 'x-cablesim.iec60287.current' &&
         row.value !== null &&
-        (usingSimultaneous || !scopedCableIds.size || scopedCableIds.has(row.entityId)),
+        (usingSimultaneous || inCircuit(row.entityId)),
     );
     if (currentRows.length > 0) {
       loadCurrent = Math.max(...currentRows.map((r) => r.value!));
@@ -406,9 +409,16 @@ export function deriveStudyConclusion({
   }
 
   const limitingTempGoal = limitingCable
-    ? allOperatingTempGoals.find((goal) => text(goal.entity) === limitingCable)
+    ? scopedTemperatureChecks.find((goal) => text(goal.entity) === limitingCable)
     : undefined;
-  const limit = numeric(limitingTempGoal?.target) ?? numeric(temperatureGoal?.target);
+  const scalarLimit = scalarTrefoil
+    ? circuitRows.find((row) => row.key === 'conductor_temperature' && !row.case && row.value !== null)
+    : undefined;
+  const scalarLimitC = scalarLimit
+    ? engineeringQuantity(scalarLimit.key, scalarLimit.value, scalarLimit.unit).value
+    : null;
+  const limit = numeric(limitingTempGoal?.target) ?? numeric(temperatureGoal?.target) ??
+    (scalarLimitC === null ? null : scalarLimitC + 273.15);
   const margin = numeric(temperatureGoal?.margin);
   const tempOverLimit =
     (margin !== null && margin < 0) ||
@@ -417,11 +427,10 @@ export function deriveStudyConclusion({
 
   // Scoped loss rows: locate (lossTargetEntity, lossTargetCase) independently before checking
   // sub-item completeness so a standalone saved losses.total is never dropped.
-  const availableLossRows = rows.filter(
+  const availableLossRows = circuitRows.filter(
     (r) =>
       r.value !== null &&
-      isLossResultKey(r.key) &&
-      (usingSimultaneous || !scopedCableIds.size || scopedCableIds.has(r.entityId)),
+      isLossResultKey(r.key),
   );
   const fallbackLossEntity =
     availableLossRows.find((r) => r.case === 'operating')?.entityId ||
@@ -432,7 +441,7 @@ export function deriveStudyConclusion({
   const focusEntity =
     hottest?.entityId ||
     text(operating?.entity) ||
-    limitingCable ||
+    (inCircuit(limitingCable) ? limitingCable : '') ||
     fallbackLossEntity ||
     '';
 
@@ -457,18 +466,14 @@ export function deriveStudyConclusion({
       ? Math.round((loadCurrent / ampacityVal) * 100)
       : null;
 
-  const isStudyTargetGoal = text(ampacityGoal?.source) === '研究目标电流';
-  const studyTargetCurrent = isStudyTargetGoal ? numeric(ampacityGoal?.target) : null;
+  const studyTargetCurrent = numeric(targetGoal?.target);
+  const targetUnavailable = targetGoal?.verdict === 'unavailable';
 
   const operatingOverload =
     (ampacityVal !== null && loadCurrent !== null && ampacityVal < loadCurrent) ||
-    (!usingSimultaneous && !isStudyTargetGoal && ampacityGoal?.verdict === 'not_satisfied');
+    (!usingSimultaneous && loadGoal?.verdict === 'not_satisfied');
 
-  const targetNotSatisfied =
-    isStudyTargetGoal &&
-    (ampacityVal !== null && studyTargetCurrent !== null
-      ? ampacityVal < studyTargetCurrent
-      : ampacityGoal?.verdict === 'not_satisfied');
+  const targetNotSatisfied = targetGoal?.verdict === 'not_satisfied';
 
   let primaryAlertText: string | undefined;
   if (tempOverLimit && targetNotSatisfied) {
@@ -507,8 +512,9 @@ export function deriveStudyConclusion({
           ? displayName(effectiveAmpacity.conditionLabel)
           : undefined;
 
-  const currentSublabelTail =
-    !crossing && !(noRating && !simultaneous) ? loadRatioText : undefined;
+  const currentSublabelTail = targetUnavailable
+    ? '目标校核不可用'
+    : !crossing && !(noRating && !simultaneous) ? loadRatioText : undefined;
 
   // Card 4: Total loss — independently resolve (lossTargetEntity, lossTargetCase) and check
   // same-entity, same-case losses.total FIRST before inspecting sub-item breakdown completeness.
@@ -537,10 +543,13 @@ export function deriveStudyConclusion({
       )
     : undefined;
 
-  const breakdowns = extractResultBreakdowns(selectedCase, focusEntity || undefined);
+  const scopedCase = { ...selectedCase, results: Array.isArray(selectedCase.results)
+    ? selectedCase.results.filter((row) => inCircuit(text(optionalRecord(row).entity)))
+    : [] };
+  const breakdowns = extractResultBreakdowns(scopedCase, focusEntity || undefined);
   const lossBreakdownForTarget =
     lossTargetEntity && lossTargetEntity !== focusEntity
-      ? extractResultBreakdowns(selectedCase, lossTargetEntity).losses
+      ? extractResultBreakdowns(scopedCase, lossTargetEntity).losses
       : breakdowns.losses;
 
   let lossCardLabel = '总损耗';
@@ -580,6 +589,7 @@ export function deriveStudyConclusion({
       id: 'conductor_temperature',
       label: '导体最高温度',
       value: hottest?.value ?? null,
+      textValue: !hottest ? '未输出' : undefined,
       unit: hottest?.unit || 'K',
       quantity: 'conductor_temperature',
       sublabel: !hottest ? operatingErrorMsg || undefined : undefined,
@@ -588,6 +598,7 @@ export function deriveStudyConclusion({
       id: 'temperature_margin',
       label: '距温限',
       value: margin,
+      textValue: margin === null ? '未输出' : undefined,
       unit: 'K',
       precision: 1,
       sublabel: margin === null ? text(temperatureGoal?.reason) || undefined : undefined,
@@ -596,13 +607,19 @@ export function deriveStudyConclusion({
       id: 'total_loss',
       label: lossCardLabel,
       value: lossCardValue,
+      textValue: lossCardValue === null ? '未输出' : undefined,
       unit: lossCardUnit,
       precision: 2,
     },
   ];
 
   return {
-    rows,
+    rows: rows.filter((row) => {
+      if (/temperature|loss|factor|lambda/.test(row.key) || row.unit === 'W/m') {
+        return inCircuit(row.entityId) && !(scalarTrefoil && row.key === 'conductor_temperature' && !row.case);
+      }
+      return true;
+    }),
     ratings,
     rating,
     hottest,

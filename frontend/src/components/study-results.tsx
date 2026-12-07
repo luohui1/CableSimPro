@@ -11,8 +11,7 @@ import {
   ApiError,
 } from "@/api/client";
 import { engineeringQuantity, formatNumber } from "@/lib/format";
-import { extractResultBreakdowns } from "@/lib/result-breakdowns";
-import { deriveStudyConclusion, type StudyResultRow } from "@/lib/study-conclusion";
+import { deriveStudyConclusion, type DerivedStudyConclusion, type StudyResultRow } from "@/lib/study-conclusion";
 import { EngineeringGrid, type EngineeringColumn } from "./engineering-grid";
 import { StudyDetailGroup } from "./study-detail-group";
 import { StudyMaterialBasis } from "./study-material-basis";
@@ -32,14 +31,14 @@ import "./study-results.css";
 function ResultBreakdownsView({
   selectedCase,
   run,
-  preferredEntity,
+  breakdowns,
 }: {
   selectedCase: Record<string, unknown>;
   run: Record<string, unknown>;
-  preferredEntity?: string;
+  breakdowns: DerivedStudyConclusion["breakdowns"];
 }) {
   const caseId = text(selectedCase.case_id);
-  const { thermal, losses } = extractResultBreakdowns(selectedCase, preferredEntity);
+  const { thermal, losses } = breakdowns;
   const BAR_W = 480;
 
   const thermalEntity = thermal.available
@@ -307,38 +306,42 @@ export function StudyResults({
         }))}
       />
     ) : null;
-  if (selected.status !== "succeeded") {
-    const failedState = (
+  const withToolbar = (content: ReactNode, circuitSelector?: ReactNode) => {
+    if (part === "conclusion" && !caseSelector) return content;
+    return (
+      <div className="input-module">
+        <Toolbar>
+          {part !== "conclusion" && (
+            <>
+              <h2>结果明细</h2>
+              <SourceBadge kind="calculation" detail={sourceDetail} />
+            </>
+          )}
+          <div className="spacer" />
+          {circuitSelector}
+          {caseSelector}
+        </Toolbar>
+        {content}
+      </div>
+    );
+  };
+  if (selected.status !== "succeeded")
+    return withToolbar(
       <ErrorState
         title="所选工况未成功"
         description={
           text(optionalRecord(selected.error).message) || text(selected.status)
         }
-      />
+      />,
     );
-    if (part === "conclusion") return failedState;
-    return (
-      <div className="input-module">
-        {cases.length > 1 && (
-          <Toolbar>
-            <h2>结果明细</h2>
-            <SourceBadge kind="calculation" detail={sourceDetail} />
-            <div className="spacer" />
-            {caseSelector}
-          </Toolbar>
-        )}
-        {failedState}
-      </div>
-    );
-  }
   const correction = optionalRecord(selected.artifacts)["x-cablesim.gb50217-correction"];
   if (correction)
-    return (
+    return withToolbar(
       <StudyCorrection
         artifact={optionalRecord(correction)}
         historical={run.freshness === "historical" || isVersionStale(run)}
         part={part}
-      />
+      />,
     );
 
   const selectedCaseId = text(selected.case_id);
@@ -348,7 +351,7 @@ export function StudyResults({
     chosenCircuit: circuit,
     resolveEntityLabel: (entityId) => savedEntityLabel(run, selectedCaseId, entityId),
   });
-  const { rows, ratings, rating, hottest, focusEntity, kpiCards } = derived;
+  const { rows, ratings, rating, hottest, focusEntity, kpiCards, breakdowns } = derived;
   const operatingTask = optionalRecord(snapshot.definition).task === "operating";
 
   const isHistorical = run.freshness === "historical" || isVersionStale(run);
@@ -360,7 +363,7 @@ export function StudyResults({
       metrics={kpiCards}
     />
   );
-  if (part === "conclusion") return conclusion;
+  if (part === "conclusion") return withToolbar(conclusion);
 
   const groupOf = (row: StudyResultRow) =>
     /temperature/.test(row.key) || row.unit === "K" || row.unit === "°C"
@@ -464,31 +467,14 @@ export function StudyResults({
     });
   };
 
-  return (
-    <div className="input-module">
+  return withToolbar(
+    <>
       {part === "all" && conclusion}
       <ResultBreakdownsView
         selectedCase={selected}
         run={run}
-        preferredEntity={focusEntity || undefined}
+        breakdowns={breakdowns}
       />
-      <Toolbar>
-        <h2>结果明细</h2>
-        <SourceBadge kind="calculation" detail={sourceDetail} />
-        <div className="spacer" />
-        {ratings.length > 1 && (
-          <Select
-            label="结论回路"
-            value={rating?.entityId}
-            onChange={setCircuit}
-            options={ratings.map((row) => ({
-              value: row.entityId,
-              label: row.entity,
-            }))}
-          />
-        )}
-        {caseSelector}
-      </Toolbar>
       {onAskAgent && explainTargets.length > 0 && (
         <div className="study-explain-strip" role="group" aria-label="问 Agent 解释关键数值">
           <span className="muted"><Icon name="agent/agent" />问 Agent 解释：</span>
@@ -565,6 +551,14 @@ export function StudyResults({
         );
       })}
       <StudyMaterialBasis caseRow={selected} />
-    </div>
+    </>,
+    ratings.length > 1 && (
+      <Select
+        label="结论回路"
+        value={derived.selectedCircuitId}
+        onChange={setCircuit}
+        options={ratings.map((row) => ({ value: row.entityId, label: row.entity }))}
+      />
+    ),
   );
 }
