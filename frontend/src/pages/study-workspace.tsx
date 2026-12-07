@@ -22,7 +22,16 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { RunRecordsDrawer } from "@/components/run-records-drawer";
 import { studyPresentation, StudyRecalculate, useMethodPresentationNotice } from '@/components/study-status';
 import { CommandBar, type CommandAction } from '@/components/command-bar';
-import { taskName } from '@/lib/status-vocabulary';
+import { taskName, STATUS_WORDS } from '@/lib/status-vocabulary';
+import { deliveries } from '@/api/delivery';
+import { inputContractQuery } from '@/api/input-contracts';
+import { preferences, savePreferences } from '@/lib/preferences';
+import { resolveStudyActiveRun, formatAgentActiveContext } from '@/lib/study-active-run';
+import { deriveStudyFlowSteps, type StudyFlowStep } from '@/lib/study-flow-steps';
+import { StudyFlowBar, RunSnapshotSummaryCard, StudyNextSteps, StudyStartGuide } from '@/components/study-flow-bar';
+import { savedCaseLabel } from '@/components/study-run-label';
+import type { AgentExplainRequest } from '@/features/agent/agent-embed';
+import type { StudyMetricExplainInput } from '@/components/study-results';
 import { StudyGeometryProposal, type GeometryProposal } from '@/components/study-geometry-proposal';
 import { isVersionStale } from '@/lib/version-status';
 import { missingInputDestination, focusPreflightField } from "@/lib/missing-input";
@@ -166,10 +175,17 @@ export function StudyWorkspace(): ReactElement {
   const catalog = useQuery(methodCardsQuery());
   const [edit, setEdit] = useState(false);
   const [records, setRecords] = useState(false);
+  const [guideEnabled, setGuideEnabled] = useState(() => preferences().studyGuide !== false);
+  const [preflightSnapshot, setPreflightSnapshot] = useState<Record<string, unknown> | undefined>();
+  const [agentExplain, setAgentExplain] = useState<AgentExplainRequest | null>(null);
   const [reportImage, setReportImage] = useState<{runId: string; image: CadImage}>();
   const [geometryProposal, setGeometryProposal] = useState<GeometryProposal>();
   const geometryRequest = useRef<AbortController | null>(null);
   useEffect(() => () => geometryRequest.current?.abort(), [sid, module]);
+  useEffect(() => {
+    setPreflightSnapshot(undefined);
+    setAgentExplain(null);
+  }, [sid, module, workspace.revision, study.revision]);
   const [inputSelection, setInputSelection] = useState<
     InputSelection | undefined
   >();
@@ -181,15 +197,89 @@ export function StudyWorkspace(): ReactElement {
   }, [theme]);
   const calculatedModule = rootModule(study.definition);
   const configuredModule = study.definition.modules?.[module] ? module : "";
-  const moduleRuns = runs.filter(
-    (item) => text(optionalRecord(item.snapshot).module) === configuredModule && (!!configuredModule || module === calculatedModule),
+  const activeRun = useMemo(
+    () =>
+      resolveStudyActiveRun({
+        study,
+        runs,
+        module,
+        requestedRunId: search.run,
+        requestedCaseId: search.case,
+        inputModules: moduleBehavior.input,
+        catalog: (catalog.data || []).map(optionalRecord),
+      }),
+    [study, runs, module, search.run, search.case, catalog.data],
   );
-  const run = search.run
-    ? runs.find((item) => item.id === search.run)
-    : (moduleBehavior.input.has(module) || module === 'report'
-        ? runs
-        : moduleRuns
-      ).at(-1);
+  const run = activeRun.run;
+  const activeModuleForCheck =
+    module === "report" ||
+    moduleBehavior.input.has(module) ||
+    (module === "method-compare" && !study.definition.modules?.["method-compare"])
+      ? calculatedModule
+      : module;
+  const activeConfigForCheck = moduleConfiguration(
+    draft?.definition || study.definition,
+    activeModuleForCheck,
+  );
+  const configuredModuleForCheck = study.definition.modules?.[
+    activeModuleForCheck
+  ]
+    ? activeModuleForCheck
+    : "";
+  const hasBrowserOrigin =
+    typeof window !== "undefined" &&
+    typeof window.location?.origin === "string";
+  const hasCurrentVerifiedRun =
+    !!run &&
+    !activeRun.isStaleRun &&
+    !context.dirty &&
+    run.integrity === "verified" &&
+    ["succeeded", "partial"].includes(text(run.status));
+  const localPreflight = useQuery({
+    queryKey: [
+      "study-flow-preflight",
+      study.workspace,
+      sid,
+      workspace.revision,
+      study.revision,
+      configuredModuleForCheck,
+    ],
+    enabled:
+      hasBrowserOrigin &&
+      !context.dirty &&
+      !!activeConfigForCheck &&
+      !hasCurrentVerifiedRun &&
+      numeric(workspace.revision) !== null,
+    retry: false,
+    staleTime: 15000,
+    queryFn: ({ signal }) =>
+      hpcJson(
+        `/workspaces/${encodeURIComponent(study.workspace)}/studies/${encodeURIComponent(sid)}/input-preflight?` +
+          new URLSearchParams({
+            expected_revision: String(workspace.revision),
+            expected_study_revision: String(study.revision),
+            ...(configuredModuleForCheck
+              ? { module: configuredModuleForCheck }
+              : {}),
+          }),
+        { signal },
+      ),
+  });
+  const activeContract = useQuery({
+    ...inputContractQuery(
+      activeConfigForCheck?.method || study.definition.method,
+    ),
+    enabled:
+      hasBrowserOrigin &&
+      !!activeConfigForCheck &&
+      (!hasCurrentVerifiedRun || context.dirty),
+  });
+  const workspaceDeliveries = useQuery({
+    queryKey: ["deliveries", study.workspace],
+    enabled: hasBrowserOrigin && !!study.workspace && !!run,
+    staleTime: 15000,
+    queryFn: ({ signal }) => deliveries(study.workspace, signal),
+  });
   const enabled = [
     "cable",
     "section",
@@ -331,8 +421,8 @@ export function StudyWorkspace(): ReactElement {
     (value) => optionalRecord(value).kind === "demo",
   );
   // 工作窗口：模型画布（历史运行显示当时保存的模型）、右侧检查器的方法信息
-  // 只有查看已过期的运行时才显示当时保存的模型并只读；刚运行完的当前结果仍可直接继续编辑
-  const viewingOldInput = !!search.run && (inputModule || run?.freshness === "historical" || isVersionStale(run));
+  // 查看历史运行（旧运行序号或已过期固定运行）时显示当时保存的模型并只读；刚运行完的当前结果仍可直接继续编辑
+  const viewingOldInput = activeRun.viewingHistorical || (!!search.run && inputModule);
   const studyInput = optionalRecord((draft?.definition || study.definition).method_input);
   const canvasDocument = (snapshotInput ? inputDocument : viewingOldInput ? (run ? savedDomain(fieldRun || run) : undefined)
     : study.definition.input_source === 'study' ? (studyInput.schema_version === 'cablesim.domain/1' ? context.domain : undefined) : context.domain) as DomainDocument | undefined;
@@ -378,11 +468,15 @@ export function StudyWorkspace(): ReactElement {
   const studyEdits = context.draft ? countInputChanges(context.draft.base.definition, draftDefinition, parameterPaths)
     + (context.draft.title !== context.draft.base.title ? 1 : 0) : 0;
   const edits = context.dirty ? Math.max(1, domainEdits + studyEdits + Object.keys(context.moduleInputs).length) : 0;
-  // 浏览子模块不会改变研究状态；状态来自研究保存的最近运行摘要。
+  // 单一运行身份来源：顶栏、命令栏、结果区、报告按钮、重算按钮、Agent 侧栏统一读取 activeRun。
   const overallRun = optionalRecord(study.raw.latest_run);
-  const methodPresentationNotice = useMethodPresentationNotice(study, search.run ? run : overallRun.id ? overallRun : undefined);
-  const presentation = studyPresentation(study, overallRun.id ? overallRun : undefined, edits, context.runError, context.loadingRuns && !overallRun.id);
-  const selectedPresentation = studyPresentation(study, run, edits);
+  const methodPresentationNotice = useMethodPresentationNotice(study, run ?? (overallRun.id ? overallRun : undefined));
+  const presentation = studyPresentation(study, run, edits, context.runError, context.loadingRuns && !run);
+  const selectedPresentation = presentation;
+  const topbarStatusLabel = activeRun.viewingHistorical && !edits && presentation.code === 'current'
+    ? STATUS_WORDS.historical
+    : presentation.label;
+  const topbarStatusMark = activeRun.viewingHistorical && !edits ? 'historical' : presentation.mark;
   const recalculateTarget = { wid: study.workspace, sid, module: (search.run || module === 'report' ? text(optionalRecord(run?.snapshot).module) : configuredModule) || undefined };
   const onRecalculated = (next: Record<string, unknown>) => { const resultModule = text(optionalRecord(next.snapshot).module) || calculatedModule; return navigate({ params: { sid, module: resultModule, tab: studyEntryTab(resultModule) }, search: { ...currentSearch(), run: text(next.id), case: undefined, delivery: '', generate: false } }); };
   const recalculate = presentation.code === 'outdated' ? <StudyRecalculate value={presentation.staleValue} target={recalculateTarget} disabledReason={context.dirty ? '请先保存修改' : undefined} onComplete={onRecalculated} /> : undefined;
@@ -391,7 +485,7 @@ export function StudyWorkspace(): ReactElement {
     version: text(methodPin.version),
     hpc: text(optionalRecord(pluginEntry?.execution_policy).backend) === "slurm",
     kind: study.task,
-    run: presentation.label,
+    run: topbarStatusLabel,
   };
   // 快速试算：插件声明 preview 且在本机运行的能力，单次计算的研究查看当前输入时开放（选型、扫描的答案跨候选或样本，不用单工况试算代替）
   async function geometryPreview(document: DomainDocument) {
@@ -459,7 +553,7 @@ export function StudyWorkspace(): ReactElement {
     .map(key => ({value:key,label:key === calculatedModule ? (capabilityEntry?.analysis==='ampacity_correction' ? text(capabilityEntry.title) : taskName(study.definition, study.task)) : moduleDefinitions[key]?.label || (key === 'method-compare' ? '方法对比' : key)}));
   const latestRun = optionalRecord(study.raw.latest_run);
   const latestRunId = text(latestRun.id);
-  const latestRunModule = text(optionalRecord(latestRun.snapshot).module);
+  const latestRunModule = activeRun.studyLatestModule;
   const otherModuleLabel = moduleDefinitions[latestRunModule]?.label ||
     analyses.find(item => item.value === latestRunModule)?.label ||
     (latestRunModule === 'method-compare' ? '方法对比' : latestRunModule);
@@ -483,12 +577,260 @@ export function StudyWorkspace(): ReactElement {
   const inputCalculationModule = snapshotInput && savedInputReady
     ? text(optionalRecord(run!.snapshot).module) || rootModule(optionalRecord(optionalRecord(run!.snapshot).definition) as StudyDefinition)
     : calculatedModule;
-  const reportReason = !run ? '先运行研究，取得保存结果' : context.dirty ? '先保存修改并重新运行' : selectedPresentation.historical ? '旧结果保持为历史，请先重算' : !['succeeded','partial'].includes(text(run.status)) ? '等待运行成功后生成' : undefined;
+  const reportReason = !run ? '先运行研究，取得保存结果' : context.dirty ? '先保存修改并重新运行' : activeRun.isHistorical ? '旧结果保持为历史，请先重算' : !['succeeded','partial'].includes(text(run.status)) ? '等待运行成功后生成' : undefined;
+  const matchedDelivery = (workspaceDeliveries.data || []).find((book) =>
+    Boolean(activeRun.runId) &&
+    Array.isArray(optionalRecord(book).sources) &&
+    (optionalRecord(book).sources as unknown[]).some(
+      (src) => text(optionalRecord(src).run_id) === activeRun.runId,
+    ),
+  );
+  const matchedDeliveryId = text(optionalRecord(matchedDelivery).id);
+  const dirtyScopes = new Set<string>();
+  if (context.domainDraft?.scope) dirtyScopes.add(context.domainDraft.scope);
+  for (const fieldPath of Object.keys(context.domainDraft?.fields || {})) {
+    if (fieldPath.startsWith("/cable_types")) dirtyScopes.add("cable");
+    else if (fieldPath.startsWith("/load_cases") || fieldPath.startsWith("/criteria")) dirtyScopes.add("conditions");
+    else dirtyScopes.add("section");
+  }
+  const effectiveCaseId = fieldCase || activeRun.caseId;
+  const effectiveCaseLabel = selectedRow?.name || (run && effectiveCaseId ? savedCaseLabel(run, effectiveCaseId) : "");
+  const activeModuleLabel =
+    analyses.find((item) => item.value === currentAnalysis)?.label ||
+    definition?.label ||
+    study.task;
+  const agentContext = formatAgentActiveContext({
+    studyTitle: title,
+    moduleLabel: activeModuleLabel,
+    activeRun: {
+      runId: activeRun.runId,
+      sequence: activeRun.sequence,
+      caseId: effectiveCaseId,
+      isHistorical: activeRun.isHistorical,
+    },
+    caseLabel: effectiveCaseLabel,
+  });
+  const agentActiveMeta = {
+    module: activeRun.module,
+    moduleLabel: activeModuleLabel,
+    runId: activeRun.runId,
+    sequence: activeRun.sequence,
+    caseId: effectiveCaseId,
+    caseLabel: effectiveCaseLabel,
+    isHistorical: activeRun.isHistorical,
+  };
+  const flowStepRun =
+    run ??
+    (module === "method-compare" && !study.definition.modules?.["method-compare"]
+      ? activeRun.studyLatestRun
+      : undefined);
+  const flowSteps = deriveStudyFlowSteps({
+    preflightData: preflightSnapshot || localPreflight.data,
+    preflightLoading: localPreflight.isPending && !hasCurrentVerifiedRun && !flowStepRun,
+    parameterSchema: optionalRecord(activeContract.data?.parameter_schema),
+    currentParameters: optionalRecord(activeConfigForCheck?.parameters),
+    hasConfiguration: !!activeConfigForCheck,
+    calculationModule: activeModuleForCheck,
+    domain: context.domain,
+    dirty: context.dirty,
+    dirtyScopes,
+    run: flowStepRun,
+    isHistorical: flowStepRun === run ? activeRun.isHistorical : false,
+    isStaleRun:
+      flowStepRun === run
+        ? activeRun.isStaleRun
+        : Boolean(
+            flowStepRun &&
+              (flowStepRun.freshness === "historical" ||
+                isVersionStale(flowStepRun)),
+          ),
+    pendingRun,
+    hasCurrentDelivery: !!matchedDeliveryId || (module === "report" && !!search.delivery),
+    currentModule: module,
+    currentView: canvasView,
+    currentInspector: search.inspector || "input",
+  });
+
+  function expandInspector() {
+    if (inspectorRef.current?.isCollapsed()) {
+      inspectorRef.current.expand();
+      setInspectorCollapsed(false);
+    }
+  }
+  function returnToLatestRun() {
+    void navigate({
+      params: {
+        sid,
+        module: inputModule ? calculatedModule : module,
+        tab: inputModule ? studyEntryTab(calculatedModule) : tab,
+      },
+      search: { ...currentSearch(), run: "", case: undefined, delivery: "" },
+    });
+  }
+  function handleMissingField(field: string) {
+    expandInspector();
+    const targetCalc = inputModule ? calculatedModule : module;
+    const { module: destination, tab: nextTab } = missingInputDestination(
+      field,
+      targetCalc,
+      inputModule ? module : undefined,
+    );
+    const isParam =
+      field.startsWith("/parameters") ||
+      field.startsWith("/modules/") ||
+      field.startsWith("/crosschecks/") ||
+      destination === targetCalc;
+    const resolvedTab =
+      nextTab === "parameters" || nextTab === "settings"
+        ? studyEntryTab(destination)
+        : nextTab;
+    void navigate({
+      params: { sid, module: destination, tab: resolvedTab },
+      search: {
+        ...currentSearch(),
+        run: "",
+        case: undefined,
+        delivery: "",
+        ...(destination === "cable" ? { view: "cable" as const } : {}),
+        inspector: isParam ? "method" : "input",
+      },
+    }).then(() => {
+      if (field) focusPreflightField(field, context.domain || workspace.domain);
+    });
+  }
+  function handleSelectFlowStep(step: StudyFlowStep) {
+    if (step.firstMissingPath) {
+      handleMissingField(step.firstMissingPath);
+      return;
+    }
+    if (step.id === "cable") {
+      expandInspector();
+      setCanvasExpanded(true);
+      setDockMax(false);
+      const firstCable = context.domain?.cable_types?.[0]?.id;
+      void navigate({
+        params: { sid, module: currentAnalysis, tab: studyEntryTab(currentAnalysis) },
+        search: { ...currentSearch(), view: "cable", inspector: "input" },
+      }).then(() => {
+        if (firstCable) focusPreflightField(`/cable_types/${firstCable}/rating/u0`, context.domain);
+      });
+      return;
+    }
+    if (step.id === "section") {
+      setCanvasExpanded(true);
+      setDockMax(false);
+      void navigate({
+        params: { sid, module: "section", tab: "coordinates" },
+        search: { ...currentSearch(), view: "section" },
+      });
+      return;
+    }
+    if (step.id === "conditions") {
+      expandInspector();
+      const firstLoad = context.domain?.load_cases?.[0];
+      const firstCircuit = firstLoad ? Object.keys(firstLoad.currents || {})[0] : "";
+      void navigate({
+        params: { sid, module: currentAnalysis, tab: studyEntryTab(currentAnalysis) },
+        search: { ...currentSearch(), inspector: "input" },
+      }).then(() => {
+        if (firstLoad && firstCircuit) {
+          focusPreflightField(`/load_cases/${firstLoad.id}/currents/${firstCircuit}`, context.domain);
+        } else {
+          document.getElementById("inspector-conditions")?.scrollIntoView({ block: "nearest" });
+        }
+      });
+      return;
+    }
+    if (step.id === "calculation") {
+      if (!run) {
+        expandInspector();
+        void navigate({
+          params: { sid, module: currentAnalysis, tab: studyEntryTab(currentAnalysis) },
+          search: { ...currentSearch(), inspector: methodPanel ? "method" : "input" },
+        });
+      } else {
+        void navigate({
+          params: { sid, module: currentAnalysis, tab: studyEntryTab(currentAnalysis) },
+          search: currentSearch(),
+        });
+      }
+      return;
+    }
+    if (step.id === "delivery") {
+      void navigate({
+        params: { sid, module: "report", tab: matchedDeliveryId ? "preview" : "content" },
+        search: {
+          ...currentSearch(),
+          run: activeRun.runId,
+          delivery: matchedDeliveryId || search.delivery || "",
+          generate: false,
+        },
+      });
+    }
+  }
+  function handleAskAgent(payload: StudyMetricExplainInput) {
+    expandInspector();
+    setAgentExplain({
+      id: `${payload.runId}:${payload.caseId}:${payload.metricName}:${Date.now()}`,
+      sequence: activeRun.sequence,
+      isHistorical: activeRun.isHistorical,
+      ...payload,
+    });
+    void navigate({
+      search: { ...currentSearch(), inspector: "agent" },
+      replace: true,
+    });
+  }
+
+  const startGuideEmptyState =
+    module === "ampacity"
+      ? (moduleEmptyState ?? (
+          <StudyStartGuide
+            title="尚无载流量运行"
+            guideEnabled={guideEnabled}
+            steps={flowSteps}
+            onInspectSection={() => handleSelectFlowStep(flowSteps[1])}
+            onInspectConditions={() => handleSelectFlowStep(flowSteps[2])}
+            onInspectMethod={() => {
+              expandInspector();
+              void navigate({
+                search: { ...currentSearch(), inspector: "method" },
+                replace: true,
+              });
+            }}
+            onDismissGuide={() => {
+              setGuideEnabled(false);
+              const current = preferences();
+              savePreferences({ ...current, studyGuide: false });
+            }}
+          />
+        ))
+      : undefined;
+
+  const showPostRunNextSteps =
+    !pendingRun &&
+    !!run &&
+    run.integrity === "verified" &&
+    ["succeeded", "partial"].includes(text(run.status)) &&
+    !inputModule &&
+    !["report", "method-compare"].includes(module) &&
+    !workspaceMethod;
+
   const inspectorNode = !hasInspector ? undefined : (
     <WorkbenchInspector
       relationPanel={<RelationPanel kind="study" id={sid} />}
       view={search.inspector === "agent" ? "agent" : methodPanel && search.inspector === "method" ? "method" : "input"}
-      agentPanel={<AgentPanel workspaceId={study.workspace} studyId={sid} context={title} />}
+      agentPanel={
+        <AgentPanel
+          workspaceId={study.workspace}
+          studyId={sid}
+          context={agentContext.contextLabel}
+          activeRun={agentActiveMeta}
+          activeSummary={agentContext.summary}
+          explainRequest={agentExplain}
+          onClearExplain={() => setAgentExplain(null)}
+        />
+      }
       onView={(value) => navigate({ search: { ...currentSearch(), inspector: value }, replace: true })}
       methodPanel={methodPanel}
       document={canvasDocument}
@@ -497,6 +839,7 @@ export function StudyWorkspace(): ReactElement {
       candidate={module === "selection" && selectedRow ? { title: selectedRow.name, groups: selectedProperties(selectedRow) } : undefined}
       method={methodInfo}
       demo={demo}
+      activeRun={run}
     />
   );
   const commandActions: CommandAction[] = [
@@ -517,7 +860,7 @@ export function StudyWorkspace(): ReactElement {
       onSelect:()=>void navigate({params:{sid,module:inputCalculationModule,tab:studyEntryTab(inputCalculationModule)},search:currentSearch()})}] : []),
     ...(module !== 'report' ? [{id:'report',label:'生成计算书',icon:'result/report',priority:80,variant:'ghost' as const,disabledReason:reportReason,onSelect:()=>void navigate({ params: { sid, module: 'report', tab: 'preview' }, search: { ...currentSearch(), run: text(run?.id), delivery: '', generate: true } })}] : []),
   ];
-  const commandBar = <CommandBar label="工程命令" actions={commandActions} status={!presentation.historical?presentation.label:undefined} leading={<>
+  const commandBar = <CommandBar label="工程命令" actions={commandActions} status={topbarStatusLabel} leading={<>
         {analyses.length > 1 && <Select label="分析" value={analyses.some(item => item.value === currentAnalysis) ? currentAnalysis : calculatedModule} options={analyses}
           onChange={value => navigate({params:{sid,module:value,tab:value === 'sweep' && !study.definition.modules?.sweep ? 'settings' : value === 'method-compare' && !study.definition.modules?.['method-compare'] ? 'inputs' : studyEntryTab(value)},search:{...currentSearch(),run:'',case:undefined,delivery:'',inspector:value === 'sweep' ? 'method' : 'input'}})} />}
         <PreviewControls preview={preview} />
@@ -526,24 +869,14 @@ export function StudyWorkspace(): ReactElement {
                         module={inputModule ? calculatedModule : module}
                         currentInput={inputModule ? module : undefined}
                         autoPreflight={search.preflight}
+                        onPreflightData={setPreflightSnapshot}
                         onPreflightConsumed={() =>
                           navigate({
                             search: { ...currentSearch(), preflight: false },
                             replace: true,
                           })
                         }
-                        onMissing={(field) => {
-                          const { module: destination, tab: nextTab } =
-                            missingInputDestination(
-                              field,
-                              inputModule ? calculatedModule : module,
-                              inputModule ? module : undefined,
-                            );
-                          navigate({
-                            params: { sid, module: destination, tab: nextTab },
-                            search: { ...currentSearch(), run: "", case: undefined, delivery: "", inspector: field.startsWith('/parameters') ? 'method' : 'input' },
-                          }).then(() => focusPreflightField(field, workspace.domain));
-                        }}
+                        onMissing={handleMissingField}
                         onResult={(id, outputModule) =>
                           navigate({
                             params: {
@@ -571,22 +904,38 @@ export function StudyWorkspace(): ReactElement {
           title={projectName && title.startsWith(projectName.split(" · ")[0] + " · ") ? title.slice(projectName.split(" · ")[0].length + 3) : title}
           path={projectName}
           status={
-            <StatusMark
-              kind={presentation.mark}
-              label={(demo ? '演示 · ' : '') + presentation.label}
-              detail={
-                <div className="status-actions">
-                  <span title={presentation.releaseDetails}>{presentation.historical ? '查看历史结果，或在结果区按当前方法重算。' : presentation.reason}</span>
-                  <Button
-                    variant="ghost"
-                    size="compact"
-                    onClick={() => setEdit(true)}
-                  >
-                    修改研究名称
+            <>
+              <StatusMark
+                kind={topbarStatusMark}
+                label={(demo ? '演示 · ' : '') + topbarStatusLabel}
+                detail={
+                  <div className="status-actions">
+                    <span title={presentation.releaseDetails}>{activeRun.isHistorical ? '查看历史结果，可回到最新或在结果区按当前方法重算。' : presentation.reason}</span>
+                    <Button
+                      variant="ghost"
+                      size="compact"
+                      onClick={() => setEdit(true)}
+                    >
+                      修改研究名称
+                    </Button>
+                  </div>
+                }
+              />
+              {activeRun.viewingHistorical && (
+                <span className="topbar-history-banner" role="status">
+                  <span className="status-dot is-running" aria-hidden="true" />
+                  <span>{activeRun.historicalBannerLabel}</span>
+                  <Button variant="ghost" size="compact" onClick={returnToLatestRun}>
+                    回到最新
                   </Button>
-                </div>
-              }
-            />
+                </span>
+              )}
+              {activeRun.studyLatestInOtherModule && otherModuleLabel && (
+                <span className="topbar-study-latest" role="status">
+                  研究最近运行：{otherModuleLabel}
+                </span>
+              )}
+            </>
           }
           actions={
             <>
@@ -634,7 +983,16 @@ export function StudyWorkspace(): ReactElement {
               )}
             </>
           }
-          command={commandBar}
+          command={
+            <>
+              {commandBar}
+              <StudyFlowBar
+                steps={flowSteps}
+                onSelectStep={handleSelectFlowStep}
+                onFocusMissing={handleMissingField}
+              />
+            </>
+          }
           onGlobalNavigate={(label) =>
             label === "首页"
               ? navigate({ to: "/", search: { theme } })
@@ -760,7 +1118,24 @@ export function StudyWorkspace(): ReactElement {
             </div>
           <TabsContent value={tab} className="workbench-dock-body">
           {methodPresentationNotice && <InformationNotice title="方法说明已更新" description={methodPresentationNotice.description} onDismiss={methodPresentationNotice.dismiss} />}
-          {(selectedPresentation.historical || context.dirty) && run && <div className="study-history-line" role="status"><span title={selectedPresentation.releaseDetails}>{context.dirty ? '已显示保存结果；修改尚未保存' : selectedPresentation.reason}</span>{recalculate}</div>}
+          {(selectedPresentation.historical || activeRun.isHistorical || context.dirty) && run && (
+            <div className="study-history-line" role="status">
+              <span title={selectedPresentation.releaseDetails}>
+                {context.dirty
+                  ? '已显示保存结果；修改尚未保存'
+                  : selectedPresentation.historical
+                    ? selectedPresentation.reason
+                    : `${activeRun.historicalBannerLabel} · 输入与结果已固定封存`}
+              </span>
+              {recalculate}
+            </div>
+          )}
+          {activeRun.isHistorical && activeRun.snapshotSummary && (
+            <RunSnapshotSummaryCard
+              summary={activeRun.snapshotSummary}
+              onReturnToLatest={activeRun.canReturnToLatest ? returnToLatestRun : undefined}
+            />
+          )}
           {!!context.saveError && (
             <ErrorState
               title="保存失败，编辑保留"
@@ -864,7 +1239,7 @@ export function StudyWorkspace(): ReactElement {
               "sheath-losses",
               "electrothermal",
             ].includes(module) ? (
-            <StudyResults run={run} onSelect={inputProps.onSelect} part="details" emptyState={module === 'ampacity' ? moduleEmptyState : undefined} />
+            <StudyResults run={run} onSelect={inputProps.onSelect} onAskAgent={handleAskAgent} part="details" emptyState={startGuideEmptyState} />
           ) : module === "selection" && tab === "results" ? (
             selectionError ? (
               <ErrorState
@@ -892,7 +1267,7 @@ export function StudyWorkspace(): ReactElement {
           ) : module === "batch" ? (
             <StudyBatch tab={tab} readOnly={!!search.run} datasetId={search.dataset || ""} onDataset={id => navigate({ params: { sid, module: "batch", tab: "results" }, search: { ...currentSearch(), dataset: id, run: "", case: undefined } })} onSelect={inputProps.onSelect} />
           ) : module === "method-compare" ? (
-            (study.definition.modules?.["method-compare"]?.method.capability || (calculatedModule === "method-compare" ? study.definition.method.capability : "")) === "physics-comparison" ? <StudyPhysicsComparison run={run} tab={tab} readOnly={!!search.run} /> : <StudyCompare run={run} tab={tab} readOnly={!!search.run} selectedRuns={search.compare || ""} onComparison={compare => navigate({ params: { sid, module: "method-compare", tab: "inputs" }, search: { ...currentSearch(), compare, run: "", case: undefined } })} />
+            (study.definition.modules?.["method-compare"]?.method.capability || (calculatedModule === "method-compare" ? study.definition.method.capability : "")) === "physics-comparison" ? <StudyPhysicsComparison run={run} tab={tab} readOnly={!!search.run} /> : <StudyCompare run={run} tab={tab} readOnly={!!search.run} selectedRuns={search.compare || ""} onAskAgent={handleAskAgent} onComparison={compare => navigate({ params: { sid, module: "method-compare", tab: "inputs" }, search: { ...currentSearch(), compare, run: "", case: undefined } })} />
           ) : module === "simulation" ? (
             <StudySimulation run={run} tab={tab} readOnly={!!search.run} />
           ) : module === "report" ? (
@@ -925,6 +1300,63 @@ export function StudyWorkspace(): ReactElement {
             <EmptyState
               title={`${definition.label}尚未接入`}
               description="当前模块没有可用的呈现能力。"
+            />
+          )}
+          {showPostRunNextSteps && (
+            <StudyNextSteps
+              reportDisabledReason={reportReason}
+              onReport={() =>
+                void navigate({
+                  params: { sid, module: "report", tab: "preview" },
+                  search: {
+                    ...currentSearch(),
+                    run: activeRun.runId,
+                    delivery: "",
+                    generate: true,
+                  },
+                })
+              }
+              onSweep={
+                enabled.includes("sweep") && module !== "sweep"
+                  ? () => {
+                      expandInspector();
+                      void navigate({
+                        params: {
+                          sid,
+                          module: "sweep",
+                          tab: study.definition.modules?.sweep
+                            ? studyEntryTab("sweep")
+                            : "curve",
+                        },
+                        search: {
+                          ...currentSearch(),
+                          run: "",
+                          case: undefined,
+                          delivery: "",
+                          inspector: "method",
+                        },
+                      });
+                    }
+                  : undefined
+              }
+              onCompare={
+                enabled.includes("method-compare")
+                  ? () =>
+                      void navigate({
+                        params: {
+                          sid,
+                          module: "method-compare",
+                          tab: "inputs",
+                        },
+                        search: {
+                          ...currentSearch(),
+                          run: "",
+                          case: undefined,
+                          delivery: "",
+                        },
+                      })
+                  : undefined
+              }
             />
           )}
           </TabsContent>

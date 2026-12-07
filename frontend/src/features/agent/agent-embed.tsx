@@ -1,20 +1,50 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { EmptyState, InlineEmpty } from '@/components/states';
 import { Button } from '@/components/ui/button';
 import { AGENT_MESSAGE_SOURCE as SOURCE, readAgentMessage, refreshAgentFacts } from '@/lib/agent-cache';
+import { message as errorMessage } from '@/api/client';
 import './agent.css';
 
 const PAGE = '/agent-app/fusion.html';
 type Theme = 'light' | 'dark';
 interface SidecarStatus { agent: { configured: boolean; model?: string; provider?: string; hint?: string } }
 
+export type AgentActiveRunMeta = {
+  module: string;
+  moduleLabel: string;
+  runId: string;
+  sequence: number | null;
+  caseId: string;
+  caseLabel?: string;
+  isHistorical: boolean;
+};
+
+export type AgentExplainRequest = {
+  id: string;
+  runId: string;
+  sequence: number | null;
+  isHistorical: boolean;
+  caseId: string;
+  caseLabel: string;
+  metricName: string;
+  valueText: string;
+  unit: string;
+  prompt: string;
+};
+
 async function sidecarStatus(signal?: AbortSignal): Promise<SidecarStatus> {
   const response = await fetch('/agent-sidecar/api/status', { signal }).catch(() => null);
   if (!response) throw new Error('连不上本平台的服务，请确认它仍在运行，再重试。');
   const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(body?.error?.message || `Agent 对话服务尚未启动（${response.status}）。请启动对话服务后重试。`);
+  if (!response.ok) {
+    const raw = typeof body?.error?.message === 'string' ? body.error.message : '';
+    const clean = !raw || /studio\/README\.md|release\.toml|enabled\s*=/.test(raw)
+      ? 'Agent 对话服务尚未启用，启动对话服务后即可直接对话。'
+      : raw;
+    throw new Error(clean);
+  }
   const page = await fetch(PAGE, { method: 'HEAD', signal }).catch(() => null);
   if (!page?.ok) throw new Error('Agent 对话界面尚未准备好。请重新运行启动器，完成界面构建后重试。');
   return body as SidecarStatus;
@@ -22,34 +52,133 @@ async function sidecarStatus(signal?: AbortSignal): Promise<SidecarStatus> {
 
 export const useAgentSidecarStatus = () => useQuery({ queryKey: ['agent-sidecar-status'], queryFn: ({ signal }) => sidecarStatus(signal), retry: false, staleTime: 30_000 });
 
+export function buildAgentEmbedQuery({
+  theme,
+  workspaceId,
+  studyId,
+  context,
+  compact = false,
+  activeRun,
+}: {
+  theme: Theme;
+  workspaceId?: string;
+  studyId?: string;
+  context?: string;
+  compact?: boolean;
+  activeRun?: AgentActiveRunMeta;
+}): URLSearchParams {
+  const query = new URLSearchParams({ theme });
+  if (workspaceId) query.set('workspace', workspaceId);
+  if (studyId) query.set('study', studyId);
+  if (context) query.set('context', context);
+  if (compact) query.set('compact', '1');
+  if (activeRun?.module) query.set('module', activeRun.module);
+  if (activeRun?.runId) query.set('run', activeRun.runId);
+  if (activeRun?.caseId) query.set('case', activeRun.caseId);
+  if (activeRun?.isHistorical) query.set('historical', '1');
+  return query;
+}
+
 /** One conversation implementation, used both by Agent mode and by the workbench's contextual panel. */
-export function AgentEmbed({ theme, workspaceId, studyId, context, compact = false, sessionId }: {
-  theme: Theme; workspaceId?: string; studyId?: string; context?: string; compact?: boolean; sessionId?: string;
+export function AgentEmbed({
+  theme,
+  workspaceId,
+  studyId,
+  context,
+  compact = false,
+  sessionId,
+  activeRun,
+  explainRequest,
+  onClearExplain,
+}: {
+  theme: Theme;
+  workspaceId?: string;
+  studyId?: string;
+  context?: string;
+  compact?: boolean;
+  sessionId?: string;
+  activeRun?: AgentActiveRunMeta;
+  explainRequest?: AgentExplainRequest | null;
+  onClearExplain?: () => void;
 }) {
   const navigate = useNavigate();
   const queries = useQueryClient();
   const frame = useRef<HTMLIFrameElement>(null);
   const status = useAgentSidecarStatus();
+  const [copiedId, setCopiedId] = useState('');
   const storageKey = `cablesim.agent.navigation:${workspaceId || 'all'}:${studyId || ''}`;
-  // Theme changes are messages, so a running conversation is never reloaded to change its colours.
-  const [src] = useState(() => {
-    const query = new URLSearchParams({ theme });
-    if (workspaceId) query.set('workspace', workspaceId);
-    if (studyId) query.set('study', studyId);
-    if (context) query.set('context', context);
-    if (compact) query.set('compact', '1');
+  const [activeSession, setActiveSession] = useState<string | undefined>(() => {
     let last = sessionId;
     try { last ||= sessionStorage.getItem(storageKey) || undefined; } catch { /* Navigation preferences are optional. */ }
-    return `${PAGE}?${query}${last ? `#/chat/${encodeURIComponent(last)}` : ''}`;
+    return last;
   });
-  const syncTheme = () => frame.current?.contentWindow?.postMessage({ source: SOURCE, type: 'theme', theme }, window.location.origin);
-  useEffect(syncTheme, [theme, status.isSuccess]);
+  // Theme and active-run updates travel as messages, so a running conversation is never reloaded unnecessarily.
+  const [src, setSrc] = useState(() => {
+    const query = buildAgentEmbedQuery({ theme, workspaceId, studyId, context, compact, activeRun });
+    return `${PAGE}?${query}${activeSession ? `#/chat/${encodeURIComponent(activeSession)}` : ''}`;
+  });
+  const syncFrameState = () => {
+    const win = frame.current?.contentWindow;
+    if (!win) return;
+    win.postMessage({ source: SOURCE, type: 'theme', theme }, window.location.origin);
+    win.postMessage({
+      source: SOURCE,
+      type: 'active-run',
+      workspaceId,
+      studyId,
+      context,
+      activeRun,
+    }, window.location.origin);
+  };
+  useEffect(syncFrameState, [
+    theme,
+    status.isSuccess,
+    workspaceId,
+    studyId,
+    context,
+    activeRun?.module,
+    activeRun?.runId,
+    activeRun?.caseId,
+    activeRun?.isHistorical,
+  ]);
+
+  const sendExplain = useMutation({
+    retry: false,
+    mutationFn: async (request: AgentExplainRequest) => {
+      const response = await fetch('/agent-sidecar/api/chat/messages', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          session: activeSession,
+          text: request.prompt,
+          context: workspaceId
+            ? { workspace_id: workspaceId, study_id: studyId, label: context }
+            : undefined,
+        }),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new Error(body?.error?.message || `发送未成功（${response.status}）`);
+      }
+      return body as { session: string; accepted: string };
+    },
+    onSuccess: (reply) => {
+      if (reply?.session) {
+        setActiveSession(reply.session);
+        try { sessionStorage.setItem(storageKey, reply.session); } catch { /* Optional storage. */ }
+        const query = buildAgentEmbedQuery({ theme, workspaceId, studyId, context, compact, activeRun });
+        setSrc(`${PAGE}?${query}#/chat/${encodeURIComponent(reply.session)}`);
+      }
+      onClearExplain?.();
+    },
+  });
 
   useEffect(() => {
     const listen = (event: MessageEvent) => {
       const message = readAgentMessage(event, frame.current?.contentWindow || null, window.location.origin);
       if (!message) return;
       if (message.type === 'session') {
+        setActiveSession(message.session || undefined);
         try {
           if (message.session) sessionStorage.setItem(storageKey, message.session);
           else sessionStorage.removeItem(storageKey);
@@ -62,8 +191,6 @@ export function AgentEmbed({ theme, workspaceId, studyId, context, compact = fal
       let id: string;
       try { id = decodeURIComponent(match[2]); } catch { return; }
       const query = new URLSearchParams(match[3] || '');
-      // Navigation also covers restored conversations and writes made by another session.
-      // Invalidation marks every dependency synchronously, before route loaders read it.
       if (['study', 'study_comparison', 'project', 'type', 'type_rating', 'delivery'].includes(match[1]))
         void refreshAgentFacts(queries, ['project', 'type', 'type_rating'].includes(match[1]) ? id : query.get('workspace') || undefined);
       if (match[1] === 'study') void navigate({ to: '/studies/$sid', params: { sid: id }, search: { theme, workspace: query.get('workspace') || '', run: query.get('run') || '', delivery: '' } });
@@ -86,8 +213,88 @@ export function AgentEmbed({ theme, workspaceId, studyId, context, compact = fal
     return () => window.removeEventListener('message', listen);
   }, [navigate, queries, theme, storageKey]);
 
-  if (status.isPending) return <InlineEmpty title="正在连接 Agent" />;
-  if (status.isError) return <EmptyState title="Agent 对话服务未连接" description={status.error.message}
-    action={<Button size="compact" onClick={() => void status.refetch()}>重试</Button>} />;
-  return <iframe ref={frame} className="agent-embed" title={compact ? '当前对象的 Agent 对话' : 'Agent 对话'} src={src} onLoad={syncTheme} />;
+  const sidecarReady = status.isSuccess && status.data?.agent.configured === true;
+
+  return (
+    <>
+      {explainRequest && (
+        <section
+          className="agent-explain-card"
+          aria-label="Agent 解释请求"
+          data-run-id={explainRequest.runId || undefined}
+          data-case-id={explainRequest.caseId || undefined}
+        >
+          <div className="agent-explain-head">
+            <strong>{explainRequest.metricName}</strong>
+            <span className="agent-explain-meta">
+              {explainRequest.sequence !== null
+                ? `第 ${explainRequest.sequence} 次运行${explainRequest.isHistorical ? '（历史）' : ''}`
+                : explainRequest.isHistorical
+                  ? '历史运行'
+                  : '当前运行'}
+              {explainRequest.caseLabel ? ` · ${explainRequest.caseLabel}` : ''}
+            </span>
+          </div>
+          <p className="agent-explain-value">
+            {explainRequest.valueText}
+            {explainRequest.unit && explainRequest.unit !== '—' ? ` ${explainRequest.unit}` : ''}
+          </p>
+          <div className="agent-explain-actions">
+            {sidecarReady && (
+              <Button
+                size="compact"
+                variant="outline"
+                loading={sendExplain.isPending}
+                onClick={() => sendExplain.mutate(explainRequest)}
+              >
+                发送给 Agent
+              </Button>
+            )}
+            <Button
+              size="compact"
+              variant="ghost"
+              onClick={() => {
+                void navigator.clipboard?.writeText(explainRequest.prompt).catch(() => undefined);
+                setCopiedId(explainRequest.id);
+              }}
+            >
+              {copiedId === explainRequest.id ? '已复制提问' : '复制提问'}
+            </Button>
+            {onClearExplain && (
+              <Button size="compact" variant="ghost" onClick={onClearExplain}>
+                收起
+              </Button>
+            )}
+          </div>
+          {sendExplain.error && (
+            <span className="field-error" role="alert">
+              {errorMessage(sendExplain.error)}
+            </span>
+          )}
+          {!sidecarReady && !status.isPending && (
+            <span className="agent-explain-status">
+              对话服务连接并配置模型后可直接发送；也可复制提问后在对话中粘贴。
+            </span>
+          )}
+        </section>
+      )}
+      {status.isPending ? (
+        <InlineEmpty title="正在连接 Agent" />
+      ) : status.isError ? (
+        <EmptyState
+          title="Agent 对话服务未连接"
+          description={status.error.message}
+          action={<Button size="compact" onClick={() => void status.refetch()}>重试</Button>}
+        />
+      ) : (
+        <iframe
+          ref={frame}
+          className="agent-embed"
+          title={compact ? '当前对象的 Agent 对话' : 'Agent 对话'}
+          src={src}
+          onLoad={syncFrameState}
+        />
+      )}
+    </>
+  );
 }

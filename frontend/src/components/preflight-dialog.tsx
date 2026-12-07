@@ -79,18 +79,22 @@ export function PreflightDialog({
     >
       {summary}
       {loading ? (
-        <LoadingState title="正在核对已保存输入" />
+        <div data-preflight-dialog="true">
+          <LoadingState title="正在核对已保存输入" />
+        </div>
       ) : error ? (
-        <ErrorState
-          title={retryableError ? "方法预检未完成" : "预检失败"}
-          description={message(error)}
-          action={retryableError
-            ? onRetry && <Button onClick={onRetry}>重新检查</Button>
-            : <Button onClick={() => onMissing("")}>前往{missingLabel("")}</Button>}
-        />
+        <div data-preflight-dialog="true">
+          <ErrorState
+            title={retryableError ? "方法预检未完成" : "预检失败"}
+            description={message(error)}
+            action={retryableError
+              ? onRetry && <Button onClick={onRetry}>重新检查</Button>
+              : <Button variant="outline" onClick={() => onMissing("")}>前往填写</Button>}
+          />
+        </div>
       ) : (
-        <div className="run-checks">
-          {data && data.local_only !== true && <StatusMark kind={failed.length || data.ready !== true ? "error" : "current"} label={
+        <div className="run-checks" data-preflight-dialog="true">
+          {data && (data.local_only !== true || failed.length > 0 || data.input_ready === false) && <StatusMark kind={failed.length || (data.local_only === true ? data.input_ready !== true : data.ready !== true) ? "error" : "current"} label={
             failed.length ? (outOfScope.length === failed.length ? `有 ${failed.length} 项超出范围` : `有 ${failed.length} 项需要修正`) :
             data.ready === true ? "工况在方法适用范围内" : "当前没有可运行工况"
           } />}
@@ -103,20 +107,38 @@ export function PreflightDialog({
                 (optionalRecord(item.error).issues as unknown[]).some(issue => text(optionalRecord(issue).path))),
           ) && <span className="muted">具体缺项位置未提供，请检查输入。</span>}
           {checks.map((item, index) => (
-            <div key={text(item.case_id) || index}>
+            <div key={text(item.case_id) || index} className="preflight-case-block">
               <StatusMark
                 kind={item.status === "succeeded" ? "current" : "error"}
                 label={text(item.name) || text(item.label) || caseLabel?.(text(item.case_id), index) || `工况 ${index + 1}`}
               />
               {item.status !== "succeeded" && (
-                <>
+                <div className="preflight-issue-list">
                   {(Array.isArray(optionalRecord(item.error).issues) && (optionalRecord(item.error).issues as unknown[]).length
                     ? (optionalRecord(item.error).issues as unknown[])
                     : [item.error]).map((raw, issueIndex) => {
                       const issue = optionalRecord(raw), path = text(issue.path) || text(optionalRecord(item.error).path);
-                      return <div key={issueIndex}><p>{text(issue.message) || '输入不符合当前方法要求'}</p>{!outsideScope(item, issue) && <Button variant="ghost" size="compact" onClick={() => onMissing(path)}>修正{missingLabel(path)}后重新预检</Button>}</div>;
+                      const targetLabel = missingLabel(path);
+                      return (
+                        <div key={issueIndex} className="preflight-issue-row">
+                          <div className="preflight-issue-copy">
+                            {targetLabel && <span className="preflight-issue-target">{targetLabel}</span>}
+                            <p>{text(issue.message) || '输入不符合当前方法要求'}</p>
+                          </div>
+                          {!outsideScope(item, issue) && (
+                            <Button
+                              variant="outline"
+                              size="compact"
+                              aria-label={targetLabel ? `前往填写 · ${targetLabel}` : "前往填写"}
+                              onClick={() => onMissing(path)}
+                            >
+                              前往填写
+                            </Button>
+                          )}
+                        </div>
+                      );
                     })}
-                </>
+                </div>
               )}
             </div>
           ))}

@@ -8,13 +8,14 @@ import type { SolverCapability } from '@/lib/solver-location';
 import { useStudy } from './study-provider';
 import { SolverLocation } from './solver-location';
 import { displayText } from "@/lib/display-names";
-import type { DomainDocument } from "@/lib/domain-fields";
+import { entityLabel, pointer, type DomainDocument } from "@/lib/domain-fields";
 import { Icon } from "./icon";
 import { SourceBadge } from "./source-badge";
 import type { PropertyGroup } from "./property-panel";
 import { CableInputs, ConditionsInputs, SectionInputs, DomainNumber, type InputSelection } from "./study-inputs";
 import { StudyCrossingInputs } from './study-crossing-inputs';
 import { inspectorViews } from './study-workbench-config';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './ui/accordion';
 import { Dialog } from './ui/dialog';
 import { Button } from './ui/button';
 import { LoadingState } from './states';
@@ -23,11 +24,11 @@ import './workbench-inspector.css';
 /** 输入字段按路径归类，决定保存时的说明（电缆 / 敷设 / 工况）。 */
 const scopeOf = (path: string) => path.startsWith("/cable_types") ? "cable" : path.startsWith("/load_cases") ? "conditions" : "section";
 
-function StudySolverLocation() {
+function StudySolverLocation({ activeRun }: { activeRun?: Record<string, unknown> }) {
   const { study, runs, loadingRuns, runError } = useStudy();
   const module = useLocation({ select: location => location.pathname.split('/')[3] });
   const search = useSearch({ strict: false }) as { run?: string };
-  const saved = search.run ? runs.find(run => run.id === search.run) : runs[runs.length - 1];
+  const saved = activeRun ?? (search.run ? runs.find(run => run.id === search.run) : runs[runs.length - 1]);
   const catalog = useQuery({ ...methodCardsQuery(), enabled: !saved && !loadingRuns });
   if (loadingRuns) return <span className="muted">读取执行来源中</span>;
   if (runError) return <span className="field-error">执行来源读取失败</span>;
@@ -61,7 +62,7 @@ function Groups({ groups }: { groups: PropertyGroup[] }) {
  * 工作窗口右侧检查器：所选对象（截面中的电缆、排管、介质，或结果表中的候选）在上，
  * 工况始终可改，计算方法在最下。字段直接编辑，进入同一份模型草稿。
  */
-export function WorkbenchInspector({ view = "input", onView, methodPanel, agentPanel, relationPanel, document, historical, selection, candidate, method }: {
+export function WorkbenchInspector({ view = "input", onView, methodPanel, agentPanel, relationPanel, document, historical, selection, candidate, method, activeRun }: {
   /** 右侧“改输入”分两页：输入（所选对象、工况）与方法（方法参数、问询条件、扫描设置）。 */
   view?: "input" | "method" | "agent";
   onView?: (view: "input" | "method" | "agent") => void;
@@ -75,13 +76,31 @@ export function WorkbenchInspector({ view = "input", onView, methodPanel, agentP
   candidate?: { title: string; groups: PropertyGroup[] };
   method: { name: string; version: string; hpc: boolean; kind: string; run: string };
   demo: boolean;
+  activeRun?: Record<string, unknown>;
 }) {
   const [layers, setLayers] = useState(false);
   const [relations,setRelations]=useState(false);
+  const [openGroups, setOpenGroups] = useState<string[]>(["conditions"]);
   const hash=useLocation({select:location=>location.hash});
   const [section,setSection]=useState(false);
   const [sectionTab,setSectionTab]=useState('coordinates');
   useEffect(()=>{if(hash==='edit-model' && document && !historical)setSection(true);},[hash,!!document,historical]);
+  useEffect(() => {
+    const onFocusField = (event: Event) => {
+      const path = text(optionalRecord((event as CustomEvent).detail).path);
+      if (!path) return;
+      if (/(?:\/load_cases\/|load_cases\.|materials[/.][^\s]*soil|\/sections\/[^/]+\/medium\/|\/criteria\/)/i.test(path)) {
+        setOpenGroups(prev => prev.includes("conditions") ? prev : [...prev, "conditions"]);
+      } else if (/(?:\/cable_types\/[^/]+\/rating\/|cable_types\.[^.]+\.rating\.)/.test(path)) {
+        setOpenGroups(prev => prev.includes("cable-rating") ? prev : [...prev, "cable-rating"]);
+      } else if (/(?:\/cable_types\/|cable_types\.|\/materials\/|materials\.)/.test(path)) {
+        setOpenGroups(prev => prev.includes("cable-rating") ? prev : [...prev, "cable-rating"]);
+        setLayers(true);
+      }
+    };
+    window.addEventListener("cablesim:focus-field", onFocusField);
+    return () => window.removeEventListener("cablesim:focus-field", onFocusField);
+  }, []);
   return <aside className="workbench-inspector study-inspector" aria-label="属性">
     {(methodPanel || agentPanel) && <div className="inspector-switch" role="tablist" aria-label="属性分页">
       {inspectorViews.filter(item => item.id === 'input' || item.id === 'method' && methodPanel || item.id === 'agent' && agentPanel).map(item =>
@@ -98,12 +117,75 @@ export function WorkbenchInspector({ view = "input", onView, methodPanel, agentP
       <summary title={`${method.name} ${method.version} · ${method.run}`}>{method.kind || '本次计算'}<span className="muted">方法信息</span></summary>
       <dl className="inspector-list">
         <div title={`${method.name} ${method.version} · ${method.run}`}><dt>方法</dt><dd>{method.name} {method.version}</dd></div>
-        <div><dt>运行位置</dt><dd><StudySolverLocation /></dd></div>
+        <div><dt>状态</dt><dd>{method.run}</dd></div>
+        <div><dt>运行位置</dt><dd><StudySolverLocation activeRun={activeRun} /></dd></div>
       </dl>
     </details>
-    {document && <Block icon="object/conditions" title="工况" id="inspector-conditions">
-      <div className="inspector-conditions"><ConditionsInputs document={document} historical={historical} tab="inputs" onSelect={() => {}} /></div>
-    </Block>}
+    {document && (
+      <Accordion
+        type="multiple"
+        value={openGroups}
+        onValueChange={setOpenGroups}
+        className="inspector-input-accordion"
+      >
+        <AccordionItem value="conditions" id="inspector-conditions">
+          <AccordionTrigger className="inspector-accordion-trigger">工况</AccordionTrigger>
+          <AccordionContent forceMount aria-label="工况">
+            <div className="inspector-conditions">
+              <ConditionsInputs document={document} historical={historical} tab="inputs" onSelect={() => {}} />
+            </div>
+          </AccordionContent>
+        </AccordionItem>
+        {document.cable_types.length > 0 && (
+          <AccordionItem value="cable-rating" id="inspector-cable-rating">
+            <AccordionTrigger className="inspector-accordion-trigger">型号额定参数</AccordionTrigger>
+            <AccordionContent forceMount aria-label="型号额定参数">
+              <div className="inspector-fields inspector-cable-fields">
+                {document.cable_types.flatMap((cable) => [
+                  <DomainNumber
+                    key={cable.id + "/u0"}
+                    document={document}
+                    scope="cable"
+                    readOnly={historical}
+                    spec={{
+                      path: pointer("cable_types", cable.id, "rating", "u0"),
+                      label: entityLabel(document, cable.id) + " · U₀",
+                      unit: "kV",
+                      scale: 0.001,
+                      precision: 1,
+                      min: 0,
+                      required: true,
+                    }}
+                  />,
+                  <DomainNumber
+                    key={cable.id + "/temperature"}
+                    document={document}
+                    scope="cable"
+                    readOnly={historical}
+                    spec={{
+                      path: pointer(
+                        "cable_types",
+                        cable.id,
+                        "rating",
+                        "max_conductor_temperature",
+                        "normal",
+                      ),
+                      label: "导体正常温限",
+                      unit: "°C",
+                      offset: -273.15,
+                      precision: 1,
+                      min: -273.15,
+                      minExclusive: true,
+                      required: true,
+                    }}
+                  />,
+                ])}
+              </div>
+            </AccordionContent>
+          </AccordionItem>
+        )}
+      </Accordion>
+    )}
     {/* 没有领域模型的研究仍可配置方法工况。 */}
     {!document && <div className="inspector-conditions"><StudyCrossingInputs historical={historical} /></div>}
     {document && <div className="inspector-layers"><span>敷设参数</span><Button size="compact" variant="ghost" onClick={() => setSection(true)}>{historical?'查看':'编辑'}</Button></div>}

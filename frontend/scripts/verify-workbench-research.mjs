@@ -167,6 +167,12 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
     await page.getByRole('button', { name: '建立研究', exact: true }).first().click();
     await page.waitForURL(/\/studies\/[^/?]+\/ampacity\/results/);
     await expect(page.getByRole('button', { name: '预检并运行', exact: true })).toBeVisible();
+    const flowBar = page.getByRole('navigation', { name: '研究流程步骤', exact: true });
+    await expect(flowBar).toBeVisible();
+    for (const stepLabel of ['型号', '敷设截面', '工况', '计算', '交付']) {
+      await expect(flowBar.getByRole('button', { name: new RegExp('^' + stepLabel) })).toBeVisible();
+    }
+    check('研究页顶部显示型号→敷设截面→工况→计算→交付五步流程条', true);
     const treeName = page.locator('.project-explorer .explorer-study-name b').filter({ hasText: tag });
     await expect(treeName).toBeVisible();
     check('工程树显示完整研究名称', await treeName.evaluate(node => node.scrollWidth <= node.clientWidth + 1
@@ -426,6 +432,12 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
     await expect(conclusion).toBeVisible();
     await expect(conclusion).toContainText(/允许|载流量/);
     await expect(conclusion).toContainText(/最热|温限/);
+    const nextSteps = page.getByRole('navigation', { name: '下一步操作', exact: true });
+    await expect(nextSteps).toBeVisible();
+    for (const actionName of ['出计算书', '参数扫描', '对比运行']) {
+      await expect(nextSteps.getByRole('button', { name: actionName, exact: true })).toBeVisible();
+    }
+    check('计算完成后结果区下方提供出计算书、参数扫描、对比运行下一步操作', true);
   });
   await independent('05-temperature-and-loss-details', async () => {
     for (const [label, shot] of [['温度与电流', '05-layer-temperatures'], ['损耗', '05-losses']]) {
@@ -469,10 +481,24 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
     const preserved = await api(prefix + '/runs/' + first.id);
     expect(preserved.input_digest).toBe(first.input_digest);
     expect(second.input_digest).not.toBe(first.input_digest);
+    // 验证切换到历史第 1 次运行时：顶栏、结果区快照摘要与回到最新单一来源联动
+    await page.getByRole('button', { name: '运行记录', exact: true }).click();
+    const drawer = page.getByRole('dialog', { name: '运行记录', exact: true });
+    await expect(drawer).toBeVisible();
+    await drawer.getByRole('button', { name: /第\s*1\s*次运行|运行\s*1/ }).first().click();
+    await page.waitForURL(next => next.searchParams.get('run') === first.id);
+    await expect(page.locator('.topbar-history-banner')).toContainText('正在查看第 1 次运行（历史）');
+    await expect(page.getByRole('region', { name: '历史运行输入快照', exact: true })).toContainText('0.8');
+    await page.locator('.topbar-history-banner').getByRole('button', { name: '回到最新', exact: true }).click();
+    await page.waitForURL(next => !next.searchParams.get('run'));
+    await expect(page.locator('.topbar-history-banner')).toHaveCount(0);
+    check('历史运行顶栏提示、输入快照摘要与回到最新保持单一运行身份', true);
   });
   const resultUrl = page.url();
   await independent('07-compare-saved-runs', async () => {
     await choose('分析', '方法对比');
+    await expect(page.getByRole('region', { name: '比较已有运行', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: '运行方法校核', exact: true })).toBeVisible();
     const table = page.getByRole('table', { name: '可比较运行', exact: true });
     await expect(table).toBeVisible();
     const choices = table.getByRole('checkbox');

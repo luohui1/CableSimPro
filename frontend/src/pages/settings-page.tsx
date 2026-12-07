@@ -224,6 +224,7 @@ export function SettingsPage() {
   const [aiState, setAiState] = useState<AiEditState>('loading');
   const profile = useHpcProfile(current === 'compute');
   const [reducedMotion, setReducedMotion] = useState(preferences().reducedMotion);
+  const [studyGuide, setStudyGuide] = useState(preferences().studyGuide !== false);
   const [restore, setRestore] = useState<Backup | null>(null);
   const health = useQuery({ queryKey: ["host-health"], queryFn: async ({ signal }) => record(await responseData(api.GET("/api/health", { signal })), "平台状态"), retry: false });
   const catalog = useQuery({ queryKey: ["method-catalog"], queryFn: ({ signal }) => methodCatalog(signal) });
@@ -240,10 +241,11 @@ export function SettingsPage() {
 
   const go = (section: SectionId) => void navigate({ to: "/settings", search: { theme, section }, replace: true });
   const setTheme = (next: "light" | "dark") => {
-    savePreferences({ theme: next, reducedMotion });
+    savePreferences({ theme: next, reducedMotion, studyGuide });
     void navigate({ to: "/settings", search: { theme: next, section: current }, replace: true });
   };
-  const setMotion = (next: boolean) => { setReducedMotion(next); savePreferences({ theme, reducedMotion: next }); };
+  const setMotion = (next: boolean) => { setReducedMotion(next); savePreferences({ theme, reducedMotion: next, studyGuide }); };
+  const setGuide = (next: boolean) => { setStudyGuide(next); savePreferences({ theme, reducedMotion, studyGuide: next }); };
   const plugins = (catalog.data || []).map(optionalRecord);
   const capabilities = plugins.flatMap(plugin => (Array.isArray(plugin.capabilities) ? plugin.capabilities : []).map(value => ({ plugin, capability: optionalRecord(value) as SolverCapability & { title?: string } })));
   const groups = [
@@ -270,6 +272,7 @@ export function SettingsPage() {
                 </ToggleGroup>
               </Row>
               <Row label="减少动态" hint="关闭过渡与数值滚动动画"><Switch checked={reducedMotion} onCheckedChange={setMotion} aria-label="减少动态" /></Row>
+              <Row label="研究上手引导" hint="首次进入尚未运行的研究时显示三步开始提示"><Switch checked={studyGuide} onCheckedChange={setGuide} aria-label="研究上手引导" /></Row>
             </div>
             <h3 className="settings-subhead">单位与数值</h3>
             <p className="muted">保存与计算一律使用 SI；界面按物理量换算成工程单位显示，悬停可看完整精度。</p>
