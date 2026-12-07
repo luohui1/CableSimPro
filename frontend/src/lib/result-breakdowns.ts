@@ -15,6 +15,7 @@ export type ThermalSegment = {
   label: string;
   shortLabel: string;
   value: number | null;
+  singleCableValue?: number | null;
   note?: string;
 };
 
@@ -93,6 +94,9 @@ export function extractResultBreakdowns(
   }
 
   // 1. Thermal Resistance Breakdown (T1 - T4, unit K*m/W)
+  // Prefer the exact T4 substituted into the IEC 60287 formula (rating_components.t4_k_m_w,
+  // which includes mutual heating) when present, while retaining single-cable external T4
+  // in hover details so engineers can inspect both values side by side.
   const resT1 = focusEntity ? lookupAvailable('thermal_resistance.insulation', focusEntity) : null;
   const resT2 = focusEntity ? lookupAvailable('x-cablesim.iec60287.thermal_resistance.bedding', focusEntity) : null;
   const resT3 = focusEntity ? lookupAvailable('thermal_resistance.oversheath', focusEntity) : null;
@@ -100,12 +104,56 @@ export function extractResultBreakdowns(
   const resDuctAir = focusEntity ? lookupAvailable('x-cablesim.iec60287.thermal_resistance.duct_air', focusEntity) : null;
   const resDuctWall = focusEntity ? lookupAvailable('x-cablesim.iec60287.thermal_resistance.duct_wall', focusEntity) : null;
 
+  const hasDuct = (resDuctAir !== null && resDuctAir > 0) || (resDuctWall !== null && resDuctWall > 0);
+  const singleCableT4 = resExt !== null ? resExt + (resDuctAir ?? 0) + (resDuctWall ?? 0) : null;
+
+  const rcT1 = numeric(ratingComponents.t1_k_m_w);
+  const rcT2 = numeric(ratingComponents.t2_k_m_w);
+  const rcT3 = numeric(ratingComponents.t3_k_m_w);
+  const rcT4 = numeric(ratingComponents.t4_k_m_w);
+
   let thermal: ThermalBreakdown;
-  if (resT1 !== null && resT3 !== null && resExt !== null) {
-    const hasDuct = (resDuctAir !== null && resDuctAir > 0) || (resDuctWall !== null && resDuctWall > 0);
-    const t4Total = resExt + (resDuctAir ?? 0) + (resDuctWall ?? 0);
-    const t2Val = resT2 !== null ? resT2 : numeric(ratingComponents.t2_k_m_w) === 0 ? 0 : null;
-    const total = resT1 + (t2Val ?? 0) + resT3 + t4Total;
+  if (rcT4 !== null && (rcT1 ?? resT1) !== null && (rcT3 ?? resT3) !== null) {
+    const cT1 = (rcT1 ?? resT1)!;
+    const cT2 = rcT2 ?? resT2;
+    const cT3 = (rcT3 ?? resT3)!;
+    const cT4 = rcT4;
+    const total = cT1 + (cT2 ?? 0) + cT3 + cT4;
+    const t4Note =
+      singleCableT4 !== null
+        ? `公式代入 T4（含互热）：${cT4.toFixed(3)} K·m/W · 单根外部 T4：${singleCableT4.toFixed(3)} K·m/W`
+        : '公式实际代入外部热阻（含互热）';
+    thermal =
+      total > 0
+        ? {
+            available: true,
+            entity: focusEntity || text(ratingComponents.phase),
+            basis: '额定工况',
+            total,
+            segments: [
+              { id: 't1', shortLabel: 'T1', label: 'T1 绝缘', value: cT1 },
+              {
+                id: 't2',
+                shortLabel: 'T2',
+                label: 'T2 内衬',
+                value: cT2,
+                note: cT2 === 0 ? '无铠装内衬' : cT2 === null ? '无内衬层' : undefined,
+              },
+              { id: 't3', shortLabel: 'T3', label: 'T3 外护套', value: cT3 },
+              {
+                id: 't4',
+                shortLabel: 'T4',
+                label: 'T4 外部（含互热）',
+                value: cT4,
+                singleCableValue: singleCableT4,
+                note: t4Note,
+              },
+            ],
+          }
+        : { available: false, missing: ['有效非零热阻 T1–T4'] };
+  } else if (resT1 !== null && resT3 !== null && singleCableT4 !== null) {
+    const t2Val = resT2 !== null ? resT2 : rcT2 === 0 ? 0 : null;
+    const total = resT1 + (t2Val ?? 0) + resT3 + singleCableT4;
     const hasOperatingCase = rawResults.some(
       (r) => text(r.entity) === focusEntity && text(r.key) === 'thermal_resistance.insulation' && text(r.case) === 'operating',
     );
@@ -130,48 +178,18 @@ export function extractResultBreakdowns(
                 id: 't4',
                 shortLabel: 'T4',
                 label: 'T4 外部',
-                value: t4Total,
-                note: hasDuct ? '含管内空气、管壁与土壤' : '周围介质自热阻',
+                value: singleCableT4,
+                singleCableValue: singleCableT4,
+                note: hasDuct ? '单根外部热阻（含管内空气、管壁与土壤）' : '单根周围介质自热阻',
               },
-            ],
-          }
-        : { available: false, missing: ['有效非零热阻 T1–T4'] };
-  } else if (
-    numeric(ratingComponents.t1_k_m_w) !== null &&
-    numeric(ratingComponents.t3_k_m_w) !== null &&
-    numeric(ratingComponents.t4_k_m_w) !== null
-  ) {
-    const cT1 = numeric(ratingComponents.t1_k_m_w)!;
-    const cT2 = numeric(ratingComponents.t2_k_m_w);
-    const cT3 = numeric(ratingComponents.t3_k_m_w)!;
-    const cT4 = numeric(ratingComponents.t4_k_m_w)!;
-    const total = cT1 + (cT2 ?? 0) + cT3 + cT4;
-    thermal =
-      total > 0
-        ? {
-            available: true,
-            entity: focusEntity || text(ratingComponents.phase),
-            basis: '额定工况',
-            total,
-            segments: [
-              { id: 't1', shortLabel: 'T1', label: 'T1 绝缘', value: cT1 },
-              {
-                id: 't2',
-                shortLabel: 'T2',
-                label: 'T2 内衬',
-                value: cT2,
-                note: cT2 === 0 ? '无铠装内衬' : cT2 === null ? '未输出' : undefined,
-              },
-              { id: 't3', shortLabel: 'T3', label: 'T3 外护套', value: cT3 },
-              { id: 't4', shortLabel: 'T4', label: 'T4 外部', value: cT4 },
             ],
           }
         : { available: false, missing: ['有效非零热阻 T1–T4'] };
   } else {
     const missing: string[] = [];
-    if (resT1 === null) missing.push('T1 绝缘热阻');
-    if (resT3 === null) missing.push('T3 外护套热阻');
-    if (resExt === null) missing.push('T4 外部热阻');
+    if (resT1 === null && rcT1 === null) missing.push('T1 绝缘热阻');
+    if (resT3 === null && rcT3 === null) missing.push('T3 外护套热阻');
+    if (resExt === null && rcT4 === null) missing.push('T4 外部热阻');
     thermal = {
       available: false,
       missing,
@@ -179,22 +197,21 @@ export function extractResultBreakdowns(
     };
   }
 
-  // 2. Losses Breakdown (导体 / 介质 / 护套 / 铠装, unit W/m)
+  // 2. Losses Breakdown (导体 / 护套 / 介质 / 铠装, unit W/m)
   const wConductor = focusEntity ? lookupAvailable('losses.conductor', focusEntity) : null;
   const wDielectric = focusEntity ? lookupAvailable('losses.dielectric', focusEntity) : null;
   const wSheath = focusEntity ? lookupAvailable('losses.sheath', focusEntity) : null;
   const wArmour =
     (focusEntity ? lookupAvailable('x-cablesim.iec60287.losses.armour', focusEntity) : null) ??
     lookupAvailable('x-cablesim.iec60287.losses.armour', '');
-  const wTotal = focusEntity ? lookupAvailable('losses.total', focusEntity) : null;
 
   let losses: LossBreakdown;
   if (wConductor !== null && wDielectric !== null && wSheath !== null) {
     const armourExplicitZero = wArmour === null && numeric(ratingComponents.lambda2) === 0;
     const armourVal = wArmour !== null ? wArmour : armourExplicitZero ? 0 : null;
-    const computedSum = wConductor + wDielectric + wSheath + (armourVal ?? 0);
-    const total = wTotal ?? computedSum;
-    const maxItem = Math.max(wConductor, wDielectric, wSheath, armourVal ?? 0, 1e-6);
+    // Recalculate Σ strictly from the items plotted in the chart.
+    const total = wConductor + wSheath + wDielectric + (armourVal ?? 0);
+    const maxItem = Math.max(wConductor, wSheath, wDielectric, armourVal ?? 0, 1e-6);
     const hasOperatingLoss = rawResults.some(
       (r) => text(r.entity) === focusEntity && text(r.key) === 'losses.conductor' && text(r.case) === 'operating',
     );
@@ -206,8 +223,8 @@ export function extractResultBreakdowns(
       maxItem,
       items: [
         { id: 'conductor', label: '导体', value: wConductor },
-        { id: 'dielectric', label: '介质', value: wDielectric },
         { id: 'sheath', label: '护套', value: wSheath },
+        { id: 'dielectric', label: '介质', value: wDielectric },
         {
           id: 'armour',
           label: '铠装',

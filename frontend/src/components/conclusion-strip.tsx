@@ -4,8 +4,6 @@ import { engineeringQuantity, formatNumber } from '@/lib/format';
 import { displayText } from '@/lib/display-names';
 import '../styles/conclusion-strip.css';
 
-export type ConclusionCardTone = 'pass' | 'limited' | 'refused' | 'neutral';
-
 export type ConclusionStripMetric = {
   id?: string;
   label: string;
@@ -17,18 +15,11 @@ export type ConclusionStripMetric = {
   quantity?: string;
   precision?: number;
   primary?: boolean;
-  tone?: ConclusionCardTone;
-  statusLabel?: string;
+  /** Shown as a compact red dot + text on the primary card only when over limit. */
+  alertText?: string;
 };
 
-const TONE_LABELS: Record<ConclusionCardTone, string> = {
-  pass: '合格',
-  limited: '受限',
-  refused: '拒算',
-  neutral: '记录',
-};
-
-/** Compact, read-only presentation of a saved headline and its key values (§5 & WP7). */
+/** Compact, read-only presentation of a saved headline and its key values (§5 & WP8). */
 export function ConclusionStrip({
   conclusion,
   metrics,
@@ -60,21 +51,24 @@ export function ConclusionStrip({
         <dl className="conclusion-strip-metrics conclusion-kpi-grid">
           {metrics.map((metric) => {
             const available = metric.value != null && Number.isFinite(metric.value);
-            const unit = metric.quantity
+            const unit = metric.quantity && metric.precision === undefined
               ? engineeringQuantity(metric.quantity, metric.value ?? null, metric.unit || '').unit
               : metric.unit;
-            const tone = metric.tone ?? 'neutral';
-            const badgeText = metric.statusLabel ?? (tone !== 'neutral' ? TONE_LABELS[tone] : undefined);
             return (
               <div
                 key={metric.id || metric.label}
                 className="conclusion-kpi-card"
-                data-tone={tone}
                 data-primary={metric.primary ? 'true' : undefined}
+                data-alert={metric.primary && metric.alertText ? 'true' : undefined}
               >
                 <div className="conclusion-kpi-head">
                   <dt title={metric.label}>{metric.label}</dt>
-                  {badgeText && <span className="conclusion-kpi-status">{badgeText}</span>}
+                  {metric.primary && metric.alertText && (
+                    <span className="conclusion-kpi-alert" role="status">
+                      <span className="conclusion-kpi-alert-dot" aria-hidden="true" />
+                      {metric.alertText}
+                    </span>
+                  )}
                 </div>
                 <dd className="conclusion-kpi-body">
                   {metric.textValue !== undefined ? (
@@ -88,7 +82,7 @@ export function ConclusionStrip({
                         data-conclusion-part={metric.primary ? 'primary-value' : 'value'}
                         data-numeric="true"
                       >
-                        {metric.quantity ? (
+                        {metric.quantity && metric.precision === undefined ? (
                           <EngineeringValue
                             quantity={metric.quantity}
                             value={metric.value ?? null}

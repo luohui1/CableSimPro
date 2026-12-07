@@ -11,9 +11,12 @@
   gap: var(--space-3);
   min-width: 0;
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-input);
-  background: var(--panel);
+  border: 1px solid var(--card-glass-border);
+  border-radius: var(--radius-surface);
+  background: var(--card-glass-bg);
+  backdrop-filter: var(--card-glass-backdrop);
+  -webkit-backdrop-filter: var(--card-glass-backdrop);
+  box-shadow: var(--card-glass-shadow);
 }
 
 .result-breakdown-head {
@@ -33,22 +36,26 @@
 }
 
 .result-breakdown-meta {
-  display: inline-flex;
+  display: flex;
   align-items: baseline;
+  justify-content: flex-end;
   gap: var(--space-2);
   min-width: 0;
+  max-width: 100%;
   font-size: var(--text-caption);
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
-.result-breakdown-meta > span:first-child {
+.result-breakdown-subtitle {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .result-breakdown-total {
+  flex: none;
   font-weight: var(--weight-strong);
   color: var(--text);
   white-space: nowrap;
@@ -57,10 +64,10 @@
 .thermal-stack-svg {
   display: block;
   width: 100%;
-  height: var(--space-4);
-  border-radius: var(--radius-input);
+  height: var(--space-3);
+  border-radius: var(--radius-pill);
   overflow: hidden;
-  background: var(--fill);
+  background: var(--card-glass-inset);
 }
 
 .thermal-seg-t1 {
@@ -102,7 +109,13 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  min-width: 0;
   color: var(--text-secondary);
+}
+
+.thermal-legend-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -110,7 +123,7 @@
   display: inline-block;
   width: var(--space-2);
   height: var(--space-2);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-input);
   flex: none;
 }
 
@@ -131,13 +144,14 @@
 }
 
 .thermal-legend-val {
+  flex: none;
   color: var(--text);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .thermal-legend-val.is-muted {
-  color: var(--text-weak);
+  color: var(--text-secondary);
 }
 
 .loss-bars-list {
@@ -169,11 +183,11 @@
   height: var(--space-2);
   border-radius: var(--radius-pill);
   overflow: hidden;
-  background: var(--fill);
+  background: var(--card-glass-inset);
 }
 
 .loss-bar-track {
-  fill: var(--fill);
+  fill: var(--card-glass-inset);
 }
 
 .loss-bar-conductor {
@@ -200,17 +214,30 @@
 }
 
 .loss-bars-value.is-muted {
-  color: var(--text-weak);
+  color: var(--text-secondary);
 }
 
 .result-breakdown-missing {
   margin: 0;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-input);
-  background: var(--fill);
+  background: var(--card-glass-inset);
   color: var(--text-secondary);
   font-size: var(--text-caption);
   line-height: 1.5;
+}
+
+@media (max-width: 1450px) {
+  .result-breakdown-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-1);
+  }
+
+  .result-breakdown-meta {
+    justify-content: space-between;
+    width: 100%;
+  }
 }
 
 @media (max-width: 1080px) {

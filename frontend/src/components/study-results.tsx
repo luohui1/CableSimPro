@@ -22,7 +22,7 @@ import { SourceBadge } from "./source-badge";
 import { EmptyState } from "./states";
 import { StudyErrorState as ErrorState } from "./study-error-state";
 import { Toolbar } from "./toolbar";
-import { ConclusionStrip, type ConclusionCardTone, type ConclusionStripMetric } from "./conclusion-strip";
+import { ConclusionStrip, type ConclusionStripMetric } from "./conclusion-strip";
 import { EngineeringValue } from "./engineering-value";
 import type { InputSelection } from "./study-inputs";
 import "./study-results.css";
@@ -54,19 +54,32 @@ function ResultBreakdownsView({
   const { thermal, losses } = extractResultBreakdowns(selectedCase, preferredEntity);
   const BAR_W = 480;
 
+  const thermalEntity = thermal.available
+    ? savedEntityLabel(run, caseId, thermal.entity) || thermal.entity
+    : "";
+  const thermalSubtitle = thermal.available ? `${thermalEntity} · ${thermal.basis}` : "";
+  const thermalTotal = thermal.available ? `Σ ${formatNumber(thermal.total, 3)} K·m/W` : "";
+
+  const lossEntity = losses.available
+    ? savedEntityLabel(run, caseId, losses.entity) || losses.entity
+    : "";
+  const lossSubtitle = losses.available ? `${lossEntity} · ${losses.basis}` : "";
+  const lossTotal = losses.available ? `Σ ${formatNumber(losses.total, 2)} W/m` : "";
+
   return (
     <section className="result-breakdowns-grid" aria-label="热阻与损耗分解">
       <article className="result-breakdown-card" aria-label="热阻分解">
         <header className="result-breakdown-head">
           <h3>热阻分解 T1–T4</h3>
           {thermal.available && (
-            <span className="result-breakdown-meta">
-              <span title={savedEntityLabel(run, caseId, thermal.entity)}>
-                {savedEntityLabel(run, caseId, thermal.entity) || thermal.entity} · {thermal.basis}
+            <span
+              className="result-breakdown-meta"
+              title={`${thermalSubtitle} · ${thermalTotal}`}
+            >
+              <span className="result-breakdown-subtitle" title={thermalSubtitle}>
+                {thermalSubtitle}
               </span>
-              <span className="result-breakdown-total">
-                Σ {formatNumber(thermal.total, 3)} K·m/W
-              </span>
+              <span className="result-breakdown-total">{thermalTotal}</span>
             </span>
           )}
         </header>
@@ -74,7 +87,7 @@ function ResultBreakdownsView({
           <>
             <svg
               className="thermal-stack-svg"
-              viewBox={`0 0 ${BAR_W} 16`}
+              viewBox={`0 0 ${BAR_W} 14`}
               preserveAspectRatio="none"
               role="img"
               aria-label={`热阻分解 T1 至 T4，总计 ${formatNumber(thermal.total, 3)} K·m/W`}
@@ -89,16 +102,20 @@ function ResultBreakdownsView({
                   const x = cursor;
                   cursor += rawWidth;
                   const share = ((seg.value! / thermal.total) * 100).toFixed(1);
+                  const hoverTitle =
+                    seg.id === "t4" && seg.singleCableValue != null
+                      ? `${seg.label}（${share}%） · ${seg.note}`
+                      : `${seg.label}：${formatNumber(seg.value, 3)} K·m/W（${share}%）${seg.note ? " · " + seg.note : ""}`;
                   return (
                     <rect
                       key={seg.id}
                       x={x}
                       y={0}
                       width={segWidth}
-                      height={16}
+                      height={14}
                       className={`thermal-seg-${seg.id}`}
                     >
-                      <title>{`${seg.label}：${formatNumber(seg.value, 3)} K·m/W（${share}%）${seg.note ? " · " + seg.note : ""}`}</title>
+                      <title>{hoverTitle}</title>
                     </rect>
                   );
                 });
@@ -106,15 +123,23 @@ function ResultBreakdownsView({
             </svg>
             <ul className="thermal-stack-legend">
               {thermal.segments.map((seg) => (
-                <li key={seg.id} title={seg.note}>
+                <li
+                  key={seg.id}
+                  title={
+                    seg.note ||
+                    (seg.value !== null
+                      ? `${seg.label}：${formatNumber(seg.value, 3)} K·m/W`
+                      : seg.label)
+                  }
+                >
                   <span className="thermal-legend-name">
                     <span className={`thermal-swatch is-${seg.id}`} aria-hidden="true" />
-                    {seg.label}
+                    <span className="thermal-legend-text">{seg.label}</span>
                   </span>
                   <span className={`thermal-legend-val${seg.value === null ? " is-muted" : ""}`}>
                     {seg.value === null
                       ? seg.note || "未输出"
-                      : `${formatNumber(seg.value, 3)} K·m/W`}
+                      : formatNumber(seg.value, 3)}
                   </span>
                 </li>
               ))}
@@ -132,13 +157,14 @@ function ResultBreakdownsView({
         <header className="result-breakdown-head">
           <h3>损耗分解</h3>
           {losses.available && (
-            <span className="result-breakdown-meta">
-              <span title={savedEntityLabel(run, caseId, losses.entity)}>
-                {savedEntityLabel(run, caseId, losses.entity) || losses.entity} · {losses.basis}
+            <span
+              className="result-breakdown-meta"
+              title={`${lossSubtitle} · ${lossTotal}`}
+            >
+              <span className="result-breakdown-subtitle" title={lossSubtitle}>
+                {lossSubtitle}
               </span>
-              <span className="result-breakdown-total">
-                Σ {formatNumber(losses.total, 2)} W/m
-              </span>
+              <span className="result-breakdown-total">{lossTotal}</span>
             </span>
           )}
         </header>
@@ -150,7 +176,16 @@ function ResultBreakdownsView({
                   ? Math.max(2, (item.value / losses.maxItem) * BAR_W)
                   : 0;
               return (
-                <li key={item.id} className="loss-bars-row" title={item.note}>
+                <li
+                  key={item.id}
+                  className="loss-bars-row"
+                  title={
+                    item.note ||
+                    (item.value !== null
+                      ? `${item.label}损耗：${formatNumber(item.value, 2)} W/m`
+                      : item.label)
+                  }
+                >
                   <span className="loss-bars-label">{item.label}</span>
                   <svg
                     className="loss-bar-svg"
@@ -365,95 +400,100 @@ export function StudyResults({
     temperatureChecks.some((goal) => goal.verdict === "not_satisfied");
   const operatingErrorMsg = text(optionalRecord(optionalRecord(trace?.operating).error).message);
 
-  // Card 1: 允许电流 (A, 主值最大号)
+  const focusEntity = limitingCable || text(operating?.entity) || hottest?.entityId;
+
+  // Card 1 (Primary): 允许电流
   const effectiveAmpacity = !noRating && rating ? rating : simultaneous ?? undefined;
-  const currentTone: ConclusionCardTone = noRating && !simultaneous
-    ? operatingTask
-      ? "limited"
-      : "refused"
-    : !effectiveAmpacity || effectiveAmpacity.value === null
-      ? operatingTask
-        ? "limited"
-        : "refused"
-      : ampacityGoal?.verdict === "not_satisfied" || !!crossing || noRating
-        ? "limited"
-        : "pass";
+  const ampacityVal = effectiveAmpacity?.value ?? null;
+  const loadCurrent =
+    load ??
+    rows.find(
+      (row) =>
+        row.key === "x-cablesim.iec60287.current" &&
+        row.value !== null &&
+        (!focusEntity || row.entityId === focusEntity),
+    )?.value ??
+    (ampacityGoal?.source === "共享负荷工况" ? numeric(ampacityGoal?.target) : null);
+
+  const formatLoadAmp = (val: number) =>
+    Math.abs(val - Math.round(val)) < 0.05
+      ? `${formatNumber(val, 0)} A`
+      : `${formatNumber(val, 1)} A`;
+
+  const ratingPhase = text(optionalRecord(trace?.rating_components).phase);
+  const limitingEntityText = limitingCable
+    ? savedEntityLabel(run, text(selected.case_id), limitingCable)
+    : hottest
+      ? hottest.entity
+      : rating && ratingPhase
+        ? `${rating.entity} · ${ratingPhase}`
+        : "";
+
+  const loadRatioPct =
+    loadCurrent !== null && ampacityVal !== null && ampacityVal > 0
+      ? Math.round((loadCurrent / ampacityVal) * 100)
+      : null;
+
+  const primaryLabel =
+    limit !== null
+      ? `允许电流 · 导体温限 ${Number((limit - 273.15).toFixed(1))} °C`
+      : "允许电流";
+
+  const primarySubParts = [
+    noRating && simultaneous ? "单回条件上限拒算（全回等负荷）" : "",
+    limitingEntityText ? `由 ${limitingEntityText} 先到温限` : "",
+    loadCurrent !== null ? `当前负荷 ${formatLoadAmp(loadCurrent)}` : "",
+    loadRatioPct !== null ? `负荷率 ${loadRatioPct}%` : "",
+  ].filter(Boolean);
+
   const currentSublabel = crossing
     ? `降额前 ${show("ampacity", numeric(crossing.baseline_current_a), "A")} · 系数 ${formatNumber(numeric(crossing.derating_factor), 3)}`
-    : noRating && simultaneous
-      ? `单回条件上限拒算 · 显示全回等负荷值`
-      : noRating
-        ? rating?.reason || "未求得正允许电流"
-        : limit !== null
-          ? `温限 ${show("temperature_limit", limit, "K")}${simultaneous && simultaneous.value !== rating?.value ? ` · 同时额定 ${show("ampacity", simultaneous.value, simultaneous.unit)}` : ""}`
-          : effectiveAmpacity?.conditionLabel
-            ? displayName(effectiveAmpacity.conditionLabel)
-            : undefined;
+    : noRating && !simultaneous
+      ? rating?.reason || "未求得正允许电流"
+      : primarySubParts.length > 0
+        ? primarySubParts.join(" · ")
+        : effectiveAmpacity?.conditionLabel
+          ? displayName(effectiveAmpacity.conditionLabel)
+          : undefined;
 
-  // Card 2: 导体最高温度 (°C)
-  const tempTone: ConclusionCardTone = !hottest
-    ? operatingErrorMsg
-      ? "refused"
-      : "limited"
-    : tempOverLimit
-      ? "limited"
-      : "pass";
-  const tempSublabel = !hottest
-    ? operatingErrorMsg || "未提供运行温度"
-    : load !== null
-      ? `负荷 ${show("current", load, "A")} · ${hottest.entity}`
-      : `${hottest.entity} · 额定温限`;
+  const ampacityBelowLoad =
+    (ampacityVal !== null && loadCurrent !== null && ampacityVal < loadCurrent) ||
+    ampacityGoal?.verdict === "not_satisfied";
+  const primaryAlertText = tempOverLimit
+    ? "温度超限"
+    : ampacityBelowLoad
+      ? "低于运行负荷"
+      : undefined;
 
-  // Card 3: 距温限余量 (K)
-  const marginTone: ConclusionCardTone =
-    margin === null
-      ? operatingErrorMsg
-        ? "refused"
-        : "limited"
-      : margin < 0
-        ? "limited"
-        : "pass";
-  const marginSublabel =
-    margin === null
-      ? text(temperatureGoal?.reason) || "未输出运行温限余量"
-      : limit !== null
-        ? `允许上限 ${show("temperature_limit", limit, "K")}`
-        : "相对导体允许温限";
-
-  // Card 4: 限制回路 / 相
-  const ratingPhase = text(optionalRecord(trace?.rating_components).phase);
-  const limitingText = limitingCable
-    ? savedEntityLabel(run, text(selected.case_id), limitingCable)
-    : rating && ratingPhase
-      ? `${rating.entity} · ${ratingPhase}`
-      : hottest
-        ? hottest.entity
-        : "—";
-  const limitingTone: ConclusionCardTone =
-    noRating && !simultaneous && !operatingTask
-      ? "refused"
-      : limitingCable || tempOverLimit
-        ? "limited"
-        : limitingText !== "—"
-          ? "pass"
-          : "limited";
-  const limitingSublabel = crossing
-    ? text(crossing.clause) || "交叉热源控制"
-    : limitingCable
-      ? "最先到达导体温限"
-      : ratingPhase
-        ? "三相负荷对称"
-        : "按保存输出识别";
+  // Card 4 (Secondary): 总损耗 (W/m)
+  const totalLossRow =
+    rows.find(
+      (row) =>
+        row.key === "losses.total" &&
+        row.case === "operating" &&
+        row.value !== null &&
+        (!focusEntity || row.entityId === focusEntity),
+    ) ||
+    rows.find(
+      (row) =>
+        row.key === "losses.total" &&
+        row.value !== null &&
+        (!focusEntity || row.entityId === focusEntity),
+    );
+  const breakdownsSummary = extractResultBreakdowns(selected, focusEntity);
+  const totalLossValue =
+    totalLossRow?.value ??
+    (breakdownsSummary.losses.available ? breakdownsSummary.losses.total : null);
 
   const kpiCards: ConclusionStripMetric[] = [
     {
       id: "ampacity",
-      label: "允许电流",
-      value: effectiveAmpacity?.value ?? null,
+      label: primaryLabel,
+      value: ampacityVal,
       unit: effectiveAmpacity?.unit || "A",
       quantity: "ampacity",
       primary: true,
-      tone: currentTone,
+      alertText: primaryAlertText,
       sublabel: currentSublabel,
     },
     {
@@ -462,24 +502,22 @@ export function StudyResults({
       value: hottest?.value ?? null,
       unit: hottest?.unit || "K",
       quantity: "conductor_temperature",
-      tone: tempTone,
-      sublabel: tempSublabel,
+      sublabel: !hottest ? operatingErrorMsg || undefined : undefined,
     },
     {
       id: "temperature_margin",
-      label: "距温限余量",
+      label: "距温限",
       value: margin,
       unit: "K",
-      quantity: "temperature_margin",
-      tone: marginTone,
-      sublabel: marginSublabel,
+      precision: 1,
+      sublabel: margin === null ? text(temperatureGoal?.reason) || undefined : undefined,
     },
     {
-      id: "limiting_entity",
-      label: "限制回路 / 相",
-      textValue: limitingText,
-      tone: limitingTone,
-      sublabel: limitingSublabel,
+      id: "total_loss",
+      label: "总损耗",
+      value: totalLossValue,
+      unit: totalLossRow?.unit || "W/m",
+      precision: 2,
     },
   ];
 
@@ -565,8 +603,6 @@ export function StudyResults({
       },
     ];
   };
-
-  const focusEntity = limitingCable || text(operating?.entity) || hottest?.entityId;
 
   return (
     <div className="input-module">

@@ -173,6 +173,39 @@ test("热阻与损耗分解只读取保存输出，缺项时拒绝制图并点�
   if (!incomplete.losses.available) {
     assert.deepEqual(incomplete.losses.missing, ["导体损耗", "介质损耗", "护套损耗"]);
   }
+
+  const mutualCase = {
+    results: [
+      { key: "thermal_resistance.insulation", entity: "cable/c1-A", status: "available", case: "operating", value: 0.214 },
+      { key: "thermal_resistance.oversheath", entity: "cable/c1-A", status: "available", case: "operating", value: 0.163 },
+      { key: "thermal_resistance.external", entity: "cable/c1-A", status: "available", case: "operating", value: 0.627 },
+      { key: "losses.conductor", entity: "cable/c1-A", status: "available", case: "operating", value: 10.62 },
+      { key: "losses.sheath", entity: "cable/c1-A", status: "available", case: "operating", value: 0.78 },
+      { key: "losses.dielectric", entity: "cable/c1-A", status: "available", case: "operating", value: 0.02 },
+    ],
+    artifacts: {
+      "x-cablesim.iec60287-trace": {
+        rating_components: {
+          t1_k_m_w: 0.214,
+          t2_k_m_w: 0,
+          t3_k_m_w: 0.163,
+          t4_k_m_w: 1.88,
+          lambda2: 0,
+        },
+      },
+    },
+  };
+  const mutual = extractResultBreakdowns(mutualCase, "cable/c1-A");
+  assert.equal(mutual.thermal.available, true);
+  if (mutual.thermal.available) {
+    const t4Seg = mutual.thermal.segments.find((s) => s.id === "t4");
+    assert.ok(t4Seg);
+    assert.equal(t4Seg.label, "T4 外部（含互热）");
+    assert.equal(t4Seg.value, 1.88);
+    assert.equal(t4Seg.singleCableValue, 0.627);
+    assert.ok(t4Seg.note && t4Seg.note.includes("1.880") && t4Seg.note.includes("0.627"));
+    assert.ok(Math.abs(mutual.thermal.total - (0.214 + 0 + 0.163 + 1.88)) < 1e-9);
+  }
 });
 
 test("IEC 60287 公式仅在分项齐全时生成代入式，任何缺项只保留符号式", () => {
