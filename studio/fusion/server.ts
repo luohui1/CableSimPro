@@ -3,10 +3,12 @@
 // conversation page is the same page, and it listens on the loopback only: the browser reaches it through the platform, never directly.
 import { EventEmitter } from 'node:events';
 import { timingSafeEqual } from 'node:crypto';
-import { closeSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setDefaultCACertificates } from 'node:tls';
 import type { StudioEvent } from '../shared/types.ts';
 import type { ModelConfig } from './pi.ts';
 import { failureText } from '../host/agent-tools.ts';
@@ -41,7 +43,7 @@ function send(response: ServerResponse, status: number, value: unknown): void {
   response.end(JSON.stringify(value));
 }
 
-export function createSidecar(options: { backendUrl: string; token: string; home: string; port: number; launchNonce?: string; runtime?: ModelConfig }): Sidecar {
+export function createSidecar(options: { backendUrl: string; token: string; home: string; port: number; launchNonce?: string; runtime?: ModelConfig; tls?: { cert: string; key: string } }): Sidecar {
   const events = new EventEmitter();
   const backend = new Backend(options.backendUrl, options.token);
   const agent = new FusionAgent({ home: options.home, backend, emit: event => events.emit('event', event), runtime: options.runtime });
@@ -109,7 +111,7 @@ export function createSidecar(options: { backendUrl: string; token: string; home
     throw new StudioError({ code: 'NOT_FOUND', message: '没有这个接口。' }, 404);
   }
 
-  const server = createServer((request, response) => {
+  const handle = (request: IncomingMessage, response: ServerResponse) => {
     const url = new URL(request.url ?? '/', 'http://local');
     if (!url.pathname.startsWith('/api/')) return send(response, 404, { error: { code: 'NOT_FOUND', message: '这里只有接口；页面由老平台提供。' } });
     api(request, response, url.pathname.slice(5).split('/').filter(Boolean)).catch(error => {
@@ -119,7 +121,8 @@ export function createSidecar(options: { backendUrl: string; token: string; home
       // Do not print arbitrary upstream errors or echo them to the browser: they can contain private URLs or credentials.
       send(response, 500, { error: { code: 'INTERNAL', message: '对话服务未能完成请求；请刷新查看待审状态和平台保存结果后继续。' } });
     });
-  });
+  };
+  const server = options.tls ? createSecureServer(options.tls, handle) : createServer(handle);
 
   return {
     agent, server,
@@ -144,7 +147,17 @@ if (import.meta.main) {
   const launchNonce = process.env.FUSION_LAUNCH_NONCE?.trim() || undefined;
   const readyPipe = process.env.FUSION_READY_PIPE?.trim() || undefined;
   const readyFd = process.env.FUSION_READY_FD?.trim() || undefined;
-  const sidecar = createSidecar({ backendUrl, token, home, port, launchNonce });
+  const certPath = process.env.FUSION_TLS_CERT;
+  const keyPath = process.env.FUSION_TLS_KEY;
+  const tls = certPath && keyPath ? {
+    cert: readFileSync(certPath, 'utf-8'),
+    key: readFileSync(keyPath, 'utf-8'),
+  } : undefined;
+  if (launchNonce && (!tls || !backendUrl.startsWith('https://127.0.0.1:'))) {
+    throw new Error('发行边车没有收到本次启动的 HTTPS 配置。');
+  }
+  if (tls) setDefaultCACertificates([tls.cert]);
+  const sidecar = createSidecar({ backendUrl, token, home, port, launchNonce, tls });
   sidecar.server.listen(port, '127.0.0.1', async () => {
     if (launchNonce && (readyPipe || readyFd)) {
       const report = JSON.stringify({ service: 'agent', nonce: launchNonce, pid: process.pid, port }) + '\n';
@@ -164,9 +177,8 @@ if (import.meta.main) {
       }
     }
     const status = await sidecar.agent.status();
-    console.log(`Agent 边车  http://127.0.0.1:${port}/  老平台 ${backendUrl}`);
+    console.log(`Agent 边车  ${tls ? 'https' : 'http'}://127.0.0.1:${port}/  老平台 ${backendUrl}`);
     console.log(`对话目录    ${home}`);
-    // The release launcher starts the sidecar beside the platform, so the platform may not be answering yet: this is a status, not a verdict.
     console.log(`Agent 模型  ${status.configured ? `${status.provider} · ${status.model}` : `暂未就绪（${status.hint}）`}`);
   });
   const shutdown = () => { sidecar.close().then(() => process.exit(0)); };

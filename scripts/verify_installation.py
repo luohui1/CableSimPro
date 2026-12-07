@@ -7,12 +7,13 @@ export consumes the installed release seed and real saved calculation runs.
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 import csv
 from hashlib import file_digest, sha256
 from html.parser import HTMLParser
 import importlib.util
 import io
+import csv
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -715,20 +716,43 @@ def _snapshot_tree(root: Path) -> dict[str, tuple[int, int]]:
     return {
         path.relative_to(root).as_posix(): (path.stat().st_size, path.stat().st_mtime_ns)
         for path in sorted(root.rglob("*"))
-        if path.is_file()
+        if path.is_file() or path.is_dir()
     }
 
 
-class PipProcessMonitor:
-    """Continuously sample Windows process creation to guarantee zero pip subprocesses run."""
+@contextmanager
+def readonly_windows_installation(root: Path):
+    system = Path(os.environ["SystemRoot"]) / "System32"
+    output = subprocess.check_output([str(system / "whoami.exe"), "/user", "/fo", "csv", "/nh"])
+    sid = "*" + next(csv.reader([output.decode("oem").strip()]))[1]
+    acl = [str(system / "icacls.exe"), str(root)]
+    subprocess.run([*acl, "/deny", sid + ":(OI)(CI)(WD,AD,WEA,WA,DC,DE)"],
+                   check=True, stdout=subprocess.DEVNULL)
+    try:
+        for path, mode in ((root / ".write-probe", "xb"), (root / "CableSimPro.cmd", "ab")):
+            try:
+                with path.open(mode):
+                    pass
+            except PermissionError:
+                continue
+            raise RuntimeError("Windows ACL 未阻止安装目录写入：" + str(path))
+        yield
+    finally:
+        subprocess.run([*acl, "/remove:d", sid], check=True, stdout=subprocess.DEVNULL)
 
-    def __init__(self) -> None:
+
+class PipProcessMonitor:
+    """Observe Python startup arguments only for this desktop Job."""
+
+    def __init__(self, job) -> None:
         import threading
 
         self.violations: list[dict] = []
-        self.observed_python_commands: list[dict] = []
+        self.observed_python: list[dict] = []
+        self.error: str | None = None
+        self.job = job
         self._stop = threading.Event()
-        self._seen_pids: set[int] = set(self._current_processes())
+        self._seen_pids: set[int] = set()
         self._thread = threading.Thread(target=self._loop, name="cablesim-pip-monitor", daemon=True)
 
     @staticmethod
@@ -767,16 +791,19 @@ class PipProcessMonitor:
         snap = api.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
         invalid = wintypes.HANDLE(-1).value
         if not snap or snap == invalid:
-            return {}
+            raise ctypes.WinError(ctypes.get_last_error())
         result: dict[int, str] = {}
         try:
             entry = PROCESSENTRY32W()
             entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
-            if api.Process32FirstW(snap, ctypes.byref(entry)):
-                while True:
-                    result[int(entry.th32ProcessID)] = str(entry.szExeFile)
-                    if not api.Process32NextW(snap, ctypes.byref(entry)):
-                        break
+            if not api.Process32FirstW(snap, ctypes.byref(entry)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            while True:
+                result[int(entry.th32ProcessID)] = str(entry.szExeFile)
+                if not api.Process32NextW(snap, ctypes.byref(entry)):
+                    if ctypes.get_last_error() != 18:  # ERROR_NO_MORE_FILES
+                        raise ctypes.WinError(ctypes.get_last_error())
+                    break
         finally:
             api.CloseHandle(snap)
         return result
@@ -787,54 +814,55 @@ class PipProcessMonitor:
             return []
         powershell = shutil.which("pwsh") or shutil.which("powershell")
         if not powershell:
-            return []
-        filter_clause = " -or ".join(f"ProcessId={pid}" for pid in pids)
+            raise RuntimeError("Windows 进程观测需要 PowerShell。")
+        filter_clause = " OR ".join(f"ProcessId={pid}" for pid in pids)
         cmd = (
             "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
-            f"@(Get-CimInstance Win32_Process -Filter '{filter_clause}' | "
-            "Select-Object ProcessId, Name, ExecutablePath, CommandLine) | ConvertTo-Json -Compress"
+            "$ErrorActionPreference = 'Stop'; "
+            f"ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process -Filter '{filter_clause}' | "
+            "ForEach-Object { @{ pid = $_.ProcessId; name = $_.Name; "
+            "readable = [bool]$_.CommandLine; "
+            r"pip = [bool]($_.CommandLine -match '(?:-m\s+pip|pip\s+install|install_release\.py)') } })"
         )
         res = subprocess.run(
             [powershell, "-NoProfile", "-NonInteractive", "-Command", cmd],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=15,
+            capture_output=True, text=True, encoding="utf-8", check=True, timeout=15,
         )
         raw = (res.stdout or "").strip().lstrip("\ufeff")
-        if not raw:
-            return []
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            return []
-        return [parsed] if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else [])
+        parsed = json.loads(raw)
+        require(isinstance(parsed, list) and all(row["readable"] for row in parsed),
+                "无法读取本次桌面 Job 的 Python 进程参数。")
+        return parsed
 
     def _loop(self) -> None:
-        while not self._stop.is_set():
-            current = self._current_processes()
-            new_python_pids: list[int] = []
-            for pid, name in current.items():
-                if pid in self._seen_pids:
-                    continue
-                self._seen_pids.add(pid)
-                lowered = name.lower()
-                if lowered.startswith("pip") and lowered.endswith(".exe"):
-                    self.violations.append({"pid": pid, "name": name, "reason": "pip executable spawned"})
-                elif lowered in {"python.exe", "pythonw.exe", "python3.exe", "python3.12.exe"}:
-                    new_python_pids.append(pid)
-            if new_python_pids:
-                for row in self._inspect_command_lines(new_python_pids):
-                    cmdline = str(row.get("CommandLine") or "")
-                    record = {
-                        "pid": row.get("ProcessId"),
-                        "name": row.get("Name"),
-                        "executable": row.get("ExecutablePath"),
-                        "command_line": cmdline,
-                    }
-                    self.observed_python_commands.append(record)
-                    lowered_cmd = cmdline.lower()
-                    if ("-m pip" in lowered_cmd or "pip install" in lowered_cmd
-                            or "install_release.py" in lowered_cmd):
-                        self.violations.append({**record, "reason": "pip or offline installer invoked at runtime"})
-            self._stop.wait(0.025)
+        try:
+            while not self._stop.is_set():
+                current = self._current_processes()
+                new_python_pids = []
+                for pid, name in current.items():
+                    lowered = name.lower()
+                    if pid in self._seen_pids or not lowered.startswith(("python", "pip")):
+                        continue
+                    if not self.job.contains(pid):
+                        continue
+                    if lowered.startswith("pip"):
+                        self.violations.append({"pid": pid, "name": name, "pip": True})
+                    else:
+                        new_python_pids.append(pid)
+                    self._seen_pids.add(pid)
+                if new_python_pids:
+                    rows = self._inspect_command_lines(new_python_pids)
+                    missing = set(new_python_pids) - {row["pid"] for row in rows}
+                    require(not any(self.job.contains(pid) for pid in missing),
+                            "Windows 取证漏掉仍在运行的桌面 Job 进程。")
+                    for row in rows:
+                        record = {key: row[key] for key in ("pid", "name", "pip")}
+                        self.observed_python.append(record)
+                        if record["pip"]:
+                            self.violations.append(record)
+                self._stop.wait(0.025)
+        except Exception as error:
+            self.error = f"Windows 进程观测失败（{type(error).__name__}）。"
 
     def __enter__(self) -> PipProcessMonitor:
         self._thread.start()
@@ -845,6 +873,7 @@ class PipProcessMonitor:
         self._thread.join(timeout=5)
 
     def assert_clean(self) -> None:
+        require(self.error is None, self.error or "")
         require(not self.violations, "检测到首启或运行期间拉起了 pip / 现场安装子进程：" + json.dumps(self.violations, ensure_ascii=False))
 
 
@@ -878,6 +907,7 @@ def _close_desktop_window_and_verify_reaped(
     instance: dict,
     *,
     ports: tuple[int, int] = (8100, 8111),
+    launcher=None,
 ) -> dict:
     import ctypes
     from ctypes import wintypes
@@ -896,9 +926,12 @@ def _close_desktop_window_and_verify_reaped(
     require(bool(user32.PostMessageW(wintypes.HWND(hwnd), WM_CLOSE, 0, 0)), "发送 WM_CLOSE 关窗消息失败。")
 
     deadline = time.monotonic() + 25
-    while _pid_alive_windows(launcher_pid) and time.monotonic() < deadline:
+    def launcher_alive():
+        return launcher.poll() is None if launcher is not None else _pid_alive_windows(launcher_pid)
+
+    while launcher_alive() and time.monotonic() < deadline:
         time.sleep(0.05)
-    require(not _pid_alive_windows(launcher_pid), f"关窗后桌面启动器进程（PID {launcher_pid}）未在时限内退出。")
+    require(not launcher_alive(), f"关窗后桌面启动器进程（PID {launcher_pid}）未在时限内退出。")
 
     port_deadline = time.monotonic() + 10
     while time.monotonic() < port_deadline:
@@ -918,6 +951,28 @@ def _close_desktop_window_and_verify_reaped(
     }
 
 
+def desktop_cad_preview(gate: InstallationGate) -> dict:
+    workspaces = gate.api("GET", "/api/workspaces")
+    methods = gate.api("GET", "/api/methods")
+    method = next(row["method"] for row in methods if row["method"]["plugin_id"] == "cablesim.cable-geometry")
+    for row in workspaces:
+        workspace = gate.api("GET", f"/api/workspaces/{row['id']}")
+        document = workspace["domain"]
+        cable_types = (document or {}).get("cable_types", [])
+        if cable_types:
+            break
+    else:
+        raise RuntimeError("随包工程没有可预览的电缆型号。")
+    result = gate.api("POST", f"/api/workspaces/{workspace['id']}/geometry-preview", {
+        "expected_revision": workspace["revision"], "document": document,
+        "method": {**method, "capability": "concentric-model"},
+        "parameters": {"cable_type_id": cable_types[0]["id"], "include_exact": False},
+    })
+    require(result["status"] == "ready" and result["artifacts"], "未生成 CAD 预览工件。")
+    return {"workspace": workspace["name"], "method": result["method"], "artifacts": sorted(result["artifacts"]),
+            "request_sha256": result["request_sha256"]}
+
+
 def run_desktop_entry_acceptance(args, gate: InstallationGate, output: Path) -> int:
     """Verify the final preinstalled Windows ZIP offline via its real CableSimPro.cmd desktop entry."""
     require(os.name == "nt", "Windows 桌面入口断网验收只能在 Windows 执行。")
@@ -925,16 +980,20 @@ def run_desktop_entry_acceptance(args, gate: InstallationGate, output: Path) -> 
         require(not listening_addresses(fixed_port),
                 f"验收开始前端口 {fixed_port} 已被占用（{sorted(listening_addresses(fixed_port))}），拒绝混用已有监听。")
 
+    if __package__:
+        from .desktop_launcher import WindowsJobTree
+    else:
+        from desktop_launcher import WindowsJobTree
+
     started = time.monotonic()
-    launcher_pid_to_cleanup = 0
     try:
         if not args.require_offline:
             gate.result["offline"] = {"status": "云端无法验证", "reason": "此次运行没有启用操作系统禁网。"}
-        with TemporaryDirectory(prefix="cs-", dir=Path.home()) as directory:
+        with TemporaryDirectory(prefix="cs-", dir=args.temp_dir) as directory, ExitStack() as cleanup:
             temporary = Path(directory)
             with gate.step("从最终预装 ZIP 解压到全新目录并校验预装清单"):
                 archive = args.archive.resolve()
-                root = extract_release(archive, temporary)
+                root = extract_release(archive, temporary / "只读 安装")
                 with archive.open("rb") as stream:
                     gate.result["archive"] = {"name": archive.name, "sha256": file_digest(stream, "sha256").hexdigest()}
                 manifest = json.loads((root / "release-manifest.json").read_text("utf-8"))
@@ -978,11 +1037,14 @@ def run_desktop_entry_acceptance(args, gate: InstallationGate, output: Path) -> 
             bundled_node_exe = bundled_node(root)
             require(bundled_pyw.is_file(), "预装桌面包缺少 runtime/python/pythonw.exe。")
 
+            cleanup.enter_context(readonly_windows_installation(root))
             tree_before = _snapshot_tree(root)
+            launch_job = WindowsJobTree()
+            cleanup.callback(launch_job.terminate_and_close)
             guard = (windows_firewall(temporary, bundled_py, gate,
                                       additional_programs=(bundled_pyw, bundled_node_exe))
                      if args.require_offline == "windows-firewall" else nullcontext())
-            with guard, PipProcessMonitor() as pip_monitor:
+            with guard, PipProcessMonitor(launch_job) as pip_monitor:
                 if args.require_offline:
                     with gate.step("操作系统禁网及实际外网连接探测"):
                         gate.result["offline"] = {"enforcement": args.require_offline, "probes": offline_probe()}
@@ -998,16 +1060,17 @@ def run_desktop_entry_acceptance(args, gate: InstallationGate, output: Path) -> 
                     "discovery": assert_no_system_interpreters(environment),
                 })
 
-                def wait_desktop_instance_ready(phase_label: str) -> dict:
-                    nonlocal launcher_pid_to_cleanup
-                    wrapper = subprocess.run(command, cwd=root, env=environment,
-                                             capture_output=True, text=True, encoding="utf-8",
-                                             errors="replace", timeout=30, check=False)
-                    require(wrapper.returncode == 0, f"{phase_label} 调用 CableSimPro.cmd 失败：{wrapper.stdout}{wrapper.stderr}")
+                def launch_desktop() -> None:
+                    wrapper = launch_job.spawn([*command, "1>NUL", "2>&1"], cwd=root, env=environment, no_window=True)
+                    require(wrapper.wait(timeout=30) == 0, "调用 CableSimPro.cmd 失败。")
+
+                def wait_desktop_instance_ready(phase_label: str):
+                    launch_desktop()
                     instance_file = data_dir / "desktop-instance.json"
                     log_file = data_dir / "logs/desktop.log"
                     deadline = time.monotonic() + gate.timeout
                     active_instance: dict | None = None
+                    launcher = None
                     api_ready = False
                     while time.monotonic() < deadline:
                         pip_monitor.assert_clean()
@@ -1018,8 +1081,8 @@ def run_desktop_entry_acceptance(args, gate: InstallationGate, output: Path) -> 
                                 candidate = None
                             if isinstance(candidate, dict):
                                 pid_val = int(candidate.get("launcher_pid") or 0)
-                                if pid_val > 0:
-                                    launcher_pid_to_cleanup = pid_val
+                                if launcher is None and pid_val > 0:
+                                    launcher = launch_job.open_member(pid_val)
                                 if (candidate.get("mode") in {"edge_app", "browser_tray", "fallback_window"}
                                         and int(candidate.get("window_hwnd") or 0) > 0):
                                     active_instance = candidate
@@ -1032,9 +1095,10 @@ def run_desktop_entry_acceptance(args, gate: InstallationGate, output: Path) -> 
                                                 api_ready = True
                             except (HTTPError, URLError, TimeoutError, OSError, ValueError):
                                 pass
-                        if active_instance is not None and api_ready:
-                            return active_instance
-                        if launcher_pid_to_cleanup and not _pid_alive_windows(launcher_pid_to_cleanup) and not instance_file.is_file():
+                        if active_instance is not None and api_ready and launcher is not None:
+                            require(launcher.pid == active_instance["launcher_pid"], "桌面启动进程身份已变化。")
+                            return active_instance, launcher
+                        if launcher is not None and launcher.poll() is not None:
                             tail = log_file.read_text("utf-8", errors="replace")[-3000:] if log_file.is_file() else ""
                             raise RuntimeError(f"{phase_label} 桌面启动器提前退出：{tail}")
                         time.sleep(0.15)
@@ -1042,7 +1106,7 @@ def run_desktop_entry_acceptance(args, gate: InstallationGate, output: Path) -> 
                     raise RuntimeError(f"{phase_label} 超过等待时限（api_ready={api_ready}, instance={active_instance}）：{tail}")
 
                 with gate.step("桌面入口 CableSimPro.cmd 断网首启：零 pip 子进程、预置种子库加载"):
-                    first_instance = wait_desktop_instance_ready("断网首启")
+                    first_instance, first_launcher = wait_desktop_instance_ready("断网首启")
                     pip_monitor.assert_clean()
                     require(not (data_dir / "programs").exists() and not (root / ".venv").exists(),
                             "桌面预装包首启不应创建 programs/ 离线副本或 .venv。")
@@ -1069,6 +1133,15 @@ def run_desktop_entry_acceptance(args, gate: InstallationGate, output: Path) -> 
                         gate.result["offline"]["installed_after_start_probes"] = installed_offline_probe(bundled_py, environment)
 
                 gate.frontend_assets(manifest)
+                with gate.step("只读安装目录完成已保存型号的 CAD 预览"):
+                    gate.artifact("desktop-cad-preview.json", desktop_cad_preview(gate))
+                with gate.step("重复运行桌面入口仍使用本次工作台窗口"):
+                    launch_desktop()
+                    time.sleep(.5)
+                    repeated = json.loads((data_dir / "desktop-instance.json").read_text("utf-8"))
+                    require(all(repeated[key] == first_instance[key] for key in ("launcher_pid", "window_hwnd")),
+                            "重复启动改变了桌面实例或窗口。")
+                    gate.artifact("desktop-single-instance.json", {"same_launcher": True, "same_window": True})
                 gate.result["agent"] = verify_agent(gate, agent_port=8111, manifest=manifest,
                                                     log=data_dir / "logs/desktop.log", data_dir=data_dir)
                 gate.result["agent"]["node"] = {
@@ -1083,26 +1156,26 @@ def run_desktop_entry_acceptance(args, gate: InstallationGate, output: Path) -> 
                     gate.result["offline"]["installed_after_export_probes"] = installed_offline_probe(bundled_py, environment)
 
                 with gate.step("发送 WM_CLOSE 关闭桌面窗口并断言 8100/8111 监听全部释放与解压目录零写入"):
-                    close_report = _close_desktop_window_and_verify_reaped(gate, data_dir, first_instance, ports=(8100, 8111))
-                    launcher_pid_to_cleanup = 0
+                    close_report = _close_desktop_window_and_verify_reaped(gate, data_dir, first_instance,
+                                                                          launcher=first_launcher)
                     tree_after = _snapshot_tree(root)
                     require(tree_after == tree_before, "首启与运行期间修改了解压安装目录文件。")
                     gate.artifact("desktop-close-verification.json", {**close_report, "install_dir_untouched": True})
 
                 with gate.step("桌面入口热启动并再次关窗释放 8100/8111"):
                     warm_t0 = time.perf_counter()
-                    second_instance = wait_desktop_instance_ready("热启动")
+                    second_instance, second_launcher = wait_desktop_instance_ready("热启动")
                     warm_elapsed_s = round(time.perf_counter() - warm_t0, 3)
                     workspaces_after = gate.api("GET", "/api/workspaces")
                     require(len(workspaces_after) >= 2, "热启动后已有工程库未能正常读取。")
-                    warm_close = _close_desktop_window_and_verify_reaped(gate, data_dir, second_instance, ports=(8100, 8111))
-                    launcher_pid_to_cleanup = 0
+                    warm_close = _close_desktop_window_and_verify_reaped(gate, data_dir, second_instance,
+                                                                        launcher=second_launcher)
                     pip_monitor.assert_clean()
                     gate.artifact("desktop-warm-restart.json", {
                         "warm_ready_elapsed_s": warm_elapsed_s,
                         "instance": second_instance,
                         "close": warm_close,
-                        "observed_python_processes": pip_monitor.observed_python_commands,
+                        "observed_python_processes": pip_monitor.observed_python,
                     })
                     if (data_dir / "logs/desktop.log").is_file():
                         gate.artifact("desktop.log", (data_dir / "logs/desktop.log").read_bytes())
@@ -1111,9 +1184,6 @@ def run_desktop_entry_acceptance(args, gate: InstallationGate, output: Path) -> 
     except Exception as error:
         gate.result.update(status="failed", error=str(error), error_type=type(error).__name__)
     finally:
-        if launcher_pid_to_cleanup and _pid_alive_windows(launcher_pid_to_cleanup):
-            subprocess.run(["taskkill", "/PID", str(launcher_pid_to_cleanup), "/T", "/F"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         gate.result["elapsed_s"] = round(time.monotonic() - started, 3)
         (output / "result.json").write_text(json.dumps(gate.result, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"status": gate.result["status"], "report": str(output / "result.json"),
@@ -1129,6 +1199,7 @@ def main() -> int:
                       help="Verify the actual Windows guard before building a release; no installation claim.")
     parser.add_argument("--output", type=Path, required=True, help="New evidence directory; no generated files are committed.")
     parser.add_argument("--timeout-seconds", type=int, default=900)
+    parser.add_argument("--temp-dir", type=Path, help="Parent directory for temporary desktop verification files.")
     parser.add_argument("--require-offline", choices=("linux-network-namespace", "windows-firewall"))
     parser.add_argument("--desktop-entry", action="store_true",
                         help="Verify preinstalled Windows archive via CableSimPro.cmd desktop launcher, zero pip, and WM_CLOSE port reaping.")

@@ -775,6 +775,31 @@ class WindowsJobTree:
             return set()
         return set()
 
+    def open_member(self, pid: int) -> JobProcess | None:
+        """Hold a process handle only if the process belongs to this Job."""
+        if not self.handle or self._api is None:
+            return None
+        api = self._api
+        api.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        api.OpenProcess.restype = wintypes.HANDLE
+        api.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
+        api.IsProcessInJob.restype = wintypes.BOOL
+        process = api.OpenProcess(0x101000, False, pid)  # Synchronize and query limited information.
+        if not process:
+            return None
+        member = wintypes.BOOL()
+        if api.IsProcessInJob(process, self.handle, ctypes.byref(member)) and member.value:
+            return JobProcess(api, process, pid)
+        api.CloseHandle(process)
+        return None
+
+    def contains(self, pid: int) -> bool:
+        process = self.open_member(pid)
+        if process is None:
+            return False
+        process.close_handle()
+        return True
+
     def terminate_and_close(self, timeout: float = 5.0) -> None:
         if self._api is None or not self.handle:
             return
@@ -1517,7 +1542,8 @@ def run_system_tray_fallback(
         elif msg == WM_DESTROY:
             user.KillTimer(hwnd, TRAY_TIMER_ID)
             remove_tray_icon(hwnd)
-            user.PostQuitMessage(0)
+            if tray_registered:
+                user.PostQuitMessage(0)
             return 0
         return user.DefWindowProcW(hwnd, msg, wparam, lparam)
 

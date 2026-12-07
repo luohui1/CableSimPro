@@ -30,6 +30,47 @@ def test_loopback_preflight_exchanges_bytes_with_actual_temporary_python(tmp_pat
     assert observation == {"python_executable": str(interpreter), "address": "127.0.0.1", "round_trip": True}
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows installation ACL")
+def test_read_only_installation_blocks_writes_and_sees_new_directories(tmp_path):
+    from scripts.verify_installation import _snapshot_tree, readonly_windows_installation
+
+    install = tmp_path / "只读 安装"
+    install.mkdir()
+    entry = install / "CableSimPro.cmd"
+    entry.write_text("@echo off\n", encoding="utf-8")
+    before = _snapshot_tree(install)
+    with readonly_windows_installation(install):
+        assert entry.read_text("utf-8") == "@echo off\n"
+        with pytest.raises(PermissionError):
+            (install / "job").mkdir()
+    (install / "job").mkdir()
+    assert _snapshot_tree(install) != before
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows desktop CMD and Job")
+def test_detached_cmd_returns_while_owned_child_is_running(tmp_path):
+    import subprocess
+    import sys
+    from pathlib import Path
+    from scripts.desktop_launcher import WindowsJobTree
+    from scripts.verify_installation import PipProcessMonitor
+
+    cmd = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
+    line = f'start "" "{sys.executable}" -c "import time; time.sleep(30)" 1>NUL 2>&1'
+    (tmp_path / "entry.cmd").write_text(line, encoding="utf-8")
+    job = WindowsJobTree()
+    try:
+        wrapper = job.spawn([str(cmd), "/d", "/c", "entry.cmd"], cwd=tmp_path, no_window=True)
+        assert wrapper.wait(timeout=5) == 0
+        assert job.pids()
+        assert not job.contains(os.getpid())
+        rows = PipProcessMonitor._inspect_command_lines(sorted(job.pids()))
+        assert rows and all(set(row) == {"pid", "name", "readable", "pip"} for row in rows)
+        assert not any(row["pip"] for row in rows)
+    finally:
+        job.terminate_and_close()
+
+
 def test_frontend_http_evidence_rejects_wrong_bytes_and_mime_type(tmp_path):
     frontend = tmp_path / "frontend"
     assets = frontend / "assets"

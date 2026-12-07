@@ -15,12 +15,13 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import ssl
 import subprocess
 from threading import Thread
 import time
 from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
-from urllib.request import Request
+from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener
 from uuid import uuid4
 
 QUESTION = "库里现在有哪些工程？请只读查看，不要改动任何东西。"
@@ -222,7 +223,6 @@ def verify_agent(gate, *, agent_port: int, manifest: dict | None, log: Path, dat
         summary["page_assets"] = len(checked)
 
     with gate.step("边车只监听 127.0.0.1，直接访问需要令牌"):
-        # The launcher starts the sidecar beside the platform; a slow first start of Node.js is not a failure.
         deadline = time.monotonic() + 90
         addresses = listening_addresses(agent_port)
         while not addresses and time.monotonic() < deadline:
@@ -230,10 +230,29 @@ def verify_agent(gate, *, agent_port: int, manifest: dict | None, log: Path, dat
             addresses = listening_addresses(agent_port)
         require(addresses == {"127.0.0.1"}, "边车没有只监听 127.0.0.1：" + json.dumps(sorted(addresses)))
         status, body = 0, {}
-        request = Request(f"http://127.0.0.1:{agent_port}/api/status")
+        certificates = list((data_dir / "runtime").glob("agent-tls-*/loopback.pem")) if data_dir else []
+        if certificates:
+            require(len(certificates) == 1, "发现多个发行实例的 Agent 证书。")
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            tls.load_verify_locations(cafile=str(certificates[0]))
+            direct = build_opener(ProxyHandler({}), HTTPSHandler(context=tls))
+            scheme = "https"
+        else:
+            direct, scheme = gate.http, "http"
+        request = Request(f"{scheme}://127.0.0.1:{agent_port}/api/status")
+        request_timeout = time.monotonic() + 10
         try:
-            with gate.http.open(request, timeout=10) as response:
-                status = response.status
+            while True:
+                try:
+                    with direct.open(request, timeout=3) as response:
+                        status = response.status
+                    break
+                except HTTPError:
+                    raise
+                except OSError:
+                    if time.monotonic() >= request_timeout:
+                        raise
+                    time.sleep(.1)
         except HTTPError as error:
             status, body = error.code, json.loads(error.read() or b"{}")
         require(status == 401, "未带令牌访问边车应被拒绝。")

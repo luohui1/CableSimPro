@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from hashlib import file_digest, sha256
 from html.parser import HTMLParser
 import hmac
+import http.client
 import importlib.util
+from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -16,15 +19,17 @@ import secrets
 import shutil
 import signal
 import socket
+import ssl
 import stat
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import _thread
 from threading import Event, Thread
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urljoin, urlsplit
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener
 from uuid import uuid4
 import webbrowser
 
@@ -108,7 +113,7 @@ class ReadyPipe:
             return ()
         return (self._write_fd,)
 
-    def start_reader(self, expected_pid: int, *, on_complete=None) -> None:
+    def start_reader(self, expected_pid: int, *, redirector_job=None) -> None:
         if self._write_fd is not None:
             try:
                 os.close(self._write_fd)
@@ -118,7 +123,7 @@ class ReadyPipe:
 
         def worker() -> None:
             try:
-                raw = self._read_raw(expected_pid)
+                raw, sender = self._read_raw(expected_pid, redirector_job)
                 if self._closing and not raw:
                     return
                 if not raw:
@@ -130,7 +135,7 @@ class ReadyPipe:
                     return
                 given_nonce = str(data.get("nonce", ""))
                 if (data.get("service") != self.service
-                        or data.get("pid") != expected_pid
+                        or data.get("pid") != sender
                         or data.get("port") != self.port
                         or not hmac.compare_digest(given_nonce.encode(), self.nonce.encode())):
                     self.error = f"{self.service} 启动身份核对不匹配（端口 {self.port}）。"
@@ -142,16 +147,11 @@ class ReadyPipe:
                     self.error = f"{self.service} 启动管道读取失败：{exc}"
             finally:
                 self.done.set()
-                if on_complete is not None and not self._closing:
-                    try:
-                        on_complete(self)
-                    except Exception:
-                        pass
 
         self._reader = Thread(target=worker, name=f"cablesim-ready-pipe-{self.service}", daemon=True)
         self._reader.start()
 
-    def _read_raw(self, expected_pid: int) -> bytes:
+    def _read_raw(self, expected_pid: int, redirector_job) -> tuple[bytes, int]:
         if os.name == "nt":
             import ctypes
             from ctypes import wintypes
@@ -171,19 +171,20 @@ class ReadyPipe:
             handle = self._win_handle
             self._win_handle = None
             if not handle:
-                return b""
+                return b"", expected_pid
             try:
                 connected = bool(api.ConnectNamedPipe(wintypes.HANDLE(handle), None))
                 if not connected and ctypes.get_last_error() != 535:  # ERROR_PIPE_CONNECTED
                     if self._closing:
-                        return b""
+                        return b"", expected_pid
                     raise ctypes.WinError(ctypes.get_last_error())
                 if self._closing:
-                    return b""
+                    return b"", expected_pid
                 client_pid = wintypes.ULONG(0)
                 if not api.GetNamedPipeClientProcessId(wintypes.HANDLE(handle), ctypes.byref(client_pid)):
                     raise ctypes.WinError(ctypes.get_last_error())
-                if int(client_pid.value) != expected_pid:
+                sender = int(client_pid.value)
+                if sender != expected_pid and not process_in_job(api, sender, redirector_job):
                     raise RuntimeError(f"管道连接进程 PID {client_pid.value} 与子进程 PID {expected_pid} 不一致。")
                 chunks = bytearray()
                 buf = ctypes.create_string_buffer(4096)
@@ -201,14 +202,14 @@ class ReadyPipe:
                         raise ctypes.WinError(err)
                     if read_count.value == 0:
                         break
-                return bytes(chunks)
+                return bytes(chunks), sender
             finally:
                 api.CloseHandle(wintypes.HANDLE(handle))
         else:
             fd = self._read_fd
             self._read_fd = None
             if fd is None:
-                return b""
+                return b"", expected_pid
             try:
                 chunks = bytearray()
                 while len(chunks) < 16384:
@@ -218,7 +219,7 @@ class ReadyPipe:
                     chunks.extend(block)
                     if b"\n" in chunks:
                         break
-                return bytes(chunks)
+                return bytes(chunks), expected_pid
             finally:
                 try:
                     os.close(fd)
@@ -276,6 +277,26 @@ def report_ready_to_parent(service: str, nonce: str, port: int, extra: dict | No
             os.write(fd, encoded)
         finally:
             os.close(fd)
+
+
+def process_in_job(api, pid: int, job) -> bool:
+    if job is None:
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    api.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    api.OpenProcess.restype = wintypes.HANDLE
+    api.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
+    api.IsProcessInJob.restype = wintypes.BOOL
+    process = api.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not process:
+        return False
+    try:
+        member = wintypes.BOOL()
+        return bool(api.IsProcessInJob(process, job, ctypes.byref(member)) and member.value)
+    finally:
+        api.CloseHandle(process)
 
 
 def create_release_app():
@@ -380,6 +401,28 @@ def bind_exclusive_server_socket(host: str, port: int) -> socket.socket:
         raise
 
 
+def write_agent_certificate(directory: Path) -> tuple[Path, Path]:
+    """Issue a short-lived loopback certificate pinned by this launch only."""
+    from datetime import timedelta
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "CableSimPro loopback")])
+    now = datetime.now(timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(minutes=5))
+            .not_valid_after(now + timedelta(days=7))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(IPv4Address("127.0.0.1"))]), critical=False)
+            .sign(key, hashes.SHA256()))
+    cert_path, key_path = directory / "loopback.pem", directory / "loopback-key.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                           serialization.NoEncryption()))
+    return cert_path, key_path
+
+
 def serve_backend_child(host: str, port: int) -> int:
     """Run Uvicorn on an exclusively bound socket and report launch nonce over the parent pipe."""
     import uvicorn
@@ -387,18 +430,35 @@ def serve_backend_child(host: str, port: int) -> int:
     nonce = os.environ.get("CABLESIM_RELEASE_INSTANCE_NONCE", "").strip()
     listener = bind_exclusive_server_socket(host, port)
     actual_port = int(listener.getsockname()[1])
+    certificate = os.environ.get("CABLESIM_AGENT_TLS_CERT")
+    private_listener = bind_exclusive_server_socket("127.0.0.1", 0) if certificate else None
 
     class _OwnedServer(uvicorn.Server):
         async def startup(self, sockets=None):
             await super().startup(sockets)
-            if self.started:
-                report_ready_to_parent("backend", nonce, actual_port, {"timings": dict(_BACKEND_STARTUP_TIMINGS)})
+            if not self.started:
+                return
+            report = {"timings": dict(_BACKEND_STARTUP_TIMINGS)}
+            if private_listener is not None:
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                context.load_cert_chain(certificate, os.environ["CABLESIM_AGENT_TLS_KEY"])
+                loop = asyncio.get_running_loop()
+                def protocol():
+                    return self.config.http_protocol_class(config=self.config, server_state=self.server_state,
+                                                           app_state=self.lifespan.state, _loop=loop)
+                server = await loop.create_server(protocol, sock=private_listener, ssl=context)
+                self.servers.append(server)
+                report["agent_tls_port"] = private_listener.getsockname()[1]
+            report_ready_to_parent("backend", nonce, actual_port, report)
 
     try:
-        server = _OwnedServer(uvicorn.Config(create_release_app, factory=True, host=host, port=actual_port))
+        server = _OwnedServer(uvicorn.Config(create_release_app, factory=True, host=host, port=actual_port,
+                                             proxy_headers=False))
         server.run(sockets=[listener])
         return 0
     finally:
+        if private_listener is not None:
+            private_listener.close()
         try:
             listener.close()
         except OSError:
@@ -510,14 +570,23 @@ def install_prebuilt_seed(app_root: Path, directory: Path, *, bundle: dict | Non
     seed_root = app_root / "seed"
     source_db = seed_root / "engineering.sqlite"
     source_marker = seed_root / "engineering.seed.json"
-    if not source_db.is_file() or not source_marker.is_file():
-        return False
     seed_entries: dict[str, dict] = {}
     if bundle is not None or (app_root / MANIFEST).is_file():
         loaded = bundle if bundle is not None else manifest(app_root, check_files=False)
         seed_entries = {name: record for name, record in loaded["files"].items() if name.startswith("seed/")}
-        if "seed/engineering.sqlite" not in seed_entries or "seed/engineering.seed.json" not in seed_entries:
-            raise RuntimeError("发行清单未声明随包预置种子库文件。")
+    actual = set()
+    for item in seed_root.rglob("*"):
+        if item.is_symlink() or (hasattr(item, "is_junction") and item.is_junction()):
+            raise RuntimeError("发行种子目录不能包含链接：" + str(item))
+        if item.is_file():
+            actual.add(item.relative_to(app_root).as_posix())
+    if actual != seed_entries.keys() or seed_root.is_symlink():
+        raise RuntimeError(f"发行种子文件与清单不一致：缺失 {sorted(seed_entries.keys() - actual)}，"
+                           f"未声明 {sorted(actual - seed_entries.keys())}")
+    if not seed_entries:
+        return False
+    if not source_db.is_file() or not source_marker.is_file():
+        raise RuntimeError("发行清单未声明随包预置种子库文件。")
 
     resolved_app = app_root.resolve()
     from backend.kernel.database_ops import validate
@@ -528,60 +597,30 @@ def install_prebuilt_seed(app_root: Path, directory: Path, *, bundle: dict | Non
                 _verify_file_entry(resolved_app, app_root, name, record, error_prefix="随包预置种子库缺失或摘要不一致：")
             return True
 
-        verified_seed_names: set[str] = set()
-        if source_marker.is_symlink():
-            raise RuntimeError("随包预置种子库缺失或摘要不一致：seed/engineering.seed.json")
-        marker_raw = source_marker.read_bytes()
-        marker_expected = seed_entries.get("seed/engineering.seed.json")
-        if marker_expected is not None and (
-            len(marker_raw) != marker_expected["size_bytes"]
-            or sha256(marker_raw).hexdigest() != marker_expected["sha256"]
-        ):
-            raise RuntimeError("随包预置种子库缺失或摘要不一致：seed/engineering.seed.json")
-        verified_seed_names.add("seed/engineering.seed.json")
-
-        for folder_name in ("library", "datasets"):
-            source_dir = seed_root / folder_name
-            if not source_dir.is_dir():
-                continue
-            for item in sorted(source_dir.rglob("*")):
-                if not item.is_file() and not item.is_symlink():
-                    continue
-                rel_name = item.relative_to(app_root).as_posix()
-                expected = seed_entries.get(rel_name)
-                target_file = directory / folder_name / item.relative_to(source_dir)
-                _copy_and_verify_stream(item, target_file, expected, rel_name)
-                verified_seed_names.add(rel_name)
-
-        directory.mkdir(parents=True, exist_ok=True)
-        partial_db = directory / ("engineering.sqlite." + uuid4().hex + ".partial")
-        db_expected = seed_entries.get("seed/engineering.sqlite")
-        try:
-            if source_db.is_symlink():
-                raise RuntimeError("随包预置种子库缺失或摘要不一致：seed/engineering.sqlite")
-            hasher = sha256()
-            size = 0
-            with source_db.open("rb") as src_stream, partial_db.open("xb") as dst_stream:
-                while chunk := src_stream.read(1024 * 1024):
-                    hasher.update(chunk)
-                    size += len(chunk)
-                    dst_stream.write(chunk)
-                dst_stream.flush()
-                os.fsync(dst_stream.fileno())
-            if db_expected is not None and (size != db_expected["size_bytes"] or hasher.hexdigest() != db_expected["sha256"]):
-                raise RuntimeError("随包预置种子库缺失或摘要不一致：seed/engineering.sqlite")
-            verified_seed_names.add("seed/engineering.sqlite")
-            for name, record in seed_entries.items():
-                if name not in verified_seed_names:
-                    _verify_file_entry(resolved_app, app_root, name, record, error_prefix="随包预置种子库缺失或摘要不一致：")
-            validate(partial_db)
-            os.replace(partial_db, database)
-        finally:
-            partial_db.unlink(missing_ok=True)
-        marker_data = json.loads(marker_raw.decode("utf-8"))
-        marker_data["database"] = str(database)
-        marker_data["complete"] = True
-        atomic_json(database.with_suffix(".seed.json"), marker_data)
+        with TemporaryDirectory(prefix="seed-", dir=directory) as scratch:
+            staging = Path(scratch)
+            assets = []
+            for name, record in sorted(seed_entries.items()):
+                relative = safe_relative(name).relative_to("seed")
+                if len(relative.parts) > 1 and relative.parts[0] in {"library", "datasets"}:
+                    assets.append(relative)
+                elif relative.as_posix() not in {"engineering.sqlite", "engineering.seed.json"}:
+                    raise RuntimeError("发行种子文件用途无效：" + name)
+                source = app_root / name
+                if resolved_app not in source.resolve().parents:
+                    raise RuntimeError("发行种子文件超出安装目录：" + name)
+                _copy_and_verify_stream(source, staging / relative, record, name)
+            validate(staging / database.name)
+            marker = staging / source_marker.name
+            marker_data = json.loads(marker.read_text("utf-8"))
+            marker_data.update(database=str(database), complete=True)
+            atomic_json(marker, marker_data)
+            for relative in assets:
+                target = directory / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(staging / relative, target)
+            os.replace(marker, database.with_suffix(".seed.json"))
+            os.replace(staging / database.name, database)
     print("已加载预置发布工程示例：" + str(database), flush=True)
     return True
 
@@ -873,7 +912,7 @@ def verify_entry_assets(opener, base_url: str, html_bytes: bytes, bundle: dict) 
 
 def verify_sidecar_http_nonce(opener, port: int, expected_nonce: str) -> bool:
     """Confirm TCP listener identity on 8111 without sending the shared sidecar token."""
-    request = Request(f"http://127.0.0.1:{port}/api/ready", headers={"Host": f"127.0.0.1:{port}"})
+    request = Request(f"https://127.0.0.1:{port}/api/ready")
     try:
         with opener.open(request, timeout=2) as response:
             if response.status != 200:
@@ -885,21 +924,17 @@ def verify_sidecar_http_nonce(opener, port: int, expected_nonce: str) -> bool:
     return bool(given) and hmac.compare_digest(given.encode(), expected_nonce.encode())
 
 
-def notify_sidecar_gate(opener, backend_url: str, backend_nonce: str, state: str) -> None:
-    """Open or fail-close the backend's /agent-sidecar proxy after authenticating 8111 ownership."""
-    data = json.dumps({"state": state}).encode("utf-8")
-    request = Request(
-        backend_url + "/internal/agent/sidecar-ready",
-        data=data,
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "X-CableSim-Instance-Nonce": backend_nonce,
-        },
-    )
-    with opener.open(request, timeout=3) as response:
+def notify_sidecar_gate(port: int, context: ssl.SSLContext, credential: str, state: str) -> None:
+    """Update the gate over a connection authenticated before sending the private credential."""
+    connection = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=3)
+    try:
+        connection.request("POST", "/internal/agent/sidecar-ready", json.dumps({"state": state}),
+                           {"Content-Type": "application/json", "X-CableSim-Gate-Token": credential})
+        response = connection.getresponse()
         if response.status != 200:
             raise RuntimeError(f"更新边车代理门禁失败（HTTP {response.status}）。")
+    finally:
+        connection.close()
 
 
 def serve(settings: dict, bundle: dict, no_browser: bool, *, stop_on_stdin_eof: bool = False,
@@ -913,6 +948,7 @@ def serve(settings: dict, bundle: dict, no_browser: bool, *, stop_on_stdin_eof: 
     env = environment(settings, ROOT)
     link = agent_link(settings, env, ROOT)
     backend_nonce = secrets.token_urlsafe(32)
+    gate_token = secrets.token_urlsafe(32) if link else ""
     backend_pipe = ReadyPipe(
         "backend", backend_nonce, server["port"],
         pipe_env="CABLESIM_READY_PIPE", fd_env="CABLESIM_READY_FD",
@@ -929,7 +965,8 @@ def serve(settings: dict, bundle: dict, no_browser: bool, *, stop_on_stdin_eof: 
         **env,
         **(link["backend_env"] if link else {}),
         "CABLESIM_RELEASE_INSTANCE_NONCE": backend_nonce,
-        **({"CABLESIM_AGENT_SIDECAR_GATE": "1"} if link else {}),
+        **({"CABLESIM_AGENT_SIDECAR_GATE": "1", "CABLESIM_AGENT_GATE_TOKEN": gate_token,
+            "CABLESIM_AGENT_SIDECAR_URL": f"https://127.0.0.1:{link['port']}"} if link else {}),
         **backend_pipe.child_env,
     }
     os.environ.update(env)
@@ -952,8 +989,7 @@ def serve(settings: dict, bundle: dict, no_browser: bool, *, stop_on_stdin_eof: 
     pending = prepare_upgrade(directory, bundle)
     processes = []
     healthy = False
-    backend_ready_event = Event()
-    sidecar_gate_done = Event()
+    certificate_files = None
     previous_handlers = {}
 
     def interrupted(_signum, _frame):
@@ -970,6 +1006,15 @@ def serve(settings: dict, bundle: dict, no_browser: bool, *, stop_on_stdin_eof: 
 
         url = f"http://{connect_host(server['host'])}:{server['port']}"
         opener = build_opener(ProxyHandler({}))
+        if link:
+            runtime = directory / "runtime"
+            runtime.mkdir(parents=True, exist_ok=True)
+            certificate_files = TemporaryDirectory(prefix="agent-tls-", dir=runtime)
+            cert, key = write_agent_certificate(Path(certificate_files.name))
+            backend_env.update(CABLESIM_AGENT_TLS_CERT=str(cert), CABLESIM_AGENT_TLS_KEY=str(key))
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            tls.load_verify_locations(cafile=str(cert))
+            sidecar_opener = build_opener(ProxyHandler({}), HTTPSHandler(context=tls))
 
         backend_env.pop("PYTHONDONTWRITEBYTECODE", None)
         process = spawn(
@@ -979,45 +1024,8 @@ def serve(settings: dict, bundle: dict, no_browser: bool, *, stop_on_stdin_eof: 
             cwd=ROOT, env=backend_env, pass_fds=backend_pipe.pass_fds,
         )
         processes.append((process, True, "CableSimPro"))
-        backend_pipe.start_reader(process.pid)
-
-        sidecar = None
-        if link and sidecar_pipe is not None:
-            sidecar_env = {**link["env"], "FUSION_LAUNCH_NONCE": sidecar_nonce, **sidecar_pipe.child_env}
-            try:
-                sidecar = spawn(link["command"], cwd=link["cwd"], env=sidecar_env, pass_fds=sidecar_pipe.pass_fds)
-                processes.append((sidecar, False, "Agent"))
-
-                def complete_sidecar_verification(pipe_obj: ReadyPipe) -> None:
-                    backend_ready_event.wait(timeout=server["startup_timeout_seconds"])
-                    if not healthy or sidecar_gate_done.is_set():
-                        return
-                    if pipe_obj.verified and verify_sidecar_http_nonce(opener, link["port"], sidecar_nonce):
-                        try:
-                            notify_sidecar_gate(opener, url, backend_nonce, "ready")
-                            sidecar_gate_done.set()
-                            print("Agent 对话服务已就绪。", flush=True)
-                            return
-                        except Exception as error:
-                            pipe_obj.error = f"开放边车代理失败：{error}"
-                    if not sidecar_gate_done.is_set():
-                        sidecar_gate_done.set()
-                        try:
-                            notify_sidecar_gate(opener, url, backend_nonce, "failed")
-                        except Exception:
-                            pass
-                        if sidecar is not None and sidecar.poll() is None and not pipe_obj.verified:
-                            stop_process(sidecar)
-                        reason = pipe_obj.error or f"边车端口 {link['port']} 归属核验未通过。"
-                        print(f"Agent 对话服务没有起来（{reason}）：工作台其余功能可用，Agent 页会显示原因。",
-                              file=sys.stderr, flush=True)
-
-                sidecar_pipe.start_reader(sidecar.pid, on_complete=complete_sidecar_verification)
-            except OSError as error:
-                sidecar_pipe.close()
-                sidecar_pipe = None
-                print(f"Agent 边车未能启动（{error}）。工作台其余功能不受影响；请查看杀毒软件是否拦截了 runtime/node，"
-                      "或在 release.toml 的 [agent] 设 enabled = false。", file=sys.stderr, flush=True)
+        redirector_job = _windows_job if os.name == "nt" and python_prefix(ROOT).name == ".venv" else None
+        backend_pipe.start_reader(process.pid, redirector_job=redirector_job)
         processes.extend(companions(settings, env))
 
         deadline = time.monotonic() + server["startup_timeout_seconds"]
@@ -1062,36 +1070,56 @@ def serve(settings: dict, bundle: dict, no_browser: bool, *, stop_on_stdin_eof: 
         if on_healthy is not None:
             on_healthy()
         healthy = True
-        backend_ready_event.set()
-        if link and sidecar is None and not sidecar_gate_done.is_set():
-            sidecar_gate_done.set()
-            try:
-                notify_sidecar_gate(opener, url, backend_nonce, "failed")
-            except Exception:
-                pass
 
         print(json.dumps({"status": "ready", "url": url + "/", "build_id": bundle["build_id"],
                           "data_dir": str(directory), "timings": timings,
                           **({"agent": {"enabled": True, "port": link["port"]}} if link else {})},
                          ensure_ascii=False), flush=True)
+
+        sidecar = None
+        agent_state = "starting"
+        if link and sidecar_pipe is not None:
+            tls_port = backend_pipe.payload["agent_tls_port"]
+            print(f"主服务就绪管道已核验（PID {backend_pipe.payload['pid']}）。", flush=True)
+            sidecar_env = {
+                **link["env"], **sidecar_pipe.child_env, "FUSION_LAUNCH_NONCE": sidecar_nonce,
+                "FUSION_BACKEND_URL": f"https://127.0.0.1:{tls_port}",
+                "FUSION_TLS_CERT": str(cert), "FUSION_TLS_KEY": str(key),
+            }
+            try:
+                sidecar = spawn(link["command"], cwd=link["cwd"], env=sidecar_env, pass_fds=sidecar_pipe.pass_fds)
+                processes.append((sidecar, False, "Agent"))
+                sidecar_pipe.start_reader(sidecar.pid)
+            except OSError as error:
+                notify_sidecar_gate(tls_port, tls, gate_token, "failed")
+                print(f"Agent 边车未能启动：{error}", file=sys.stderr, flush=True)
         if server["open_browser"] and not no_browser:
             webbrowser.open(url + "/")
         reported = set()
-        # The sidecar is checked without holding the browser back; a slow first start of Node.js is not a failure.
-        agent_until = time.monotonic() + 90 if sidecar is not None else None
+        agent_until = time.monotonic() + 90
         while True:
-            if agent_until is not None:
-                if sidecar_gate_done.is_set():
-                    agent_until = None
-                elif sidecar.poll() is not None or time.monotonic() > agent_until:
-                    agent_until = None
-                    if not sidecar_gate_done.is_set():
-                        sidecar_gate_done.set()
-                        try:
-                            notify_sidecar_gate(opener, url, backend_nonce, "failed")
-                        except Exception:
-                            pass
-                        print("Agent 对话服务没有起来：工作台其余功能可用，Agent 页会显示原因。请查看上面的边车输出。",
+            if sidecar is not None and agent_state != "failed" and process.poll() is None:
+                next_state = agent_state
+                if sidecar.poll() is not None:
+                    next_state = "failed"
+                elif agent_state == "starting":
+                    if sidecar_pipe.done.is_set():
+                        next_state = ("ready" if sidecar_pipe.verified and verify_sidecar_http_nonce(
+                            sidecar_opener, link["port"], sidecar_nonce) else "failed")
+                    elif time.monotonic() >= agent_until:
+                        next_state = "failed"
+                if next_state != agent_state:
+                    try:
+                        notify_sidecar_gate(tls_port, tls, gate_token, next_state)
+                    except (OSError, RuntimeError, http.client.HTTPException) as error:
+                        print(f"更新 Agent 门禁失败：{error}", file=sys.stderr, flush=True)
+                        next_state = "failed"
+                    agent_state = next_state
+                    if agent_state == "ready":
+                        print(f"Agent 对话服务已就绪，启动管道已核验（PID {sidecar.pid}）。", flush=True)
+                    else:
+                        stop_process(sidecar)
+                        print(f"Agent 对话服务不可用：{sidecar_pipe.error or '进程已退出或身份核验失败'}。",
                               file=sys.stderr, flush=True)
             for child, required, name in processes:
                 if child.poll() is None:
@@ -1113,6 +1141,8 @@ def serve(settings: dict, bundle: dict, no_browser: bool, *, stop_on_stdin_eof: 
             sidecar_pipe.close()
         for child, _, _ in reversed(processes):
             stop_process(child)
+        if certificate_files is not None:
+            certificate_files.cleanup()
         # Only pre-health startup may roll back. After healthy, the app can
         # accept user writes and must never discard them because a process exits.
         if not healthy and pending:

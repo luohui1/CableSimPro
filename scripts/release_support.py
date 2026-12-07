@@ -345,6 +345,7 @@ def environment(value: dict, app: Path) -> dict[str, str]:
     # token or address left in a developer's shell must not reach the platform, least of all when the Agent is off.
     for name in ("CABLESIM_AGENT_SIDECAR_TOKEN", "CABLESIM_AGENT_SIDECAR_URL", "CABLESIM_AGENT_UI",
                  "CABLESIM_AGENT_SIDECAR_GATE", "CABLESIM_RELEASE_INSTANCE_NONCE",
+                 "CABLESIM_AGENT_GATE_TOKEN", "CABLESIM_AGENT_TLS_CERT", "CABLESIM_AGENT_TLS_KEY",
                  "CABLESIM_READY_PIPE", "CABLESIM_READY_FD"):
         env.pop(name, None)
     libraries = app / "runtime/linux-libs"

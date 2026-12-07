@@ -15,6 +15,7 @@ import hmac
 import json
 import logging
 import os
+import ssl
 import re
 from pathlib import Path
 from threading import Lock
@@ -68,7 +69,8 @@ class Link:
     sidecar: str
     ui: Path
     require_verified: bool = False
-    instance_nonce: str = ''
+    gate_token: str = ''
+    certificate: str = ''
 
     @classmethod
     def from_environment(cls, root):
@@ -76,13 +78,13 @@ class Link:
                    os.environ.get('CABLESIM_AGENT_SIDECAR_URL', 'http://127.0.0.1:8111').strip().rstrip('/'),
                    Path(os.environ.get('CABLESIM_AGENT_UI', str(root / 'studio/dist-fusion'))),
                    os.environ.get('CABLESIM_AGENT_SIDECAR_GATE', '').strip() == '1',
-                   os.environ.get('CABLESIM_RELEASE_INSTANCE_NONCE', '').strip())
+                   os.environ.get('CABLESIM_AGENT_GATE_TOKEN', '').strip(),
+                   os.environ.get('CABLESIM_AGENT_TLS_CERT', '').strip())
 
 
 class SidecarOwnershipGate:
     def __init__(self, link: Link):
         self.state = 'starting' if link.require_verified else 'ready'
-        self.instance_nonce = link.instance_nonce
 
 
 class OpenSession(StrictModel):
@@ -342,21 +344,26 @@ def model_preferences(payload, instructions):
 def make_router(harness, link):
     tools = ExternalTools(harness)
     gate = SidecarOwnershipGate(link)
+    tls = None
+    if link.require_verified and link.certificate:
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        tls.load_verify_locations(cafile=link.certificate)
     # Not part of the platform's public API contract (the generated client types are made from it): the kernel's own interface.
     router = APIRouter(tags=['agent-external'], include_in_schema=False)
 
     @router.post('/internal/agent/sidecar-ready')
     async def mark_sidecar_ready(request: Request):
-        given = request.headers.get('x-cablesim-instance-nonce', '').strip()
-        if not gate.instance_nonce or not hmac.compare_digest(given.encode(), gate.instance_nonce.encode()):
-            raise HTTPException(401, {'code': 'RELEASE_NONCE_INVALID', 'message': '启动身份校验未通过。'})
+        given = request.headers.get('x-cablesim-gate-token', '').strip()
+        if (request.url.scheme != 'https' or not link.gate_token
+                or not hmac.compare_digest(given.encode(), link.gate_token.encode())):
+            raise HTTPException(401, {'code': 'RELEASE_GATE_DENIED', 'message': '启动控制凭据校验未通过。'})
         raw = await request.body()
         try:
             payload = json.loads(raw or b'{}')
         except ValueError:
             raise HTTPException(400, {'code': 'INVALID_JSON', 'message': '请求不是有效 JSON。'}) from None
         state = payload.get('state') if isinstance(payload, dict) else None
-        if state not in ('ready', 'failed'):
+        if state not in ('ready', 'failed') or (state == 'ready' and tls is None):
             raise HTTPException(422, {'code': 'INVALID_SIDECAR_STATE', 'message': '边车状态须为 ready 或 failed。'})
         gate.state = state
         return {'status': 'ok', 'sidecar_state': gate.state}
@@ -366,7 +373,8 @@ def make_router(harness, link):
             raise HTTPException(503, {'code': 'AGENT_SIDECAR_DISABLED', 'message': DISABLED})
         header = request.headers.get('authorization', '')
         given = header[7:] if header.lower().startswith('bearer ') else ''
-        if not hmac.compare_digest(given.encode(), link.token.encode()):
+        if ((link.require_verified and request.url.scheme != 'https')
+                or not hmac.compare_digest(given.encode(), link.token.encode())):
             raise HTTPException(401, {'code': 'AGENT_SIDECAR_TOKEN_INVALID', 'message': '边车令牌不对。'})
 
     @router.get('/api/agent/external/tools', dependencies=[Depends(authorized)])
@@ -552,10 +560,13 @@ def make_router(harness, link):
         url = link.sidecar + '/' + path + ('?' + request.url.query if request.url.query else '')
         headers = {name: request.headers[name] for name in ('content-type', 'accept') if name in request.headers}
         headers['authorization'] = 'Bearer ' + link.token
-        client = httpx.AsyncClient(timeout=httpx.Timeout(connect=3.0, read=None, write=30.0, pool=3.0), follow_redirects=False, trust_env=False)
+        client = httpx.AsyncClient(verify=tls or True, timeout=httpx.Timeout(connect=3.0, read=None, write=30.0, pool=3.0),
+                                   follow_redirects=False, trust_env=False)
         try:
             upstream = await client.send(client.build_request(request.method, url, headers=headers, content=body), stream=True)
         except httpx.HTTPError:
+            if link.require_verified:
+                gate.state = 'failed'
             await client.aclose()
             return JSONResponse({'error': {'code': 'SIDECAR_UNREACHABLE', 'message': UNREACHABLE}}, status_code=502)
 
@@ -563,6 +574,10 @@ def make_router(harness, link):
             try:
                 async for chunk in upstream.aiter_raw():
                     yield chunk
+            except httpx.TransportError:
+                if link.require_verified:
+                    gate.state = 'failed'
+                raise
             finally:
                 await upstream.aclose()
                 await client.aclose()

@@ -669,6 +669,19 @@ def test_prebuilt_seed_database_loads_without_live_seeding_and_rejects_tampering
     with pytest.raises(RuntimeError, match="摘要不一致"):
         run_release.initialize_examples(tmp_path / "fresh-data", {"initialization": {"seed_examples": True}})
     assert not (tmp_path / "fresh-data/engineering.sqlite").exists()
+    assert not (tmp_path / "fresh-data/library/sample.json").exists()
+
+    donor = app / "seed/engineering.sqlite"
+    shutil.copy2(donor_db, donor)
+    extra = app / "seed/library/unlisted.json"
+    extra.write_text("{}", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="未声明"):
+        run_release.install_prebuilt_seed(app, tmp_path / "unlisted-data")
+    assert not (tmp_path / "unlisted-data/library").exists()
+    extra.unlink()
+    (app / "seed/library/sample.json").unlink()
+    with pytest.raises(RuntimeError, match="缺失"):
+        run_release.install_prebuilt_seed(app, tmp_path / "missing-data")
 
 
 def test_desktop_launcher_config_and_brand_icon_extraction(tmp_path, monkeypatch):
@@ -910,8 +923,58 @@ def test_ready_pipe_authenticates_child_pid_and_nonce_and_rejects_mismatch(tmp_p
         run_release.stop_process(bad_proc)
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows venv redirector and Job")
+def test_ready_pipe_accepts_a_venv_redirector_child_in_the_owned_job(tmp_path):
+    import venv
+    from scripts.desktop_launcher import WindowsJobTree
+
+    venv.EnvBuilder(with_pip=False).create(tmp_path / "venv")
+    pipe = run_release.ReadyPipe("backend", "private-launch-nonce", 8100,
+                                 pipe_env="CABLESIM_READY_PIPE", fd_env="CABLESIM_READY_FD")
+    job = WindowsJobTree()
+    try:
+        code = (
+            "import sys; "
+            f"sys.path.insert(0, {str(run_release.ROOT)!r}); "
+            "from scripts.run_release import report_ready_to_parent; "
+            "report_ready_to_parent('backend', 'private-launch-nonce', 8100)"
+        )
+        process = job.spawn([str(tmp_path / "venv/Scripts/python.exe"), "-c", code], cwd=tmp_path,
+                            env={**os.environ, **pipe.child_env})
+        pipe.start_reader(process.pid, redirector_job=job.handle)
+        assert pipe.done.wait(10)
+        assert pipe.verified, pipe.error
+        assert pipe.payload["pid"] != process.pid
+        assert process.wait(timeout=5) == 0
+    finally:
+        pipe.close()
+        job.terminate_and_close()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows tray and message queue")
+def test_tray_add_failure_leaves_native_fallback_message_loop_running(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from scripts import desktop_launcher as desktop
+
+    notifications = []
+    windows = []
+    monkeypatch.delenv("CABLESIM_FORCE_TRAY_FAILURE", raising=False)
+    monkeypatch.setattr(desktop, "open_default_browser", lambda _url: True)
+    monkeypatch.setattr(desktop, "_shell32", lambda: SimpleNamespace(
+        Shell_NotifyIconW=lambda operation, _data: notifications.append(operation) or False))
+    monkeypatch.setitem(sys.modules, "tkinter", None)
+    guard = SimpleNamespace(publish=lambda **window: windows.append(window), wait_focus_signal=lambda _ms: False)
+    started = time.monotonic()
+    desktop.run_system_tray_fallback(tmp_path, "http://127.0.0.1:8100/", SimpleNamespace(poll=lambda: None),
+                                     guard, tmp_path / "desktop.log", auto_close_seconds=.25)
+    assert desktop.NIM_ADD in notifications
+    assert windows[-1]["mode"] == "fallback_window"
+    assert time.monotonic() - started >= .25
+
+
 def test_sidecar_proxy_withholds_token_until_pipe_ownership_is_confirmed(tmp_path, monkeypatch):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import ssl
 
     received_headers: list[str] = []
 
@@ -928,7 +991,12 @@ def test_sidecar_proxy_withholds_token_until_pipe_ownership_is_confirmed(tmp_pat
         def log_message(self, *_args):
             pass
 
+    cert, key = run_release.write_agent_certificate(tmp_path)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
     sidecar_srv = ThreadingHTTPServer(("127.0.0.1", 0), Listener)
+    sidecar_srv.socket = context.wrap_socket(sidecar_srv.socket, server_side=True)
+    port = sidecar_srv.server_port
     sidecar_thread = Thread(target=sidecar_srv.serve_forever, daemon=True)
     sidecar_thread.start()
 
@@ -943,11 +1011,13 @@ def test_sidecar_proxy_withholds_token_until_pipe_ownership_is_confirmed(tmp_pat
         monkeypatch.setenv("CABLESIM_REPRODUCTION_LIBRARY", str(data_dir / "library"))
         monkeypatch.setenv("CABLESIM_HPC_DIR", str(data_dir / "hpc"))
         monkeypatch.setenv("CABLESIM_AGENT_SIDECAR_TOKEN", "secret-per-launch-token")
-        monkeypatch.setenv("CABLESIM_AGENT_SIDECAR_URL", f"http://127.0.0.1:{sidecar_srv.server_port}")
+        monkeypatch.setenv("CABLESIM_AGENT_SIDECAR_URL", f"https://127.0.0.1:{port}")
         monkeypatch.setenv("CABLESIM_AGENT_SIDECAR_GATE", "1")
         monkeypatch.setenv("CABLESIM_RELEASE_INSTANCE_NONCE", "backend-launch-nonce-123")
+        monkeypatch.setenv("CABLESIM_AGENT_TLS_CERT", str(cert))
+        monkeypatch.setenv("CABLESIM_AGENT_GATE_TOKEN", "private-supervisor-control")
 
-        with TestClient(run_release.create_release_app()) as client:
+        with TestClient(run_release.create_release_app(), base_url="https://testserver") as client:
             rel = client.get("/api/release-info")
             assert rel.headers.get("X-CableSim-Instance-Nonce") == "backend-launch-nonce-123"
 
@@ -957,11 +1027,11 @@ def test_sidecar_proxy_withholds_token_until_pipe_ownership_is_confirmed(tmp_pat
             assert starting.json()["error"]["code"] == "SIDECAR_STARTING"
             assert received_headers == []
 
-            # Wrong supervisor nonce cannot open the gate.
+            # A value returned by the public endpoint cannot open the gate.
             denied = client.post(
                 "/internal/agent/sidecar-ready",
                 json={"state": "ready"},
-                headers={"X-CableSim-Instance-Nonce": "wrong-nonce"},
+                headers={"X-CableSim-Gate-Token": rel.headers["X-CableSim-Instance-Nonce"]},
             )
             assert denied.status_code == 401
             assert received_headers == []
@@ -970,7 +1040,7 @@ def test_sidecar_proxy_withholds_token_until_pipe_ownership_is_confirmed(tmp_pat
             failed = client.post(
                 "/internal/agent/sidecar-ready",
                 json={"state": "failed"},
-                headers={"X-CableSim-Instance-Nonce": "backend-launch-nonce-123"},
+                headers={"X-CableSim-Gate-Token": "private-supervisor-control"},
             )
             assert failed.status_code == 200
             unreachable = client.get("/agent-sidecar/api/status")
@@ -982,12 +1052,25 @@ def test_sidecar_proxy_withholds_token_until_pipe_ownership_is_confirmed(tmp_pat
             unlocked = client.post(
                 "/internal/agent/sidecar-ready",
                 json={"state": "ready"},
-                headers={"X-CableSim-Instance-Nonce": "backend-launch-nonce-123"},
+                headers={"X-CableSim-Gate-Token": "private-supervisor-control"},
             )
             assert unlocked.status_code == 200
             ok = client.get("/agent-sidecar/api/status")
             assert ok.status_code == 200
             assert ok.json()["agent"]["hint"] == "verified-sidecar"
+            assert received_headers == ["Bearer secret-per-launch-token"]
+            sidecar_srv.shutdown()
+            sidecar_srv.server_close()
+
+            replacement = tmp_path / "replacement"
+            replacement.mkdir()
+            wrong_cert, wrong_key = run_release.write_agent_certificate(replacement)
+            wrong_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            wrong_context.load_cert_chain(wrong_cert, wrong_key)
+            sidecar_srv = ThreadingHTTPServer(("127.0.0.1", port), Listener)
+            sidecar_srv.socket = wrong_context.wrap_socket(sidecar_srv.socket, server_side=True)
+            Thread(target=sidecar_srv.serve_forever, daemon=True).start()
+            assert client.get("/agent-sidecar/api/status").status_code == 502
             assert received_headers == ["Bearer secret-per-launch-token"]
     finally:
         sidecar_srv.shutdown()
