@@ -1,11 +1,231 @@
-/* FRONTEND_REQUIREMENTS §5: compact conclusions have one scale at every viewport. */
-.conclusion-strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); padding-block: var(--space-2); color: var(--text); }
-.conclusion-strip-copy { flex: 1 1 calc(var(--space-12) * 4); min-width: 0; }
-.conclusion-strip [data-conclusion-part="sentence"] { margin: 0; font-size: var(--text-body); font-weight: var(--weight-strong); line-height: 1.5; }
-.conclusion-strip-metrics { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: baseline; gap: var(--space-4); margin: 0; }
-.conclusion-strip-metrics > div { flex: 1 1 auto; min-width: calc(var(--space-12) * 2); }
-.conclusion-strip-metrics dd { display: flex; justify-content: flex-end; align-items: baseline; gap: var(--space-1); margin: 0; }
-.conclusion-strip [data-conclusion-part="value"] { font-size: var(--text-heading); font-weight: var(--weight-strong); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-.conclusion-strip [data-conclusion-part="value"] .numeric { font-size: inherit; font-weight: inherit; }
-.conclusion-strip [data-conclusion-part="unit"], .conclusion-strip [data-conclusion-part="label"] { font-size: var(--text-note); font-weight: var(--weight-normal); color: var(--text-secondary); line-height: 1.5; }
-.conclusion-strip-metrics dt { text-align: right; }
+/* FRONTEND_REQUIREMENTS §5 & WP7: compact conclusions and 4-card KPI strip. */
+.conclusion-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  padding-block: var(--space-1);
+  color: var(--text);
+}
+
+.conclusion-strip-copy {
+  flex: 1 1 calc(var(--space-12) * 4);
+  min-width: 0;
+}
+
+.conclusion-strip [data-conclusion-part="sentence"] {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: var(--weight-strong);
+  line-height: 1.5;
+}
+
+.conclusion-strip-metrics {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-4);
+  margin: 0;
+}
+
+.conclusion-strip-metrics > div {
+  flex: 1 1 auto;
+  min-width: calc(var(--space-12) * 2);
+}
+
+.conclusion-strip-metrics dd {
+  display: flex;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: var(--space-1);
+  margin: 0;
+}
+
+.conclusion-strip [data-conclusion-part="value"] {
+  font-size: var(--text-heading);
+  font-weight: var(--weight-strong);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.conclusion-strip [data-conclusion-part="value"] .numeric {
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+.conclusion-strip [data-conclusion-part="unit"],
+.conclusion-strip [data-conclusion-part="label"] {
+  font-size: var(--text-note);
+  font-weight: var(--weight-normal);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.conclusion-strip-metrics dt {
+  text-align: right;
+}
+
+/* WP7: 4-card engineering KPI row */
+.conclusion-strip-cards {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 0;
+}
+
+.conclusion-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+  width: 100%;
+  margin: 0;
+}
+
+.conclusion-kpi-card {
+  --kpi-accent: var(--control-border);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-input);
+  background: var(--panel);
+  box-shadow: inset 0 2px 0 var(--kpi-accent);
+}
+
+.conclusion-kpi-card[data-tone="pass"] {
+  --kpi-accent: var(--success);
+}
+
+.conclusion-kpi-card[data-tone="limited"] {
+  --kpi-accent: var(--attention);
+}
+
+.conclusion-kpi-card[data-tone="refused"] {
+  --kpi-accent: var(--error);
+}
+
+.conclusion-kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.conclusion-kpi-head dt {
+  margin: 0;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-normal);
+  color: var(--text-secondary);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conclusion-kpi-status {
+  flex: none;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-input);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-strong);
+  line-height: 1.4;
+  color: var(--text-secondary);
+  background: var(--fill);
+}
+
+.conclusion-kpi-card[data-tone="pass"] .conclusion-kpi-status {
+  color: var(--success);
+  background: var(--success-fill);
+}
+
+.conclusion-kpi-card[data-tone="limited"] .conclusion-kpi-status {
+  color: var(--attention);
+  background: var(--attention-fill);
+}
+
+.conclusion-kpi-card[data-tone="refused"] .conclusion-kpi-status {
+  color: var(--error);
+  background: var(--error-fill);
+}
+
+.conclusion-kpi-body {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: var(--space-1);
+  margin: 0;
+  min-width: 0;
+}
+
+.conclusion-kpi-number {
+  font-size: var(--text-heading);
+  font-weight: var(--weight-strong);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.conclusion-kpi-card[data-primary="true"] .conclusion-kpi-number {
+  font-size: var(--text-value);
+  line-height: 1.1;
+}
+
+.conclusion-kpi-text {
+  font-size: var(--text-subheading);
+  font-weight: var(--weight-strong);
+  line-height: 1.3;
+  color: var(--text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conclusion-kpi-unit {
+  font-size: var(--text-caption);
+  font-weight: var(--weight-normal);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.conclusion-kpi-card[data-primary="true"] .conclusion-kpi-unit {
+  font-size: var(--text-body);
+}
+
+.conclusion-kpi-sub {
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+  line-height: 1.35;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conclusion-strip[data-historical="true"] .conclusion-kpi-number,
+.conclusion-strip[data-historical="true"] .conclusion-kpi-text {
+  color: var(--text-secondary);
+}
+
+@media (max-width: 1080px) {
+  .conclusion-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-height: 820px) {
+  .conclusion-kpi-card {
+    padding: var(--space-1) var(--space-2);
+    gap: 0;
+  }
+}
