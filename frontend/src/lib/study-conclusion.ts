@@ -39,6 +39,7 @@ export type StudyKpiMetric = {
   alertText?: string;
   textValue?: string;
   sublabel?: string;
+  sublabelLines?: readonly string[];
   sublabelTail?: string;
 };
 
@@ -493,21 +494,20 @@ export function deriveStudyConclusion({
       ? `允许电流 · 导体温限 ${Number((limit - 273.15).toFixed(1))} °C`
       : '允许电流';
 
-  const primarySubParts = [
+  const loadRatioText = loadRatioPct !== null ? `负荷率 ${loadRatioPct}%` : undefined;
+  const currentSublabelLines = [
     noRating && simultaneous ? '单回条件上限拒算（全回等负荷）' : '',
     limitingEntityText ? `由 ${limitingEntityText} 先到温限` : '',
-    loadCurrent !== null ? `当前负荷 ${formatLoadAmp(loadCurrent)}` : '',
+    [loadCurrent !== null ? `当前负荷 ${formatLoadAmp(loadCurrent)}` : '', loadRatioText].filter(Boolean).join(' · '),
     studyTargetCurrent !== null ? `研究目标 ${formatLoadAmp(studyTargetCurrent)}` : '',
   ].filter(Boolean);
 
-  const loadRatioText = loadRatioPct !== null ? `负荷率 ${loadRatioPct}%` : undefined;
-
   const currentSublabel = crossing
     ? `降额前 ${show('ampacity', numeric(crossing.baseline_current_a), 'A')} · 系数 ${formatNumber(numeric(crossing.derating_factor), 3)}`
-    : noRating && !simultaneous
+      : noRating && !simultaneous
       ? rating?.reason || '未求得正允许电流'
-      : primarySubParts.length > 0
-        ? primarySubParts.join(' · ')
+      : currentSublabelLines.length > 0
+        ? currentSublabelLines.join(' · ')
         : effectiveAmpacity?.conditionLabel
           ? displayName(effectiveAmpacity.conditionLabel)
           : undefined;
@@ -584,6 +584,7 @@ export function deriveStudyConclusion({
       alertText: primaryAlertText,
       sublabel: currentSublabel,
       sublabelTail: currentSublabelTail,
+      sublabelLines: !crossing && !(noRating && !simultaneous) ? currentSublabelLines.slice(0, 2) : undefined,
     },
     {
       id: 'conductor_temperature',

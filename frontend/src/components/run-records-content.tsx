@@ -93,10 +93,8 @@ export default function RunRecordsContent({
 
   const compareCtx = useMemo(() => ({ chosen, toggleRun }), [chosen, toggleRun]);
 
-  const numberedRuns = useMemo(
-    () => runs.map((run, index) =>
-      numeric(run.sequence) !== null ? run : { ...run, sequence: index + 1 },
-    ),
+  const numberedRuns = useMemo<Record<string, unknown>[]>(
+    () => runs.map((run, index) => ({ ...run, sequence: index + 1, study_ordinal: index + 1 })),
     [runs],
   );
   const rows: RunRow[] = useMemo(() => {
@@ -246,7 +244,7 @@ export default function RunRecordsContent({
         />
       </RunCompareContext.Provider>
       {workspace && comparing.length === 2 && (
-        <RunRecordsComparison workspace={workspace} ids={comparing} />
+        <RunRecordsComparison workspace={workspace} ids={comparing} ordinals={Object.fromEntries(numberedRuns.map(run => [text(run.id), numeric(run.sequence) ?? 0]))} />
       )}
       {!!timeline.length && <ToolTimeline title="运行时间线" items={timeline} />}
       {workspace &&

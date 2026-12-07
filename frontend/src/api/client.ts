@@ -42,6 +42,8 @@ export function optionalRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 export function message(error: unknown): string {
+  if (error instanceof TypeError && error.message === "Failed to fetch")
+    return "连接本机服务失败，请确认 CableSimPro 正在运行后重试。";
   return error instanceof Error ? displayText(error.message) : "请求失败，请重试读取。";
 }
 export function endpointAvailable(path: string, method: string): boolean {

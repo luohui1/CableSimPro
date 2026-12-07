@@ -347,7 +347,7 @@ export function deriveStudyFlowSteps({
     hasConfiguration,
     calculationModule,
     includeContractRequired: !preflightChecked || dirty,
-  });
+  }).filter((issue) => !dirtyScopes.has(issue.step));
 
   const preflightChecks = preflightData
     ? [

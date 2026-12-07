@@ -87,6 +87,7 @@ export function DomainNumber({
       sourceDetail={text(source.reference)}
       dirty={!!field}
       draftText={field?.value}
+      preserveDraftOnCommit
       onDraftChange={
         readOnly
           ? undefined

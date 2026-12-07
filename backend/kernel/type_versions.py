@@ -2299,6 +2299,13 @@ def make_router(service):
     @router.post('/{wid}/measurements')
     def save_measurements(wid: str, body: SaveMeasurements):
         return service.save_measurements(wid, body)
+    @router.get('/standards-summaries')
+    async def standards_summaries(request: Request, wid: list[str] = Query(..., min_length=1, max_length=100)):
+        from .read_responses import read_response
+        identities = tuple(dict.fromkeys(wid))
+        return await read_response(service.research, ('type-standards-summaries', identities), dict,
+            lambda: {identity: service.standards_summary(identity) for identity in identities}, request=request)
+
     @router.get('/{wid}/standards-summary')
     async def standards_summary(wid: str, request: Request):
         from .read_responses import read_response

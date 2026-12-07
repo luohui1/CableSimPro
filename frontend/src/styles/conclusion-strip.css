@@ -207,6 +207,8 @@
   line-height: 1.35;
   min-width: 0;
 }
+.conclusion-kpi-sub.is-multiline { align-items: flex-start; flex-direction: column; gap: 0; }
+.conclusion-kpi-sub-line { max-width: 100%; overflow-wrap: anywhere; }
 
 .conclusion-kpi-sub-main {
   min-width: 0;

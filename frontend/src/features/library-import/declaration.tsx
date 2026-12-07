@@ -8,6 +8,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { displayName, displayUnit } from '@/lib/display-names';
 import { confidenceText, methodText, sourceLocationText, type Field, type SeriesDeclaration, type Vocabulary } from './api';
 import { MaterialDeclarations } from './material-declaration';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 
 export function emptyDeclaration(): SeriesDeclaration {
   return { name: '', manufacturer: '', designation: '', cores: 3, u0_v: 0, u_v: 0, standards: [], origin: 'factory', resistance_basis: 'stated', common: {}, common_basis: {}, modelling: {} };
@@ -150,21 +151,39 @@ export function DeclarationForm({ value, onChange, vocabulary, mapped }: {
   return <div className="library-import-stack">
     {value.source?.title && <p className="library-import-source">来源：{value.source.title}{value.source.location && `；${sourceLocationText(value.source.location)}`}</p>}
     {!Object.keys(value.modelling).length && <p className="muted">计算参数与来源尚未提供；预览将保留缺项，需补齐后才能计算。</p>}
-    <div className="library-import-fields">
-      <label className="text-field">系列名称<Input aria-label="系列名称" required maxLength={120} value={value.name} onChange={event => set({ name: event.target.value })} /></label>
-      <label className="text-field">制造商<Input aria-label="制造商" maxLength={120} value={value.manufacturer} onChange={event => set({ manufacturer: event.target.value })} /></label>
-      <label className="text-field">型号<Input aria-label="型号" required maxLength={60} value={value.designation} onChange={event => set({ designation: event.target.value })} /></label>
-      <label className="text-field">额定相电压 U₀ / kV<Input aria-label="额定相电压 kV" required type="number" min="0.001" step="any" value={value.u0_v ? value.u0_v / 1000 : ''} onChange={event => set({ u0_v: (numberOf(event.target.value) ?? 0) * 1000 })} /></label>
-      <label className="text-field">额定线电压 U / kV<Input aria-label="额定线电压 kV" required type="number" min="0.001" step="any" value={value.u_v ? value.u_v / 1000 : ''} onChange={event => set({ u_v: (numberOf(event.target.value) ?? 0) * 1000 })} /></label>
-      <Select label="芯数" value={String(value.cores)} onChange={cores => set({ cores: Number(cores) })} options={Array.from({ length: 16 }, (_, index) => index + 1).map(cores => ({ value: String(cores), label: `${cores} 芯` }))} />
-      <Select label="数据身份" value={value.origin} onChange={origin => set({ origin: origin as SeriesDeclaration['origin'] })} options={[{ value: 'factory', label: '本厂结构表' }, { value: 'public', label: '公开厂家资料' }, { value: 'demo', label: '结构演示' }]} />
-      <Select label="铠装材料类别" value={value.armour_material || ''} onChange={armour_material => set({ armour_material: armour_material || undefined })} options={[{ value: '', label: '未声明具体钢材' }, { value: 'steel_galvanized', label: '镀锌钢' }, { value: 'steel_stainless_nonmagnetic', label: '非磁性不锈钢' }]} />
-      <label className="text-field">最高系统电压 Uₘ / kV<Input aria-label="最高系统电压 kV" type="number" min="0.001" step="any" value={value.um_v ? value.um_v / 1000 : ''} onChange={event => set({ um_v: numberOf(event.target.value) === undefined ? undefined : Number(event.target.value) * 1000 })} /></label>
-      <Select label="导体材料" value={value.conductor || ''} onChange={next => set({ conductor: next as SeriesDeclaration['conductor'] || undefined })} options={[{ value: '', label: '按明确型号识别' }, { value: 'copper', label: '铜' }, { value: 'aluminium', label: '铝' }]} />
-      <Select label="绝缘材料" value={value.insulation || ''} onChange={next => set({ insulation: next as SeriesDeclaration['insulation'] || undefined })} options={[{ value: '', label: '按明确型号识别' }, { value: 'XLPE', label: '交联聚乙烯' }, { value: 'PVC', label: '聚氯乙烯' }]} />
-      <Select label="外护套材料" value={value.oversheath || ''} onChange={next => set({ oversheath: next as SeriesDeclaration['oversheath'] || undefined })} options={[{ value: '', label: '按明确型号识别' }, { value: 'PVC', label: '聚氯乙烯' }, { value: 'PE', label: '聚乙烯' }]} />
-      <Select label="金属套材料与形式" value={value.metal_sheath || ''} onChange={next => set({ metal_sheath: next as SeriesDeclaration['metal_sheath'] || undefined })} options={[{ value: '', label: '未声明或无金属套' }, { value: 'lead', label: '铅套' }, { value: 'corrugated_aluminium', label: '皱纹铝套' }, { value: 'smooth_aluminium', label: '光滑铝套' }]} />
-    </div>
+    <Accordion type="multiple" defaultValue={["identity"]}>
+      <AccordionItem value="identity">
+        <AccordionTrigger>基本身份</AccordionTrigger>
+        <AccordionContent><div className="library-import-fields">
+          <label className="text-field">系列名称<Input aria-label="系列名称" required maxLength={120} value={value.name} onChange={event => set({ name: event.target.value })} /></label>
+          <label className="text-field">制造商<Input aria-label="制造商" maxLength={120} value={value.manufacturer} onChange={event => set({ manufacturer: event.target.value })} /></label>
+          <label className="text-field">型号<Input aria-label="型号" required maxLength={60} value={value.designation} onChange={event => set({ designation: event.target.value })} /></label>
+          <label className="text-field">额定相电压 U₀ / kV<Input aria-label="额定相电压 kV" required type="number" min="0.001" step="any" value={value.u0_v ? value.u0_v / 1000 : ''} onChange={event => set({ u0_v: (numberOf(event.target.value) ?? 0) * 1000 })} /></label>
+          <label className="text-field">额定线电压 U / kV<Input aria-label="额定线电压 kV" required type="number" min="0.001" step="any" value={value.u_v ? value.u_v / 1000 : ''} onChange={event => set({ u_v: (numberOf(event.target.value) ?? 0) * 1000 })} /></label>
+          <Select label="芯数" value={String(value.cores)} onChange={cores => set({ cores: Number(cores) })} options={Array.from({ length: 16 }, (_, index) => index + 1).map(cores => ({ value: String(cores), label: `${cores} 芯` }))} />
+          <Select label="数据身份" value={value.origin} onChange={origin => set({ origin: origin as SeriesDeclaration['origin'] })} options={[{ value: 'factory', label: '本厂结构表' }, { value: 'public', label: '公开厂家资料' }, { value: 'demo', label: '结构演示' }]} />
+          <label className="text-field">最高系统电压 Uₘ / kV<Input aria-label="最高系统电压 kV" type="number" min="0.001" step="any" value={value.um_v ? value.um_v / 1000 : ''} onChange={event => set({ um_v: numberOf(event.target.value) === undefined ? undefined : Number(event.target.value) * 1000 })} /></label>
+        </div></AccordionContent>
+      </AccordionItem>
+      <AccordionItem value="materials">
+        <AccordionTrigger>材料</AccordionTrigger>
+        <AccordionContent><div className="library-import-fields">
+          <Select label="导体材料" value={value.conductor || ''} onChange={next => set({ conductor: next as SeriesDeclaration['conductor'] || undefined })} options={[{ value: '', label: '按明确型号识别' }, { value: 'copper', label: '铜' }, { value: 'aluminium', label: '铝' }]} />
+          <Select label="绝缘材料" value={value.insulation || ''} onChange={next => set({ insulation: next as SeriesDeclaration['insulation'] || undefined })} options={[{ value: '', label: '按明确型号识别' }, { value: 'XLPE', label: '交联聚乙烯' }, { value: 'PVC', label: '聚氯乙烯' }]} />
+          <Select label="外护套材料" value={value.oversheath || ''} onChange={next => set({ oversheath: next as SeriesDeclaration['oversheath'] || undefined })} options={[{ value: '', label: '按明确型号识别' }, { value: 'PVC', label: '聚氯乙烯' }, { value: 'PE', label: '聚乙烯' }]} />
+          <Select label="金属套材料与形式" value={value.metal_sheath || ''} onChange={next => set({ metal_sheath: next as SeriesDeclaration['metal_sheath'] || undefined })} options={[{ value: '', label: '未声明或无金属套' }, { value: 'lead', label: '铅套' }, { value: 'corrugated_aluminium', label: '皱纹铝套' }, { value: 'smooth_aluminium', label: '光滑铝套' }]} />
+          <Select label="铠装材料类别" value={value.armour_material || ''} onChange={armour_material => set({ armour_material: armour_material || undefined })} options={[{ value: '', label: '未声明具体钢材' }, { value: 'steel_galvanized', label: '镀锌钢' }, { value: 'steel_stainless_nonmagnetic', label: '非磁性不锈钢' }]} />
+        </div></AccordionContent>
+      </AccordionItem>
+      <AccordionItem value="temperature">
+        <AccordionTrigger>使用温限</AccordionTrigger>
+        <AccordionContent><DeclaredRatings value={value} /></AccordionContent>
+      </AccordionItem>
+    </Accordion>
+    <Accordion type="single" collapsible>
+      <AccordionItem value="geometry">
+        <AccordionTrigger>尺寸与电阻</AccordionTrigger>
+        <AccordionContent>
     <Select label="原表缺少导体电阻时" value={value.resistance_basis || 'stated'} onChange={next => set({ resistance_basis: next as SeriesDeclaration['resistance_basis'] })} options={[{ value: 'stated', label: '保留缺项，等待厂家提供' }, { value: 'standard_limit', label: '采用 GB/T 3956 表 2 标准上限' }]} />
     {value.resistance_basis === 'standard_limit' && <p className="library-import-source">明确采用 GB/T 3956—2008 表 2 的导体直流电阻上限。它是标准上限，不是厂家实测值；表外规格保持缺项。</p>}
     <label className="text-field">执行标准（每行一项，包含年号）<Textarea aria-label="执行标准" value={value.standards.join('\n')} onChange={event => set({ standards: event.target.value.split('\n') })} onBlur={() => set({ standards: value.standards.map(item => item.trim()).filter(Boolean) })} /></label>
@@ -184,7 +203,6 @@ export function DeclarationForm({ value, onChange, vocabulary, mapped }: {
         {sourceNotice && <p role="status">{sourceNotice}</p>}
       </div>
     </details>
-    <DeclaredRatings value={value} />
     <section className="library-import-stack" aria-label="全系列统一尺寸">
       <h2>全系列统一尺寸</h2>
       <p className="muted">原表已有的列按逐行数值导入；其余尺寸需写明取值依据。未提供的参数保留缺项。</p>
@@ -200,6 +218,11 @@ export function DeclarationForm({ value, onChange, vocabulary, mapped }: {
         })}
       </Tabs>
     </section>
+        </AccordionContent>
+      </AccordionItem>
+      <AccordionItem value="material-properties">
+        <AccordionTrigger>材料物性</AccordionTrigger>
+        <AccordionContent>
     <details className="library-import-details">
       <summary>计算参数与来源</summary>
       <div className="library-import-stack">
@@ -228,5 +251,8 @@ export function DeclarationForm({ value, onChange, vocabulary, mapped }: {
       else delete next.material_properties;
       onChange(next);
     }} />
+        </AccordionContent>
+      </AccordionItem>
+    </Accordion>
   </div>;
 }

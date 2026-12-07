@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { confidenceText, displayLibraryText, issueText, libraryPost, libraryRequest, type LibrarySpec, type SeriesDetail, type SeriesSummary, type ValueSource } from './api';
 import { emptyRating, ratingReady, ratingRequest, RatingForm } from './rating-form';
@@ -130,7 +131,7 @@ export function SeriesLibrary({ selected, onSelect, onImport }: { selected?: str
           <label className="text-field">审核意见<Textarea aria-label="审核意见" required value={note} onChange={event => setNote(event.target.value)} /></label>
         </>}
         {operation === 'calculate' && <RatingForm value={rating} onChange={setRating} cores={series?.cores || 1} />}
-        <label className="library-import-confirm"><Checkbox checked={confirmed} onCheckedChange={value => setConfirmed(value === true)} aria-label="确认所选规格与版本" /><span>我已核对所选规格与版本，确认执行本次操作。缺项、方法限制与审核门禁由系统逐项检查。</span></label>
+        <div className="library-import-confirm"><Checkbox id="series-confirm" checked={confirmed} onCheckedChange={value => setConfirmed(value === true)} /><Label htmlFor="series-confirm">我已核对所选规格与版本，确认执行本次操作。缺项、方法限制与审核门禁由系统逐项检查。</Label></div>
         {error && <p className="field-error" role="alert">{error}</p>}
       </div>
     </LibraryDialog>

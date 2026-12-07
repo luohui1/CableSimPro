@@ -25,6 +25,7 @@ export function NumberField({
   fullPrecision,
   inputRef,
   submitOnEnter = false,
+  preserveDraftOnCommit = false,
 }: {
   label: string;
   value: number | null;
@@ -48,6 +49,7 @@ export function NumberField({
   fullPrecision?: string;
   inputRef?: RefObject<HTMLInputElement | null>;
   submitOnEnter?: boolean;
+  preserveDraftOnCommit?: boolean;
 }) {
   const id = useId();
   const fixed =
@@ -95,12 +97,15 @@ export function NumberField({
     setLocalError(message);
     if (!message) {
       onCommit?.(blank ? null : number);
-      onDraftChange?.(undefined);
+      onDraftChange?.(preserveDraftOnCommit && (blank ? value !== null : number !== value) ? draft : undefined);
     }
   }
   return (
     <div className="number-field" data-field-path={path}>
-      <label htmlFor={id}>{label}</label>
+      <div className="number-field-label">
+        <label htmlFor={id}>{label}</label>
+        {source && <SourceBadge kind={source} detail={sourceDetail} />}
+      </div>
       <div className="field-value-line">
         <div
           className={cn(
@@ -153,7 +158,6 @@ export function NumberField({
           />
           <span className="unit">{unit}</span>
         </div>
-        {source && <SourceBadge kind={source} detail={sourceDetail} />}
       </div>
       {problem && (
         <p id={`${id}-error`} className="field-error" role="alert">

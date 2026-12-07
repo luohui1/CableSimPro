@@ -43,8 +43,12 @@ function flatten(value: unknown, path = '', units: Record<string, string> = {}, 
     if (row.schema_version === 'cablesim.domain/1') labels = collectLabels(row, new Map(labels));
     if ('value' in row && typeof row.unit === 'string') out.set(path, { value: row.value, unit: row.unit, name: scope });
     else Object.entries(row).filter(([key]) => !receipts.has(key)).forEach(([key, v]) => flatten(v, `${path}/${escape(key)}`, units, out, names, [scope, names[`${path}/${escape(key)}`] || fieldLabel(key)].filter(Boolean).join(' · '), labels));
-  } else out.set(path, { value, display: typeof value === 'string' ? displayName(labels.get(value) || value) : undefined,
-    name: scope, unit: units[path] || (path.includes('/input/') ? domainFieldUnits[path.split('/').at(-1) || ''] || (path.includes('/currents/') ? 'A' : '') : '') });
+  } else {
+    const inputPath = path.split('/input/').at(-1) || '';
+    const domainUnit = Object.entries(domainFieldUnits).find(([key]) => inputPath.endsWith(key))?.[1];
+    out.set(path, { value, display: typeof value === 'string' ? displayName(labels.get(value) || value) : undefined,
+      name: scope, unit: units[path] || (inputPath ? domainUnit || (path.includes('/currents/') ? 'A' : '') : '') });
+  }
   return out;
 }
 function frozenInputs(snapshot: Record<string, unknown>) {
@@ -83,7 +87,7 @@ export function frozenInputDifferences(before: Record<string, unknown>, after: R
     .filter(path => JSON.stringify([a.get(path)?.value, a.get(path)?.unit]) !== JSON.stringify([b.get(path)?.value, b.get(path)?.unit]))
     .map(id => ({ id, name: a.get(id)?.name || b.get(id)?.name || fieldLabel(id.split('/').at(-1) || ''), a: a.get(id), b: b.get(id) }));
 }
-export function RunRecordsComparison({ workspace, ids }: { workspace: string; ids: string[] }) {
+export function RunRecordsComparison({ workspace, ids, ordinals }: { workspace: string; ids: string[]; ordinals: Record<string, number> }) {
   const query = useQuery({ queryKey: ['run-record-comparison', workspace, ...ids], queryFn: () => compareRuns(workspace, ids), retry: false });
   if (query.isPending) return <LoadingState title="正在对比保存运行" />;
   if (query.error) return <ErrorState title="运行对比失败" description={message(query.error)} action={<Button onClick={() => void query.refetch()}>重新读取</Button>} />;
@@ -108,6 +112,13 @@ export function RunRecordsComparison({ workspace, ids }: { workspace: string; id
   const la = new Map(limits(a).map(row => [row.id, row])), lb = new Map(limits(b).map(row => [row.id, row]));
   const limiting: Difference[] = [...new Set([...la.keys(), ...lb.keys()])].map(id => ({ id, name: la.get(id)?.name || lb.get(id)!.name,
     a: la.has(id) ? { value: la.get(id)!.value, unit: '' } : undefined, b: lb.has(id) ? { value: lb.get(id)!.value, unit: '' } : undefined }));
+  const inputGroups = inputs.length
+    ? [...new Set(inputs.map(row => row.id.startsWith('/cases/') ? row.id.split('/').slice(0, 3).join('/') : '研究配置'))].map(id => ({
+      id: `inputs:${id}`, label: `输入差异 · ${id === '研究配置' ? id : displayName(id.split('/').at(-1) || '')}`,
+      defaultCollapsed: id !== '研究配置',
+      rows: inputs.filter(row => (row.id.startsWith('/cases/') ? row.id.split('/').slice(0, 3).join('/') : '研究配置') === id),
+    }))
+    : [{ id: 'inputs-empty', label: '输入差异', rows: [{ id: 'inputs-empty', name: '输入相同', a: { value: '—', unit: '' }, b: { value: '—', unit: '' } }] }];
   const columns: Column<Difference>[] = [
     { id: 'name', label: '字段 / 对象', wrap: true, render: row => <span title={row.id}>{row.name}</span> },
     { id: 'a', label: '运行 A', numeric: true, wrap: true, render: row => comparisonCellText(row.a) },
@@ -117,9 +128,12 @@ export function RunRecordsComparison({ workspace, ids }: { workspace: string; id
   ];
   return <section className="run-comparison" aria-label="两次运行对比">
     <h3>保存运行对比</h3>
-    <dl className="reference-list">{sources.map((source, index) => <div key={text(source.run_id)}><dt>运行 {index ? 'B' : 'A'}</dt><dd>{savedRunLabel(source, '运行')} · {statusLabel(text(source.status), '状态未记录')}</dd></div>)}</dl>
-    {[['结论量值', headlines], ['限制对象', limiting], ...(inputs.length ? [['输入差异（SI）', inputs]] : [])].map(([label, rows]) => <DataTable key={String(label)} label={String(label)} columns={columns}
-      groups={label === '输入差异（SI）' ? [...new Set(inputs.map(row => row.id.startsWith('/cases/') ? row.id.split('/').slice(0, 3).join('/') : '研究配置'))].map(id => ({ id, label: id === '研究配置' ? id : displayName(id.split('/').at(-1) || ''), defaultCollapsed: id !== '研究配置', rows: inputs.filter(row => (row.id.startsWith('/cases/') ? row.id.split('/').slice(0, 3).join('/') : '研究配置') === id) })) : [{ id: String(label), label: String(label), rows: rows as Difference[] }]} rowLabel={row => row.name} />)}
+    <dl className="reference-list">{sources.map((source, index) => <div key={text(source.run_id)}><dt>运行 {index ? 'B' : 'A'}</dt><dd>{savedRunLabel({ ...source, study_ordinal: ordinals[text(source.run_id)] }, '运行')} · {statusLabel(text(source.status), '状态未记录')}</dd></div>)}</dl>
+    <DataTable label="输入差异、结果差异与限制对象" columns={columns} groups={[
+      ...inputGroups,
+      { id: 'results', label: '结果差异', rows: headlines },
+      { id: 'limits', label: '限制对象', rows: limiting },
+    ]} rowLabel={row => row.name} />
     {!inputs.length && <p role="status">输入相同</p>}
   </section>;
 }

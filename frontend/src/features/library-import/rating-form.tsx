@@ -1,6 +1,7 @@
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 
 export interface RatingFormValue {
   name: string; layout: string; depth_m: string; soil_rho_k_m_w: string;
@@ -8,7 +9,7 @@ export interface RatingFormValue {
   source: string; ks: string; kp: string; eddy: string; t4_form: string; parameter_source: string;
   initial_sheath_temperature_c: string; current_tolerance_a: string; max_iterations: string;
 }
-export const emptyRating = (cores: number): RatingFormValue => ({ name: '', layout: cores === 3 ? 'three_core_buried_single' : 'trefoil', depth_m: '', soil_rho_k_m_w: '', ambient_temperature_c: '', frequency_hz: '', bonding: '', spacing_m: '', source: '', ks: '', kp: '', eddy: '', t4_form: '', parameter_source: '', initial_sheath_temperature_c: '', current_tolerance_a: '', max_iterations: '' });
+export const emptyRating = (cores: number): RatingFormValue => ({ name: '', layout: cores === 3 ? 'three_core_buried_single' : 'trefoil', depth_m: '', soil_rho_k_m_w: '', ambient_temperature_c: '', frequency_hz: '50', bonding: '', spacing_m: '', source: '', ks: '', kp: '', eddy: '', t4_form: '', parameter_source: '', initial_sheath_temperature_c: '', current_tolerance_a: '0.001', max_iterations: '50' });
 const needsSpacing = (value: RatingFormValue) => ['flat', 'three_core_buried_horizontal'].includes(value.layout);
 export const ratingReady = (value: RatingFormValue) => [value.name, value.layout, value.depth_m, value.soil_rho_k_m_w, value.ambient_temperature_c, value.frequency_hz, value.bonding, value.source, value.ks, value.kp, value.eddy, value.t4_form, value.parameter_source, value.initial_sheath_temperature_c, value.current_tolerance_a, value.max_iterations, ...(needsSpacing(value) ? [value.spacing_m] : [])].every(value => value.trim() !== '');
 
@@ -42,7 +43,7 @@ export function RatingForm({ value, onChange, cores }: { value: RatingFormValue;
       {numberField('depth_m', '中心埋深', 'm')}
       {numberField('soil_rho_k_m_w', '土壤热阻率', 'K·m/W')}
       {numberField('ambient_temperature_c', '环境温度', '°C')}
-      {numberField('frequency_hz', '交流频率', 'Hz')}
+      {numberField('frequency_hz', '交流频率（默认 50 Hz）', 'Hz')}
       <label className="text-field">中心距 / m（水平排列须明确）<Input aria-label="中心距 m" type="number" min="0.001" step="any" required={needsSpacing(value)} disabled={!needsSpacing(value)} value={needsSpacing(value) ? value.spacing_m : ''} onChange={event => set('spacing_m', event.target.value)} /></label>
     </div>
     <label className="text-field">工况来源<Textarea aria-label="工况来源" required placeholder="项目设计条件、试验记录或样本页码" value={value.source} onChange={event => set('source', event.target.value)} /></label>
@@ -53,13 +54,19 @@ export function RatingForm({ value, onChange, cores }: { value: RatingFormValue;
       <Select label="护套涡流损耗" value={value.eddy} onChange={next => set('eddy', next)} options={[{ value: '', label: '请明确计算假设' }, { value: 'ignored', label: '明确忽略（须核对适用条件）' }, { value: 'trefoil', label: '按品字排列计入' }]} />
       <Select label="土壤热阻公式" value={value.t4_form} onChange={next => set('t4_form', next)} options={[{ value: '', label: '请选择公式形式' }, { value: 'exact', label: '精确式' }, { value: 'simplified', label: '简化式（须核对适用条件）' }]} />
     </div>
-    <h2>求解初值与收敛控制</h2>
-    <p className="muted">初始温度用于迭代起点，不能作为厂家实测温度。请明确计算精度与迭代上限；未收敛时保留失败原因。</p>
-    <div className="library-import-fields library-import-fields-pair">
-      {numberField('initial_sheath_temperature_c', '护套初始温度', '°C')}
-      {numberField('current_tolerance_a', '电流收敛容差', 'A')}
-      {numberField('max_iterations', '最大迭代次数', '次')}
-    </div>
+    <Accordion type="single" collapsible>
+      <AccordionItem value="solver">
+        <AccordionTrigger>求解控制</AccordionTrigger>
+        <AccordionContent>
+          <p className="muted">护套初始温度未声明默认值；容差与迭代上限采用 IEC 60287 插件声明值。</p>
+          <div className="library-import-fields library-import-fields-pair">
+            {numberField('initial_sheath_temperature_c', '护套初始温度', '°C')}
+            {numberField('current_tolerance_a', '电流收敛容差', 'A')}
+            {numberField('max_iterations', '最大迭代次数', '次')}
+          </div>
+        </AccordionContent>
+      </AccordionItem>
+    </Accordion>
     <label className="text-field">方法参数来源<Textarea aria-label="方法参数来源" required placeholder="标准条款、厂家资料或明确假设的依据" value={value.parameter_source} onChange={event => set('parameter_source', event.target.value)} /></label>
   </div>;
 }

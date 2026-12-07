@@ -79,7 +79,7 @@ class Research:
             study_jobs.mkdir(parents=True, exist_ok=True)
             self.resident_runner = ResidentRunner(self.runtime_root / 'study-workers')
             executor = HpcExecutor(VerifiedExecutor(jobs_root=study_jobs, process_runner=self.resident_runner),
-                                   data_dir=self.data_root, session_path=cloud_session_path(store.path))
+                                   data_dir=self.data_root, session_path=cloud_session_path(getattr(store, 'path', None)))
         self.executor = executor
         self.owner_epoch = str(uuid4())
         self.prepared_candidates = {}

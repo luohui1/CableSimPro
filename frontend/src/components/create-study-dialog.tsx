@@ -40,8 +40,8 @@ export function CreateStudyDialog(props: {
   /** A real creation-options resource ID; this entry always creates a new project. */
   initialModelId?: string;
 }) {
-  const [task, setTask] = useState(props.initialTask || "operating");
-  useEffect(() => { if (props.open) setTask(props.initialTask || 'operating'); }, [props.open, props.initialTask]);
+  const [task, setTask] = useState(props.initialTask || "rating");
+  useEffect(() => { if (props.open) setTask(props.initialTask || 'rating'); }, [props.open, props.initialTask]);
   const [workspaceId,setWorkspaceId]=useState('');
   const workspaces=useQuery({queryKey:['workspaces'],queryFn:async()=>responseData(api.GET('/api/workspaces')),enabled:props.open});
   const projects=(Array.isArray(workspaces.data)?workspaces.data:[]).map(optionalRecord);
@@ -53,7 +53,7 @@ export function CreateStudyDialog(props: {
       {...props}
       onOpenChange={(value) => {
         props.onOpenChange(value);
-        if (!value) setTask(props.initialTask || "operating");
+        if (!value) setTask(props.initialTask || "rating");
       }}
       onOtherTask={setTask}
     />
@@ -66,7 +66,7 @@ export function CreateStudyDialog(props: {
       onInquiry={() => setTask("selection")}
       onOpenChange={(value) => {
         props.onOpenChange(value);
-        if (!value) setTask(props.initialTask || "operating");
+        if (!value) setTask(props.initialTask || "rating");
       }}
     />
   );
@@ -170,6 +170,7 @@ function GenericCreateStudyDialog({
               {
                 id: `${text(pin.plugin_id)}:${text(capability.id)}`,
                 label: `${text(item.name)} · ${text(capability.title)} · ${text(pin.version)}`,
+                description: text(capability.scope) || text(capability.description) || text(capability.title),
                 method: {
                   ...pin,
                   capability: text(capability.id),
@@ -618,6 +619,13 @@ function GenericCreateStudyDialog({
                   value: text(item.id),
                   label: `${text(item.name)} · ${text(item.version)}${item.state === "incomplete" ? " · 工程参数缺项" : ""}`,
                 }))}
+                description={model && <>
+                  {sourceKind(optionalRecord(optionalRecord(model.payload).sources).factory) && <SourceBadge
+                    kind={sourceKind(optionalRecord(optionalRecord(model.payload).sources).factory)!}
+                    detail={text(model.source)}
+                  />}
+                  <span className="muted">{model.state === "demo" ? "结构模板，尚未形成厂家工程型号" : model.state === "incomplete" ? "型号规格已引用，工程参数尚未补齐" : "固定型号版本"}</span>
+                </>}
               />
               <div className="source-line">
                 <Button type="button" size="compact" disabled={!!allocated.current || !!initialModelId} title={initialModelId ? '本入口已明确引用固定型号版本；关闭后可从型号库新建型号' : allocated.current ? '工程已建立，正在使用已选型号继续创建研究' : undefined} onClick={() => {
@@ -626,37 +634,16 @@ function GenericCreateStudyDialog({
                 }}>新建型号</Button>
                 <span className="muted">保存型号后，可在型号工作区“建立研究”。</span>
               </div>
-              {model && (
-                <div className="source-line">
-                  {sourceKind(
-                    optionalRecord(optionalRecord(model.payload).sources)
-                      .factory,
-                  ) && (
-                    <SourceBadge
-                      kind={sourceKind(
-                        optionalRecord(optionalRecord(model.payload).sources)
-                          .factory,
-                      )!}
-                      detail={text(model.source)}
-                    />
-                  )}
-                  <span className="muted">
-                    {model.state === "demo"
-                      ? "结构模板，尚未形成厂家工程型号"
-                      : model.state === "incomplete"
-                        ? "型号规格已引用，工程参数尚未补齐"
-                        : "固定型号版本"}
-                  </span>
-                </div>
-              )}
               <Select
                 label="计算方法"
                 value={methodId || undefined}
                 onChange={setMethodId}
                 disabled={!!nativeWorkspace}
+                contentClassName="w-[var(--radix-select-trigger-width)]"
                 options={choices.map((item) => ({
                   value: item.id,
                   label: item.label,
+                  description: item.description,
                 }))}
               />
             </>

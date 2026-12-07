@@ -5,7 +5,7 @@ import type { ComponentProps, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { Icon, ProductMark } from '../icon';
 
-export function AgentEmpty({ title, lead, composer, groups, notice, className }: {
+export function AgentEmpty({ title, lead, composer, groups, notice, className, compact = false }: {
   title: string;
   /** One sentence: what the Agent can be handed. */
   lead: string;
@@ -14,11 +14,12 @@ export function AgentEmpty({ title, lead, composer, groups, notice, className }:
   /** Something that stops the Agent from working (no model configured), above the composer. */
   notice?: ReactNode;
   className?: string;
+  compact?: boolean;
 }) {
-  return <div className={cn('mx-auto my-auto flex w-full max-w-thread flex-col gap-6 px-6', className)}>
-    <div className="flex flex-col items-center gap-3 text-center">
+  return <div className={cn('mx-auto my-auto flex w-full max-w-thread flex-col gap-6 px-6', compact && 'items-start', className)}>
+    <div className={cn('flex flex-col gap-3', compact ? 'items-start text-left' : 'items-center text-center')}>
       <ProductMark className="hidden size-10 2xl:block" />
-      <h1 className="m-0 text-display text-ink">{title}</h1>
+      <h1 className={cn('m-0 text-ink', compact ? 'text-xl font-semibold' : 'text-display')}>{title}</h1>
       <p className="m-0 text-prose text-balance text-ink-2">{lead}</p>
     </div>
     <div className="flex flex-col gap-3">

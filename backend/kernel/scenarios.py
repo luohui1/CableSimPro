@@ -524,7 +524,8 @@ def make_router(store,research=None):
                 if not state.get('domain') or state.get('study_cable_reference'):
                     continue
                 result.append({'id': row['id'], 'name': state['domain']['name'], 'revision': row['revision'],
-                               'updated_at': row['updated'], 'origin_version': state.get('type_origin_reference', {}).get('version')})
+                               'updated_at': row['updated'], 'origin_version': state.get('type_origin_reference', {}).get('version'),
+                               'state': state})
             return result
 
     @router.post('/workspaces/{wid}/section-template')

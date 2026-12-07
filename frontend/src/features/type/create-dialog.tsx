@@ -5,7 +5,8 @@ import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
-import { RadioGroup } from 'radix-ui';
+import { Label } from '@/components/ui/label';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Select } from '@/components/ui/select';
 import { SourceBadge } from '@/components/source-badge';
 import { LoadingState, ErrorState, InlineEmpty } from '@/components/states';
@@ -29,6 +30,7 @@ export function CreateTypeDialog({ open, onClose, initialModelId }: { open: bool
   const pending = useRef(false), attempts = useRef<Record<string, string>>({});
   const disabledReasonId = useId();
   const [repair, setRepair] = useState('');
+  const [attempted, setAttempted] = useState(false);
   const method = options.data?.generation[0], schema = optionalRecord(optionalRecord(method?.schema).properties);
   const choices = origin === 'library' ? options.data?.library : options.data?.imports;
   const filteredChoices=choices?.filter(item=>text(item.name).toLowerCase().includes(search.trim().toLowerCase())||item.id===source)||[];
@@ -140,11 +142,17 @@ export function CreateTypeDialog({ open, onClose, initialModelId }: { open: bool
     }
     return '';
   })();
-  const canSubmit = !disabledReason;
+  const nameRequired = disabledReason === '请填写型号名称，再建立草稿。';
+  const shownDisabledReason = nameRequired ? '' : disabledReason;
+  const canSubmit = !disabledReason || (nameRequired && !attempted);
   return <Dialog open={open} onOpenChange={value => { if (!value && !pending.current) onClose(); }} title="新建型号设计" initialFocus="form"
-    actions={<Button variant="primary" loading={busy} disabled={!canSubmit} title={disabledReason || undefined} aria-describedby={disabledReason ? disabledReasonId : undefined} onClick={() => void (generating ? generate() : create())}>{generating ? '生成结构提案' : origin === 'standard' ? '确认并建立草稿' : '建立草稿'}</Button>}>
+    actions={<Button variant="primary" loading={busy} disabled={!canSubmit} title={shownDisabledReason || undefined} aria-describedby={shownDisabledReason ? disabledReasonId : undefined} onClick={() => {
+      setAttempted(true);
+      if (!name.trim()) { setError('请填写型号名称，再建立草稿。'); return; }
+      void (generating ? generate() : create());
+    }}>{generating ? '生成结构提案' : origin === 'standard' ? '确认并建立草稿' : '建立草稿'}</Button>}>
     <div className="type-creation" data-origin={origin} data-creation-state={busy ? 'loading' : error ? 'error' : proposal ? 'success' : 'empty'}>
-      {initialModelId ? <p className="muted">起点为资源页选中的固定型号版本。新草稿保留该版本的来源与缺项。</p> : <RadioGroup.Root disabled={busy} className="type-origin-choices" aria-label="起点" value={origin} onValueChange={chooseOrigin}>{([['library', '从型号库复制'], ['standard', '按标准生成'], ['import', '从资料导入'], ['blank', '空白']] as const).map(([value, label]) => <label key={value} htmlFor={'type-origin-'+value}><RadioGroup.Item id={'type-origin-'+value} className="type-origin-radio" value={value} aria-label={label}><RadioGroup.Indicator /></RadioGroup.Item>{label}</label>)}</RadioGroup.Root>}
+      {initialModelId ? <p className="muted">起点为资源页选中的固定型号版本。新草稿保留该版本的来源与缺项。</p> : <ToggleGroup type="single" disabled={busy} className="type-origin-choices w-full flex-wrap" aria-label="起点" value={origin} onValueChange={value => { if (value) chooseOrigin(value as Origin); }}>{([['library', '从型号库复制'], ['standard', '按标准生成'], ['import', '从资料导入'], ['blank', '空白']] as const).map(([value, label]) => <ToggleGroupItem key={value} value={value} className="min-h-10 flex-1 whitespace-normal">{label}</ToggleGroupItem>)}</ToggleGroup>}
       <label className="text-field">型号名称<Input aria-label="型号名称" maxLength={80} value={name} disabled={busy} onChange={event => { setName(event.target.value); setError(''); }} /></label>
       {origin === 'blank' ? <Select label="结构类型" value={construction} disabled={busy} onChange={setConstruction} options={[{ value: 'single_core', label: '单芯' }, { value: 'three_core', label: '三芯' },{value:'four_core',label:'四芯等截面'}]} /> : options.isPending ? <LoadingState title="正在读取起点" /> : options.error ? <ErrorState title="起点读取失败" description={message(options.error)} action={<Button onClick={() => void options.refetch()}>重新读取</Button>} /> : origin === 'standard' ? !method ? <InlineEmpty title="未安装结构提案方法，暂不能按标准生成。" /> : <>
         <div className="type-creation-grid">
@@ -165,7 +173,7 @@ export function CreateTypeDialog({ open, onClose, initialModelId }: { open: bool
         </div>
         {proposal && <section aria-label="结构提案" className="type-creation-proposal"><table><thead><tr><th>参数</th><th>建议值</th><th>依据</th></tr></thead><tbody>{proposal.rows.map((row, index) => { const source = optionalRecord(row.source),unit=row.unit==='m2'?'mm²':row.unit==='m'?'mm':text(row.unit),scale=row.unit==='m2'?1e6:row.unit==='m'?1000:1; return <tr key={index}><td>{text(row.label)}</td><td>{nominalNumber(numeric(row.value) === null ? null : Number(row.value) * scale, 3)} {unit}</td><td><SourceBadge kind={row.basis === 'standard_value' ? 'standard' : row.basis === 'user' ? 'user' : 'derived'} detail={dimensionBasis(JSON.stringify(source)) || text(row.formula) || [text(source.standard), text(source.clause)].filter(Boolean).join(' · ')} />{text(source.citation) || [text(source.standard), text(source.clause)].filter(Boolean).join(' · ')}</td></tr>; })}</tbody></table>
           <details><summary>提案范围与缺项</summary><ul>{proposal.limitations.map(item => <li key={item}>{item}</li>)}</ul></details>
-          <label><Checkbox aria-label="已核对标准值、推导条件与缺项" checked={confirmed} onCheckedChange={value => setConfirmed(value===true)} disabled={busy} /> 已核对标准值、推导条件与缺项</label>
+          <div><Checkbox id="type-proposal-confirm" checked={confirmed} onCheckedChange={value => setConfirmed(value===true)} disabled={busy} /><Label htmlFor="type-proposal-confirm">已核对标准值、推导条件与缺项</Label></div>
         </section>}
       </> : <>
         {!!choices?.length && !initialModelId && <label className="text-field">查找型号<Input aria-label="查找型号版本" type="search" value={search} onChange={event=>setSearch(event.target.value)} placeholder="型号或厂家名称" /></label>}
@@ -175,6 +183,6 @@ export function CreateTypeDialog({ open, onClose, initialModelId }: { open: bool
       </>}
       {error && <p className="field-error" role="alert">{error}{repair&&<Button size="compact" onClick={()=>{onClose();navigate(repair+'?theme='+location.theme);}}>核对资料结构与来源</Button>}</p>}
     </div>
-    {disabledReason && <p id={disabledReasonId} className="muted" role="status">{disabledReason}</p>}
+    {shownDisabledReason && <p id={disabledReasonId} className="muted" role="status">{shownDisabledReason}</p>}
   </Dialog>;
 }

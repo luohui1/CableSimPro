@@ -52,7 +52,7 @@ export function headlineText(value: unknown, limit = 3): string {
 
 function Section({ icon, title, count, children, expanded, onToggle }: { icon: string; title: string; count?: number; children: ReactNode; expanded?: boolean; onToggle?: () => void }) {
   return <section className="explorer-section" aria-label={title}>
-    <h3><Icon name={icon} />{onToggle ? <button type="button" className="explorer-group-toggle" aria-expanded={expanded} onClick={onToggle} aria-label={`${expanded ? '收起' : '展开'}${title}`}>{title}</button> : title}{count !== undefined && <span>{count}</span>}</h3>
+    <h3><Icon name={icon} />{onToggle ? <button type="button" className="explorer-group-toggle" aria-expanded={expanded} onClick={onToggle} aria-label={`${expanded ? '收起' : '展开'}${title}`}>{title}</button> : title}{count !== undefined && count > 0 && <span>{count}</span>}</h3>
     <div className="explorer-items">{children}</div>
   </section>;
 }

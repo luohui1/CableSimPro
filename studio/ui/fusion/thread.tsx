@@ -2,10 +2,10 @@
 // retry), and the kit's parts, which hold the look. Nothing here is styled: what the agent did arrives as steps and cards (steps.tsx), what
 // it wrote as Markdown (the Cable Studio page's own renderer). Attachments are staged by the platform when the user sends the message.
 import {
-  ActionBarPrimitive, AttachmentPrimitive, AuiIf, ComposerPrimitive, ErrorPrimitive, MessagePrimitive, SuggestionPrimitive, ThreadPrimitive,
+  ActionBarPrimitive, AttachmentPrimitive, AuiIf, ComposerPrimitive, MessagePrimitive, SuggestionPrimitive, ThreadPrimitive,
   groupPartByType, useAui, useAuiState, type AssistantState,
 } from '@assistant-ui/react';
-import { useEffect, type ReactNode } from 'react';
+import { Children, useEffect, type ComponentProps, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { AgentEmpty, ChatNotice, TaskStarter } from '@/kit/chat/empty';
@@ -25,7 +25,7 @@ export function Thread({ notice, compact = false }: { notice?: ReactNode; compac
   return <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
     {empty
       ? <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-8">
-        <AgentEmpty title={compact ? '当前对象交给 Agent' : '今天要完成哪项工作？'} lead="读取研究与型号，提出改动、运行并交付。每一步写操作先由你接受，结果来自工作台同一份记录。" notice={notice}
+        <AgentEmpty compact={compact} title={compact ? '当前对象交给 Agent' : '今天要完成哪项工作？'} lead="读取研究与型号，提出改动、运行并交付。每一步写操作先由你接受，结果来自工作台同一份记录。" notice={notice}
           composer={<Composer />}
           groups={compact ? [] : STARTERS.map(group => ({ label: group.label, icon: group.icon,
             tasks: <Starters first={ALL_STARTERS.indexOf(group.tasks[0])} count={group.tasks.length} /> }))} />
@@ -78,20 +78,29 @@ function Starter() {
   return <SuggestionPrimitive.Trigger send render={<TaskStarter icon={task.icon} title={task.title} result={task.result} />} />;
 }
 
+function ComposerDropzone({ dragging, children, ...props }: ComponentProps<'div'> & { dragging?: boolean }) {
+  const content = Children.toArray(children);
+  const hint = content.pop();
+  return <div {...props} className="flex w-full flex-col gap-2">
+    <ComposerFrame dragging={dragging}>{content}</ComposerFrame>
+    {hint}
+  </div>;
+}
+
 function Composer({ placeholder = '问研究结论，或描述要完成的任务' }: { placeholder?: string }) {
   return <ComposerPrimitive.Root>
-    <ComposerPrimitive.AttachmentDropzone render={<ComposerFrame />}>
+    <ComposerPrimitive.AttachmentDropzone render={<ComposerDropzone />}>
       <div className="flex w-full flex-row flex-wrap items-center gap-2 px-1 empty:hidden">
         <ComposerPrimitive.Attachments>{() => <ComposerChip />}</ComposerPrimitive.Attachments>
       </div>
       <ComposerPrimitive.Input className={composerInputClass} placeholder={placeholder} rows={1} autoFocus enterKeyHint="send" aria-label="给 Agent 的消息" />
       <ComposerBar
-        start={<><ComposerPrimitive.AddAttachment render={<ComposerAttach title="附上 CSV/XLSX 结构表；每条消息合计不超过 1 MiB" />} />
-          <span className="text-xs text-ink-3">CSV / XLSX · 合计 1 MiB</span></>}
+        start={<ComposerPrimitive.AddAttachment render={<ComposerAttach title="附上 CSV/XLSX 结构表；每条消息合计不超过 1 MiB" />} />}
         end={<>
           <AuiIf condition={state => state.thread.isRunning && state.thread.capabilities.cancel}><ComposerPrimitive.Cancel render={<ComposerStop />} /></AuiIf>
           <ComposerPrimitive.Send render={<ComposerSend title="发送；任务进行中发送会在当前一步做完后插话" />} />
         </>} />
+      <p className="m-0 px-3 text-xs text-ink-3">CSV / XLSX · 合计 1 MiB</p>
     </ComposerPrimitive.AttachmentDropzone>
   </ComposerPrimitive.Root>;
 }
@@ -143,7 +152,7 @@ function AgentMessage() {
           }
         }}
       </MessagePrimitive.GroupedParts>
-      <MessagePrimitive.Error><ChatNotice tone="error"><ErrorPrimitive.Message /></ChatNotice></MessagePrimitive.Error>
+      <MessagePrimitive.Error><ChatNotice tone="error"><AgentError /></ChatNotice></MessagePrimitive.Error>
       <ActionBarPrimitive.Root hideWhenRunning autohide="not-last" className="-ml-2 flex gap-1">
         <ActionBarPrimitive.Copy render={<Button variant="ghost" size="icon-sm" aria-label="复制" title="复制" />}>
           <AuiIf condition={state => state.message.isCopied}><Icon name="action/check" /></AuiIf>
@@ -156,4 +165,16 @@ function AgentMessage() {
       </ActionBarPrimitive.Root>
     </AssistantMessage>
   </MessagePrimitive.Root>;
+}
+
+function AgentError() {
+  const error = useAuiState(state => 'error' in state.message ? state.message.error : undefined);
+  const raw = typeof error === 'string' ? error : error instanceof Error ? error.message : String(error ?? '');
+  const code = raw.match(/UPSTREAM_[A-Z0-9_]+|[A-Z][A-Z0-9_]{3,}/)?.[0];
+  const label = code === 'UPSTREAM_INVALID_JSON'
+    ? '云端模型暂时不可用：上游返回格式无效。请稍后重试；本机计算不受影响。'
+    : raw.includes('Failed to fetch')
+      ? '连接本机服务失败，请确认 CableSimPro 正在运行后重试。'
+      : 'Agent 暂时无法完成请求，请稍后重试。';
+  return <><span>{label}</span>{code && <span className="mt-1 block text-xs text-ink-3">{code}</span>}</>;
 }

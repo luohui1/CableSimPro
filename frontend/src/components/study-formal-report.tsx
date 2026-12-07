@@ -17,6 +17,8 @@ import { EmptyState, LoadingState } from './states';
 import { StudyErrorState } from './study-error-state';
 import { StatusMark } from './status-mark';
 import { FormalExport } from './formal-export';
+import { DatePickerInput } from './ui/date-picker-input';
+import type { HTMLInputTypeAttribute } from 'react';
 
 type Props = {
   wid: string; sid: string; run?: Record<string, unknown>; tab: string; dirty: boolean;
@@ -196,7 +198,7 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
         label={phase === 'preview' ? '核对正式文件来源' : phase === 'pdf' ? '生成 PDF 预览'
           : phase === 'download' ? '重新核对下载来源' : ready ? '正式 PDF 已核对'
             : run.freshness === 'historical' ? '历史保存运行' : '所选保存运行'} />
-      <span>{savedRunLabel(full.data || run)}</span>
+      <span>{savedRunLabel({ ...optionalRecord(full.data || run), study_ordinal: context.runs.findIndex(item => item.id === rid) + 1 || undefined })}</span>
       <div className="spacer" />
       <FormalExport kind="calculation" alternativeKinds={formalRating ? ['rating_table', 'research_report'] : ['research_report']}
         source={formalSource} triggerLabel="其他交付格式"
@@ -212,13 +214,16 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
         <div className="formal-export-fields">
           {fields.map(field => <div className="input-section" key={field.key}>
             <Label htmlFor={'formal-document-' + field.key}>{field.label}</Label>
-            <Input id={'formal-document-' + field.key} name={field.key}
-              type={'type' in field ? field.type : 'text'}
-              required={'required' in field && field.required}
-              maxLength={'limit' in field ? field.limit : undefined}
-              autoComplete="off" value={document[field.key]}
-              aria-invalid={invalidField === field.key || undefined}
-              onChange={event => update(field.key, event.target.value)} />
+            {field.key === 'issued_on'
+              ? <DatePickerInput id={'formal-document-' + field.key} label={field.label} value={document[field.key]} disabled={!!busy}
+                  onChange={value => update(field.key, value)} />
+              : <Input id={'formal-document-' + field.key} name={field.key}
+                  type={'type' in field ? field.type as HTMLInputTypeAttribute : 'text'}
+                  required={'required' in field && field.required}
+                  maxLength={'limit' in field ? field.limit : undefined}
+                  autoComplete="off" value={document[field.key]}
+                  aria-invalid={invalidField === field.key || undefined}
+                  onChange={event => update(field.key, event.target.value)} />}
           </div>)}
         </div>
       </section>

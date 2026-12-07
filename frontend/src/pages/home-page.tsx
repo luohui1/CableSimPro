@@ -56,7 +56,7 @@ export function HomePage() {
   const queries = useQueryClient();
   const { theme, navigate } = usePageTheme();
   const [create, setCreate] = useState(false);
-  const [initialTask, setInitialTask] = useState('operating');
+  const [initialTask, setInitialTask] = useState('rating');
   const createTask = (task: string) => { setInitialTask(task); setCreate(true); };
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
@@ -87,7 +87,7 @@ export function HomePage() {
   return <>
     <AppShell title="首页" status={null} theme={theme} onUnavailable={() => {}}
       onTheme={() => void navigate({ to: "/", search: { theme: theme === "light" ? "dark" : "light" }, replace: true })}
-      actions={<Button variant="primary" size="compact" onClick={() => createTask('operating')}>新建研究</Button>}>
+      actions={<Button variant="primary" size="compact" onClick={() => createTask('rating')}>新建研究</Button>}>
       <div className="home-page" data-page="home">
         <label className="home-search">
           <Icon name="action/search" />

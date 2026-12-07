@@ -439,7 +439,7 @@ export function StudyProvider() {
   const value: StudyContextValue = {
     study,
     workspace: workspace.data,
-    runs: runs.data || [],
+    runs: (runs.data || []).map((run, index) => ({ ...run, sequence: index + 1, study_ordinal: index + 1 })),
     loadingRuns: runs.isPending,
     runError: runs.error,
     draft,

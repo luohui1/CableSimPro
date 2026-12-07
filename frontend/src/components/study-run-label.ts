@@ -37,7 +37,7 @@ export function savedEntityLabel(run: Record<string,unknown>, caseId: string, id
 
 /** Saved sequence and timestamp identify a run, never its current study name. */
 export function savedRunLabel(run: Record<string, unknown>, fallback = '保存运行', studyName = '') {
-  const sequence = numeric(run.sequence);
+  const sequence = numeric(run.study_ordinal) ?? numeric(run.sequence);
   const name = sequence !== null ? readableRunName(`保存研究 · 运行 ${sequence}`) : fallback;
   return `${studyName ? studyName + ' · ' : ''}${name} · ${formatDateTime(text(run.created))}`;
 }

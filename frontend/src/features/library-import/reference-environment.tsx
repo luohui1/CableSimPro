@@ -11,6 +11,7 @@ import { LibraryDialog } from './dialog';
 import { emptyRating, RatingForm, ratingReady, ratingRequest, type RatingFormValue } from './rating-form';
 import { ConditionFields, conditionName, conditionSummary, conditionsReady, EvidenceTable, quantityText, readConditions, referenceValue } from './reference-evidence';
 import { parameterNames, referencePost, type Conditions, type EnvironmentPreview, type EnvironmentPreviewRequest, type ReferenceAsset, type ReferenceEvidence } from './reference-api';
+import { formatNumber } from '@/lib/format';
 
 interface SavedEnvironmentRow { name: string; value_a: number | null; reason?: string; environment_references?: EnvironmentPreview }
 interface EnvironmentBatch {
@@ -155,18 +156,19 @@ function EnvironmentAdoptionDialog({ preview, onClose, onDone }: { preview: Read
 function EnvironmentBatchResult({ batch }: { batch: EnvironmentBatch }) {
   return <div className="library-import-stack" aria-label="环境参考计算回执">
     <h3>本次计算回执</h3>
+    <p className="muted">运行记录已保存；计算状态、标准核对结论与人工批准状态分别判断。</p>
     {batch.items.map(item => <section key={item.spec_id} className="library-import-stack">
       <p role="status">{item.name}：{({ succeeded: '已完成', partial: '部分完成', refused: '拒算', failed: '失败', error: '失败' } as Record<string, string>)[item.status] ?? item.status}。
         {item.message || text(optionalRecord(item.error).message) || (typeof item.error === 'string' ? item.error : '')}</p>
       {item.method_name && <p>计算方法：{item.method_name} · {item.method_version}</p>}
       {item.rows?.map((row, index) => <div key={index} className="library-import-stack">
-        <p>{row.name}：{typeof row.value_a === 'number' ? `${row.value_a} A` : '拒算'}{row.reason ? `；${row.reason}` : ''}</p>
+        <p>{row.name}：{typeof row.value_a === 'number' ? `${formatNumber(row.value_a, 1)} A` : '拒算'}{row.reason ? `；${row.reason}` : ''}</p>
         {row.environment_references && <details className="library-import-details"><summary>查看本次保存的环境来源</summary>
           <p>分档：参考。该来源固定在本次运行中；资料的新版本不回写这次计算。</p>
           <EvidenceTable evidence={row.environment_references.changes.map(change => change.reference_evidence)} label="保存运行的环境来源" />
         </details>}
       </div>)}
-      {item.workspace_id && <a className="object-link" href={`/types/${encodeURIComponent(item.workspace_id)}/structure/section`}>查看型号与运行</a>}
+      {item.workspace_id && <Button variant="link" asChild><a href={`/types/${encodeURIComponent(item.workspace_id)}/structure/section`}>查看型号与运行</a></Button>}
     </section>)}
   </div>;
 }

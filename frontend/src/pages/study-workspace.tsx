@@ -751,11 +751,19 @@ export function StudyWorkspace(): ReactElement {
   const matchedDeliveryId = text(optionalRecord(matchedDelivery).id);
   const dirtyScopes = new Set<string>();
   if (context.domainDraft?.scope) dirtyScopes.add(context.domainDraft.scope);
+  if (context.draft?.definition || Object.keys(context.draft?.parameterFields || {}).length || Object.keys(context.moduleInputs).length)
+    dirtyScopes.add("calculation");
   for (const fieldPath of Object.keys(context.domainDraft?.fields || {})) {
     if (fieldPath.startsWith("/cable_types")) dirtyScopes.add("cable");
     else if (fieldPath.startsWith("/load_cases") || fieldPath.startsWith("/criteria")) dirtyScopes.add("conditions");
     else dirtyScopes.add("section");
   }
+  const unsavedFieldLabels = [...new Set([
+    ...Object.values(context.domainDraft?.fields || {}).map(field => field.spec.label),
+    ...Object.values(context.draft?.parameterFields || {}).map(field => text(optionalRecord(field).label) || text(optionalRecord(field).path).split("/").at(-1)),
+    ...Object.keys(context.moduleInputs).map(() => "方法输入"),
+    ...(context.draft?.title && context.draft.title !== study.title ? ["研究名称"] : []),
+  ].filter(Boolean))];
   const effectiveCaseId = activeRun.caseId;
   const effectiveCaseLabel = selectedRow?.name || (run && effectiveCaseId ? savedCaseLabel(run, effectiveCaseId) : "");
   const historicalSnapshotSummary = activeRun.isHistorical
@@ -797,7 +805,7 @@ export function StudyWorkspace(): ReactElement {
     isHistorical: activeRun.isHistorical,
   };
   const flowSteps = deriveStudyFlowSteps({
-    preflightData: context.dirty ? undefined : (preflightSnapshot || localPreflight.data),
+    preflightData: preflightSnapshot || localPreflight.data,
     preflightLoading: localPreflight.isPending && !hasCurrentVerifiedRun && !run,
     parameterSchema: optionalRecord(activeContract.data?.parameter_schema),
     currentParameters: optionalRecord(activeConfigForCheck?.parameters),
@@ -1128,14 +1136,14 @@ export function StudyWorkspace(): ReactElement {
                 label={(demo ? '演示 · ' : '') + topbarStatusLabel}
                 detail={
                   <div className="status-actions">
-                    <span title={presentation.releaseDetails}>{activeRun.isHistorical ? '查看历史结果，可回到最新或在结果区按当前方法重算。' : presentation.reason}</span>
-                    <Button
+                    <span title={presentation.releaseDetails}>{context.dirty ? `未保存：${unsavedFieldLabels.join("、") || "研究输入"}` : activeRun.isHistorical ? '查看历史结果，可回到最新或在结果区按当前方法重算。' : presentation.reason}</span>
+                    {context.draft?.title && context.draft.title !== study.title && <Button
                       variant="ghost"
                       size="compact"
                       onClick={() => setEdit(true)}
                     >
                       修改研究名称
-                    </Button>
+                    </Button>}
                   </div>
                 }
               />

@@ -1,7 +1,8 @@
 import * as Primitive from "@radix-ui/react-select";
-import { useId, type ComponentProps } from "react";
+import { useId, type ComponentProps, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { displayText } from "@/lib/display-names";
+import { FieldDescription } from "@/components/ui/field";
 
 function LabeledSelect({
   label,
@@ -12,16 +13,20 @@ function LabeledSelect({
   loading,
   error,
   path,
+  description,
+  contentClassName,
   placeholder = "请选择",
 }: {
   label: string;
   value?: string;
   onChange: (value: string) => void;
-  options: { value: string; label: string; disabled?: boolean }[];
+  options: { value: string; label: string; description?: string; disabled?: boolean }[];
   disabled?: boolean;
   loading?: boolean;
   error?: string;
   path?: string;
+  description?: ReactNode;
+  contentClassName?: string;
   placeholder?: string;
 }) {
   const id = useId();
@@ -59,7 +64,7 @@ function LabeledSelect({
           <Primitive.Content
             position="popper"
             sideOffset={4}
-            className="select-content"
+            className={`select-content ${contentClassName || ""}`}
           >
             <Primitive.Viewport>
               {options.length ? (
@@ -70,7 +75,10 @@ function LabeledSelect({
                     disabled={option.disabled}
                     className="select-item"
                   >
-                    <Primitive.ItemText>{displayText(option.label)}</Primitive.ItemText>
+                    <span className="select-item-copy">
+                      <Primitive.ItemText>{displayText(option.label)}</Primitive.ItemText>
+                      {option.description && <span className="select-item-description">{displayText(option.description)}</span>}
+                    </span>
                     <Primitive.ItemIndicator>
                       <span aria-hidden="true">✓</span>
                     </Primitive.ItemIndicator>
@@ -83,6 +91,7 @@ function LabeledSelect({
           </Primitive.Content>
         </Primitive.Portal>
       </Primitive.Root>
+      {description && <FieldDescription>{description}</FieldDescription>}
       {fieldError && (
         <p id={`${id}-error`} className="field-error" role="alert">
           {fieldError}

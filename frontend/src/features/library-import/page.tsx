@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Label } from '@/components/ui/label';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { DeclarationForm, emptyDeclaration } from './declaration';
 import { SeriesLibrary } from './series';
@@ -257,8 +258,8 @@ function ImportWizard({ onOpenSeries }: { onOpenSeries: (id: string) => void }) 
           {!preview.execution_standards.items.length && !preview.execution_standards.missing.length && <p className="muted">本次未声明执行标准，后续标准核对将保留缺项。</p>}
         </> : <p className="field-error">执行标准来源尚未返回，请重新预览后核对。</p>}
       </section>
-      {preview.error_count > 0 && <label className="library-import-confirm"><Checkbox checked={skipErrors} onCheckedChange={value => setSkipErrors(value === true)} aria-label="明确跳过错误行" /><span>明确跳过 {preview.error_count} 个错误行，仅保存其余 {importable} 个规格；错误行需回原表更正。</span></label>}
-      <label className="library-import-confirm"><Checkbox checked={confirmed} onCheckedChange={value => setConfirmed(value === true)} aria-label="确认来源与系列声明" /><span>我已核对原始资料、列映射、系列声明与执行标准来源，确认将本次预览保存为未发布草稿。</span></label>
+      {preview.error_count > 0 && <div className="library-import-confirm"><Checkbox id="library-import-skip-errors" checked={skipErrors} onCheckedChange={value => setSkipErrors(value === true)} /><Label htmlFor="library-import-skip-errors">明确跳过 {preview.error_count} 个错误行，仅保存其余 {importable} 个规格；错误行需回原表更正。</Label></div>}
+      <div className="library-import-confirm"><Checkbox id="library-import-confirm" checked={confirmed} onCheckedChange={value => setConfirmed(value === true)} /><Label htmlFor="library-import-confirm">我已核对原始资料、列映射、系列声明与执行标准来源，确认将本次预览保存为未发布草稿。</Label></div>
       {!importable && <p className="field-error">没有可入库的规格，请返回修正列映射或原始结构表。</p>}
       {actionError}
       <div className="library-import-actions"><Button disabled={!!busy} onClick={() => changeStep(3)}>返回修改声明</Button><Button variant="primary" loading={!!busy} disabled={!importable || !confirmed || !preview.execution_standards || (preview.error_count > 0 && !skipErrors)} onClick={() => void run('正在保存型号草稿', async () => {

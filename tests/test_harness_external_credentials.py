@@ -68,7 +68,7 @@ def test_cloud_account_stream_is_downgraded_and_json_becomes_sse(client, monkeyp
             'index': 4,
             'message': {
                 'role': 'assistant',
-                'content': 'The answer.',
+                'content': f'The answer contains {key}.',
                 'reasoning_content': 'The reasoning.',
                 'tool_calls': [{
                     'id': 'call-1',
@@ -120,7 +120,7 @@ def test_cloud_account_stream_is_downgraded_and_json_becomes_sse(client, monkeyp
     choice = chunks[0]['choices'][0]
     assert choice['index'] == 4 and choice['finish_reason'] == 'tool_calls'
     assert choice['delta']['role'] == 'assistant'
-    assert choice['delta']['content'] == 'The answer.'
+    assert choice['delta']['content'] == 'The answer contains [凭据已隐藏].'
     assert choice['delta']['reasoning_content'] == 'The reasoning.'
     assert choice['delta']['tool_calls'] == [{
         'index': 0,

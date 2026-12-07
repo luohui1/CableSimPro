@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Dialog } from '@/components/ui/dialog';
 import { Checkbox } from '@/components/ui/checkbox';
+import { DatePickerInput } from '@/components/ui/date-picker-input';
 import {
   formalExport, formalFilename, formalPreview, type FormalDocument,
   type FormalKind, type FormalPreview, type FormalRequest, type FormalSource,
@@ -139,8 +140,8 @@ export function FormalExport({ kind, alternativeKinds = [], triggerLabel = '正�
             onChange={event => change(setRevision, event.target.value)} placeholder="例如 A 或 1.0" />
         </label>
         <label className="formal-export-label">签发日期（可留空）
-          <Input aria-label="签发日期" type="date" value={issuedOn} disabled={!!busy}
-            onChange={event => change(setIssuedOn, event.target.value)} />
+          <DatePickerInput label="签发日期" value={issuedOn} disabled={!!busy}
+            onChange={value => change(setIssuedOn, value)} />
         </label>
         <label className="formal-export-label">页眉（可留空）
           <Input aria-label="正式文件页眉" value={header} maxLength={160} disabled={!!busy}

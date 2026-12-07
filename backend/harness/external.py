@@ -596,7 +596,7 @@ def make_router(harness, link):
                                 yield model_event({'error': {'message': '模型返回了无效响应。', 'type': 'invalid_response'}})
                                 yield 'data: [DONE]\n\n'
                             else:
-                                for chunk in completion_events_from_json(value):
+                                for chunk in completion_events_from_json(redact(value)):
                                     yield chunk
                     elif streaming:
                         async for chunk in safe_sse(upstream, (current['api_key'], link.token)):

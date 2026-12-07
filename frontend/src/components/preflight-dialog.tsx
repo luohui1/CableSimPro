@@ -7,8 +7,13 @@ import {
 import { Dialog } from "./ui/dialog";
 import { Button } from "./ui/button";
 import { ErrorState, LoadingState } from "./states";
-import { StatusMark } from "./status-mark";
 import type { ReactNode } from "react";
+import { AlertTriangleIcon as AlertTriangle, CheckCircle2Icon as CheckCircle2, XCircleIcon as XCircle } from "lucide-react";
+
+function PreflightStatus({ kind, label }: { kind: "success" | "warning" | "error"; label: string }) {
+  const StatusIcon = kind === "success" ? CheckCircle2 : kind === "warning" ? AlertTriangle : XCircle;
+  return <span className={`preflight-status is-${kind}`}>{StatusIcon ? <StatusIcon aria-hidden="true" size={16} /> : <span aria-hidden="true" className="preflight-status-icon" />}{label}</span>;
+}
 export function needsScopeConfirmation(data?: Record<string, unknown>) {
   return data?.partial === true || [data?.cases, data?.crosschecks].some(rows =>
     Array.isArray(rows) && rows.some(raw => optionalRecord(raw).status !== "succeeded"));
@@ -95,7 +100,7 @@ export function PreflightDialog({
         </div>
       ) : (
         <div className="run-checks" data-preflight-dialog="true">
-          {data && (data.local_only !== true || failed.length > 0 || data.input_ready === false) && <StatusMark kind={failed.length || (data.local_only === true ? data.input_ready !== true : data.ready !== true) ? "error" : "current"} label={
+          {data && (data.local_only !== true || failed.length > 0 || data.input_ready === false) && <PreflightStatus kind={failed.length ? (outOfScope.length === failed.length ? "warning" : "error") : data.ready === true ? "success" : "warning"} label={
             failed.length ? (outOfScope.length === failed.length ? `有 ${failed.length} 项超出范围` : `有 ${editableFieldCount || failed.length} 项需要修正`) :
             data.ready === true ? "工况在方法适用范围内" : "当前没有可运行工况"
           } />}
@@ -113,10 +118,7 @@ export function PreflightDialog({
             const groupLabel = caseEditableCount > 0 ? `${baseLabel} · 缺 ${caseEditableCount} 项` : baseLabel;
             return (
             <div key={text(item.case_id) || index} className="preflight-case-block">
-              <StatusMark
-                kind={item.status === "succeeded" ? "current" : "error"}
-                label={groupLabel}
-              />
+              <PreflightStatus kind={item.status === "succeeded" ? "success" : outOfScope.includes(item) ? "warning" : "error"} label={groupLabel} />
               {item.status !== "succeeded" && (
                 <div className="preflight-issue-list">
                   {rawPreflightIssues(item).map((issue, issueIndex) => {

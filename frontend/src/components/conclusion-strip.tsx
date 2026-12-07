@@ -10,6 +10,7 @@ export type ConclusionStripMetric = {
   value?: number | null;
   textValue?: string;
   sublabel?: string;
+  sublabelLines?: readonly string[];
   /** Kept non-truncating at the trailing end of the subtitle (e.g. load ratio at 1366px). */
   sublabelTail?: string;
   unit?: string;
@@ -102,11 +103,12 @@ export function ConclusionStrip({
                     </>
                   )}
                 </dd>
-                {(metric.sublabel || metric.sublabelTail) && (
+                {(metric.sublabelLines?.length || metric.sublabel || metric.sublabelTail) && (
                   <span
-                    className="conclusion-kpi-sub"
-                    title={[metric.sublabel, metric.sublabelTail].filter(Boolean).join(' · ')}
+                    className={`conclusion-kpi-sub${metric.sublabelLines?.length ? ' is-multiline' : ''}`}
+                    title={metric.sublabelLines?.join('\n') || [metric.sublabel, metric.sublabelTail].filter(Boolean).join(' · ')}
                   >
+                    {metric.sublabelLines?.length ? metric.sublabelLines.map((line, index) => <span className="conclusion-kpi-sub-line" key={index}>{line}</span>) : <>
                     {metric.sublabel && (
                       <span className="conclusion-kpi-sub-main">{metric.sublabel}</span>
                     )}
@@ -118,6 +120,7 @@ export function ConclusionStrip({
                     {metric.sublabelTail && (
                       <span className="conclusion-kpi-sub-tail">{metric.sublabelTail}</span>
                     )}
+                    </>}
                   </span>
                 )}
               </div>

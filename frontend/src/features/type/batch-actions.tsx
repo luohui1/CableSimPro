@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, array, message, numeric, optionalRecord, text } from '@/api/client';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
@@ -390,7 +391,7 @@ export function TypeBatchActions({ selected, hiddenCount, inactive = false, onCl
           {storageWarning && <p role="alert">{storageWarning}</p>}
           {unresolved && <p>请先核实待确认项。关闭窗口或返回列表会保留原批次；确认前不会开始其他条目，也不会用新的选择覆盖原请求。</p>}
           {started && (batchAction === 'branch' || batchAction === 'submit') && <p className="muted">已开始的请求保留原有填写内容。需要修改时，请重新核对未完成项；结果未确认的条目应先重试同一请求。</p>}
-          {!busy && !!eligible.length && <label><Checkbox checked={ack} onCheckedChange={value => setAck(value === true)} />{unresolved ? '同意使用原请求重试并核实；服务可能返回已有结果或继续原操作，其他条目继续暂停。' : batchAction === 'generate' ? '已核对各型号的补算范围与保存条件，同意预检通过后计算。' : batchAction === 'submit' ? '已核对各项当前版本、校核清单、编制人与变更摘要，同意提交人工审核。' : '已核对所选对象与操作内容，同意执行勾选项。'}</label>}
+          {!busy && !!eligible.length && <div><Checkbox id="type-batch-confirm" checked={ack} onCheckedChange={value => setAck(value === true)} /><Label htmlFor="type-batch-confirm">{unresolved ? '同意使用原请求重试并核实；服务可能返回已有结果或继续原操作，其他条目继续暂停。' : batchAction === 'generate' ? '已核对各型号的补算范围与保存条件，同意预检通过后计算。' : batchAction === 'submit' ? '已核对各项当前版本、校核清单、编制人与变更摘要，同意提交人工审核。' : '已核对所选对象与操作内容，同意执行勾选项。'}</Label></div>}
           <p id="type-batch-execute-reason" className="muted">{disabledReason || (unresolved ? '本次只重试待核实的原请求；核实后可重新确认剩余项。' : '将依次执行 ' + eligible.length + ' 项；失败项保留原因。若结果待核实，将暂停后续条目；已完成项不会重复执行。')}</p>
         </div>
         <DialogFooter>

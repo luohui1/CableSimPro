@@ -93,6 +93,23 @@ export async function typeRequirements(wid:string, runId:string, signal?:AbortSi
 export async function listTypes(signal?: AbortSignal): Promise<TypeRow[]> {
   const [drafts, published] = await Promise.all([typeIndex(signal), publishedTypes(signal)]);
   const ids = [...new Set([...drafts.map(item => text(item.id)), ...published.map(item => text(item.workspace_id))])];
+  const indexed = new Map(drafts.map(item => [text(item.id), item]));
+  const query = new URLSearchParams();
+  ids.forEach(id => query.append('wid', id));
+  let standardsById: Record<string, unknown> = {}, standardsError = '';
+  try {
+    if (!ids.length) return [];
+    const response = await fetch(`/api/types/standards-summaries?${query}`, {
+      signal: AbortSignal.any([AbortSignal.timeout(10000), ...(signal ? [signal] : [])]),
+      credentials: 'same-origin',
+    });
+    const data = await response.json();
+    if (!response.ok) throw new ApiError(response.status, text(optionalRecord(data.detail).message) || text(data.detail) || '已批准要求标准暂不可用，请重新读取');
+    standardsById = record(data, '已批准要求标准目录');
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    standardsError = message(error);
+  }
   const rows = new Array<TypeRow>(ids.length);
   let next = 0, failed = false;
   // Keep four design reads in flight. A completed pair can read the next id
@@ -103,8 +120,12 @@ export async function listTypes(signal?: AbortSignal): Promise<TypeRow[]> {
       try {
         signal?.throwIfAborted();
         if (!id) throw new ApiError(502, '型号列表缺少身份');
-        const workspaceRead = loadWorkspace(id, signal);
-        const [workspace, standards] = await Promise.all([workspaceRead, executionStandards(id, workspaceRead, signal)]);
+        const indexItem = indexed.get(id);
+        const state = optionalRecord(indexItem?.state);
+        const workspace = Object.keys(state).length
+          ? projectWorkspace({ ...state, id, revision: numeric(indexItem?.revision), updated_at: text(indexItem?.updated_at) })
+          : await loadWorkspace(id, signal);
+        const standards = summarizedExecutionStandards(workspace, standardsById[id], standardsError);
         const raw = workspace.raw, origin = optionalRecord(raw.type_origin_reference);
         rows[index] = { id, name: workspace.document.name, version: text(origin.version), updated: text(raw.updated_at), status: publicationStatus(raw), raw, document: workspace.document, ...standards };
       } catch (error) {
@@ -116,18 +137,16 @@ export async function listTypes(signal?: AbortSignal): Promise<TypeRow[]> {
   await Promise.all(Array.from({ length: Math.min(4, ids.length) }, () => readDesigns()));
   return rows;
 }
-async function executionStandards(id: string, workspaceRead: Promise<Workspace>, signal?: AbortSignal) {
+function summarizedExecutionStandards(workspace: Workspace, value: unknown, failure: string) {
   try {
-    const response=await fetch(`/api/types/${encodeURIComponent(id)}/standards-summary`,{signal:AbortSignal.any([AbortSignal.timeout(10000),...(signal?[signal]:[])])});
-    const data=await response.json();if(!response.ok)throw new ApiError(response.status,text(optionalRecord(data.detail).message)||text(data.detail)||'已批准要求标准暂不可用，请重新读取');
-    const summary=record(data,'执行标准目录'), workspace=await workspaceRead;if(summary.revision!==workspace.revision)throw new ApiError(409,'型号修订已变化，请刷新目录');
+    if (failure) throw new Error(failure);
+    const summary = record(value, '执行标准目录');
+    if (summary.revision !== workspace.revision) throw new ApiError(409, '型号修订已变化，请刷新目录');
     const standards=array(summary.standards,'已批准要求标准').map(value=>{
       const name=text(value).trim();if(!name)throw new ApiError(502,'已批准要求标准目录缺少标准名称');return name;
     });
     return executionStandardsSummary(workspace.document,{standards});
   } catch (error) {
-    if (signal?.aborted) throw error;
-    const workspace=await workspaceRead;
     return executionStandardsSummary(workspace.document,{error:message(error)});
   }
 }

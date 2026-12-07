@@ -39,9 +39,9 @@ const duration = (seconds: number | undefined) =>
 function StepLine({ step }: { step: Step }) {
   const head = <TraceLine status={LINE[step.state]}>
     <TraceIcon>{ICON[step.state]()}</TraceIcon>
-    <TraceTitle>
-      <span className="font-medium">{step.label}</span>
-      {step.target && <span className="ml-2">{step.target}</span>}
+    <TraceTitle className="min-w-0 whitespace-normal">
+      <span className="line-clamp-2 break-words font-medium">{step.label}</span>
+      {step.target && <span className="ml-2 line-clamp-2 break-words">{step.target}</span>}
     </TraceTitle>
     {duration(step.seconds) && <TraceDescription>{duration(step.seconds)}</TraceDescription>}
   </TraceLine>;

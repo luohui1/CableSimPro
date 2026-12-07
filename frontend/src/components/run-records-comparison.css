@@ -62,7 +62,9 @@
 }
 
 .run-comparison {
+  width: 100%;
   min-width: 0;
+  overflow: hidden;
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--card-glass-border);
   border-radius: var(--radius-surface);

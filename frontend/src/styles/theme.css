@@ -241,6 +241,8 @@ input { caret-color: var(--text); }
 .selection-outline { position: absolute; border: 1px solid var(--text); }
 .number-field, .select-field { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-note); }
 .number-field > label, .select-field > label { color: var(--text-secondary); }
+.number-field-label { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.number-field-label > label { color: var(--text-secondary); }
 .field-value-line { display: flex; align-items: center; gap: var(--space-2); }
 .number-input { display: flex; align-items: center; min-width: 0; flex: 1; height: var(--control-standard); padding: 0 var(--space-2); gap: var(--space-2); border: 1px solid var(--control-border); border-radius: var(--radius-input); background: var(--panel); }
 .number-input input { width: 100%; min-width: 0; text-align: right; background: transparent; border: 0; padding: 0; outline: none; }
@@ -253,6 +255,9 @@ input { caret-color: var(--text); }
 .select-trigger { display: inline-flex; justify-content: space-between; align-items: center; gap: var(--space-2); height: var(--control-standard); min-width: 0; padding-inline: var(--space-2); border: 1px solid var(--control-border); border-radius: var(--radius-input); background: var(--panel); font-size: var(--text-note); }
 .select-content { z-index: 30; min-width: var(--radix-select-trigger-width); max-height: var(--radix-select-content-available-height); overflow: auto; background: var(--panel); border-radius: var(--radius-surface); box-shadow: var(--shadow-float); padding: var(--space-1); }
 .select-item { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-2); border-radius: var(--radius-item); font-size: var(--text-note); outline: none; }
+.select-item-copy { display: flex; min-width: 0; flex-direction: column; gap: var(--space-1); }
+.select-item-copy > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-item-description { overflow: hidden; color: var(--text-secondary); text-overflow: ellipsis; white-space: nowrap; }
 .select-item[data-highlighted] { background: var(--hover); }
 .select-empty { display: block; padding: var(--space-2); font-size: var(--text-note); color: var(--text-secondary); }
 .tooltip-content { z-index: 40; max-width: calc(var(--space-12) * 7); background: var(--panel); color: var(--text-secondary); padding: var(--space-2) var(--space-3); border-radius: var(--radius-surface); box-shadow: var(--shadow-float); font-size: var(--text-note); }
