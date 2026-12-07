@@ -1,4 +1,5 @@
-import { BackgroundRuns, type BackgroundRun } from './ai/background-runs';
+import { EngineeringGrid } from './engineering-grid';
+import { StatusMark, type StatusKind } from './status-mark';
 import { ToolTimeline, type ToolTimelineItem } from './ai/tool-timeline';
 import { VersionNotice } from './version-notice';
 import { isVersionStale } from '@/lib/version-status';
@@ -19,12 +20,20 @@ export default function RunRecordsContent({runs, selectedId, onSelect, workspace
 }) {
   const [chosen, setChosen] = useState<string[]>([]);
   const [comparing, setComparing] = useState<string[]>([]);
-  const items: BackgroundRun[] = [...runs].reverse().map(run => {
+  type RunRow = { id: string; label: string; status: string; statusText: string; kind: StatusKind; method: string; updatedAt: string };
+  const rows: RunRow[] = [...runs].reverse().map(run => {
     const status = text(run.status), historical = run.freshness === 'historical' || isVersionStale(run);
     const method = optionalRecord(run.method || optionalRecord(optionalRecord(run.snapshot).definition).method);
-    return { id: text(run.id), label: savedRunLabel(run), status: ['accepted','queued'].includes(status) ? 'queued' : ['running','validating'].includes(status) ? 'running' : ['succeeded','partial'].includes(status) ? 'complete' : 'failed',
-      detail: [historical ? '历史结果' : '', statusLabel(status), displayName(text(method.plugin_id))].filter(Boolean).join(' · '),
-      updatedAt: run.finished ? time(run.finished) : undefined };
+    const kind: StatusKind = historical ? 'historical' : ['accepted','queued','running','validating'].includes(status) ? 'running' : ['succeeded','partial'].includes(status) ? 'success' : 'error';
+    return {
+      id: text(run.id),
+      label: savedRunLabel(run),
+      status,
+      statusText: (historical ? '历史 · ' : '') + statusLabel(status),
+      kind,
+      method: displayName(text(method.plugin_id)),
+      updatedAt: time(run.finished || run.created),
+    };
   });
   const selected = runs.find(run => run.id === selectedId) || runs.at(-1);
   const timeline: ToolTimelineItem[] = selected ? [
@@ -43,7 +52,18 @@ export default function RunRecordsContent({runs, selectedId, onSelect, workspace
       <Button size="compact" disabled={chosen.length !== 2} onClick={() => setComparing([...chosen])}>对比所选运行</Button>
       {comparing.length === 2 && <RunRecordsComparison workspace={workspace} ids={comparing} />}
     </section>}
-    <BackgroundRuns items={items} onOpen={onSelect} />
+    <EngineeringGrid<RunRow>
+      label="运行记录列表"
+      rows={rows}
+      selectedId={selected ? text(selected.id) : undefined}
+      onSelect={(row) => onSelect(row.id)}
+      columns={[
+        { id: 'label', label: '运行', flex: 1.4, minWidth: 150, sortValue: r => r.label, render: r => r.label },
+        { id: 'status', label: '状态', width: 118, minWidth: 96, sortValue: r => r.statusText, render: r => <StatusMark kind={r.kind} label={r.statusText} /> },
+        { id: 'method', label: '方法', flex: 1, minWidth: 110, sortValue: r => r.method, render: r => r.method || '—' },
+        { id: 'updatedAt', label: '时间', width: 136, minWidth: 120, numeric: true, sortValue: r => r.updatedAt, filterValue: r => r.updatedAt, render: r => r.updatedAt },
+      ]}
+    />
     {!!timeline.length && <ToolTimeline title="运行时间线" items={timeline} />}
     {workspace && studyId && [...runs].reverse().filter(isVersionStale).map(run => <div key={text(run.id)} className="stale-banner"><span>{time(run.created)}</span><VersionNotice value={run} target={{wid:workspace,sid:studyId,module:text(optionalRecord(run.snapshot).module)||undefined}} disabledReason={disabledReason} onComplete={next => onSelect(text(next.id))} /></div>)}
   </div>;

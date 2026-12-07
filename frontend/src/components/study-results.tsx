@@ -12,7 +12,7 @@ import {
   ApiError,
 } from "@/api/client";
 import { engineeringQuantity } from "@/lib/format";
-import { DataTable, type Column } from "./data-table";
+import { EngineeringGrid, type EngineeringColumn } from "./engineering-grid";
 import { StudyDetailGroup } from './study-detail-group';
 import { StudyMaterialBasis } from './study-material-basis';
 import { StudyCorrection } from './study-correction';
@@ -184,32 +184,60 @@ export function StudyResults({
             row.unit === "K*m/W"
           ? "thermal"
           : "electrical";
-  const columns: Column<ResultRow>[] = [
-    { id: "quantity", label: "物理量", wrap: true, render: (row) => row.label },
-    { id: "entity", label: "对象", render: (row) => row.entity },
-    {
-      id: "case",
-      label: "输出条件",
-      render: (row) => displayName(row.conditionLabel),
-    },
-    {
-      id: "value",
-      label: "数值",
-      numeric: true,
-      render: (row) => (
-        <EngineeringValue
-          quantity={row.key}
-          value={row.value}
-          unit={row.unit}
-        />
-      ),
-    },
-    {
-      id: "unit",
-      label: "单位",
-      render: (row) => engineeringQuantity(row.key, row.value, row.unit).unit,
-    },
-  ];
+  const columnsForGroup = (groupRows: ResultRow[]): EngineeringColumn<ResultRow>[] => {
+    const units = [...new Set(groupRows.map((row) => engineeringQuantity(row.key, row.value, row.unit).unit).filter((u) => u && u !== "—"))];
+    const sharedUnit = units.length === 1 ? units[0] : undefined;
+    return [
+      {
+        id: "quantity",
+        label: "物理量",
+        flex: 1.5,
+        minWidth: 150,
+        sortValue: (row) => row.label,
+        render: (row) => row.label,
+      },
+      {
+        id: "entity",
+        label: "对象",
+        flex: 1.1,
+        minWidth: 120,
+        sortValue: (row) => row.entity,
+        render: (row) => row.entity,
+      },
+      {
+        id: "case",
+        label: "输出条件",
+        flex: 1,
+        minWidth: 110,
+        sortValue: (row) => displayName(row.conditionLabel),
+        render: (row) => displayName(row.conditionLabel),
+      },
+      {
+        id: "value",
+        label: "数值",
+        unit: sharedUnit,
+        numeric: true,
+        flex: 1,
+        minWidth: 116,
+        sortValue: (row) => engineeringQuantity(row.key, row.value, row.unit).value,
+        render: (row) => (
+          <EngineeringValue
+            quantity={row.key}
+            value={row.value}
+            unit={row.unit}
+          />
+        ),
+      },
+      {
+        id: "unit",
+        label: "单位",
+        width: 92,
+        minWidth: 76,
+        sortValue: (row) => engineeringQuantity(row.key, row.value, row.unit).unit,
+        render: (row) => engineeringQuantity(row.key, row.value, row.unit).unit,
+      },
+    ];
+  };
   const conclusion = (
       <ConclusionStrip
       label={operatingTask ? "负荷校核结论" : rating ? "载流量结论" : "保存结果结论"}
@@ -295,14 +323,12 @@ export function StudyResults({
       {[["temperature", "温度与电流"], ["losses", "损耗"], ["thermal", "热阻"], ["electrical", "电气参数"]].map(([id, label]) => {
         const values = rows.filter(row => groupOf(row) === id);
         if (!values.length) return null;
-        return <StudyDetailGroup key={id} id={'results:' + id} title={label} count={values.length}><DataTable
+        return <StudyDetailGroup key={id} id={'results:' + id} title={label} count={values.length}><EngineeringGrid
         key={text(run.id) + text(selected.case_id)}
-        label="研究物理量结果"
+        label={`研究物理量结果 · ${label}`}
         historical={run.freshness === "historical" || isVersionStale(run)}
-        columns={columns}
-        groups={[{id, label, rows: values}]}
-        showGroups={false}
-        rowLabel={(row) => row.label + " · " + row.entity}
+        columns={columnsForGroup(values)}
+        rows={values}
         onSelect={(row) =>
           onSelect({
             id: row.id,
