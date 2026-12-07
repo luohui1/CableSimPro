@@ -74,26 +74,44 @@ export function cleanComparisonInputName(name, path) {
 
 export function comparisonHeadlineRows(sources, comparisons) {
   const runs = Array.isArray(sources) ? sources.map(record) : [];
-  const quantities = list(record(Array.isArray(comparisons) ? comparisons[0] : null).quantities);
+  const differences = Array.isArray(comparisons) ? comparisons.map(record) : [];
+  const quantities = differences.flatMap(difference => list(difference.quantities).map(quantity => ({ difference, quantity })));
+  const sourceId = source => String(source.run_id ?? source.id ?? '');
+  const runIds = runs.map(sourceId);
+  const sourceByRunId = new Map(runs.map(source => [sourceId(source), source]));
+  const valueForRun = (pair, runId) => {
+    const baselineRunId = String(pair.difference.baseline_run_id ?? '');
+    const comparisonRunId = String(pair.difference.run_id ?? '');
+    const value = runId === baselineRunId
+      ? pair.quantity.baseline
+      : runId === comparisonRunId
+        ? pair.quantity.value
+        : undefined;
+    return numeric(value);
+  };
+  const valuesForRun = (runId, key, condition) => quantities
+    .filter(({ quantity }) => quantity.key === key && quantity.condition === condition)
+    .map(pair => valueForRun(pair, runId))
+    .filter(value => value != null);
+  if (runIds.length !== 2) return [];
   const rows = [];
-  const rating = runs.map(source => numeric(list(source.limiting_objects)[0]?.ampacity_a));
+  const rating = runIds.map(runId => numeric(list(sourceByRunId.get(runId)?.limiting_objects)[0]?.ampacity_a));
   if (rating.every(value => value != null)) rows.push({
     id: 'headline/ampacity', name: '允许电流',
     a: { value: rating[0], unit: 'A' }, b: { value: rating[1], unit: 'A' },
   });
-  const temperatures = runs.map((_, index) => {
-    const valueKey = index ? 'value' : 'baseline';
-    const values = quantities.filter(item => item.key === 'conductor_temperature' && item.condition === 'operating')
-      .map(item => numeric(item[valueKey])).filter(value => value != null);
+  const temperatures = runIds.map(runId => {
+    const values = valuesForRun(runId, 'conductor_temperature', 'operating');
     return values.length ? Math.max(...values) : undefined;
   });
-  const units = quantities.find(item => item.key === 'conductor_temperature')?.unit || 'K';
+  const units = quantities.find(({ quantity }) => quantity.key === 'conductor_temperature')?.quantity.unit || 'K';
   if (temperatures.every(value => value != null)) {
     const displayTemps = units === 'K' ? temperatures.map(value => value - 273.15) : temperatures;
     const displayUnit = units === 'K' ? '°C' : units;
     rows.push({ id: 'headline/conductor-temperature', name: '导体最高温度',
       a: { value: displayTemps[0], unit: displayUnit }, b: { value: displayTemps[1], unit: displayUnit } });
-    const margins = runs.map((source, index) => {
+    const margins = runIds.map((runId, index) => {
+      const source = sourceByRunId.get(runId) || {};
       const temp = temperatures[index];
       const cases = list(record(source.snapshot).cases);
       const input = record(cases[0]?.input);
@@ -105,13 +123,11 @@ export function comparisonHeadlineRows(sources, comparisons) {
     if (margins.every(value => value != null)) rows.push({ id: 'headline/temperature-margin', name: '距温限',
       a: { value: margins[0], unit: 'K' }, b: { value: margins[1], unit: 'K' } });
   }
-  const lossTotals = runs.map((_, index) => {
-    const valueKey = index ? 'value' : 'baseline';
-    const phaseValues = quantities.filter(item => item.key === 'losses.total' && item.condition === 'operating')
-      .map(item => numeric(item[valueKey])).filter(value => value != null);
+  const lossTotals = runIds.map(runId => {
+    const phaseValues = valuesForRun(runId, 'losses.total', 'operating');
     return phaseValues.length ? phaseValues.reduce((sum, value) => sum + value, 0) : undefined;
   });
-  const lossUnit = quantities.find(item => item.key === 'losses.total')?.unit || 'W/m';
+  const lossUnit = quantities.find(({ quantity }) => quantity.key === 'losses.total')?.quantity.unit || 'W/m';
   if (lossTotals.every(value => value != null)) rows.push({ id: 'headline/total-losses', name: '总损耗',
     a: { value: lossTotals[0], unit: lossUnit }, b: { value: lossTotals[1], unit: lossUnit } });
   return rows;

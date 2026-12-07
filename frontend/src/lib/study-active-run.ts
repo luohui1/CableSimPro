@@ -557,8 +557,9 @@ export function resolveStudyActiveRun({
 
   const isOlderThanLatest =
     !!run &&
-    ((!!expectedLatestRunId && runId !== expectedLatestRunId) ||
-      (sequence !== null && latestSequence > sequence));
+    (expectedLatestRunId
+      ? runId !== expectedLatestRunId
+      : sequence !== null && latestSequence > sequence);
   const isStaleRun =
     !!run && (run.freshness === "historical" || isVersionStale(run));
   const isHistorical = !!run && (isOlderThanLatest || isStaleRun);

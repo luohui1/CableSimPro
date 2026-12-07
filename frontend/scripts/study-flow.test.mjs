@@ -516,6 +516,75 @@ test("运行身份单一来源：最新运行、历史运行 #n 快照摘要、�
   });
 });
 
+test("当前运行按 runId 识别，不把每研究序号与全局序号比较", async () => {
+  await withViteModules(async (server) => {
+    const { resolveStudyActiveRun, formatAgentActiveContext } =
+      await server.ssrLoadModule("/src/lib/study-active-run.ts");
+    const currentRun = {
+      id: "run-1",
+      sequence: 1,
+      study_ordinal: 1,
+      status: "succeeded",
+      integrity: "verified",
+      freshness: "current",
+      snapshot: { module: "" },
+    };
+    const makeStudy = (latestRunId, globalSequence) => ({
+      id: "study-current",
+      workspace: "ws-current",
+      title: "新建载流量研究",
+      task: "载流量",
+      revision: 1,
+      definition: baseDefinition,
+      raw: {
+        id: "study-current",
+        latest_run: { ...currentRun, id: latestRunId, sequence: globalSequence },
+        latest_module_run_ids: { "": latestRunId },
+      },
+    });
+
+    const firstRun = resolveStudyActiveRun({
+      study: makeStudy("run-1", 130),
+      runs: [currentRun],
+      module: "ampacity",
+      requestedRunId: "run-1",
+    });
+    assert.equal(firstRun.runId, "run-1");
+    assert.equal(firstRun.isHistorical, false);
+    assert.equal(firstRun.viewingHistorical, false);
+
+    const earlierRun = { ...currentRun, id: "run-1" };
+    const latestRun = { ...currentRun, id: "run-2" };
+    const twoRunStudy = makeStudy("run-2", 131);
+    const viewingFirst = resolveStudyActiveRun({
+      study: twoRunStudy,
+      runs: [earlierRun],
+      module: "ampacity",
+      requestedRunId: "run-1",
+    });
+    assert.equal(viewingFirst.isHistorical, true);
+    assert.equal(viewingFirst.viewingHistorical, true);
+
+    const returnedToLatest = resolveStudyActiveRun({
+      study: twoRunStudy,
+      runs: [latestRun],
+      module: "ampacity",
+      requestedRunId: "",
+    });
+    assert.equal(returnedToLatest.runId, "run-2");
+    assert.equal(returnedToLatest.isHistorical, false);
+    assert.equal(returnedToLatest.viewingHistorical, false);
+    assert.equal(returnedToLatest.canReturnToLatest, false);
+    const requestedRunId = "";
+    assert.equal(Boolean(requestedRunId) || returnedToLatest.viewingHistorical, false);
+    assert.match(formatAgentActiveContext({
+      studyTitle: "新建载流量研究",
+      moduleLabel: "载流量",
+      activeRun: returnedToLatest,
+    }).summary, /第 1 次运行（当前）/);
+  });
+});
+
 test("阻断 1：历史运行多工况按 runId+caseId 按需加载并校验摘要，绝不回退基础型号，失败显示“该工况输入未取得”", async () => {
   const { createHash } = await import("node:crypto");
   const React = (await import("react")).default;
