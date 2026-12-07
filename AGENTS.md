@@ -4,12 +4,12 @@
 
 ## 项目是什么
 
-本分支的产品是 `studio/`（Cable Studio），电缆行业的专业软件：做电缆型号和载流量计算两件事，有 Agent 模式（对话页）和工作台模式（专业界面）两种用法。方向、路线和界面规矩以 `studio/ROADMAP.md` 为准，运行方法和能力边界见 `studio/README.md`。旧平台（`backend/`、`frontend/`）不再接新功能，暂不删除。
+`8100`（`frontend/` + `backend/` + `studio/fusion` 边车）是唯一产品主线，Windows 桌面端以它发行：在同一份可追溯工程数据上完成电缆型号设计与载流量计算、有限元仿真复核、受控 Agent 协同与正式交付。`studio/` 独立 `8200`（Cable Studio）已冻结，不再接新功能；保留目录内文件，因 `scripts/release_agent.py` 打包边车时闭包依赖 `studio/host`、`studio/shared`（连同 `studio/fusion`、`studio/skills`）。
 
 核心理念是**插件式**：宿主只提供工程底座（工程与版本、运行快照、来源追溯、结果工件、报告、审批），**所有计算方法都是插件**，宿主不内置算法。
 
 - 插件规范：[唯一现行规范](https://github.com/luohui1/CableSimPro-Plugins/blob/main/SPEC.md)，v2 清单 `plugins/<id>/plugin.json`；`plugins/registry.json` 仅为这些清单生成的发布索引。
-- 旧平台的资料：产品需求 `docs/product/PRD.md`，架构 `docs/design/SYSTEM_ARCHITECTURE.md`、`docs/design/MODULE_DESIGN.md`。
+- 平台资料：产品需求 `docs/product/PRD.md`，架构 `docs/design/SYSTEM_ARCHITECTURE.md`、`docs/design/MODULE_DESIGN.md`；Agent 边车说明见 `studio/README.md`。
 
 工程底线：不产生假结果（缺数据就明确失败，不用编造公式兜底）；每个结果可追溯到输入、方法和版本；AI 与插件只提提案，不能自行批准。
 
@@ -17,13 +17,13 @@
 
 | 目录 | 内容 |
 | --- | --- |
-| `backend/` | 旧平台，不再接新功能。FastAPI 宿主；`kernel/` 保存工程、研究、快照执行、比较与交付，并提供敷设/需求/载流量表接口；`domain/` SI 事实与旧数据显式迁移；`foundation/` 几何与资源；`plugin_host/` 通用 v2 执行器与工件校验 |
-| `frontend/` | 旧平台界面，不再接新功能。React 工程与路径路由；浏览器回归使用 `scripts/verify-*.mjs` 和型号模块测试；OCCT 源码位于 `src/features/cad/native/` |
+| `backend/` | 产品主线宿主（8100）。FastAPI 宿主；`kernel/` 保存工程、研究、快照执行、比较与交付，并提供敷设/需求/载流量表接口；`domain/` SI 事实与旧数据显式迁移；`foundation/` 几何与资源；`plugin_host/` 通用 v2 执行器与工件校验；`harness/` Agent 工具桥 |
+| `frontend/` | 产品主线界面（8100）。React 工程与路径路由，内嵌 Agent 对话边车；浏览器回归使用 `scripts/verify-*.mjs` 和型号模块测试；OCCT 源码位于 `src/features/cad/native/` |
 | `design/` | 保留设计素材；`plugin-system/` 为插件页面素材，自研图标、品牌、动效放 `icons/`、`brand/`、`motion/`（规格见 `docs/design/VISUAL_ASSETS.md`）；不再承载应用运行入口 |
 | `plugins/` | 每个第一方插件一个 `plugins/<id>/src/` 与 v2 清单；IEC 标准子集、热网络交叉校核参考、原生算法及仿真插件；清单封签含静态引用的公共源码 |
 | `cablesim_sdk/` | 插件与宿主共用的领域和仿真工件契约 |
 | `plugin-spec/` | v2 插件清单与仍在使用的物理工件 JSON Schema；schema 数字版本不代表已删除的 v1 执行器 |
-| `studio/` | 本分支的产品，电缆专业软件 Cable Studio：Agent 模式 + 工作台模式，直接引用 `plugins/` 与 `cablesim_sdk/`，不依赖 `backend/kernel`；方向见 `studio/ROADMAP.md`，说明见 `studio/README.md`；`studio/skills/` 是 Agent 的技能文件 |
+| `studio/` | `fusion/` 与 `skills/` 为 8100 主线内嵌的 Agent 边车与技能文件；独立 `8200`（Cable Studio）已冻结，保留文件供 `scripts/release_agent.py` 闭包打包 `studio/host`、`studio/shared`；说明见 `studio/README.md`、`studio/ROADMAP.md` |
 | `tests/` | 默认 pytest；`plugin-tests/` 需要原生环境 |
 | `scripts/` | 仍在使用的工具脚本（每个都必须被 CI、代码或本文件引用） |
 | `docs/` | `product/` 需求，`design/` 架构，`architecture/` 已实现的契约，`plugins/` 插件说明，`METHOD.md` 计算方法 |
@@ -31,12 +31,12 @@
 ## 常用命令
 
 ```sh
-python scripts/run_demo.py                      # 构建前端并打开 http://127.0.0.1:8100/；API 同端口
+python scripts/run_demo.py                      # 产品主线：构建前端与 Agent 边车并打开 http://127.0.0.1:8100/；API 同端口
 python scripts/verify_release_workflows.py       # 新临时发布种子库，经API验收询价PDF/共同能力CSV/改型号规格书；首个失败停止，退出码1
 cd frontend; node scripts/isolated-e2e.mjs verify-crossing-real-use.mjs # E2E_DATABASE_SOURCE 指向发布库：只读复制后实测交叉热源适用范围、降额及客户PDF
 python -m pytest                                # 后端 + 仓库卫生检查；默认 3 worker，python -m pytest -n 0 串行；临时目录与默认交付输出按本次运行隔离
 python scripts/run_plugin_tests_hpc.py          # 原生仿真回归提交 Slurm，自动回收结果与核时
-cd studio; npm install; npm run build; npm start # Cable Studio：http://127.0.0.1:8200/ ；npm test 走工程师与 Agent 真实流程，npm run walk 在两种分辨率下走查界面
+cd studio; npm ci --ignore-scripts; npm run build:fusion; npm run test:fusion # 构建并验收 8100 内嵌 Agent 边车（独立 8200 已冻结）
 python scripts/check_hygiene.py                 # 仓库卫生检查
 python scripts/clean.py [--dry-run]             # 清理本地中间文件
 python scripts/workspace_db.py backup --database .data/cablesim.sqlite --output .data/snapshots/library.sqlite

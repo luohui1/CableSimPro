@@ -1,6 +1,6 @@
 # Cable Studio 方向与路线
 
-Cable Studio 做什么、先做什么、怎样算做完，以本文件为准。运行方法和能力边界见 [README.md](README.md)。方向有变就改这里，不另起文件。
+> **主线说明**：`8100`（`frontend/` + `backend/` + `studio/fusion` 边车）是唯一产品主线，Windows 桌面端以它发行。`studio/` 独立 `8200` 已冻结，不再继续独立路线；目录内文件完整保留，因 `scripts/release_agent.py` 闭包依赖 `studio/host`、`studio/shared`。本文件保留独立阶段的定稿记录与 Agent 界面规矩，运行与融合说明见 [README.md](README.md)。
 
 ## 产品
 
@@ -43,8 +43,9 @@ Cable Studio 做什么、先做什么、怎样算做完，以本文件为准。�
 
 ## 保留什么，重做什么
 
+- 主线统一后，`studio/` 独立 `8200` 冻结，文件不删：`studio/fusion/`、`studio/skills/` 随 `8100` 主线和 Windows 桌面端发行，`scripts/release_agent.py` 按源码闭包依赖 `studio/host/`、`studio/shared/`。
 - 保留：`studio/core/`、`studio/host/` 的操作层和产品库、现有测试，以及根目录的 `plugins/` 和 `cablesim_sdk/`。它们验证过，重写只会带来错数的风险。
-- 重做：`studio/ui/` 整层，按两种模式重做；Agent 内核按上一节升级。
+- 重做（独立阶段已完成）：`studio/ui/` 整层，按两种模式重做；Agent 内核按上一节升级。
 - 断面画布、电缆结构图这类领域图形是自有绘图，继续用。
 
 ## 组件
@@ -89,7 +90,7 @@ Cable Studio 做什么、先做什么、怎样算做完，以本文件为准。�
 
 - 未提交的改动存档成提交；主检出里未提交的文件在仓库外留一份副本。
 - 根 `AGENTS.md` 的开头改为指向 `studio/` 和本文件。
-- 旧平台（`backend/`、`frontend/`）不再接新功能，暂不删除。
+- 旧平台（`backend/`、`frontend/`）在独立试验阶段暂停接新功能；融合 `studio/fusion` 边车后，`8100` 恢复为唯一产品主线，独立 `8200` 冻结。
 
 ### 第 1 轮：Agent 模式跑通
 
