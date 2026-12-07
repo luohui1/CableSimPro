@@ -48,7 +48,7 @@ def test_real_standard_batch_keeps_capability_version_and_saved_run_identity(con
     plugin = research.registry('cablesim.standard-check').get('cablesim.standard-check')
     capability = plugin.manifest.capability('dimensions')
     # This real release fixes transport/identity handling without changing math.
-    assert plugin.manifest.version == '1.8.6'
+    assert plugin.manifest.version == '1.8.7'
     assert capability.method_version == '1.8.5'
     before = saved_counts(client)
     request = batch_request(specs[:2])
