@@ -1,10 +1,110 @@
-.run-comparison-choices { display: grid; gap: var(--space-2); margin-block: var(--space-3); }
-.run-comparison-choices label { display: flex; align-items: center; gap: var(--space-2); }
-.run-comparison { min-width: 0; margin-top: var(--space-4); }
-.run-comparison .reference-list dd, .run-comparison td { overflow-wrap: anywhere; }
-.run-comparison td { font-variant-numeric: tabular-nums; }
-.study-compare-module .table-scroll:has(table[aria-label="方法结果差异"]) { min-width: 0; }
-.study-compare-module .data-table[aria-label="方法结果差异"] { width: 100%; min-width: 0; table-layout: fixed; }
-.study-compare-module .data-table[aria-label="方法结果差异"] .cell-wrap { min-width: 0; max-width: none; overflow-wrap: anywhere; }
-.study-compare-module .data-table[aria-label="方法结果差异"] .numeric { white-space: normal; overflow-wrap: anywhere; }
-.study-compare-module .data-table[aria-label="方法结果差异"] .unit { display: inline-block; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.run-records-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.run-records-hint {
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-grid-check-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+.run-grid-checkbox {
+  margin: 0;
+  width: var(--space-4);
+  height: var(--space-4);
+  accent-color: var(--chart-t1);
+  cursor: pointer;
+}
+
+.run-grid-checkbox:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.run-records-grid .engineering-grid .ag-root-wrapper {
+  border: 1px solid var(--card-glass-border);
+  border-radius: var(--radius-surface);
+  background: var(--card-glass-bg);
+  backdrop-filter: var(--card-glass-backdrop);
+  -webkit-backdrop-filter: var(--card-glass-backdrop);
+  box-shadow: var(--card-glass-shadow);
+}
+
+.run-records-grid .engineering-grid .ag-header {
+  background: var(--card-glass-inset);
+  border-bottom-color: var(--card-glass-border);
+}
+
+.run-records-grid .engineering-grid .ag-row {
+  background: transparent;
+  border-bottom-color: var(--card-glass-border);
+}
+
+.run-records-grid .engineering-grid .ag-row:hover,
+.run-records-grid .engineering-grid .ag-row.is-selected {
+  background: var(--card-glass-inset);
+}
+
+.run-comparison {
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--card-glass-border);
+  border-radius: var(--radius-surface);
+  background: var(--card-glass-bg);
+  backdrop-filter: var(--card-glass-backdrop);
+  -webkit-backdrop-filter: var(--card-glass-backdrop);
+  box-shadow: var(--card-glass-shadow);
+}
+
+.run-comparison .reference-list dd,
+.run-comparison td {
+  overflow-wrap: anywhere;
+}
+
+.run-comparison td {
+  font-variant-numeric: tabular-nums;
+}
+
+.study-compare-module .table-scroll:has(table[aria-label="方法结果差异"]) {
+  min-width: 0;
+}
+
+.study-compare-module .data-table[aria-label="方法结果差异"] {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+}
+
+.study-compare-module .data-table[aria-label="方法结果差异"] .cell-wrap {
+  min-width: 0;
+  max-width: none;
+  overflow-wrap: anywhere;
+}
+
+.study-compare-module .data-table[aria-label="方法结果差异"] .numeric {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.study-compare-module .data-table[aria-label="方法结果差异"] .unit {
+  display: inline-block;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
