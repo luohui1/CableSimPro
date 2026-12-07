@@ -40,6 +40,7 @@ from backend.kernel.batch_slurm import RemoteDisconnected
 from backend.kernel.cloud_account import (
     CLOUD_SERVICE_NAME,
     CloudAccountService,
+    CloudCapabilities,
     CloudLoginRequest,
     cloud_session_path,
     update_cached_account,
@@ -64,6 +65,12 @@ def make_sync_asgi_transport(app) -> httpx.MockTransport:
         return httpx.Response(resp.status_code, headers=dict(resp.headers), content=resp.content)
 
     return httpx.MockTransport(handler)
+
+
+def test_cloud_capabilities_do_not_invent_hpc_partition():
+    assert CloudCapabilities(hpc_available=False, ai_available=False, ocr_available=False).hpc_partition == ''
+    assert CloudAccountService._project_capabilities({}).hpc_partition == ''
+    assert CloudAccountService._project_capabilities({'hpc_partition': 'dg-real'}).hpc_partition == 'dg-real'
 
 
 class FakeSlurmBackend:

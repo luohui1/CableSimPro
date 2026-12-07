@@ -315,7 +315,7 @@ class CloudAccountSummary(StrictModel):
 class CloudCapabilities(StrictModel):
     hpc_available: bool
     hpc_cluster: str = '国家超算互联网 · 东方超算云'
-    hpc_partition: str = 'dg83'
+    hpc_partition: str = ''
     remote_plugins: list[str] = Field(default_factory=list)
     remote_capabilities: dict[str, list[str]] = Field(default_factory=dict)
     slurm_limits: dict[str, int] = Field(default_factory=dict)
@@ -443,7 +443,7 @@ class CloudAccountService:
         return CloudCapabilities(
             hpc_available=bool(raw.get('hpc_available')),
             hpc_cluster=str(raw.get('hpc_cluster') or '国家超算互联网 · 东方超算云'),
-            hpc_partition=str(raw.get('hpc_partition') or 'dg83'),
+            hpc_partition=str(raw.get('hpc_partition') or ''),
             remote_plugins=list(raw.get('remote_plugins') or []),
             remote_capabilities=dict(raw.get('remote_capabilities') or {}),
             slurm_limits={k: int(v) for k, v in (raw.get('slurm_limits') or {}).items()},

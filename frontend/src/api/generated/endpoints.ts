@@ -455,6 +455,9 @@ export const endpoints = {
   "/api/types/{wid}/measurements": [
     "post"
   ],
+  "/api/types/standards-summaries": [
+    "get"
+  ],
   "/api/types/{wid}/standards-summary": [
     "get"
   ],
@@ -711,11 +714,5 @@ export const endpoints = {
   ],
   "/api/presets": [
     "get"
-  ],
-  "/": [
-    "get"
-  ],
-  "/__e2e/close-previews": [
-    "post"
   ]
 } as const;

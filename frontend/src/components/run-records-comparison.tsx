@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { compareRuns } from '@/api/comparison';
 import { message, optionalRecord, text } from '@/api/client';
-import { significantNumber } from '@/lib/format';
 import { displayName, displayNames } from '@/lib/display-names';
 import { entityLabel } from '@/lib/domain-fields';
 import { DataTable, type Column } from './data-table';
@@ -10,13 +9,21 @@ import { EmptyState, ErrorState, LoadingState } from './states';
 import { domainFieldUnits, snapshotFieldLabels } from './study-workbench-config';
 import { statusLabel } from '@/lib/status-vocabulary';
 import { savedRunLabel } from './study-run-label';
-import { comparisonHeadlineRows } from '@/lib/run-comparison-headlines.mjs';
+import {
+  cleanComparisonInputName,
+  comparisonCellText,
+  comparisonCellTitle,
+  comparisonDeltaText,
+  comparisonDeltaTitle,
+  comparisonHeadlineRows,
+  orderedComparisonSources,
+} from '@/lib/run-comparison-headlines.mjs';
 import './run-records-comparison.css';
 
 type Cell = { value: unknown; unit: string; name?: string; display?: string };
 type Difference = { id: string; name: string; a?: Cell; b?: Cell };
 const records = (v: unknown) => (Array.isArray(v) ? v : []).map(optionalRecord);
-export const comparisonCellText = (cell?: Cell) => !cell ? '—' : `${typeof cell.value === 'number' ? significantNumber(cell.value, 6) : cell.display ?? String(cell.value ?? '—')}${cell.unit ? ` ${cell.unit}` : ''}`;
+export { comparisonCellText };
 const escape = (s: string) => s.replaceAll('~', '~0').replaceAll('/', '~1');
 // These are receipts and redundant specification projections, not solver inputs.
 const receipts = new Set(['provenance', 'sources', 'input_sources', 'schema_version', 'release_digest', 'digest', 'reference', 'candidate_specification', 'created', 'updated', 'id', 'case_id']);
@@ -86,13 +93,13 @@ export function frozenInputDifferences(before: Record<string, unknown>, after: R
   const a = frozenInputs(before), b = frozenInputs(after);
   return [...new Set([...a.keys(), ...b.keys()])]
     .filter(path => JSON.stringify([a.get(path)?.value, a.get(path)?.unit]) !== JSON.stringify([b.get(path)?.value, b.get(path)?.unit]))
-    .map(id => ({ id, name: a.get(id)?.name || b.get(id)?.name || fieldLabel(id.split('/').at(-1) || ''), a: a.get(id), b: b.get(id) }));
+    .map(id => ({ id, name: cleanComparisonInputName(a.get(id)?.name || b.get(id)?.name || fieldLabel(id.split('/').at(-1) || ''), id), a: a.get(id), b: b.get(id) }));
 }
 export function RunRecordsComparison({ workspace, ids, ordinals }: { workspace: string; ids: string[]; ordinals: Record<string, number> }) {
   const query = useQuery({ queryKey: ['run-record-comparison', workspace, ...ids], queryFn: () => compareRuns(workspace, ids), retry: false });
   if (query.isPending) return <LoadingState title="正在对比保存运行" />;
   if (query.error) return <ErrorState title="运行对比失败" description={message(query.error)} action={<Button onClick={() => void query.refetch()}>重新读取</Button>} />;
-  const sources = records(query.data?.sources);
+  const sources = orderedComparisonSources(records(query.data?.sources), ordinals);
   if (sources.length !== 2) return <EmptyState title="缺少两次保存运行" />;
   const [a, b] = sources;
   const headlines: Difference[] = comparisonHeadlineRows(sources, records(query.data?.differences));
@@ -113,10 +120,9 @@ export function RunRecordsComparison({ workspace, ids, ordinals }: { workspace: 
     : [{ id: 'inputs-empty', label: '输入差异', rows: [{ id: 'inputs-empty', name: '输入相同', a: { value: '—', unit: '' }, b: { value: '—', unit: '' } }] }];
   const columns: Column<Difference>[] = [
     { id: 'name', label: '字段 / 对象', wrap: true, render: row => <span title={row.id}>{row.name}</span> },
-    { id: 'a', label: '运行 A', numeric: true, wrap: true, render: row => comparisonCellText(row.a) },
-    { id: 'b', label: '运行 B', numeric: true, wrap: true, render: row => comparisonCellText(row.b) },
-    { id: 'difference', label: '差值 B − A', numeric: true, wrap: true, render: row => row.a?.unit === row.b?.unit && typeof row.a?.value === 'number' && typeof row.b?.value === 'number'
-      ? comparisonCellText({ value: row.b.value - row.a.value, unit: row.a.unit }) : '—' },
+    { id: 'a', label: '运行 A', numeric: true, wrap: true, render: row => <span title={comparisonCellTitle(row.a)}>{comparisonCellText(row.a, row.id)}</span> },
+    { id: 'b', label: '运行 B', numeric: true, wrap: true, render: row => <span title={comparisonCellTitle(row.b)}>{comparisonCellText(row.b, row.id)}</span> },
+    { id: 'difference', label: '差值 B − A', numeric: true, wrap: true, render: row => <span title={comparisonDeltaTitle(row.a, row.b)}>{comparisonDeltaText(row.a, row.b, row.id)}</span> },
   ];
   return <section className="run-comparison" aria-label="两次运行对比">
     <h3>保存运行对比</h3>
