@@ -117,6 +117,31 @@ export function SeriesChart({
         x: true,
         y: true,
         drag: { x: false, y: false, setScale: false },
+        move: (u, left, top) => {
+          if (left < 0 || top < 0) return [left, top];
+          const idx = u.posToIdx(left);
+          if (idx == null || idx < 0 || idx >= prepared.xs.length) return [left, top];
+          const snappedLeft = u.valToPos(prepared.xs[idx], "x");
+          let bestTop = top;
+          let bestDist = Infinity;
+          prepared.seriesValues.forEach((ys, sIdx) => {
+            const item = series[sIdx];
+            if (controls && item && hidden.includes(item.id)) return;
+            const val = ys[idx];
+            if (val !== null && Number.isFinite(val)) {
+              const py = u.valToPos(val, "y");
+              const dist = Math.abs(py - top);
+              if (dist < bestDist) {
+                bestDist = dist;
+                bestTop = py;
+              }
+            }
+          });
+          return [
+            Number.isFinite(snappedLeft) ? snappedLeft : left,
+            Number.isFinite(bestTop) ? bestTop : top,
+          ];
+        },
         points: {
           size: 8,
           width: 2,

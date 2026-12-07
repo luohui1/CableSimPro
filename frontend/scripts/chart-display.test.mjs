@@ -216,6 +216,28 @@ test("IEC 60287 公式仅在分项齐全时生成代入式，任何缺项只保�
   });
   assert.equal(missingHeadroom.substitutionLatex, null);
   assert.deepEqual(missingHeadroom.missingTerms, ["Δθ（允许温升）"]);
+
+  const corrugatedWithRise = buildIec60287Formula({
+    artifacts: {
+      "x-cablesim.iec60287-trace": {
+        corrugated_sheaths: [{ cable: "cable/c1-A" }],
+        rating_components: {
+          ampacity_a: 748.3,
+          temperature_headroom_k: 65,
+          dielectric_rise_k: 0.294,
+          dielectric_loss_w_m: 0.28,
+          ac_resistance_ohm_m: 3.12e-5,
+          lambda1: 0.893,
+          lambda2: 0,
+          t1_k_m_w: 0.835,
+          t2_k_m_w: 0,
+          t3_k_m_w: 0.16,
+          t4_k_m_w: 0.45,
+        },
+      },
+    },
+  });
+  assert.ok(corrugatedWithRise.substitutionLatex && corrugatedWithRise.substitutionLatex.includes("748.3"));
 });
 
 test("uPlot 序列保留失败点空值断点与原因元数据", () => {

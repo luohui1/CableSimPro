@@ -49,6 +49,7 @@ export function IecAmpacityFormula({ caseRow }: { caseRow: Record<string, unknow
           >
             <div aria-hidden="true" dangerouslySetInnerHTML={{ __html: substitutionHtml }} />
           </div>
+          {formula.note && <p className="iec-formula-note">{formula.note}</p>}
         </div>
       ) : (
         <p className="iec-formula-note" role="status">
