@@ -1688,6 +1688,7 @@ export function StudyWorkspace(): ReactElement {
       <RunRecordsDrawer
         workspace={study.workspace}
         studyId={sid}
+        ordinals={context.runOrdinals}
         disabledReason={context.dirty ? '请先保存修改' : undefined}
         open={records}
         onOpenChange={setRecords}

@@ -553,8 +553,8 @@ test("当前运行按 runId 识别，不把每研究序号与全局序号比较"
     assert.equal(firstRun.isHistorical, false);
     assert.equal(firstRun.viewingHistorical, false);
 
-    const earlierRun = { ...currentRun, id: "run-1" };
-    const latestRun = { ...currentRun, id: "run-2" };
+    const earlierRun = { ...currentRun, id: "run-1", global_sequence: 130 };
+    const latestRun = { ...currentRun, id: "run-2", sequence: 2, study_ordinal: 2, global_sequence: 131 };
     const twoRunStudy = makeStudy("run-2", 131);
     const viewingFirst = resolveStudyActiveRun({
       study: twoRunStudy,
@@ -572,6 +572,7 @@ test("当前运行按 runId 识别，不把每研究序号与全局序号比较"
       requestedRunId: "",
     });
     assert.equal(returnedToLatest.runId, "run-2");
+    assert.equal(returnedToLatest.sequence, 2);
     assert.equal(returnedToLatest.isHistorical, false);
     assert.equal(returnedToLatest.viewingHistorical, false);
     assert.equal(returnedToLatest.canReturnToLatest, false);
@@ -581,7 +582,37 @@ test("当前运行按 runId 识别，不把每研究序号与全局序号比较"
       studyTitle: "新建载流量研究",
       moduleLabel: "载流量",
       activeRun: returnedToLatest,
-    }).summary, /第 1 次运行（当前）/);
+    }).summary, /第 2 次运行（当前）/);
+  });
+});
+
+test("latest-only 运行查询使用完整历史中的 runId 序号", async () => {
+  await withViteModules(async (server) => {
+    const { formatAgentActiveContext } =
+      await server.ssrLoadModule("/src/lib/study-active-run.ts");
+    const { savedRunLabel, studyRunOrdinalMap, withStudyRunOrdinals } =
+      await server.ssrLoadModule("/src/components/study-run-label.ts");
+    const fullHistory = [
+      { id: "run-1", sequence: 130, created: "2026-06-21T10:00:00Z" },
+      { id: "run-2", sequence: 131, created: "2026-06-21T10:01:00Z" },
+    ];
+    const ordinals = studyRunOrdinalMap(fullHistory);
+    const [latest] = withStudyRunOrdinals([fullHistory[1]], ordinals);
+
+    assert.equal(latest.sequence, 2);
+    assert.equal(latest.study_ordinal, 2);
+    assert.equal(latest.global_sequence, 131);
+    assert.match(savedRunLabel(latest), /第 2 次运行/);
+    assert.match(formatAgentActiveContext({
+      studyTitle: "新建载流量研究",
+      moduleLabel: "载流量",
+      activeRun: {
+        runId: latest.id,
+        sequence: latest.sequence,
+        caseId: "",
+        isHistorical: false,
+      },
+    }).contextLabel, /第 2 次运行（当前）/);
   });
 });
 

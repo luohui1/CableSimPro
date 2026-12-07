@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useReducer,
   useState,
@@ -19,7 +20,8 @@ import {
   useLocation,
 } from "@tanstack/react-router";
 import { message, numeric, text, optionalRecord } from "@/api/client";
-import { studyContextQuery, studyRunDestination, studyRunsQuery, workspaceQuery, invalidateSavedStudyResults } from "@/lib/study-queries";
+import { studyContextQuery, studyRunDestination, studyRunHistoryQuery, studyRunsQuery, workspaceQuery, invalidateSavedStudyResults } from "@/lib/study-queries";
+import { studyRunOrdinalMap, withStudyRunOrdinals } from "./study-run-label";
 import {
   saveStudy,
   restoreStudy,
@@ -58,6 +60,7 @@ type StudyContextValue = {
   study: StudyRow;
   workspace: Record<string, unknown>;
   runs: Record<string, unknown>[];
+  runOrdinals: Record<string, number>;
   loadingRuns: boolean;
   runError: unknown;
   draft: Draft | null;
@@ -128,6 +131,14 @@ export function StudyProvider() {
         ? 2000
         : false,
   });
+  const runHistory = useQuery({
+    ...studyRunHistoryQuery(wid, sid),
+    enabled: !!study && !!wid,
+  });
+  const runOrdinals = useMemo(
+    () => studyRunOrdinalMap(runHistory.data || []),
+    [runHistory.data],
+  );
   const [draft, setDraft] = useState<Draft | null>(null);
   const [moduleInputs, setModuleInputs] = useState<StudyContextValue["moduleInputs"]>({});
   const [domainHistory, dispatchDomain] = useReducer(
@@ -439,7 +450,8 @@ export function StudyProvider() {
   const value: StudyContextValue = {
     study,
     workspace: workspace.data,
-    runs: (runs.data || []).map((run, index) => ({ ...run, sequence: index + 1, study_ordinal: index + 1 })),
+    runs: withStudyRunOrdinals(runs.data || [], runOrdinals),
+    runOrdinals,
     loadingRuns: runs.isPending,
     runError: runs.error,
     draft,

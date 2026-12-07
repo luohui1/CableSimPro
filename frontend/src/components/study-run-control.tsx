@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api,
   record,
@@ -48,6 +48,7 @@ export function StudyRunControl({
   label?: string;
 }) {
   const context = useStudy();
+  const queries = useQueryClient();
   const [open, setOpen] = useState(false),
     [ack, setAck] = useState(false);
   const [inputCheck, setInputCheck] = useState<Record<string, unknown>>();
@@ -167,6 +168,7 @@ export function StudyRunControl({
     onSuccess: (value) => {
       try { sessionStorage.removeItem(requestKey); } catch { /* Optional request recovery storage. */ }
       setOpen(false);
+      void queries.invalidateQueries({ queryKey: ['run-history', context.study.workspace, context.study.id] });
       context.refresh();
       if (location.pathname.startsWith("/studies/" + context.study.id + "/"))
         onResult(text(value.id), module);

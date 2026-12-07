@@ -176,6 +176,7 @@ export function StudyHybrid({ run, tab }: { run?: Record<string, unknown>; tab: 
       const completed = record(await responseData(api.POST('/api/workspaces/{wid}/studies/{sid}/runs', { params: { path: { wid: study.workspace, sid: study.id } }, body: { request_id: request.current.id,
         expected_revision: revision.current, expected_study_revision: studyRevision.current, lock_digest: text(lock.current.digest), scope_acknowledged: true } })), '预测运行');
       queries.setQueryData<Record<string, unknown>[]>(['runs', study.workspace, study.id], previous => [...(previous || []).filter(item => item.id !== completed.id), completed]);
+      void queries.invalidateQueries({ queryKey: ['run-history', study.workspace, study.id] });
       request.current = undefined;
     } catch (problem) { setError(problem instanceof TypeError ? '连接中断，请重试；已保存工况保留。' : message(problem)); } finally { setRunning(false); pending.current = false; }
   }

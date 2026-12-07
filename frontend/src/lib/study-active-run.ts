@@ -516,11 +516,10 @@ export function resolveStudyActiveRun({
   const runId = text(run?.id);
 
   const sequence = run
-    ? (numeric(run.sequence) ??
-      (() => {
-        const idx = runs.findIndex((item) => text(item.id) === runId);
-        return idx >= 0 ? idx + 1 : null;
-      })())
+    ? numeric(run.study_ordinal) ?? numeric(run.sequence)
+    : null;
+  const runSequence = run
+    ? numeric(run.global_sequence) ?? numeric(run.sequence)
     : null;
 
   const overallLatestRaw = optionalRecord(study.raw.latest_run);
@@ -548,7 +547,8 @@ export function resolveStudyActiveRun({
         : text(latestPoolRun?.id);
 
   const latestSequence = Math.max(
-    numeric(latestPoolRun?.sequence) ?? 0,
+    numeric(latestPoolRun?.global_sequence) ??
+      numeric(latestPoolRun?.sequence) ?? 0,
     studyLatestRun &&
       (isInputOrReport || studyLatestModule === analysisModule)
       ? (numeric(studyLatestRun.sequence) ?? 0)
@@ -559,7 +559,7 @@ export function resolveStudyActiveRun({
     !!run &&
     (expectedLatestRunId
       ? runId !== expectedLatestRunId
-      : sequence !== null && latestSequence > sequence);
+      : runSequence !== null && latestSequence > runSequence);
   const isStaleRun =
     !!run && (run.freshness === "historical" || isVersionStale(run));
   const isHistorical = !!run && (isOlderThanLatest || isStaleRun);

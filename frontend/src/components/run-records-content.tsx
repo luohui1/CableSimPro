@@ -10,6 +10,7 @@ import { Button } from './ui/button';
 import { RunRecordsComparison } from './run-records-comparison';
 import { statusLabel as sharedStatus } from '@/lib/status-vocabulary';
 import { formatDateTime } from '@/lib/format';
+import { withStudyRunOrdinals } from './study-run-label';
 import { StudyRemoteProgress } from './study-run-control';
 import './run-records-comparison.css';
 
@@ -64,6 +65,7 @@ function RunCompareCheckbox({ row }: { row: RunRow }) {
 
 export default function RunRecordsContent({
   runs,
+  ordinals,
   selectedId,
   onSelect,
   workspace,
@@ -71,6 +73,7 @@ export default function RunRecordsContent({
   disabledReason,
 }: {
   runs: Record<string, unknown>[];
+  ordinals: Record<string, number>;
   selectedId?: string;
   onSelect: (id: string) => void;
   workspace?: string;
@@ -94,8 +97,8 @@ export default function RunRecordsContent({
   const compareCtx = useMemo(() => ({ chosen, toggleRun }), [chosen, toggleRun]);
 
   const numberedRuns = useMemo<Record<string, unknown>[]>(
-    () => runs.map((run, index) => ({ ...run, sequence: index + 1, study_ordinal: index + 1 })),
-    [runs],
+    () => withStudyRunOrdinals(runs, ordinals),
+    [runs, ordinals],
   );
   const rows: RunRow[] = useMemo(() => {
     return [...numberedRuns].reverse().map((run) => {

@@ -40,7 +40,10 @@ function SavedRun({ view, href }: { view: SavedRunView; href: string }) {
 /** A button that takes the engineer to something the agent read, in the words the sidecar gave it. */
 function OpenResult({ card }: { card: Extract<CardRef, { kind: 'open' }> }) {
   const open = useOpen();
-  return <div className="flex"><CardAction icon="action/external" onClick={() => open(card.href)}>在工作台打开 · {card.label}</CardAction></div>;
+  return <div className="flex min-w-0"><CardAction icon="action/external" title={`在工作台打开 · ${card.label}`}
+    className="h-auto min-h-8 w-full min-w-0 items-start justify-start py-2 text-left whitespace-normal" onClick={() => open(card.href)}>
+    <span className="line-clamp-2 min-w-0 break-words whitespace-normal">在工作台打开 · {card.label}</span>
+  </CardAction></div>;
 }
 
 /** Files always come from the platform's saved artifact API, never an arbitrary URL suggested by the model. */

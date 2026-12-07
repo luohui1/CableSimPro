@@ -41,3 +41,27 @@ export function savedRunLabel(run: Record<string, unknown>, fallback = '保存�
   const name = sequence !== null ? readableRunName(`保存研究 · 运行 ${sequence}`) : fallback;
   return `${studyName ? studyName + ' · ' : ''}${name} · ${formatDateTime(text(run.created))}`;
 }
+
+export function studyRunOrdinalMap(runs: readonly Record<string, unknown>[]) {
+  const ordinals: Record<string, number> = {};
+  runs.forEach((run, index) => {
+    const id = text(run.id);
+    if (id) ordinals[id] = index + 1;
+  });
+  return ordinals;
+}
+
+export function withStudyRunOrdinals(
+  runs: readonly Record<string, unknown>[],
+  ordinals: Record<string, number>,
+) {
+  return runs.map(run => {
+    const ordinal = ordinals[text(run.id)];
+    return {
+      ...run,
+      global_sequence: numeric(run.global_sequence) ?? numeric(run.sequence),
+      sequence: ordinal,
+      study_ordinal: ordinal,
+    };
+  });
+}

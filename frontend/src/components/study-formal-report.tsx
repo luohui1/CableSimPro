@@ -198,7 +198,7 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
         label={phase === 'preview' ? '核对正式文件来源' : phase === 'pdf' ? '生成 PDF 预览'
           : phase === 'download' ? '重新核对下载来源' : ready ? '正式 PDF 已核对'
             : run.freshness === 'historical' ? '历史保存运行' : '所选保存运行'} />
-      <span>{savedRunLabel({ ...optionalRecord(full.data || run), study_ordinal: context.runs.findIndex(item => item.id === rid) + 1 || undefined })}</span>
+      <span>{savedRunLabel({ ...optionalRecord(full.data || run), sequence: context.runOrdinals[rid], study_ordinal: context.runOrdinals[rid] })}</span>
       <div className="spacer" />
       <FormalExport kind="calculation" alternativeKinds={formalRating ? ['rating_table', 'research_report'] : ['research_report']}
         source={formalSource} triggerLabel="其他交付格式"
@@ -244,7 +244,7 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
       : phase === 'preview' || phase === 'pdf' ? <LoadingState title={phase === 'preview' ? '正在核对文件信息与完整来源' : '正在生成实际 PDF 预览'} />
       : tab === 'sources' ? <div className="report-sources-view">
         <dl className="report-sources">
-          <div><dt>源运行</dt><dd>{savedRunLabel(full.data || run)}</dd></div>
+          <div><dt>源运行</dt><dd>{savedRunLabel({ ...optionalRecord(full.data || run), sequence: context.runOrdinals[rid], study_ordinal: context.runOrdinals[rid] })}</dd></div>
           <div><dt>工程修订</dt><dd>{typeof revision === 'number' ? revision : '尚未读取'}</dd></div>
         </dl>
         <details className="trace-details">

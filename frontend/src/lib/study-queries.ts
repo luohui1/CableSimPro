@@ -1,6 +1,6 @@
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { api, ApiError, array, optionalRecord, record, responseData } from "@/api/client";
-import { projectStudy, type StudyDefinition } from "@/api/research";
+import { projectStudy, studyRuns, type StudyDefinition } from "@/api/research";
 import type { CatalogRow } from '@/api/catalogs';
 import { moduleConfiguration, rootModule, studyEntryTab } from '@/lib/study-config';
 import { moduleBehavior, moduleDefinitions } from '@/pages/study-modules';
@@ -142,6 +142,14 @@ export async function invalidateSavedStudyResults(client: QueryClient, wid: stri
   if (!wid) return;
   await Promise.all(['saved-run', 'saved-field-view', 'fem-conclusion', 'study-compare-runs'].map(key =>
     client.invalidateQueries({queryKey:[key,wid],refetchType:'none'})));
+}
+
+export function studyRunHistoryQuery(wid: string | undefined, sid: string) {
+  return queryOptions({
+    queryKey: ['run-history', wid, sid],
+    queryFn: ({signal}) => studyRuns(wid!, sid, signal, 'summary'),
+    staleTime: 30000,
+  });
 }
 
 export function studyRunsQuery(client: QueryClient, wid: string | undefined, sid: string, run: string, module = '', tab = '') {
