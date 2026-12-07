@@ -2,7 +2,6 @@
 from collections import OrderedDict
 from hashlib import sha256
 import json
-from pathlib import Path
 from threading import Lock
 from time import perf_counter
 from typing import Literal
@@ -184,11 +183,11 @@ def host_call(function, *args, **kwargs):
 
 class Previews:
     def __init__(self, research):
-        from .research import runtime_scratch_root
         self.research, self.cache, self.guard = research, OrderedDict(), Lock()
-        root = runtime_scratch_root()
-        self.jobs = root / 'cad-jobs'
-        self.runner = ResidentRunner(root / 'cad-workers')
+        self.jobs = research.runtime_root / 'cad-jobs'
+        self.runner = ResidentRunner(research.runtime_root / 'cad-workers')
+        if hasattr(research, '_runtime_closers'):
+            research._runtime_closers.append(self.close)
 
     def close(self):
         self.runner.close()

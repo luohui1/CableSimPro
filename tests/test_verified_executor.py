@@ -125,26 +125,93 @@ def test_preflight_batches_nine_uncached_factory_candidates(tmp_path,monkeypatch
         assert all(c['evidence']['seal_verification']['status']=='verified' for c in pre['cases'])
 
 
-def test_study_workers_create_and_run_when_program_root_is_unwritable(tmp_path, monkeypatch):
+def test_explicit_db_path_overrides_inherited_environment_for_runtime_dirs(tmp_path, monkeypatch):
+    from backend.main import create_app
+
+    inherited_db = tmp_path / 'inherited-release/engineering.sqlite'
+    inherited_datasets = tmp_path / 'inherited-datasets/datasets'
+    inherited_data = tmp_path / 'inherited-data'
+    monkeypatch.setenv('CABLESIM_DB', str(inherited_db))
+    monkeypatch.setenv('CABLESIM_DATASETS_DIR', str(inherited_datasets))
+    monkeypatch.setenv('CABLESIM_DATA_DIR', str(inherited_data))
+
+    explicit_db = tmp_path / 'explicit-workspace/workspace.sqlite'
+    app = create_app(explicit_db)
+    research = app.state.research
+    previews = app.state.previews
+    expected_root = explicit_db.resolve().parent / 'runtime'
+    try:
+        assert research.runtime_root == expected_root
+        assert research.resident_runner.root == expected_root / 'study-workers'
+        assert previews.jobs == expected_root / 'cad-jobs'
+        assert previews.runner.root == expected_root / 'cad-workers'
+        run = research.executor.run('cablesim.iec60287', 'reference-rating',
+                                    [{'case_id': 'a', 'input': deepcopy(SYNTHETIC_IEC)}])
+        assert run.cases[0].status == 'succeeded'
+        assert (expected_root / 'study-workers').is_dir() and any((expected_root / 'study-workers').iterdir())
+        assert not inherited_db.parent.exists()
+        assert not inherited_datasets.parent.exists()
+        assert not inherited_data.exists()
+    finally:
+        previews.close()
+        research.close()
+        app.state.workspace_store.close()
+
+
+def test_memory_and_pathless_stores_use_private_runtime_root_deleted_on_close(tmp_path, monkeypatch):
+    import tempfile
+    from types import SimpleNamespace
+    from backend.kernel.host_api import Previews
+    from backend.kernel.research import Research
+    from backend.sqlite_workspace import WorkspaceStore
+
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))
+    monkeypatch.setenv('CABLESIM_DB', str(tmp_path / 'inherited/engineering.sqlite'))
+
+    memory_store = WorkspaceStore(':memory:')
+    first = Research(memory_store)
+    previews = Previews(first)
+    second = Research(SimpleNamespace())
+    try:
+        assert first.runtime_root.is_dir()
+        assert first.runtime_root.parent == tmp_path
+        assert first.runtime_root.name.startswith('cablesim-runtime-')
+        assert second.runtime_root.is_dir()
+        assert second.runtime_root.parent == tmp_path
+        assert second.runtime_root.name.startswith('cablesim-runtime-')
+        assert first.runtime_root != second.runtime_root
+        assert first.resident_runner.root == first.runtime_root / 'study-workers'
+        assert previews.jobs == first.runtime_root / 'cad-jobs'
+        assert previews.runner.root == first.runtime_root / 'cad-workers'
+        assert not (tmp_path / 'inherited').exists()
+
+        run = first.executor.run('cablesim.iec60287', 'reference-rating',
+                                 [{'case_id': 'a', 'input': deepcopy(SYNTHETIC_IEC)}])
+        assert run.cases[0].status == 'succeeded'
+        assert (first.runtime_root / 'study-workers').is_dir()
+        (previews.jobs / 'probe').mkdir(parents=True)
+
+        first.close()
+        previews.close()
+        memory_store.close()
+        assert not first.runtime_root.exists()
+        assert second.runtime_root.is_dir()
+    finally:
+        previews.close()
+        first.close()
+        memory_store.close()
+        second.close()
+    assert not second.runtime_root.exists()
+    second.close()
+
+
+def test_study_workers_create_and_run_when_program_root_is_unwritable(tmp_path):
     from contextlib import contextmanager
     from pathlib import Path
     import subprocess
     import sys
-    import tempfile
     from textwrap import dedent
-    from backend.kernel.research import study_workers_root
     from scripts import build_release
-
-    for key in ('CABLESIM_DATA_DIR', 'CABLESIM_DB', 'CABLESIM_DATASETS_DIR'):
-        monkeypatch.delenv(key, raising=False)
-    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path / 'fallback-temp'))
-    assert study_workers_root() == (tmp_path / 'fallback-temp/cablesim/study-workers').resolve()
-    monkeypatch.setenv('CABLESIM_DATASETS_DIR', str(tmp_path / 'from-datasets/datasets'))
-    assert study_workers_root() == (tmp_path / 'from-datasets/study-workers').resolve()
-    monkeypatch.setenv('CABLESIM_DB', ':memory:')
-    assert study_workers_root() == (tmp_path / 'from-datasets/study-workers').resolve()
-    monkeypatch.setenv('CABLESIM_DB', str(tmp_path / 'from-db/engineering.sqlite'))
-    assert study_workers_root() == (tmp_path / 'from-db/study-workers').resolve()
 
     @contextmanager
     def unwritable_tree(root: Path):
@@ -177,12 +244,11 @@ def test_study_workers_create_and_run_when_program_root_is_unwritable(tmp_path, 
 
     probe = dedent("""
         import json
-        import os
         from pathlib import Path
         import sys
 
         bundle = Path(sys.argv[1]).resolve()
-        expected_workers = Path(sys.argv[2]).resolve()
+        expected_base = Path(sys.argv[2]).resolve()
         synthetic_iec = json.loads(sys.argv[3])
         mode = sys.argv[4]
         sys.path.insert(0, str(bundle))
@@ -201,13 +267,22 @@ def test_study_workers_create_and_run_when_program_root_is_unwritable(tmp_path, 
             from backend.main import create_app
             app = create_app()
             research = app.state.research
-            close_extra = lambda: (app.state.previews.close(), app.state.workspace_store.close())
+            previews = app.state.previews
+            expected_runtime = expected_base / 'runtime'
+            assert research.runtime_root == expected_runtime
+            assert previews.jobs == expected_runtime / 'cad-jobs'
+            assert previews.runner.root == expected_runtime / 'cad-workers'
+            close_extra = lambda: (previews.close(), app.state.workspace_store.close())
         else:
             from backend.sqlite_workspace import WorkspaceStore
-            store = WorkspaceStore(sys.argv[5])
+            store = WorkspaceStore(':memory:')
             research = research_module.Research(store)
+            expected_runtime = research.runtime_root.resolve()
+            assert expected_runtime.parent == expected_base
+            assert expected_runtime.name.startswith('cablesim-runtime-')
             close_extra = store.close
 
+        expected_workers = expected_runtime / 'study-workers'
         try:
             assert research.resident_runner.root.resolve() == expected_workers
             run = research.executor.run('cablesim.iec60287', 'reference-rating',
@@ -219,7 +294,10 @@ def test_study_workers_create_and_run_when_program_root_is_unwritable(tmp_path, 
         finally:
             research.close()
             close_extra()
-        assert not any(expected_workers.iterdir())
+        if mode == 'env':
+            assert not any(expected_workers.iterdir())
+        else:
+            assert not research.runtime_root.exists()
     """)
 
     base_env = {key: os.environ[key] for key in ('PATH', 'SYSTEMROOT', 'WINDIR') if key in os.environ}
@@ -234,15 +312,15 @@ def test_study_workers_create_and_run_when_program_root_is_unwritable(tmp_path, 
 
         env_with_db = {**base_env, 'CABLESIM_DB': str(data_dir / 'engineering.sqlite')}
         first = subprocess.run(
-            [sys.executable, '-I', '-B', '-c', probe, str(bundle), str(data_dir / 'study-workers'),
-             json.dumps(SYNTHETIC_IEC), 'env', ''],
+            [sys.executable, '-I', '-B', '-c', probe, str(bundle), str(data_dir),
+             json.dumps(SYNTHETIC_IEC), 'env'],
             cwd=other_dir, env=env_with_db, capture_output=True, text=True, encoding='utf-8', timeout=60,
         )
         assert first.returncode == 0, first.stdout + first.stderr
 
         second = subprocess.run(
-            [sys.executable, '-I', '-B', '-c', probe, str(bundle), str(temp_dir / 'cablesim/study-workers'),
-             json.dumps(SYNTHETIC_IEC), 'temp', str(other_dir / 'workspace.sqlite')],
+            [sys.executable, '-I', '-B', '-c', probe, str(bundle), str(temp_dir),
+             json.dumps(SYNTHETIC_IEC), 'memory'],
             cwd=other_dir, env=base_env, capture_output=True, text=True, encoding='utf-8', timeout=60,
         )
         assert second.returncode == 0, second.stdout + second.stderr
