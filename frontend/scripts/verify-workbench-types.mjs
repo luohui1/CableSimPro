@@ -55,9 +55,10 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     else await locator.click();
   }
   async function readableResultColumns(label) {
-    const table = page.getByRole('table', { name: label, exact: true });
+    const isGrid = label === '载流量表';
+    const table = page.getByRole(isGrid ? 'grid' : 'table', { name: label, exact: true });
     await expect(table).toBeVisible();
-    const layout = await table.evaluate(node => {
+    const layout = await table.evaluate((node, gridMode) => {
       let left = 0, right = innerWidth;
       for (let parent = node.parentElement; parent; parent = parent.parentElement) {
         if (/(hidden|clip|auto|scroll)/.test(getComputedStyle(parent).overflowX)) {
@@ -65,14 +66,17 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
         }
       }
       const bounds = node.getBoundingClientRect();
-      const cells = [...node.querySelectorAll('thead th,tbody tr.data-row:first-child td')].map(cell => {
+      const selector = gridMode
+        ? '.ag-header-cell, .ag-row.data-row:first-child .ag-cell'
+        : 'thead th,tbody tr.data-row:first-child td';
+      const cells = [...node.querySelectorAll(selector)].map(cell => {
         const range = document.createRange(); range.selectNodeContents(cell);
         const rects = [...range.getClientRects()].filter(rect => rect.width && rect.height);
         return { text: cell.textContent.trim(), complete: rects.every(rect => rect.left >= left - 1 && rect.right <= right + 1) };
       });
       return { left, right, tableLeft: bounds.left, tableRight: bounds.right, cells,
         complete: bounds.left >= left - 1 && bounds.right <= right + 1 && cells.every(cell => cell.complete) };
-    });
+    }, isGrid);
     check(label + '的要求数值和最右状态在原水平位置完整显示', layout.complete, layout, { fatal: false });
   }
   async function catalogDeclaration(input, names, label, keyboard) {
@@ -268,15 +272,16 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     await conditions.press('Enter');
     await page.waitForURL(url => url.pathname === `/types/${encodeURIComponent(wid)}/rating-table/results`
       && ['theme', 'run', 'revision'].every(key => url.searchParams.get(key) === start.searchParams.get(key)));
-    await expect(page.getByRole('table', { name: '载流量表', exact: true })).toBeVisible();
+    await expect(page.getByRole('grid', { name: '载流量表', exact: true })).toBeVisible();
     await expect(page.getByRole('dialog', { name: '型号有未保存修改', exact: true })).toHaveCount(0);
     expect(await dirty(), '同一工况表导航保留原草稿状态').toBe(wasDirty);
     if (start.searchParams.has('run')) {
       const conditions = definition.driver.cases.map(item => item.metadata.condition);
-      const table = page.getByRole('table', { name: '载流量表', exact: true });
+      const table = page.getByRole('grid', { name: '载流量表', exact: true });
       for (const condition of conditions) {
         const row = table.getByRole('row', { name: condition.name, exact: true });
-        await row.focus(); await row.press('Enter');
+        const nameCell = row.locator('.ag-cell[col-id="name"]');
+        await nameCell.focus(); await nameCell.press('Enter');
         const editor = page.locator('details.type-rating-edit');
         await expect(editor.locator(':scope > summary')).toHaveText('所选工况条件 · ' + condition.name);
         if (await editor.getAttribute('open') === null) await editor.locator(':scope > summary').click();
@@ -489,7 +494,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     }
     async function openRunRecord() {
       await page.goto(base + '/runs?theme=light');
-      const table = page.getByRole('table', { name: '运行', exact: true });
+      const table = page.getByRole('grid', { name: '运行', exact: true });
       await expect(table).toBeVisible();
       const query = studyBefore.definition?.title || studyBefore.title;
       expect(typeof query === 'string' && query.length > 0, '检索使用当前真实研究名，运行身份仍按保存ID核对').toBeTruthy();
@@ -503,21 +508,21 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       expect(response.ok(), '实际运行检索返回成功').toBeTruthy();
       const filtered = await response.json();
       expect(filtered.total, '真实运行必须能按所属研究检索').toBeGreaterThan(0);
-      await expect.poll(() => table.locator('tbody tr.data-row').evaluateAll(rows => rows.map(row => row.id)))
+      await expect.poll(() => table.locator('.ag-row.data-row').evaluateAll(rows => rows.map(row => row.id)))
         .toEqual(filtered.items.map(item => 'row-运行-' + item.id));
       const row = table.locator('[id="row-运行-' + source.rid + '"]');
       let shown = 0;
       for (let index = 0; !await row.count() && index < Math.ceil(filtered.total / 10); index++) {
         const more = page.getByRole('button', { name: /^加载更多（已显示 / });
         if (!await more.isVisible()) break;
-        shown = await table.locator('tbody tr.data-row').count();
+        shown = await table.locator('.ag-row.data-row').count();
         await more.click();
-        await expect.poll(() => table.locator('tbody tr.data-row').count()).toBeGreaterThan(shown);
+        await expect.poll(() => table.locator('.ag-row.data-row').count()).toBeGreaterThan(shown);
       }
       await expect(row, '实际运行目录必须包含所选原运行').toBeVisible();
       await row.scrollIntoViewIfNeeded();
       await expect(row).toBeInViewport({ ratio: 1 });
-      const link = row.getByRole('cell').first().getByRole('link').first();
+      const link = row.getByRole('gridcell').first().getByRole('link').first();
       await expect(link).toBeVisible();
       const href = await link.getAttribute('href'), url = new URL(href, base);
       expect(url.pathname).toBe('/studies/' + encodeURIComponent(source.sid));
@@ -560,7 +565,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
         && url.searchParams.get('run') === source.rid && url.searchParams.get('theme') === 'light');
       const surface = page.locator('[data-type-page="' + target.page + '"]');
       await expect(surface).toHaveAttribute('data-type-state', /^(success|historical)$/);
-      await expect(surface.getByRole('table', { name: target.table, exact: true })).toBeVisible();
+      await expect(surface.getByRole(source.module === 'rating-table' ? 'grid' : 'table', { name: target.table, exact: true })).toBeVisible();
       await expect(page.locator('.type-root .topbar')).toContainText('保存运行');
       await expect(page.locator('.type-root .topbar')).toContainText('只读');
       await expect(toolbar().getByRole('button', { name: '保存', exact: true })).toBeDisabled();
@@ -573,7 +578,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
         await expect(surface.getByRole('button', { name: '打开当前型号', exact: true })).toBeEnabled();
       }
       if (ratingBefore) {
-        expect(await surface.getByRole('table', { name: target.table, exact: true }).locator('tbody tr.data-row')
+        expect(await surface.getByRole('grid', { name: target.table, exact: true }).locator('.ag-row.data-row')
           .evaluateAll(rows => rows.map(row => row.getAttribute('aria-label')))).toEqual(ratingBefore.rows.map(row => row.name));
         await expect(surface.getByRole('button', { name: '添加工况', exact: true })).toBeDisabled();
         await expect(surface.getByRole('checkbox', { name: '选择全部工况', exact: true })).toBeDisabled();
@@ -1611,7 +1616,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     });
     const sources = await attempt('00a-读取已有型号运行并辨识保存类型', async () => {
       await page.goto(base + '/runs?theme=light');
-      await expect(page.getByRole('table', { name: '运行', exact: true })).toBeVisible();
+      await expect(page.getByRole('grid', { name: '运行', exact: true })).toBeVisible();
       return fixedTypeSources();
     });
     for (const [module, target] of Object.entries(fixedTypeRoutes)) {
@@ -2286,9 +2291,9 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     await field('条件来源', 'T1 隔离走查明示教学条件：25°C、埋深 1 m、土壤热阻率 1 K·m/W、中心距 0.2 m；不是工程现场实测或批准数据。');
     await choose('接地', '两端接地');
     await save(main.id);
-    const conditionSummary = page.getByRole('table', { name: '载流量表', exact: true })
-      .getByRole('row', { name: caseName, exact: true }).locator('.type-rating-condition > summary');
-    await expect(conditionSummary).toHaveText('25.0 °C · 1.00 m');
+    const conditionSummary = page.getByRole('grid', { name: '载流量表', exact: true })
+      .getByRole('row', { name: caseName, exact: true }).locator('.type-rating-condition');
+    await expect(conditionSummary).toContainText('25.0 °C · 1.00 m');
     await conditionSummary.scrollIntoViewIfNeeded();
     const conditionLayout = await conditionSummary.evaluate(node => {
       const box = node.getBoundingClientRect(), range = document.createRange();
@@ -2360,7 +2365,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       await module('载流量表');
       return true;
     })) return;
-    const table = page.getByRole('table', { name: '载流量表', exact: true });
+    const table = page.getByRole('grid', { name: '载流量表', exact: true });
     const currentStudy = (await api(`/api/workspaces/${main.id}/studies`))
       .filter(item => item.definition.driver.kind === 'batch').sort((a, b) => b.created.localeCompare(a.created))[0];
     const current = (await api(`/api/workspaces/${main.id}/studies/${currentStudy.id}/runs`)).items

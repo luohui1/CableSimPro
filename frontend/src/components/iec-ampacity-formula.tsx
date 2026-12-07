@@ -4,10 +4,10 @@ import 'katex/dist/katex.min.css';
 import { buildIec60287Formula } from '@/lib/iec-formula';
 import './iec-ampacity-formula.css';
 
-function renderLatex(latex: string): string {
+export function renderIecFormulaMarkup(latex: string): string {
   return katex.renderToString(latex, {
     displayMode: true,
-    output: 'html',
+    output: 'htmlAndMathml',
     throwOnError: false,
     strict: 'ignore',
   });
@@ -15,9 +15,12 @@ function renderLatex(latex: string): string {
 
 export function IecAmpacityFormula({ caseRow }: { caseRow: Record<string, unknown> }) {
   const formula = useMemo(() => buildIec60287Formula(caseRow), [caseRow]);
-  const symbolicHtml = useMemo(() => renderLatex(formula.symbolicLatex), [formula.symbolicLatex]);
+  const symbolicHtml = useMemo(
+    () => renderIecFormulaMarkup(formula.symbolicLatex),
+    [formula.symbolicLatex],
+  );
   const substitutionHtml = useMemo(
-    () => (formula.substitutionLatex ? renderLatex(formula.substitutionLatex) : null),
+    () => (formula.substitutionLatex ? renderIecFormulaMarkup(formula.substitutionLatex) : null),
     [formula.substitutionLatex],
   );
 
@@ -32,11 +35,8 @@ export function IecAmpacityFormula({ caseRow }: { caseRow: Record<string, unknow
         <span className="iec-formula-row-label">标准符号式</span>
         <div
           className="iec-formula-math"
-          role="math"
-          aria-label="IEC 60287 交流允许电流符号公式"
-        >
-          <div aria-hidden="true" dangerouslySetInnerHTML={{ __html: symbolicHtml }} />
-        </div>
+          dangerouslySetInnerHTML={{ __html: symbolicHtml }}
+        />
       </div>
 
       {substitutionHtml ? (
@@ -44,11 +44,8 @@ export function IecAmpacityFormula({ caseRow }: { caseRow: Record<string, unknow
           <span className="iec-formula-row-label">本次运行实际值代入（SI 单位：K、W/m、Ω/m、K·m/W）</span>
           <div
             className="iec-formula-math"
-            role="math"
-            aria-label="本次运行保存输出数值代入允许电流公式"
-          >
-            <div aria-hidden="true" dangerouslySetInnerHTML={{ __html: substitutionHtml }} />
-          </div>
+            dangerouslySetInnerHTML={{ __html: substitutionHtml }}
+          />
           {formula.note && <p className="iec-formula-note">{formula.note}</p>}
         </div>
       ) : (

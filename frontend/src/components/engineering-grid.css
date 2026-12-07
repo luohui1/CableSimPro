@@ -16,6 +16,7 @@
 }
 
 .engineering-grid .ag-header {
+  min-height: var(--grid-header-compact);
   border-bottom-color: var(--line);
   background: var(--fill);
 }
@@ -49,6 +50,7 @@
 }
 
 .engineering-grid .ag-row {
+  min-height: var(--grid-row-compact);
   font-size: var(--text-note);
   color: var(--text);
   border-bottom-color: var(--line);

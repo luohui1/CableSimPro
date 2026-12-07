@@ -388,15 +388,22 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
       check('结果可展开' + label, await detail.count() > 0);
       if (await detail.count()) {
         if (await detail.getAttribute('open') === null) await detail.locator('summary').click();
-        const table = detail.getByRole('table');
-        await expect(table).toBeVisible();
-        // Reading the table means bringing its data into the clipped result
+        const grid = detail.getByRole('grid');
+        await expect(grid).toBeVisible();
+        // Reading the grid means bringing its data into the clipped result
         // panel, not merely finding an offscreen DOM node after expansion.
-        const rows = table.getByRole('row');
-        await rows.nth(1).scrollIntoViewIfNeeded();
-        await expect(rows.nth(1)).toBeInViewport();
+        const rows = grid.locator('.ag-row.data-row');
+        await rows.first().scrollIntoViewIfNeeded();
+        await expect(rows.first()).toBeInViewport();
+        if (label === '温度与电流') {
+          const plainCell = rows.first().locator('.ag-cell[col-id="quantity"]');
+          await plainCell.focus();
+          await page.keyboard.press(' ');
+          await expect(rows.first()).toHaveAttribute('aria-selected', 'true');
+          check('聚焦普通单元格按空格可激活并选中物理量结果行', true);
+        }
         if (report.phase === 'after') for (const phase of ['A','B','C'])
-          await expect(table).toContainText(new RegExp(phase + '\\s*相'));
+          await expect(grid).toContainText(new RegExp(phase + '\\s*相'));
         await capture(shot);
         await rows.last().scrollIntoViewIfNeeded();
         await expect(rows.last()).toBeInViewport();
@@ -426,6 +433,55 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
     expect(second.input_digest).not.toBe(first.input_digest);
   });
   const resultUrl = page.url();
+  if (report.phase === 'after') await independent('06b-run-records-space-and-multi-circuit-sync', async () => {
+    // 1. Focus compare checkbox + press Space (toggles checkbox only, keeps selected run) vs focus plain cell + press Space (selects run)
+    await page.getByRole('button', { name: '运行记录', exact: true }).click();
+    const drawer = page.getByRole('dialog', { name: '运行记录', exact: true });
+    const recordsGrid = drawer.getByRole('grid', { name: '运行记录列表', exact: true });
+    await expect(recordsGrid).toBeVisible();
+    const selectedBefore = await recordsGrid.locator('.ag-row.is-selected').getAttribute('row-id');
+    const firstCheckbox = recordsGrid.locator(`input.run-grid-checkbox[data-run-id="${first.id}"]`);
+    await firstCheckbox.focus();
+    await page.keyboard.press(' ');
+    await expect(firstCheckbox).toBeChecked();
+    expect(await recordsGrid.locator('.ag-row.is-selected').getAttribute('row-id')).toBe(selectedBefore);
+    const firstLabelCell = recordsGrid.locator(`.ag-row[row-id="${first.id}"] .ag-cell[col-id="label"]`);
+    await firstLabelCell.focus();
+    await page.keyboard.press(' ');
+    await page.waitForURL(next => next.searchParams.get('run') === first.id);
+    check('聚焦复选框按空格仅切换对比勾选，聚焦普通单元格按空格切换所选运行', true, { first: first.id, second: second.id });
+    await page.goto(resultUrl);
+    await expect(page.getByRole('region', { name: '载流量结论', exact: true })).toBeVisible();
+
+    // 2. Multi-circuit study: switching "结论回路" updates top ConclusionStrip in sync with details
+    const allWorkspaces = await api('/api/workspaces');
+    for (const candidateWs of allWorkspaces) {
+      if ((candidateWs.domain?.circuits || []).length < 2) continue;
+      const wsStudies = await api(`/api/workspaces/${candidateWs.id}/studies`);
+      const multiAmp = wsStudies.find(item => item.definition?.driver?.kind === 'single'
+        && item.definition?.method?.plugin_id === 'cablesim.iec60287'
+        && item.latest_run?.status === 'succeeded');
+      if (!multiAmp) continue;
+      await page.goto(`${base}/studies/${multiAmp.id}/ampacity/results?workspace=${candidateWs.id}&theme=light`);
+      const topStrip = page.getByRole('region', { name: '载流量结论', exact: true });
+      await expect(topStrip).toBeVisible();
+      const circuitCombo = page.getByRole('combobox', { name: '结论回路', exact: true });
+      if (await circuitCombo.count()) {
+        const beforeTop = await topStrip.innerText();
+        await circuitCombo.click();
+        const unselectedOpt = page.getByRole('option', { selected: false }).first();
+        const nextCircuitLabel = (await unselectedOpt.innerText()).trim();
+        await unselectedOpt.click();
+        await expect(circuitCombo).toContainText(nextCircuitLabel);
+        const afterTop = await topStrip.innerText();
+        check('多回路切换结论回路后顶部结论条与明细同步更新', beforeTop !== afterTop || afterTop.includes(nextCircuitLabel),
+          { study: multiAmp.id, nextCircuitLabel, beforeTop, afterTop });
+      }
+      await page.goto(resultUrl);
+      await expect(page.getByRole('region', { name: '载流量结论', exact: true })).toBeVisible();
+      break;
+    }
+  });
   await independent('07-compare-saved-runs', async () => {
     await choose('分析', '方法对比');
     const table = page.getByRole('table', { name: '可比较运行', exact: true });

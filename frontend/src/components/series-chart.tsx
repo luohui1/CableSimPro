@@ -4,6 +4,7 @@ import "uplot/dist/uPlot.min.css";
 import { formatNumber } from "@/lib/format";
 import { displayText, displayUnit } from "@/lib/display-names";
 import {
+  isChartPointFailed,
   prepareUplotSeries,
   type ChartPointInput,
 } from "@/lib/uplot-series";
@@ -309,6 +310,7 @@ export function SeriesChart({
           {series.map((item, index) => {
             const hasValid = item.points.some(
               (point) =>
+                !isChartPointFailed(point) &&
                 point.y !== null &&
                 Number.isFinite(point.y) &&
                 Number.isFinite(point.x),
@@ -316,9 +318,7 @@ export function SeriesChart({
             const hasAny =
               hasValid ||
               item.points.some(
-                (point) =>
-                  Number.isFinite(point.x) &&
-                  (point.failed || Boolean(point.reason)),
+                (point) => Number.isFinite(point.x) && isChartPointFailed(point),
               );
             return (
               <span key={item.id}>
@@ -407,10 +407,13 @@ export function SeriesChart({
                   <li key={item.id} className="series-tooltip-item">
                     <span>{item.label}</span>
                     <strong>
-                      {meta.displayText}
-                      {prepared.yUnit && prepared.yUnit !== "—"
-                        ? ` ${prepared.yUnit}`
-                        : ""}
+                      {meta.displayY === null
+                        ? "—"
+                        : `${meta.displayText}${
+                            prepared.yUnit && prepared.yUnit !== "—"
+                              ? ` ${prepared.yUnit}`
+                              : ""
+                          }`}
                     </strong>
                   </li>
                 );

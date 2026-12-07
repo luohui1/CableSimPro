@@ -80,7 +80,7 @@ await walkthrough('simulation', async ({
     const card = listing.items.find(row => row.parent?.kind === 'study');
     expect(card, '真实发布库首屏须有保存运行，不能只等空作业区').toBeTruthy();
     const region = page.getByRole('region', { name: '运行', exact: true });
-    const table = region.getByRole('table', { name: '运行', exact: true });
+    const table = region.getByRole('grid', { name: '运行', exact: true });
     await expect(table).toBeVisible();
     await expect(region.getByText('正在读取方法与结论', { exact: true })).toBeHidden({ timeout: 90000 });
     await expect(region.getByRole('button', { name: '重新读取摘要', exact: true })).toHaveCount(0);
@@ -90,10 +90,10 @@ await walkthrough('simulation', async ({
     const target = new URL(await row.locator('a[href*="run="]').first().getAttribute('href'), base);
     expect(target.pathname).toBe('/studies/' + card.parent.id);
     expect(target.searchParams.get('run')).toBe(card.id);
-    await expect(row.getByRole('cell').nth(3)).toContainText(' · ');
-    await expect(row.getByRole('cell').nth(4)).not.toHaveText('—');
-    return { run: card.id, study: card.parent.id, method: await row.getByRole('cell').nth(3).innerText(),
-      conclusion: await row.getByRole('cell').nth(4).innerText() };
+    await expect(row.getByRole('gridcell').nth(3)).toContainText(' · ');
+    await expect(row.getByRole('gridcell').nth(4)).not.toHaveText('—');
+    return { run: card.id, study: card.parent.id, method: await row.getByRole('gridcell').nth(3).innerText(),
+      conclusion: await row.getByRole('gridcell').nth(4).innerText() };
   }
   // These helpers only select/enter visible controls. The schema supplies units,
   // and saved API reads supply object identities and traceable source values.

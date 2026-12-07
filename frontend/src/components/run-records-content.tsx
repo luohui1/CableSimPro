@@ -158,6 +158,7 @@ export default function RunRecordsContent({
         width: 144,
         minWidth: 136,
         numeric: true,
+        filterType: 'text',
         sortValue: (r) => r.updatedAt,
         filterValue: (r) => r.updatedAt,
         render: (r) => r.updatedAt,
@@ -231,6 +232,7 @@ export default function RunRecordsContent({
         <EngineeringGrid<RunRow>
           className="run-records-grid"
           label="运行记录列表"
+          rowLabel={(row) => `${row.label} · ${row.statusText}`}
           rows={rows}
           selectedId={selected ? text(selected.id) : undefined}
           onSelect={(row) => onSelect(row.id)}

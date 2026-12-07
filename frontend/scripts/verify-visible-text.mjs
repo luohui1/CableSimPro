@@ -312,23 +312,23 @@ try {
       }
       if (surface.route === '/runs') {
         await page.getByText('正在读取方法与结论', { exact: true }).waitFor({ state: 'hidden', timeout: 30000 });
-        const table = page.getByRole('table', { name: '运行', exact: true });
+        const table = page.getByRole('grid', { name: '运行', exact: true });
         if (await table.isVisible()) {
           const text = await table.innerText(), ratingRows = table.getByRole('row').filter({ hasText: '载流量表' });
-          for (let row = 0; row < await ratingRows.count(); row++) assert.match((await ratingRows.nth(row).getByRole('cell').first().innerText()).replace(/\s+/g, ' '), /第 \d+ 次运行 · 载流量表$/, '载流量表所属的保存运行必须显示明确任务名');
+          for (let row = 0; row < await ratingRows.count(); row++) assert.match((await ratingRows.nth(row).getByRole('gridcell').first().innerText()).replace(/\s+/g, ' '), /第 \d+ 次运行 · 载流量表$/, '载流量表所属的保存运行必须显示明确任务名');
           for (const type of types) assert.ok(!text.includes(type.name + ' · ' + type.name), '所属不得重复型号名');
           report.runChecks.push({ ...size, label: '真实发布库型号载流量表命名与归属去重', ratingRows: await ratingRows.count(), passed: true });
           if (performanceMode && await ratingRows.count()) {
             const count = await ratingRows.count();
-            const name = (await ratingRows.first().getByRole('cell').first().innerText()).replace(/\s+/g, ' ');
+            const name = (await ratingRows.first().getByRole('gridcell').first().innerText()).replace(/\s+/g, ' ');
             const search = page.getByPlaceholder('研究、型号或方法');
             await search.fill('载流量表');
             await page.waitForFunction(expected => {
-              const table = document.querySelector('table[aria-label="运行"]');
-              return table && table.querySelectorAll('tbody tr').length === expected &&
+              const grid = document.querySelector('[role="grid"][aria-label="运行"]');
+              return grid && grid.querySelectorAll('.ag-row.data-row').length === expected &&
                 ![...document.querySelectorAll('[role="status"]')].some(e => e.textContent === '正在读取方法与结论');
             }, count, { timeout: 30000 });
-            assert.equal((await table.getByRole('row').filter({ hasText: '载流量表' }).first().getByRole('cell').first().innerText()).replace(/\s+/g, ' '), name, '筛选后型号范围内的运行编号不能变化');
+            assert.equal((await table.getByRole('row').filter({ hasText: '载流量表' }).first().getByRole('gridcell').first().innerText()).replace(/\s+/g, ' '), name, '筛选后型号范围内的运行编号不能变化');
             report.runChecks.push({ ...size, label: '真实检索载流量表后型号运行编号保留', name, passed: true });
             await search.fill('');
             await page.getByText('正在读取方法与结论', { exact: true }).waitFor({ state: 'hidden', timeout: 30000 });

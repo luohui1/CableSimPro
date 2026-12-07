@@ -39,15 +39,61 @@ page.on('request',r=>{if(['PUT','PATCH','POST'].includes(r.method()))report.writ
 async function go(route){await page.goto('about:blank');await page.goto(base+route);await settle(page);}
 async function variants(label,nameOptions){for(const size of [{width:1366,height:768},{width:1920,height:1080}])for(const theme of ['light','dark']){await page.setViewportSize(size);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await page.waitForTimeout(250);await assertLayout(page,label,nameOptions);report.variants.push({label,...size,theme});}}
 async function sweepContrast() {
-  return page.locator('.study-sweep-results .series-chart text').evaluateAll(nodes => {
+  return page.locator('.study-sweep-results .series-chart').evaluateAll(charts => {
+    const parseColor = value => {
+      const probe = document.createElement('span');
+      probe.style.color = value;
+      document.body.appendChild(probe);
+      const nums = (getComputedStyle(probe).color.match(/[\d.]+/g) || []).map(Number);
+      probe.remove();
+      return nums;
+    };
     const rgb = value => (value.match(/[\d.]+/g) || []).map(Number);
-    const luminance = values => values.slice(0,3).map(v => v/255).map(v => v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
-    return nodes.map(node => {
-      const foreground=rgb(getComputedStyle(node).fill);let parent=node.parentElement,background;
-      while(parent){const color=rgb(getComputedStyle(parent).backgroundColor);if(color.length===3||color[3]===1){background=color;break;}parent=parent.parentElement;}
-      const a=luminance(foreground),b=luminance(background || [255,255,255]);
-      return {text:node.textContent,ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)};
-    });
+    const luminance = values =>
+      values
+        .slice(0, 3)
+        .map(v => v / 255)
+        .map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+        .reduce((n, v, i) => n + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const solidBackground = el => {
+      let parent = el;
+      while (parent) {
+        const color = rgb(getComputedStyle(parent).backgroundColor);
+        if (color.length === 3 || color[3] === 1) return color;
+        parent = parent.parentElement;
+      }
+      return [255, 255, 255];
+    };
+    const ratioOf = (fg, bg) => {
+      const a = luminance(fg);
+      const b = luminance(bg);
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    };
+    const items = [];
+    for (const chart of charts) {
+      for (const node of chart.querySelectorAll('.series-legend > span, .series-chart-axes-caption')) {
+        const label = (node.textContent || '').trim();
+        if (!label) continue;
+        items.push({
+          text: label,
+          ratio: ratioOf(rgb(getComputedStyle(node).color), solidBackground(node)),
+        });
+      }
+      const stage = chart.querySelector('.series-chart-stage');
+      const canvas = stage?.querySelector('canvas');
+      if (stage && canvas && canvas.width > 0 && canvas.height > 0) {
+        const axisToken = getComputedStyle(document.documentElement)
+          .getPropertyValue('--text-secondary')
+          .trim();
+        if (axisToken) {
+          items.push({
+            text: 'uPlot 坐标轴文字 (--text-secondary)',
+            ratio: ratioOf(parseColor(axisToken), solidBackground(stage)),
+          });
+        }
+      }
+    }
+    return items;
   });
 }
 async function verifyAssociations() {
@@ -353,9 +399,9 @@ try{verification:{
   report.checks.push('真实接口方法表单与分层表渲染');
   const runPath=`/api/workspaces/${selection.w.id}/studies/${selection.s.id}/runs`,runs=(await request(base,runPath+'?view=summary')).items,run=runs.at(-1);assert.ok(run);
   const resultUrl=`/studies/${selection.s.id}/selection/results?workspace=${selection.w.id}&run=${run.id}`;
-  await go(resultUrl);await expect(page.locator('table[data-slot="table"]').first()).toBeVisible();await variants('真实运行结果');
+  await go(resultUrl);await expect(page.locator('table[data-slot="table"], .engineering-grid [role="grid"]').first()).toBeVisible();await variants('真实运行结果');
   await page.setViewportSize({width:1366,height:768});await page.evaluate(()=>document.documentElement.dataset.theme='light');
-  await page.getByRole('button',{name:'运行记录',exact:true}).click();const drawer=page.getByRole('dialog',{name:'运行记录',exact:true});await expect(drawer.locator('.run-records-content')).toBeVisible();await expect(drawer).toContainText('历史结果');await variants('历史运行记录');await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'运行记录',exact:true}).click();const drawer=page.getByRole('dialog',{name:'运行记录',exact:true});await expect(drawer.locator('.run-records-content')).toBeVisible();await expect(drawer.getByRole('grid',{name:'运行记录列表',exact:true})).toBeVisible();await expect(drawer).toContainText('历史');await variants('历史运行记录');await page.keyboard.press('Escape');
   // Compare actual stored runs, not generated display fixtures. No run submission
   // is allowed while opening the comparison or generating its source report.
   const comparable=runs.filter(row=>['succeeded','partial','failed'].includes(row.status));assert.ok(comparable.length>=2,'Two saved runs');
@@ -379,7 +425,7 @@ try{verification:{
   report.checks.push('真实结果与历史快照；运行记录空、加载、错误及排队/执行/成功/失败状态');
   const scan=all.find(({s})=>s.definition.driver.kind==='sweep');assert.ok(scan,'Existing saved parameter sweep');
   await go(`/studies/${scan.s.id}/sweep/curve?workspace=${scan.w.id}`);
-  await expect(page.locator('.study-sweep-results .series-chart text').first()).toBeVisible();
+  await expect(page.locator('.study-sweep-results .series-chart canvas').first()).toBeVisible();
   report.sweepContrast=[];
   for(const size of [{width:1366,height:768},{width:1920,height:1080}])for(const theme of ['light','dark']){
     await page.setViewportSize(size);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await page.waitForTimeout(250);

@@ -41,6 +41,20 @@ export type PreparedUplotData = {
   seriesMeta: (PreparedPointMeta | undefined)[][];
 };
 
+export function isChartPointFailed(point: ChartPointInput): boolean {
+  if (point.failed) return true;
+  if (
+    point.status !== undefined &&
+    point.status !== '' &&
+    point.status !== 'succeeded' &&
+    point.status !== 'available'
+  ) {
+    return true;
+  }
+  const hasFiniteY = point.y !== null && Number.isFinite(point.y);
+  return !hasFiniteY && Boolean(point.reason);
+}
+
 export function prepareUplotSeries(
   series: ChartSeriesInput[],
   quantity: string,
@@ -54,18 +68,22 @@ export function prepareUplotSeries(
   for (const item of series) {
     for (const point of item.points) {
       if (!Number.isFinite(point.x)) continue;
-      const isValidY = point.y !== null && Number.isFinite(point.y);
-      const isFailed = Boolean(point.failed || (!isValidY && point.reason));
-      if (isValidY || isFailed) {
-        xSet.add(point.x);
+      // Always retain every finite x coordinate so missing samples keep null gaps
+      // and uPlot spanGaps:false never connects across missing points.
+      xSet.add(point.x);
+
+      // Process failure status BEFORE checking numeric validity so explicitly
+      // failed points never plot as valid values or skew the y-axis range.
+      if (isChartPointFailed(point)) {
+        hasFailedPoints = true;
+        continue;
       }
-      if (isValidY) {
+
+      if (point.y !== null && Number.isFinite(point.y)) {
         const converted = engineeringQuantity(quantity, point.y, unit).value;
         if (converted !== null && Number.isFinite(converted)) {
           validYs.push(converted);
         }
-      } else if (isFailed) {
-        hasFailedPoints = true;
       }
     }
   }
@@ -116,6 +134,19 @@ export function prepareUplotSeries(
         metas.push(undefined);
         continue;
       }
+      if (isChartPointFailed(p)) {
+        ys.push(null);
+        metas.push({
+          rawY: null,
+          displayY: null,
+          displayText: '—',
+          originalText: '未提供',
+          label: p.label,
+          failed: true,
+          reason: p.reason || '该采样点未生成有效结果',
+        });
+        continue;
+      }
       const isValidY = p.y !== null && Number.isFinite(p.y);
       if (isValidY) {
         const pres = engineeringQuantity(quantity, p.y, unit);
@@ -137,8 +168,8 @@ export function prepareUplotSeries(
           displayText: '—',
           originalText: '未提供',
           label: p.label,
-          failed: true,
-          reason: p.reason || '该采样点未生成有效结果',
+          failed: false,
+          reason: '',
         });
       }
     }

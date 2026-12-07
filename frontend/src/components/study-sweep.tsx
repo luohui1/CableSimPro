@@ -455,6 +455,7 @@ export function StudySweep({
       )}
       {tab !== 'curve' && <EngineeringGrid
         label="扫描点结果"
+        rowLabel={(row) => displayUnit(row.label)}
         rows={rows}
         historical={run?.freshness === "historical"}
         onSelect={(row) =>

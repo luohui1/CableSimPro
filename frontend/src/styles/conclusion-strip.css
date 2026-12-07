@@ -199,12 +199,29 @@
 }
 
 .conclusion-kpi-sub {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
   font-size: var(--text-caption);
   color: var(--text-secondary);
   line-height: 1.35;
   min-width: 0;
+}
+
+.conclusion-kpi-sub-main {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conclusion-kpi-sub-sep {
+  flex: none;
+}
+
+.conclusion-kpi-sub-tail {
+  flex: none;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 

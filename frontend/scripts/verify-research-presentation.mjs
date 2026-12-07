@@ -88,8 +88,13 @@ try {
   await expect(page.getByRole("checkbox")).toBeEnabled();
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "确认并运行", exact: true }).click();
+  await expect(page.locator('[data-conclusion-strip]')).toBeVisible();
+  const initialGroup = page.locator('details.study-detail-group').first();
+  if ((await initialGroup.getAttribute('open')) === null) {
+    await initialGroup.locator(':scope > summary').click();
+  }
   await expect(
-    page.getByRole("table", { name: "研究物理量结果" }),
+    page.getByRole("grid", { name: /^研究物理量结果/ }).first(),
   ).toBeVisible();
   const sid = ratingUrl.pathname.split("/")[2],
     wid = ratingUrl.searchParams.get("workspace");
@@ -106,9 +111,15 @@ try {
       ratingUrl.searchParams.set("theme", theme);
       await page.goto("about:blank");
       await page.goto(ratingUrl.href);
+      const elecGroup = page
+        .locator("details.study-detail-group")
+        .filter({ has: page.locator("summary", { hasText: "电气参数" }) });
+      if ((await elecGroup.getAttribute("open")) === null) {
+        await elecGroup.locator(":scope > summary").click();
+      }
       const row = page
         .getByRole("row")
-        .filter({ has: page.getByRole("cell", { name: "电容", exact: true }) })
+        .filter({ has: page.getByRole("gridcell", { name: "电容", exact: true }) })
         .first();
       await expect(row).toContainText(/\d\.\d{3}e−\d+/);
       await expect(row).toContainText("F/m");

@@ -21,6 +21,7 @@ import { CableDetail, SectionObjects } from './section-objects';
 import { SectionOverview } from './section-overview';
 import { drawingShortcut } from './use-drawing-shortcuts';
 import { formatNumber } from '@/lib/format';
+import { describeThermalReference } from '@/lib/thermal-reference';
 import { useCanvasSize } from './use-canvas-size';
 import { useSectionGesture } from './use-section-gesture';
 import type { DrawingView, LayingSectionProps, Section, SectionEdit, TemplateOption } from './types';
@@ -244,29 +245,20 @@ function TemperatureReference({
   compact: boolean;
   showMissingFieldStatus: boolean;
 }) {
-  const minText = formatNumber(thermal.minimum, 1);
-  const maxText = formatNumber(thermal.maximum, 1);
-  const isUniform = thermal.minimum === thermal.maximum || minText === maxText;
-  if (isUniform) {
+  const desc = describeThermalReference(thermal, cables);
+  if (desc.mode === 'uniform') {
     const dotColor =
       '#' +
       turbo(0.5)
         .map(v => Math.round(v * 255).toString(16).padStart(2, '0'))
         .join('');
-    const isThreePhase =
-      thermal.conductors.length === 3 || (cables.length === 1 && cables[0].label === '三芯');
-    const uniformText = isThreePhase
-      ? `三相导体均为 ${maxText} °C`
-      : thermal.conductors.length === 1
-        ? `导体温度 ${maxText} °C`
-        : `各相导体均为 ${maxText} °C`;
     return (
       <div className="drawing-result-reference" aria-label="温度色标">
         <span className="drawing-temperature-uniform">
           <svg className="drawing-temperature-dot" viewBox="0 0 10 10" aria-hidden="true">
             <circle cx="5" cy="5" r="4.5" fill={dotColor} />
           </svg>
-          <span>{uniformText}</span>
+          <span>{desc.uniformText}</span>
         </span>
         {showMissingFieldStatus && !thermal.triangles.length && (
           <span role="status">尚无土壤温度场</span>
@@ -276,12 +268,13 @@ function TemperatureReference({
   }
   return (
     <div className="drawing-result-reference" aria-label="温度色标">
+      {desc.scaleExtended && desc.fieldRangeText && <span>{desc.fieldRangeText}</span>}
       {compact ? (
-        <span>°C {minText}</span>
+        <span>{desc.compactCaption}</span>
       ) : (
         <>
-          <span>温度 / °C</span>
-          <span>{minText}</span>
+          <span>{desc.caption}</span>
+          <span>{desc.minText}</span>
         </>
       )}
       <svg className="drawing-temperature-ramp" viewBox="0 0 160 12" aria-hidden="true">
@@ -300,7 +293,7 @@ function TemperatureReference({
           />
         ))}
       </svg>
-      <span>{maxText}</span>
+      <span>{desc.maxText}</span>
       {showMissingFieldStatus && !thermal.triangles.length && (
         <span role="status">尚无土壤温度场</span>
       )}
