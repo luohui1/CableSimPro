@@ -238,7 +238,7 @@ def ensure_builder_python(cache: Path, root: Path = ROOT) -> Path:
 
 
 def build(frontend: Path, wheels: Path, output: Path, *, root: Path = ROOT, agent_dist: Path | None = None,
-          preinstall: bool = False) -> dict:
+          preinstall: bool = False, gateway_url: str | None = None) -> dict:
     if sys.version_info[:2] != (3, 12) or target()["pointer_bits"] != 64 or sys.platform not in {"linux", "win32"}:
         raise RuntimeError("发行构建使用 Windows/Linux 的 64 位 CPython 3.12。")
     if (not (frontend / "index.html").is_file() or not any(frontend.rglob("*.js"))
@@ -262,6 +262,9 @@ def build(frontend: Path, wheels: Path, output: Path, *, root: Path = ROOT, agen
         staged = Path(scratch) / "CableSimPro"
         staged.mkdir()
         copy_sources(root, staged)
+        if gateway_url:
+            (staged / "gateway.json").write_text(
+                json.dumps({"gateway_url": gateway_url}) + "\n", encoding="utf-8", newline="\n")
         shutil.copytree(frontend, staged / "frontend/dist")
         if not preinstall:
             shutil.copytree(wheels, staged / "wheelhouse")
@@ -338,6 +341,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--frontend-dist", type=Path, required=True, help="Verified Vite production output, including OCCT WASM")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--gateway-url", help="Default cloud account gateway URL bundled in gateway.json")
     parser.add_argument("--wheelhouse", type=Path, help="Reuse an already resolved platform wheel directory")
     parser.add_argument("--agent-dist", type=Path, default=ROOT / "studio/dist-fusion",
                         help="Built Agent chat page (in studio: npm run build:fusion)")
@@ -350,7 +354,7 @@ def main() -> int:
                               env=release_python_runtime.clean_python_environment(), check=False).returncode
     if args.wheelhouse:
         receipt = build(args.frontend_dist.resolve(), args.wheelhouse.resolve(), args.output.resolve(),
-                        agent_dist=args.agent_dist, preinstall=args.preinstall)
+                        agent_dist=args.agent_dist, preinstall=args.preinstall, gateway_url=args.gateway_url)
     else:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix="cablesim-wheels-", dir=args.output.parent) as scratch:
@@ -360,7 +364,7 @@ def main() -> int:
                             "-r", str(ROOT / "backend/requirements.txt"),
                             "-r", str(ROOT / "plugins/cablesim.cable-geometry/src/requirements.txt")], check=True)
             receipt = build(args.frontend_dist.resolve(), wheels, args.output.resolve(),
-                            agent_dist=args.agent_dist, preinstall=args.preinstall)
+                            agent_dist=args.agent_dist, preinstall=args.preinstall, gateway_url=args.gateway_url)
     print(json.dumps(receipt, ensure_ascii=False, indent=2), flush=True)
     return 0
 

@@ -30,6 +30,7 @@ from backend.gateway.server import GatewayBoundaryMiddleware, estimate_submissio
 from backend.gateway.store import GatewayError
 from backend.gateway.upstream import SafeAsyncOutboundBackend, SafeOutboundBackend
 from backend.harness.contracts import ModelSettingsTest, ModelSettingsUpdate
+from backend.harness.model_settings import ModelSettings
 from backend.harness.providers import OpenAICompatibleProvider
 from backend.kernel import datasheet_provider, hpc_run_worker
 from backend.kernel.batch_budget import BudgetExceeded
@@ -40,6 +41,7 @@ from backend.kernel.cloud_account import (
     CLOUD_SERVICE_NAME,
     CloudAccountService,
     CloudLoginRequest,
+    cloud_session_path,
     update_cached_account,
     validate_gateway_url,
 )
@@ -311,7 +313,7 @@ def _run_offline_engineering_workflows(client: TestClient) -> None:
         },
     )
     assert generated.status_code == 200, generated.text
-    assert generated.json()['status'] == 'generated'
+    assert generated.json()['status'] == 'generated', generated.text
     spec_view = client.get(f'/api/types/{tw_id}/specification').json()
     assert len(spec_view['payload']['results']) >= 3
 
@@ -790,6 +792,31 @@ def test_inbound_streaming_body_limit_without_content_length(tmp_path: Path, mon
     assert json.loads(body_msg)['detail']['code'] == 'REQUEST_SIZE_LIMIT'
     # Stopped reading after chunk 2 crossed 1024 bytes, before chunk 3!
     assert chunks_read == 2
+
+
+def test_model_settings_use_signed_in_cloud_without_local_configuration(tmp_path, monkeypatch):
+    database = tmp_path / 'engineering.sqlite'
+    monkeypatch.setenv('CABLESIM_CLOUD_SESSION', str(tmp_path / 'cloud-session.json'))
+    monkeypatch.setattr(ModelSettings, 'environment', staticmethod(
+        lambda: {'base_url': '', 'model': '', 'api_key': ''}))
+    settings = ModelSettings(SimpleNamespace(path=database))
+    settings.values = {}
+    assert settings.resolve()['source'] == 'none'
+
+    atomic_private(cloud_session_path(database), {
+        'gateway_url': 'https://gw.cablesim.example.com',
+        'token': 'test-session-token',
+        'account': {'status': 'active'},
+        'capabilities': {'ai_available': True, 'provider_model': 'trial-model'},
+    })
+
+    assert settings.resolve() == {
+        'source': 'cloud_account',
+        'base_url': 'https://gw.cablesim.example.com/api/gateway/v1/ai/v1',
+        'model': 'trial-model',
+        'api_key': 'test-session-token',
+        'key_source': 'cloud_account',
+    }
 
 
 def test_fusion_agent_model_settings_and_sse_streaming_via_cloud_gateway(tmp_path: Path, monkeypatch):

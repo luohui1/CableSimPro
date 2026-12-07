@@ -9,7 +9,7 @@ import { BackendError } from './backend.ts';
 import { pi, type ModelConfig } from './pi.ts';
 
 export const TOKEN_VARIABLE = 'CABLESIM_AGENT_SIDECAR_TOKEN';
-export const NOT_CONFIGURED = '还没有配置 AI 模型：在“设置 · AI 模型”里填写服务地址、模型名和密钥后即可使用。';
+export const NOT_CONFIGURED = '登录云端账户即可使用 Agent；本机计算、型号和报告不受影响。';
 
 const thinking = (): ThinkingLevel => (process.env.CABLE_STUDIO_MODEL_THINKING as ThinkingLevel | undefined) ?? 'off';
 

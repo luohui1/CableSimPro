@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, message, optionalRecord, record, responseData, text } from "@/api/client";
+import { cloudAccountLogin, cloudAccountStatus } from "@/api/cloud-account";
 import { methodCatalog } from "@/api/research";
 import { CatalogShell, usePageTheme } from "@/components/catalog-shell";
 import { preferences, savePreferences } from "@/lib/preferences";
@@ -59,7 +60,7 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
 }
 
 /** AI 模型：连接、自定义指令、上下文额度与超时。密钥只写不读。 */
-type AiEditState = 'loading' | 'error' | 'dirty' | 'saving' | 'saved' | 'unconfigured' | 'environment';
+type AiEditState = 'loading' | 'error' | 'dirty' | 'saving' | 'saved' | 'unconfigured' | 'environment' | 'cloud';
 const tokenText = (value: number | null | undefined) => value == null ? '' : String(value);
 const modelForm = (data: AgentSettings) => ({ base_url: data.base_url, model: data.model, key: '',
   instructions: data.instructions, timeout: tokenText(data.model_timeout_s),
@@ -69,6 +70,11 @@ function AiSettings({ onState }: { onState: (state: AiEditState) => void }) {
   const queries = useQueryClient();
   const settings = useQuery({ queryKey: ["agent-settings"], queryFn: ({ signal }) => agentSettings(signal), retry: false });
   const status = useQuery({ queryKey: ["agent-status"], queryFn: ({ signal }) => agentStatus(signal), retry: false, staleTime: 60_000 });
+  const cloud = useQuery({ queryKey: ["cloud-account"], queryFn: ({ signal }) => cloudAccountStatus(signal), retry: false });
+  const [showLogin, setShowLogin] = useState(false);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [gatewayUrl, setGatewayUrl] = useState("");
   const [form, setForm] = useState({ base_url: "", model: "", key: "", instructions: "", timeout: "", context_window: "", max_output_tokens: "" });
   const [clearKey, setClearKey] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -103,13 +109,32 @@ function AiSettings({ onState }: { onState: (state: AiEditState) => void }) {
   const preset = PRESETS.find((item) => item.base === form.base_url.trim());
   const dirty = !!data && (form.base_url !== data.base_url || form.model !== data.model || !!form.key.trim() || clearKey || form.instructions !== data.instructions || form.timeout !== tokenText(data.model_timeout_s)
     || form.context_window !== tokenText(data.context_window) || form.max_output_tokens !== tokenText(data.max_output_tokens));
+  const signedIn = cloud.data?.status === "signed_in";
+  const cloudAi = signedIn && !!cloud.data?.capabilities?.ai_available;
+  const cloudModel = cloud.data?.capabilities?.provider_model || cloud.data?.capabilities?.ai_provider_name;
+  const usingCloud = cloudAi && data?.source === "environment";
+  const bundledGateway = cloud.data?.gateway_url;
+  const login = useMutation({
+    mutationFn: () => cloudAccountLogin({ username: username.trim(), password, gateway_url: bundledGateway || gatewayUrl.trim() }),
+    onSuccess: async (account) => {
+      queries.setQueryData(["cloud-account"], account);
+      setShowLogin(false);
+      setPassword("");
+      await Promise.all([
+        queries.invalidateQueries({ queryKey: ["agent-settings"] }),
+        queries.invalidateQueries({ queryKey: ["agent-status"] }),
+        queries.invalidateQueries({ queryKey: ["agent-sidecar-status"] }),
+      ]);
+      if (!dirty) setLoaded(false);
+    },
+  });
   // 环境变量的密钥只在地址不变时沿用
   const keyNeeded = !!data && data.key_source === "environment" && form.base_url.trim().replace(/\/$/, "") !== data.base_url.replace(/\/$/, "") && !form.key.trim();
   const timeoutInvalid = timeout !== null && (!Number.isInteger(timeout) || timeout < 10 || timeout > 180);
   const baseInvalid = !!form.base_url.trim() && (() => { try { return !['http:', 'https:'].includes(new URL(form.base_url.trim()).protocol); } catch { return true; } })();
   const busy = save.isPending || reset.isPending;
   const canSave = dirty && !busy && !timeoutInvalid && !contextInvalid && !outputInvalid && !baseInvalid && !keyNeeded && !!form.base_url.trim() && !!form.model.trim();
-  const editState: AiEditState = settings.isError || save.error || reset.error ? 'error' : settings.isPending || !loaded ? 'loading' : busy ? 'saving' : dirty ? 'dirty' : !data?.configured ? 'unconfigured' : data.source === 'environment' ? 'environment' : 'saved';
+  const editState: AiEditState = settings.isError || save.error || reset.error ? 'error' : settings.isPending || !loaded ? 'loading' : busy ? 'saving' : dirty ? 'dirty' : !data?.configured ? 'unconfigured' : usingCloud ? 'cloud' : data.source === 'environment' ? 'environment' : 'saved';
   useEffect(() => onState(editState), [onState, editState]);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
@@ -119,14 +144,56 @@ function AiSettings({ onState }: { onState: (state: AiEditState) => void }) {
     return () => window.removeEventListener('keydown', shortcut);
   }, [canSave]);
 
-  if (settings.isPending) return <p className="muted">正在读取模型设置</p>;
-  if (settings.isError || !data) return <ErrorState title="模型设置读取失败" description={message(settings.error)} action={<Button onClick={() => void settings.refetch()}>重新读取</Button>} />;
-  return <form ref={formElement} className="settings-ai" data-edit-state={editState} onSubmit={(event) => { event.preventDefault(); if (canSave) save.mutate(); }}>
+  return <div className="settings-ai">
+    <div className={`settings-connection ${cloudAi ? "is-ok" : ""}`}>
+      <span className={`status-dot ${cloudAi ? "is-ok" : "is-off"}`} />
+      {cloudAi ? <div>
+        <b>{cloudModel ? `由云端账户提供 · ${cloudModel}` : "由云端账户提供"}</b>
+        {cloud.data?.account && <span>剩余 AI 调用次数 {cloud.data.account.ai_remaining_calls}</span>}
+        {data?.source === "settings" && <span>当前使用已保存的自定义模型 · {data.model}</span>}
+      </div> : signedIn ? <div>
+        <b>云端账户已登录</b>
+        <span>{cloud.data?.notice || "当前账户的云端 AI 不可用。"}</span>
+      </div> : <div>
+        <span>{cloud.isPending ? "正在读取云端账户状态" : "登录云端账户后即可使用 AI；也可在高级里自定义模型服务"}</span>
+        {cloud.isError && <span>{message(cloud.error)}</span>}
+      </div>}
+      {!signedIn && !cloud.isPending && <Button size="compact" onClick={() => { login.reset(); setShowLogin(true); }}>登录云端账户</Button>}
+    </div>
+    <Dialog open={showLogin} onOpenChange={(open) => {
+      if (login.isPending) return;
+      setShowLogin(open);
+      if (!open) setPassword("");
+    }} title="登录云端账户" initialFocus="form"
+      actions={<Button type="submit" form="cloud-account-login" variant="primary" loading={login.isPending}>登录</Button>}>
+      <form id="cloud-account-login" onSubmit={(event) => { event.preventDefault(); if (!login.isPending) login.mutate(); }}>
+        <FieldGroup>
+          {!bundledGateway && <Field>
+            <FieldLabel htmlFor="cloud-gateway">云端网关地址</FieldLabel>
+            <Input id="cloud-gateway" type="url" required value={gatewayUrl} onChange={(event) => setGatewayUrl(event.target.value)} />
+          </Field>}
+          <Field>
+            <FieldLabel htmlFor="cloud-username">账户</FieldLabel>
+            <Input id="cloud-username" required minLength={2} maxLength={64} autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="cloud-password">密码</FieldLabel>
+            <Input id="cloud-password" type="password" required maxLength={256} autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+          </Field>
+          {login.error && <FieldError>{message(login.error)}</FieldError>}
+        </FieldGroup>
+      </form>
+    </Dialog>
+    <details className="settings-help">
+      <summary>高级：自定义模型服务</summary>
+      {settings.isPending ? <p className="muted">正在读取模型设置</p>
+        : settings.isError || !data ? <ErrorState title="模型设置读取失败" description={message(settings.error)} action={<Button onClick={() => void settings.refetch()}>重新读取</Button>} />
+        : <form ref={formElement} className="settings-ai" data-edit-state={editState} onSubmit={(event) => { event.preventDefault(); if (canSave) save.mutate(); }}>
     <div className={`settings-connection ${data.configured ? "is-ok" : ""}`}>
       <span className={`status-dot ${data.configured ? "is-ok" : "is-off"}`} />
       <div>
         <b>{data.configured ? `已配置 · ${data.model}` : "模型未配置"}</b>
-        <span>{data.configured ? `来自${SOURCE[data.source]}${data.key_hint ? ` · 密钥 ${data.key_hint}` : ""}` : "填写服务地址、模型名与密钥后保存。"}</span>
+        <span>{data.configured ? `来自${usingCloud ? "云端账户" : SOURCE[data.source]}${data.key_hint ? ` · 密钥 ${data.key_hint}` : ""}` : "填写服务地址、模型名与密钥后保存。"}</span>
       </div>
       {status.data?.tools ? <span className="settings-connection-tools">可调用 {status.data.tools} 个工具</span> : null}
     </div>
@@ -160,8 +227,8 @@ function AiSettings({ onState }: { onState: (state: AiEditState) => void }) {
       <Field>
         <FieldLabel htmlFor="ai-key">API 密钥</FieldLabel>
         <Input id="ai-key" type="password" value={form.key} onChange={(event) => { set("key")(event.target.value); setClearKey(false); }} autoComplete="new-password" spellCheck={false}
-          placeholder={clearKey ? "保存后清除已保存的密钥" : !data.has_key || keyNeeded ? "sk-…" : data.key_source === "environment" ? `沿用环境变量里的密钥 ${data.key_hint || ""}，留空表示不修改` : `已保存 ${data.key_hint || ""}，留空表示不修改`} />
-        {keyNeeded && <FieldError>换了服务地址，环境变量里的密钥不会带过去，请填写这家服务的密钥。</FieldError>}
+          placeholder={clearKey ? "保存后清除已保存的密钥" : !data.has_key || keyNeeded ? "sk-…" : usingCloud ? "沿用云端账户凭证" : data.key_source === "environment" ? `沿用环境变量里的密钥 ${data.key_hint || ""}，留空表示不修改` : `已保存 ${data.key_hint || ""}，留空表示不修改`} />
+        {keyNeeded && <FieldError>服务地址已更改，请填写该服务的密钥。</FieldError>}
         <FieldDescription>
           留空保留现有密钥。
           {data.has_key && data.key_source !== "environment" && !clearKey && <> <button type="button" className="settings-link" onClick={() => { setClearKey(true); setProbe(null); setForm((current) => ({ ...current, key: "" })); }}>清除已保存的密钥</button></>}
@@ -212,7 +279,9 @@ function AiSettings({ onState }: { onState: (state: AiEditState) => void }) {
       {data.source === "settings" && <Button type="button" variant="ghost" disabled={busy} loading={reset.isPending} onClick={() => reset.mutate()}>{data.environment.api_key ? "改回环境变量配置" : "清除本页设置"}</Button>}
       {(save.error || reset.error) && <span className="field-error">{message(save.error || reset.error)}</span>}
     </div>
-  </form>;
+        </form>}
+    </details>
+  </div>;
 }
 
 /** 设置：左侧分类，右侧当前分类的内容；分类写在地址里，可以直接链接到“AI 模型”。 */
@@ -255,7 +324,7 @@ export function SettingsPage() {
   const restoreState = text(pending.data?.status);
 
   return (
-    <CatalogShell title="设置" status={current === 'ai' ? <StatusMark kind={aiState === 'error' ? 'error' : aiState === 'dirty' || aiState === 'unconfigured' ? 'draft' : aiState === 'saving' || aiState === 'loading' ? 'running' : aiState === 'environment' ? 'current' : 'saved'} label={{ loading: '读取中', error: '读取或保存失败', dirty: '修改未保存', saving: '保存中', saved: '已保存 · 下一条消息起生效', unconfigured: '待配置', environment: '使用环境配置' }[aiState]} /> : current === 'general' ? <StatusMark kind="current" label="修改即时生效" /> : null} actions={null}>
+    <CatalogShell title="设置" status={current === 'ai' ? <StatusMark kind={aiState === 'error' ? 'error' : aiState === 'dirty' || aiState === 'unconfigured' ? 'draft' : aiState === 'saving' || aiState === 'loading' ? 'running' : aiState === 'environment' || aiState === 'cloud' ? 'current' : 'saved'} label={{ loading: '读取中', error: '读取或保存失败', dirty: '修改未保存', saving: '保存中', saved: '已保存 · 下一条消息起生效', unconfigured: '待配置', environment: '使用环境配置', cloud: '使用云端账户' }[aiState]} /> : current === 'general' ? <StatusMark kind="current" label="修改即时生效" /> : null} actions={null}>
       <div className="settings-page" data-page="settings" data-state={health.isPending ? "loading" : health.error ? "error" : "success"}>
         <nav className="settings-nav" aria-label="设置分类">
           {SECTIONS.map((item) => <button key={item.id} type="button" aria-current={item.id === current ? "page" : undefined} onClick={() => go(item.id)}>

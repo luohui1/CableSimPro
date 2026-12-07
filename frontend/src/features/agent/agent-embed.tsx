@@ -321,7 +321,7 @@ export function AgentEmbed({
           )}
           {!sidecarReady && !status.isPending && (
             <span className="agent-explain-status">
-              对话服务连接并配置模型后可直接发送；也可复制提问后在对话中粘贴。
+              登录云端账户即可使用 Agent；本机计算、型号和报告不受影响。
             </span>
           )}
         </section>
