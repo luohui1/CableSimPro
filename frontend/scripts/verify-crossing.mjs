@@ -47,7 +47,7 @@ try {
   await page.screenshot({path:path.join(out,'inputs.png')});
   await page.getByRole('button',{name:'预检并运行',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'运行前预检'});
-  await expect(dialog).toContainText('你的工况在适用范围内');
+  await expect(dialog).toContainText('工况在方法适用范围内');
   if(await dialog.getByRole('checkbox').count())await dialog.getByRole('checkbox').check();
   await dialog.getByRole('button',{name:'确认并运行',exact:true}).click();
   await page.waitForURL(url=>!!url.searchParams.get('run'));

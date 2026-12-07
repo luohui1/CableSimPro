@@ -55,7 +55,7 @@ export function MethodParameterFields({
         <SourceBadge
           kind="library"
           detail={
-            '已安装方法的参数契约'
+            '已安装方法的参数定义'
           }
         />
         <span className="muted">{method.version}</span>

@@ -390,10 +390,12 @@ export function CableInputs({
   );
 }
 export function ConditionsInputs({ document, historical }: InputProps) {
+  const context = useStudy();
+  const pluginId = (context.draft?.definition || context.study.definition).method?.plugin_id;
   if (!document) return <EmptyState description="" title="尚无工况领域输入" />;
   return (
     <div className="input-module">
-      {historical && <StaleBanner description="固定运行工况 · 只读" />}
+      {historical && <StaleBanner description="历史运行工况 · 只读" />}
       <StudyCrossingInputs historical={historical} placement="active" />
       {document.load_cases.map((load) => (
         <InputSection key={load.id} title={entityLabel(document, load.id)}>
@@ -500,7 +502,7 @@ export function ConditionsInputs({ document, historical }: InputProps) {
                 unit:'kV',scale:0.001,precision:1,min:0,minExclusive:true}} />
           </div>)}
         </div>
-        <p className="study-input-explanation" data-typography="body">记录供电条件；IEC 载流量的介质损耗采用电缆额定相电压。</p>
+        <p className="study-input-explanation" data-typography="body">{!historical && pluginId === 'cablesim.iec60287' ? '记录供电条件；IEC 载流量的介质损耗采用电缆额定相电压。' : '记录供电条件，供所选计算方法读取。'}</p>
       </InputSection>
       {document.sections.map((section) => (
         <InputSection key={section.id} title={section.label + " · 环境"}>

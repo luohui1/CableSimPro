@@ -22,7 +22,7 @@ export function StudyValidation({ run }: { run?: Row }) {
     const capability = list(plugin?.capabilities).map(optionalRecord).find(cap => text(cap.id) === capabilityId);
     return { plugin: text(plugin?.name) || pluginId, capability: text(capability?.title) || capabilityId };
   };
-  if (!run) return <EmptyState title="尚无运行" description="运行后在这里查看方法验证与适用范围。" />;
+  if (!run) return <EmptyState title="尚无运行" description="运行后显示方法验证与适用范围。" />;
   const output = optionalRecord(run.output);
   const executions = list(output.executions).map(optionalRecord);
   const seal = optionalRecord(optionalRecord(output.environment).seal_verification);

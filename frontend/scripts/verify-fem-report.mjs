@@ -69,7 +69,7 @@ try {
   assert.equal(report.summary.reference.iec_run_id,receipt.iecRun);
   assert.equal(report.summary.reference.convergence_id,receipt.convergence);
   await page.getByRole('tab',{name:'方法',exact:true}).click();
-  if(await page.locator('.workbench-inspector').getByText('方法契约不可用',{exact:true}).isVisible())throw Error('Installed plugin seal is inconsistent; complete publication before current-report acceptance. Saved runs must not be rebound.');
+  if(await page.locator('.workbench-inspector').getByText('方法参数定义不可用',{exact:true}).isVisible())throw Error('Installed plugin seal is inconsistent; complete publication before current-report acceptance. Saved runs must not be rebound.');
   await expect(page.locator('.workbench-inspector')).toContainText('Kennelly');
   await expect(page.locator('.workbench-inspector')).not.toContainText('kennelly_image');
   if(await page.getByRole('toolbar',{name:'工程命令'}).getByRole('button',{name:'生成计算书',exact:true}).isDisabled())throw Error('Saved FEM method version is historical; provide a real current-version run before formal-delivery acceptance.');

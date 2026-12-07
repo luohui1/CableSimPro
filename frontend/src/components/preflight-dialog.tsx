@@ -1,4 +1,4 @@
-import { array, message, optionalRecord, text } from "@/api/client";
+import { ApiError, array, message, optionalRecord, text } from "@/api/client";
 import { Dialog } from "./ui/dialog";
 import { Button } from "./ui/button";
 import { ErrorState, LoadingState } from "./states";
@@ -30,6 +30,7 @@ export function PreflightDialog({
   missingLabel = () => "工程输入",
   summary,
   onCheck,
+  onRetry,
   caseLabel,
   requireConfirmation = false,
 }: {
@@ -49,6 +50,7 @@ export function PreflightDialog({
   missingLabel?: (field: string) => string;
   summary?: ReactNode;
   onCheck?: () => void;
+  onRetry?: () => void;
   caseLabel?: (id: string, index: number) => string;
   requireConfirmation?: boolean;
 }) {
@@ -57,6 +59,7 @@ export function PreflightDialog({
   const failed = checks.filter(item => item.status !== "succeeded");
   const outOfScope = failed.filter(item => outsideScope(item));
   const confirm = requireConfirmation || !!onCheck || needsScopeConfirmation(data);
+  const retryableError = !(error instanceof ApiError) || error.status >= 500;
   return (
     <Dialog
       open={open}
@@ -79,19 +82,17 @@ export function PreflightDialog({
         <LoadingState title="正在核对已保存输入" />
       ) : error ? (
         <ErrorState
-          title="预检失败"
+          title={retryableError ? "方法预检未完成" : "预检失败"}
           description={message(error)}
-          action={
-            <Button onClick={() => onMissing("")}>
-              前往{missingLabel("")}
-            </Button>
-          }
+          action={retryableError
+            ? onRetry && <Button onClick={onRetry}>重新检查</Button>
+            : <Button onClick={() => onMissing("")}>前往{missingLabel("")}</Button>}
         />
       ) : (
         <div className="run-checks">
           {data && data.local_only !== true && <StatusMark kind={failed.length || data.ready !== true ? "error" : "current"} label={
             failed.length ? (outOfScope.length === failed.length ? `有 ${failed.length} 项超出范围` : `有 ${failed.length} 项需要修正`) :
-            data.ready === true ? "你的工况在适用范围内 ✓" : "当前没有可运行工况"
+            data.ready === true ? "工况在方法适用范围内" : "当前没有可运行工况"
           } />}
           {cases.some(
             (item) =>

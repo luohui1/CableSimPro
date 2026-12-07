@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { displayName } from "@/lib/display-names";
 import { savedRunLabel, savedCaseLabel, savedEntityLabel } from './study-run-label';
 import { isVersionStale } from '@/lib/version-status';
@@ -42,19 +42,21 @@ export function StudyResults({
   run,
   onSelect,
   part = "all",
+  emptyState,
 }: {
   run?: Record<string, unknown>;
   onSelect: (selection: InputSelection) => void;
+  emptyState?: ReactNode;
   /** conclusion：只渲染结论（工作窗口答案条）；details：只渲染明细。 */
   part?: "all" | "conclusion" | "details";
 }) {
   const [chosen, setChosen] = useState("");
   const [circuit, setCircuit] = useState("");
-  if (!run) return <EmptyState description="" title="尚无载流量运行" />;
+  if (!run) return emptyState ?? <EmptyState description="" title="尚无载流量运行" />;
   let cases: Record<string, unknown>[] = [];
   try {
     if (run.integrity !== "verified")
-      throw new ApiError(409, "运行完整性未通过，拒绝显示数值");
+      throw new ApiError(409, "运行记录校验未通过，不显示数值");
     cases = array(record(run.output, "保存输出").cases, "运行工况").map(
       (value) => record(value, "工况"),
     );

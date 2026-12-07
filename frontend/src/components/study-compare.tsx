@@ -110,7 +110,7 @@ export function StudyCompare({
       if (ids.length) return { data: comparison.data, error: undefined };
       if (!run) return { data: undefined, error: undefined };
       if (run.integrity !== "verified")
-        throw new ApiError(409, "对比运行完整性未通过，拒绝显示数值");
+        throw new ApiError(409, "对比运行记录校验未通过，不显示数值");
       const output = record(run.output, "对比输出"),
         snapshot = record(run.snapshot, "对比快照");
       if (
@@ -481,7 +481,7 @@ export function StudyCompare({
               ),
             },
           ]}
-        /> : <EmptyState title="尚无通过完整性核验的成功运行" description="先在载流量研究中保存输入并计算，再修改条件取得第二次运行。" action={startResearch} />}
+        /> : <EmptyState title="尚无通过完整性核验的成功运行" description="至少需要两次成功运行：先计算一次，修改条件后再计算一次。" action={startResearch} />}
         </QueryState>
       </section>
       {ids.length > 0 && (
@@ -573,7 +573,7 @@ export function StudyCompare({
                 <Button
                   size="compact"
                   disabled={!method || contracts.isPending || !!contracts.error}
-                  title={!method ? '请选择与基准不同的方法版本' : contracts.isPending ? '正在读取方法输入契约' : contracts.error ? '方法输入契约读取失败，请重新选择或重试' : undefined}
+                  title={!method ? '请选择与基准不同的方法版本' : contracts.isPending ? '正在读取方法参数定义' : contracts.error ? '方法参数定义读取失败，请重新选择或重试' : undefined}
                   onClick={configure}
                 >
                   采用对照方法

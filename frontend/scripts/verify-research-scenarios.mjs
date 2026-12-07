@@ -83,7 +83,7 @@ try {
   async function run() {
     await page.getByRole('button',{name:'预检并运行',exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'运行前预检'});
-    await expect(dialog).toContainText('你的工况在适用范围内',{timeout:60000});
+    await expect(dialog).toContainText('工况在方法适用范围内',{timeout:60000});
     if(await dialog.getByRole('checkbox').count()) await dialog.getByRole('checkbox').check();
     await dialog.getByRole('button',{name:'确认并运行',exact:true}).click();
     await expect(dialog).toHaveCount(0,{timeout:60000});
@@ -99,7 +99,7 @@ try {
   if(process.env.SCENARIO_BOOKS_ONLY==='1') {
     await page.getByRole('tab',{name:'方法',exact:true}).click();
     await expect(page.getByRole('combobox',{name:'方法版本',exact:true})).toBeEnabled();
-    await expect(page.getByText('固定运行方法配置 · 只读',{exact:true})).toHaveCount(0);
+    await expect(page.getByText('历史运行的方法参数 · 只读',{exact:true})).toHaveCount(0);
     await expect.poll(async()=>page.locator('.workbench-inspector [role="combobox"]').allTextContents()).not.toContain('请选择');
     await variants('当前方法配置可编辑');
     await page.screenshot({path:path.join(out,'method-current.png')});
@@ -211,7 +211,7 @@ try {
   await page.route('**/api/input-contracts',held);
   try {
     await page.goto(report.createdUrl+'&inspector=method');
-    await expect(page.getByText('正在读取方法输入契约',{exact:true})).toBeVisible();
+    await expect(page.getByText('正在读取方法参数定义',{exact:true})).toBeVisible();
     await variants('方法契约加载');
   } finally {
     releaseContract();
@@ -221,7 +221,7 @@ try {
   }
   await page.route('**/api/input-contracts',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({detail:'验收注入：契约服务暂不可用'})}));
   await page.reload();
-  await expect(page.getByText('方法契约不可用',{exact:true})).toBeVisible();
+  await expect(page.getByText('方法参数定义不可用',{exact:true})).toBeVisible();
   await variants('方法契约错误');
   const preservedDownload=page.waitForEvent('download');
   await page.getByRole('button',{name:'导出已保存参数',exact:true}).click();
@@ -231,14 +231,14 @@ try {
   assert.equal(preserved.method.plugin_id,'cablesim.iec60287');
   assert.ok(Object.keys(preserved.parameters).length,'契约服务故障不丢保存参数');
   await page.unroute('**/api/input-contracts');
-  await page.getByRole('button',{name:'重新读取契约',exact:true}).click();
-  await expect(page.getByText('方法契约不可用',{exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'重新读取',exact:true}).click();
+  await expect(page.getByText('方法参数定义不可用',{exact:true})).toHaveCount(0);
   } else {
     const savedWorkspace=await request(base,`/api/workspaces/${wid}`);
     savedWorkspace.domain.name+=' · 历史方法检查';
     await request(base,`/api/workspaces/${wid}/domain`,'PUT',{expected_revision:savedWorkspace.revision,document:savedWorkspace.domain});
     await page.goto(base+`/studies/${sid}/ampacity/results?workspace=${wid}&run=${report.inquiry.id}&inspector=method&theme=light`);
-    await expect(page.getByText('固定运行方法配置 · 只读',{exact:true})).toBeVisible();
+    await expect(page.getByText('历史运行的方法参数 · 只读',{exact:true})).toBeVisible();
     await expect(page.getByRole('combobox',{name:'方法版本',exact:true})).toBeDisabled();
     await expect(page.locator('[aria-label="保存运行实际方法参数"]')).toBeVisible();
     assert.ok((await page.locator('[aria-label="保存运行实际方法参数"]').innerText()).includes('精确'),'历史显示实际保存值');

@@ -69,7 +69,7 @@ try {
     await page.getByRole('button',{name:'采用参考输入',exact:true}).click();
     await page.getByRole('button',{name:'保存并预检',exact:true}).click();
     const check=page.getByRole('dialog',{name:'运行前预检'});
-    await expect(check.getByText('你的工况在适用范围内 ✓',{exact:true})).toBeVisible({timeout:180000});
+    await expect(check.getByText('工况在方法适用范围内',{exact:true})).toBeVisible({timeout:180000});
     await expect(check.getByRole('checkbox')).toHaveCount(0);
     await expect(check.getByRole('button',{name:'确认并运行'})).toBeEnabled();
     assert.doesNotMatch(await check.innerText(),/case-\d/);

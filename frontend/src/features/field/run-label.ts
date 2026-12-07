@@ -1,4 +1,4 @@
-import { numeric, optionalRecord, text } from '@/api/client';
+import { ApiError, numeric, optionalRecord, text } from '@/api/client';
 
 export function localTime(value: unknown) {
   const date = new Date(text(value));
@@ -16,7 +16,7 @@ export function savedRunLabel(run: Record<string, unknown>, title?: string) {
 export async function hpcJson(path: string, options?: RequestInit): Promise<Record<string, unknown>> {
   const response = await fetch(`/api/hpc${path}`, { credentials: 'same-origin', ...options });
   const value = await response.json().catch(() => ({}));
-  if (!response.ok) throw Error(typeof value.detail === 'string' ? value.detail : `超算服务读取失败（${response.status}）；已保存数据保留，可重试。`);
+  if (!response.ok) throw new ApiError(response.status, typeof value.detail === 'string' ? value.detail : `超算服务读取失败（${response.status}）；已保存数据保留，可重试。`, value.detail);
   return value;
 }
 

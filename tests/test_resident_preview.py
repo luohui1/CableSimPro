@@ -1,6 +1,7 @@
 """Resident previews retain run isolation and stop their controlled process tree."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import venv
@@ -10,6 +11,50 @@ import pytest
 from backend.plugin_host.executor import minimal_environment
 from backend.plugin_host.resident import ResidentRunner
 from backend.plugin_host.registry import PluginHostError
+
+
+def test_resident_worker_recreates_removed_root_before_mailbox(tmp_path, monkeypatch):
+    from backend.plugin_host import resident
+
+    class DeferredThread:
+        def __init__(self, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+    root = tmp_path / 'workers'
+    root.mkdir()
+    root.rmdir()
+    monkeypatch.setattr(resident, 'Thread', DeferredThread)
+
+    worker = resident.ResidentWorker(tmp_path / 'plugin.py', root, {}, sys.executable)
+
+    assert worker.mailbox.is_dir()
+    assert worker.mailbox.parent == root
+
+
+def test_resident_restarts_worker_after_mailbox_root_is_removed(tmp_path):
+    path = entry(tmp_path, "    Path('output/result.json').write_text(json.dumps({'count':COUNT}))\n")
+    root = tmp_path / 'workers'
+    runner = ResidentRunner(root)
+    try:
+        first = run(runner, path, tmp_path / 'first')
+        first_worker = next(iter(runner.workers.values()))
+        first_mailbox = first_worker.mailbox
+        assert first.returncode == 0
+
+        shutil.rmtree(root)
+
+        second = run(runner, path, tmp_path / 'second')
+        second_worker = next(iter(runner.workers.values()))
+        result = json.loads((tmp_path / 'second/output/result.json').read_text('utf-8'))
+        assert second.returncode == 0
+        assert result['count'] == 1
+        assert second_worker.mailbox != first_mailbox
+        assert second_worker.mailbox.is_dir()
+    finally:
+        runner.close()
 
 
 def entry(tmp_path, body):

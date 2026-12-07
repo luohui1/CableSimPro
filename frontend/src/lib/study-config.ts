@@ -94,7 +94,7 @@ export function parameterChange(
     ...config.input_sources,
     [(crosscheck === undefined ? "" : "/crosschecks/" + crosscheck) + "/parameters" + path]: {
       kind: "user",
-      reference: "工程师按匹配的输入契约填写",
+      reference: "工程师按方法参数定义填写",
       reviewed: false,
     },
   };
