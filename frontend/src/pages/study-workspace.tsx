@@ -10,6 +10,14 @@ import { useStudy } from "@/components/study-provider";
 import { AppShell } from "@/components/app-shell";
 import { Button, IconButton } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+  safeLayoutStorage,
+  useDefaultLayout,
+  usePanelRef,
+} from "@/components/ui/resizable";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { RunRecordsDrawer } from "@/components/run-records-drawer";
 import { studyPresentation, StudyRecalculate, useMethodPresentationNotice } from '@/components/study-status';
@@ -460,6 +468,36 @@ export function StudyWorkspace(): ReactElement {
     ? text(optionalRecord(run!.snapshot).module) || rootModule(optionalRecord(optionalRecord(run!.snapshot).definition) as StudyDefinition)
     : calculatedModule;
   const reportReason = !run ? '先运行研究，取得保存结果' : context.dirty ? '先保存修改并重新运行' : selectedPresentation.historical ? '旧结果保持为历史，请先重算' : !['succeeded','partial'].includes(text(run.status)) ? '等待运行成功后生成' : undefined;
+  const hasInspector = module !== "report" && !(snapshotInput && !savedInputReady);
+  const explorerRef = usePanelRef();
+  const inspectorRef = usePanelRef();
+  const [explorerCollapsed, setExplorerCollapsed] = useState(false);
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
+  const panelLayout = useDefaultLayout({
+    id: hasInspector ? "cablesim:study-workspace:3pane" : "cablesim:study-workspace:2pane",
+    panelIds: hasInspector ? ["explorer", "workspace", "inspector"] : ["explorer", "workspace"],
+    storage: safeLayoutStorage,
+  });
+  useEffect(() => {
+    if ((search.inspector === "method" || search.inspector === "agent" || inputSelection) && inspectorRef.current?.isCollapsed()) {
+      inspectorRef.current.expand();
+    }
+  }, [search.inspector, inputSelection, inspectorRef]);
+  const inspectorNode = !hasInspector ? undefined : (
+    <WorkbenchInspector
+      relationPanel={<RelationPanel kind="study" id={sid} />}
+      view={search.inspector === "agent" ? "agent" : methodPanel && search.inspector === "method" ? "method" : "input"}
+      agentPanel={<AgentPanel workspaceId={study.workspace} studyId={sid} context={title} />}
+      onView={(value) => navigate({ search: { ...currentSearch(), inspector: value }, replace: true })}
+      methodPanel={methodPanel}
+      document={canvasDocument}
+      historical={viewingOldInput}
+      selection={inputSelection}
+      candidate={module === "selection" && selectedRow ? { title: selectedRow.name, groups: selectedProperties(selectedRow) } : undefined}
+      method={methodInfo}
+      demo={demo}
+    />
+  );
   const commandActions: CommandAction[] = [
     {id:'save',label:context.dirty?'保存修改':'已保存',icon:'action/save',role:'save',variant:'outline',loading:context.saving,disabledReason:!context.dirty?'工程修改已保存':undefined,onSelect:()=>void context.save()},
     {id:'undo',label:'撤销',icon:'action/undo',priority:70,variant:'ghost',disabledReason:!context.canUndo?'没有可撤销的修改':context.saving?'正在保存':undefined,onSelect:()=>void context.undo()},
@@ -549,22 +587,41 @@ export function StudyWorkspace(): ReactElement {
               }
             />
           }
-          actions={null}
-          property={module === "report" || snapshotInput && !savedInputReady ? undefined : (
-            <WorkbenchInspector
-              relationPanel={<RelationPanel kind="study" id={sid} />}
-              view={search.inspector === "agent" ? "agent" : methodPanel && search.inspector === "method" ? "method" : "input"}
-              agentPanel={<AgentPanel workspaceId={study.workspace} studyId={sid} context={title} />}
-              onView={(value) => navigate({ search: { ...currentSearch(), inspector: value }, replace: true })}
-              methodPanel={methodPanel}
-              document={canvasDocument}
-              historical={viewingOldInput}
-              selection={inputSelection}
-              candidate={module === "selection" && selectedRow ? { title: selectedRow.name, groups: selectedProperties(selectedRow) } : undefined}
-              method={methodInfo}
-              demo={demo}
-            />
-          )}
+          actions={
+            <>
+              <Button
+                variant="ghost"
+                size="compact"
+                aria-pressed={!explorerCollapsed}
+                aria-label={explorerCollapsed ? "展开工程树" : "收起工程树"}
+                onClick={() => {
+                  const panel = explorerRef.current;
+                  if (!panel) return;
+                  if (panel.isCollapsed()) panel.expand();
+                  else panel.collapse();
+                }}
+              >
+                工程树
+              </Button>
+              {hasInspector && (
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  aria-pressed={!inspectorCollapsed}
+                  aria-label={inspectorCollapsed ? "展开检查器" : "收起检查器"}
+                  onClick={() => {
+                    const panel = inspectorRef.current;
+                    if (!panel) return;
+                    if (panel.isCollapsed()) panel.expand();
+                    else panel.collapse();
+                  }}
+                >
+                  检查器
+                </Button>
+              )}
+            </>
+          }
+          command={commandBar}
           onGlobalNavigate={(label) =>
             label === "首页"
               ? navigate({ to: "/", search: { theme } })
@@ -583,10 +640,34 @@ export function StudyWorkspace(): ReactElement {
               replace: true,
             })
           }
-        >
-          {commandBar}
-          <div className="workbench-frame">
-          <ProjectExplorer workspaceId={study.workspace} projectName={projectName} document={savedCandidateDrawing ? drawingDocument : canvasDocument} modelLabel={savedCandidateDrawing ? '保存候选模型（只读）' : viewingOldInput ? '历史运行模型' : independentInput ? '本研究模型（独立输入）' : '工程模型'} activeStudy={sid} activeRow={study} activeState={presentation} activeModelSearch={selectionContext && run && fieldCase ? { run: text(run.id), case: fieldCase } : undefined} view={showCanvas ? canvasView : ""} theme={theme} onCreate={() => setCreating(true)} />
+          customBody={
+            <ResizablePanelGroup
+              key={hasInspector ? "3pane" : "2pane"}
+              id={hasInspector ? "study-workspace-3pane" : "study-workspace-2pane"}
+              orientation="horizontal"
+              className="workbench-frame study-resizable-frame"
+              defaultLayout={panelLayout.defaultLayout}
+              onLayoutChanged={panelLayout.onLayoutChanged}
+            >
+              <ResizablePanel
+                panelRef={explorerRef}
+                id="explorer"
+                defaultSize="17%"
+                minSize={176}
+                maxSize={340}
+                collapsible
+                collapsedSize={0}
+                onResize={(size) => setExplorerCollapsed(size.inPixels < 4)}
+              >
+                <ProjectExplorer workspaceId={study.workspace} projectName={projectName} document={savedCandidateDrawing ? drawingDocument : canvasDocument} modelLabel={savedCandidateDrawing ? '保存候选模型（只读）' : viewingOldInput ? '历史运行模型' : independentInput ? '本研究模型（独立输入）' : '工程模型'} activeStudy={sid} activeRow={study} activeState={presentation} activeModelSearch={selectionContext && run && fieldCase ? { run: text(run.id), case: fieldCase } : undefined} view={showCanvas ? canvasView : ""} theme={theme} onCreate={() => setCreating(true)} />
+              </ResizablePanel>
+              <ResizableHandle id="study-explorer-handle" aria-label="调整工程树宽度" />
+              <ResizablePanel
+                id="workspace"
+                defaultSize={hasInspector ? "59%" : "83%"}
+                minSize={720}
+              >
+                <main className="main-content">
           <div className={`workbench study-workbench ${showCanvas ? "" : "workbench-no-canvas"} ${answer || preview.result || preview.error ? "has-answer" : ""}`} data-analysis={module} data-dock={dockMax ? "max" : undefined} data-canvas={showCanvas && canvasMax ? 'max' : undefined}>
           {(answer || preview.result || preview.error) && <section className="answer-bar" aria-label="结论">{answer}<PreviewStrip preview={preview} saved={run?.headlines || (overallRun.id === run?.id ? overallRun.headlines : undefined)} /></section>}
           {mountCanvas && (
@@ -831,8 +912,28 @@ export function StudyWorkspace(): ReactElement {
           </TabsContent>
           </section>
           </div>
-          </div>
-        </AppShell></Suspense>
+                </main>
+              </ResizablePanel>
+              {hasInspector && (
+                <>
+                  <ResizableHandle id="study-inspector-handle" aria-label="调整检查器宽度" />
+                  <ResizablePanel
+                    panelRef={inspectorRef}
+                    id="inspector"
+                    defaultSize="24%"
+                    minSize={240}
+                    maxSize={440}
+                    collapsible
+                    collapsedSize={0}
+                    onResize={(size) => setInspectorCollapsed(size.inPixels < 4)}
+                  >
+                    {inspectorNode}
+                  </ResizablePanel>
+                </>
+              )}
+            </ResizablePanelGroup>
+          }
+        /></Suspense>
       </Tabs>
       <Dialog
         open={edit}

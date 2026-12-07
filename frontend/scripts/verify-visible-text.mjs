@@ -288,7 +288,7 @@ try {
           const cards = studies.filter(s => s.parent?.kind === 'project');
           for (const w of spaces.filter(w => !types.some(t => t.id === w.id)).slice(0, 3)) {
             const row = page.locator(`.tree-object[href*="workspace=${escaped(w.id)}"]`);
-            if (await row.count()) assert.equal(await row.locator('.tree-count').innerText(), String(cards.filter(s => s.parent.id === w.id).length), '侧栏计数必须与保存研究名片相符');
+            if (await row.count()) assert.equal((await row.locator('.tree-count').textContent())?.trim(), String(cards.filter(s => s.parent.id === w.id).length), '侧栏计数必须与保存研究名片相符');
           }
           // Verify the display projection against real full saved definitions,
           // after measurement so these comparison reads cannot warm its requests.

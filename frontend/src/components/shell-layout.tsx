@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { prefetchCatalogs } from '@/lib/study-queries';
 import { preloadCommonChunks } from '@/lib/idle-preload';
 import { useIdleStart } from '@/lib/use-deferred-start';
+import { BrandIntro } from './brand';
 import { WorkbenchSidebar } from './workbench-sidebar';
 
 /** 当前页面模块导航应放入的侧栏位置；由常驻外壳提供，AppShell 以 portal 写入。 */
@@ -16,9 +17,14 @@ export const useShellSlot = () => useContext(ShellSlot);
  */
 const COLLAPSED_KEY = 'cablesim:shell:sidebar-collapsed';
 const WIDTH_KEY = 'cablesim:shell:sidebar-width-px';
-const MIN_WIDTH = 220, MAX_WIDTH = 400;
+const MIN_WIDTH = 220, MAX_WIDTH = 400, COMPACT_VIEWPORT = 1440;
 // 没调过宽度时按屏幕给默认值：大屏宽一些，工程与型号名称少截断
 const defaultWidth = () => (typeof window !== 'undefined' && window.innerWidth >= 1600 ? 280 : 240);
+const defaultCollapsed = () => {
+  const stored = readStored(COLLAPSED_KEY);
+  if (stored === 'true' || stored === 'false') return stored === 'true';
+  return typeof window !== 'undefined' && window.innerWidth < COMPACT_VIEWPORT;
+};
 const clampWidth = (value: number) => Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, value)) / 4) * 4;
 function readStored(key: string) { try { return localStorage.getItem(key); } catch { return null; } }
 function store(key: string, value: string) { try { localStorage.setItem(key, value); } catch { /* 隐私模式下只保留本次会话 */ } }
@@ -41,13 +47,24 @@ export function ShellLayout() {
   useEffect(() => {
     if (idle) { prefetchCatalogs(queryClient); preloadCommonChunks(); }
   }, [queryClient, idle]);
-  // 首帧同步读出收起状态和宽度，不在 effect 里修正，刷新时侧栏不跳。
-  const [collapsed, setCollapsed] = useState(() => readStored(COLLAPSED_KEY) === 'true');
+  // 首帧同步读出收起状态和宽度（未手动指定时，<1440px 默认折叠全局侧栏），不在 effect 里跳帧。
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [animating, setAnimating] = useState(false);
   const width = useRef(clampWidth(Number(readStored(WIDTH_KEY)) || defaultWidth()));
   useLayoutEffect(() => applyWidth(shell.current, width.current), []);
-  // 过渡只在用户主动开合的那一次加上，平时不挂，窗口缩放不会触发一串中间尺寸（ZCode useAnimatedResizablePanel）。
-  // 侧栏只随人手动开合（§2：所有页面保持展开），不随进入工作窗口自动收起
+  useEffect(() => {
+    const media = window.matchMedia(`(max-width: ${COMPACT_VIEWPORT - 1}px)`);
+    const syncViewport = () => {
+      if (readStored(COLLAPSED_KEY) === null) setCollapsed(media.matches);
+    };
+    media.addEventListener('change', syncViewport);
+    window.addEventListener('resize', syncViewport);
+    return () => {
+      media.removeEventListener('change', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+    };
+  }, []);
+  // 过渡只在用户主动开合的那一次加上，平时不挂，窗口缩放不会触发一串中间尺寸。
   const toggle = useCallback(() => {
     setAnimating(true);
     setCollapsed(value => { store(COLLAPSED_KEY, String(!value)); return !value; });
@@ -85,6 +102,7 @@ export function ShellLayout() {
   return <div ref={shell} className="app-shell shell-workbench" data-collapsed={collapsed || undefined} data-animating={animating || undefined}>
     {/* 换页时旧页面保留到新页面就绪；顶部细进度条给出即时反馈（延迟 150 ms 出现，快的跳转看不到）。 */}
     <div className="route-progress" data-active={loading || undefined} aria-hidden="true" />
+    <BrandIntro theme={theme} />
     <WorkbenchSidebar theme={theme} onTheme={onTheme} onSlot={setSlot} collapsed={collapsed} onCollapse={toggle} />
     {!collapsed && <div className="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="调整侧栏宽度" aria-valuemin={MIN_WIDTH} aria-valuemax={MAX_WIDTH} aria-valuenow={width.current} tabIndex={0} onPointerDown={startResize} onKeyDown={resizeByKey} onDoubleClick={(event) => { const reset = defaultWidth(); width.current = reset; applyWidth(shell.current, reset); store(WIDTH_KEY, String(reset)); event.currentTarget.setAttribute('aria-valuenow', String(reset)); }} />}
     <ShellSlot.Provider value={slot}><Outlet /></ShellSlot.Provider>

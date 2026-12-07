@@ -127,6 +127,15 @@
 .brand-mark { height: calc(var(--space-8) + var(--space-1)); width: auto; flex: none; }
 .brand-wordmark { font-size: var(--text-heading); font-weight: var(--weight-strong); letter-spacing: -0.01em; color: var(--brand-ink); }
 .brand-wordmark > span { color: var(--brand-primary); }
+/* 首次进入品牌开屏：≤2s、可跳过、prefers-reduced-motion 下直接展示静态标志且不阻断页面操作 */
+.brand-intro { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; padding: var(--space-6); background: var(--overlay); pointer-events: none; }
+.brand-intro-card { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-6); border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--panel); box-shadow: var(--shadow-dialog); pointer-events: auto; }
+.brand-intro-video { display: block; height: var(--space-12); width: auto; max-width: calc(var(--space-12) * 5); mix-blend-mode: multiply; pointer-events: none; }
+.brand-intro-static { display: flex; align-items: center; gap: var(--space-3); }
+.brand-intro-mark { height: var(--space-12); width: auto; flex: none; }
+.brand-intro-wordmark { font-size: var(--text-heading); font-weight: var(--weight-strong); letter-spacing: -0.01em; color: var(--brand-ink); white-space: nowrap; }
+.brand-intro-wordmark > span { color: var(--brand-primary); }
+.brand-intro-skip { color: var(--text-secondary); }
 
 /* 首页：概况 + 三个核心领域 */
 
@@ -461,8 +470,20 @@
 
 /* 第二层：工程 / 型号浏览器（侧栏右侧），只列真实对象 */
 .main-content:has(> .workbench-frame) { padding: 0; overflow: hidden; display: flex; }
-.workbench-frame { flex: 1; display: grid; grid-template-columns: calc(var(--space-12) * 4 + var(--space-6)) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; }
+.workbench-frame:not(.study-resizable-frame) { flex: 1; display: grid; grid-template-columns: calc(var(--space-12) * 4 + var(--space-6)) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; }
 .workbench-frame > .workbench { min-height: 0; }
+/* 研究工作区三栏可拖拽 / 可折叠布局（工程树 | 画布+结果 | 右侧检查器） */
+.work-body-resizable { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.study-resizable-frame { flex: 1; min-width: 0; min-height: 0; }
+.resizable-panel-content { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; overflow: hidden; }
+.resizable-panel-content > * { flex: 1 1 0; min-width: 0; min-height: 0; }
+.study-resizable-frame .project-explorer { border-right: 0; }
+.study-resizable-frame .workbench-inspector { border-left: 0; }
+.study-resizable-frame .study-workbench { min-width: min(100%, calc(var(--space-12) * 15)); }
+.resizable-handle { position: relative; width: var(--space-1); flex: none; background: transparent; cursor: col-resize; touch-action: none; }
+.resizable-handle::after { content: ''; position: absolute; top: 0; bottom: 0; left: 1px; width: 1px; background: var(--line); transform-origin: center; transition: background var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard); }
+.resizable-handle:hover::after, .resizable-handle[data-separator="hover"]::after, .resizable-handle[data-separator="active"]::after { transform: scaleX(2); background: var(--control-border); }
+.resizable-handle:focus-visible { outline: 2px solid var(--text); outline-offset: -1px; }
 .project-explorer { display: flex; flex-direction: column; gap: var(--space-4); min-height: 0; overflow: auto; padding: var(--space-4) var(--space-3); border-right: 1px solid var(--line); background: var(--ground); }
 .project-explorer > header { display: flex; flex-direction: column; gap: var(--space-1); padding: 0 var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); }
 .project-explorer > header strong { font-size: var(--text-body); line-height: 1.5; }
@@ -510,8 +531,8 @@
 .workbench-canvas .laying-section > .drawing-toolbar > .select-field, .workbench-canvas .laying-section > .drawing-toolbar > .select-field + .button { display: none; }
 .workbench-canvas .laying-section > .drawing-toolbar > .spacer { display: none; }
 
-/* 方法参数：按契约层次分组的属性表（名称 | 数值），约束只作占位提示与错误提示 */
-.buzzform-contract { display: flex; flex-direction: column; gap: var(--space-6); }
+/* 方法参数：按参数类别 Accordion 分组的属性表（名称 | 数值），约束只作占位提示与错误提示 */
+.buzzform-contract { display: flex; flex-direction: column; gap: var(--space-4); }
 .parameter-group > h4 { padding-bottom: var(--space-2); margin-bottom: var(--space-1); border-bottom: 1px solid var(--line); color: var(--text-secondary); font-size: var(--text-note); font-weight: var(--weight-strong); }
 .parameter-group .parameter-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--space-12) * 6), 1fr)); column-gap: var(--space-8); row-gap: 0; max-width: none; }
 .parameter-group [data-slot="field"] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: center; column-gap: var(--space-3); row-gap: var(--space-1); padding: var(--space-1) 0; min-width: 0; }
@@ -545,6 +566,15 @@
 .command-disabled { display: inline-flex; }
 .command-menu-reason { display: block; font-size: var(--text-note); color: var(--text-secondary); }
 .command-bar-gallery { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-4); max-width: calc(100% - var(--space-12) * 7); }
+[data-collapsed] .command-bar-gallery { max-width: calc(100% - var(--space-12) * 11); }
+/* 追溯信息折叠区：收纳 SHA-256 校验码与原始运行标识，默认折叠保持正文清爽 */
+.trace-details { display: flex; flex-direction: column; font-size: var(--text-note); color: var(--text-secondary); }
+.trace-details > summary { cursor: pointer; margin: 0; padding: var(--space-1) 0; color: var(--text-secondary); font-size: var(--text-note); font-weight: var(--weight-strong); }
+.trace-list { display: flex; flex-direction: column; gap: var(--space-1); margin: 0; padding: var(--space-2) 0 0; }
+.trace-list > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1) var(--space-3); }
+.trace-list dt { color: var(--text-secondary); flex: none; }
+.trace-list dd { margin: 0; min-width: 0; font-family: var(--font-code); font-size: var(--text-note); overflow-wrap: anywhere; text-align: right; }
+.report-sources-view { display: flex; flex-direction: column; gap: var(--space-3); }
 @media (max-width: 1180px) { .command-bar-gallery { max-width: 100%; } }
 .command-bar-gallery .adaptive-command-bar { border: 1px solid var(--line); border-radius: var(--radius-surface); }
 .solver-location { display: inline-flex; flex-wrap: wrap; align-items: center; font-size: var(--text-note); gap: var(--space-1); }

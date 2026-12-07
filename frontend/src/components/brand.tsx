@@ -1,12 +1,43 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { preferences } from '@/lib/preferences';
+import { Button } from './ui/button';
 import intro from '@/assets/brand/logo-intro.mp4';
+
+const INTRO_SEEN_KEY = 'cablesim:brand-intro-seen';
+const INTRO_MAX_MS = 1800;
+const INTRO_REDUCED_MS = 800;
 
 const STRANDS = [0, 60, 120, 180, 240, 300].map(angle => {
   const r = (angle * Math.PI) / 180;
   return [50 + 11.2 * Math.cos(r), 50 + 11.2 * Math.sin(r)];
 });
+
+export function isBrandReducedMotion(): boolean {
+  if (typeof window === 'undefined') return true;
+  return (
+    preferences().reducedMotion ||
+    document.documentElement.dataset.reducedMotion === 'true' ||
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+function hasSeenBrandIntro(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    return window.localStorage.getItem(INTRO_SEEN_KEY) === '1';
+  } catch {
+    return true;
+  }
+}
+
+function markBrandIntroSeen(): void {
+  try {
+    if (typeof window !== 'undefined') window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+  } catch {
+    /* Private browsing: keep session-only dismissal. */
+  }
+}
 
 /** 品牌标记：电缆截面 + 信号线，颜色只取 --brand-* 与 --conductor 令牌，随主题切换。 */
 export function BrandMark({ className = 'brand-mark' }: { className?: string }) {
@@ -33,21 +64,90 @@ export function BrandWordmark() {
   return <span className="brand-wordmark">Cable<span>Sim</span>Pro</span>;
 }
 
-let introPlayed = false;
-
-/** 片头只占标记的位置，字标在播放、媒体失败和静态模式下都保持可见。 */
+/** 常驻侧栏品牌标志；首次进入开屏由常驻外壳 BrandIntro 独立呈现。 */
 export function BrandLogo({ theme, compact = false }: { theme: 'light' | 'dark'; compact?: boolean }) {
-  const video = useRef<HTMLVideoElement>(null);
-  const still = compact || theme === 'dark' || preferences().reducedMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const [playing, setPlaying] = useState(!still && !introPlayed);
-  useEffect(() => {
-    const element = video.current;
-    if (!element || still || !playing) return;
-    introPlayed = true;
-    element.play().catch(() => setPlaying(false));
-  }, [still, playing]);
   return <Link to="/" search={{ theme }} className="brand-logo" aria-label="CableSimPro 首页">
-    <span className="brand-symbol"><BrandMark />{!still && playing && <video ref={video} src={intro} muted playsInline preload="auto" aria-hidden="true" onEnded={() => setPlaying(false)} onError={() => setPlaying(false)} />}</span>
+    <span className="brand-symbol"><BrandMark /></span>
     {!compact && <BrandWordmark />}
   </Link>;
+}
+
+/** 首次进入应用的品牌开屏：≤ 2s，可跳过，prefers-reduced-motion 时直接显示静态 logo。 */
+export function BrandIntro({ theme }: { theme: 'light' | 'dark' }) {
+  const [visible, setVisible] = useState(() => !hasSeenBrandIntro());
+  const [reduced, setReduced] = useState(isBrandReducedMotion);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const dismiss = useCallback(() => {
+    markBrandIntroSeen();
+    setVisible(false);
+  }, []);
+
+  useEffect(() => {
+    if (!visible) return;
+    markBrandIntroSeen();
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const syncReduced = () => setReduced(isBrandReducedMotion());
+    media.addEventListener('change', syncReduced);
+    const timer = window.setTimeout(dismiss, reduced ? INTRO_REDUCED_MS : INTRO_MAX_MS);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        dismiss();
+      }
+    };
+    const onPointer = (event: PointerEvent) => {
+      if (cardRef.current && !cardRef.current.contains(event.target as Node)) {
+        dismiss();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('pointerdown', onPointer, true);
+    return () => {
+      window.clearTimeout(timer);
+      media.removeEventListener('change', syncReduced);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('pointerdown', onPointer, true);
+    };
+  }, [visible, reduced, dismiss]);
+
+  useEffect(() => {
+    const element = videoRef.current;
+    if (!visible || reduced || videoFailed || theme === 'dark' || !element) return;
+    element.playbackRate = 2.0;
+    element.play().catch(() => setVideoFailed(true));
+  }, [visible, reduced, videoFailed, theme]);
+
+  if (!visible) return null;
+  const staticOnly = reduced || videoFailed || theme === 'dark';
+
+  return (
+    <div className="brand-intro" role="region" aria-label="品牌开屏" data-static={staticOnly ? 'true' : undefined}>
+      <div ref={cardRef} className="brand-intro-card">
+        {staticOnly ? (
+          <div className="brand-intro-static">
+            <BrandMark className="brand-intro-mark" />
+            <span className="brand-intro-wordmark">Cable<span>Sim</span>Pro</span>
+          </div>
+        ) : (
+          <video
+            ref={videoRef}
+            className="brand-intro-video"
+            src={intro}
+            muted
+            playsInline
+            preload="auto"
+            aria-label="CableSimPro 品牌动效"
+            onLoadedMetadata={event => { event.currentTarget.playbackRate = 2.0; }}
+            onEnded={dismiss}
+            onError={() => setVideoFailed(true)}
+          />
+        )}
+        <Button variant="ghost" size="compact" className="brand-intro-skip" onClick={dismiss}>
+          跳过
+        </Button>
+      </div>
+    </div>
+  );
 }
