@@ -72,11 +72,14 @@ def numeric_fields(case):
 
 class Batches:
     def __init__(self,research,root=None,profile=None,ledger=None):
+        from .hpc_executor import default_hpc_root
         self.research=research;self.store=research.store
         self.root=Path(root or Path(self.store.path).parent/'datasets').resolve()
-        repository=Path(__file__).resolve().parents[2]
-        self.profile=Path(profile or repository/'.data/hpc/config.json')
-        self.ledger_path=Path(ledger or repository/'.data/hpc/budget.sqlite')
+        hpc_root=Path(getattr(research,'hpc_root',None) or default_hpc_root())
+        executor_profile=getattr(getattr(research,'executor',None),'profile',None)
+        executor_ledger=getattr(getattr(research,'executor',None),'ledger',None)
+        self.profile=Path(profile or executor_profile or hpc_root/'config.json')
+        self.ledger_path=Path(ledger or executor_ledger or hpc_root/'budget.sqlite')
         self.threads={};self.guard=threading.Lock();self.shutdown_event=threading.Event();self.row_cache={}
         self.owner=research.owner_epoch
 
@@ -125,7 +128,7 @@ class Batches:
             raise HTTPException(422,'基准研究须是单个保存工况；请先选择一个工况，不嵌套已有扫描或批量列表。')
         return {'configuration':item,'fields':numeric_fields(snapshot['cases'][0]),
             'base_case':snapshot['cases'][0],'method':snapshot['definition']['method'],
-            'lock_digest':snapshot['lock']['digest'],'local_fallback_available':local_allowed(),
+            'lock_digest':snapshot['lock']['digest'],'local_fallback_available':local_allowed(self.profile),
             'workspace_revision':workspace['revision'],'study_revision':study['revision'],
             'source_modules':[{'id':None,'title':study['definition']['title']},
                 *[{'id':key,'title':value['title']} for key,value in study['definition'].get('modules',{}).items()]],
@@ -183,7 +186,7 @@ class Batches:
         if len(snapshot['cases'])!=1:raise HTTPException(422,'基准研究须为单个工况。')
         plugin,capability=self.research.resolve(snapshot['definition']['method'])
         execution=definition['execution']
-        if execution['backend']=='local' and not local_allowed():
+        if execution['backend']=='local' and not local_allowed(self.profile):
             raise HTTPException(422,'execution.backend: 本机计算已禁用，请选择 Slurm。')
         # Remote runs validate native inputs in their compute-node worker. A
         # workstation preflight must not launch a mesher, solver or license probe.

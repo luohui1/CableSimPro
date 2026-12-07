@@ -41,8 +41,10 @@ def _resolve_runtime_root(store):
     raw = getattr(store, 'path', None)
     text = os.fsdecode(os.fspath(raw)) if isinstance(raw, (str, os.PathLike)) else ''
     if text and text != ':memory:' and not text.startswith('file:') and Path(text).name:
-        return Path(text).resolve().parent / 'runtime', False
-    return Path(tempfile.mkdtemp(prefix='cablesim-runtime-')), True
+        data_root = Path(text).resolve().parent
+        return data_root / 'runtime', data_root, False
+    temp_root = Path(tempfile.mkdtemp(prefix='cablesim-runtime-'))
+    return temp_root, temp_root, True
 
 
 def _remove_runtime_root(path: Path):
@@ -63,18 +65,20 @@ def _remove_runtime_root(path: Path):
 
 class Research:
     def __init__(self, store, executor=None):
+        from .hpc_executor import HpcExecutor, default_hpc_root
         self.store = store
-        self.runtime_root, self._owns_runtime_root = _resolve_runtime_root(store)
+        self.runtime_root, self.data_root, self._owns_runtime_root = _resolve_runtime_root(store)
+        self.hpc_root = default_hpc_root(self.data_root)
         self._runtime_closers = []
         self.resident_runner = None
         if executor is None:
-            from .hpc_executor import HpcExecutor
             from .verified_executor import VerifiedExecutor
             from ..plugin_host.resident import ResidentRunner
             study_jobs = self.runtime_root / 'study-jobs'
             study_jobs.mkdir(parents=True, exist_ok=True)
             self.resident_runner = ResidentRunner(self.runtime_root / 'study-workers')
-            executor = HpcExecutor(VerifiedExecutor(jobs_root=study_jobs, process_runner=self.resident_runner))
+            executor = HpcExecutor(VerifiedExecutor(jobs_root=study_jobs, process_runner=self.resident_runner),
+                                   data_dir=self.data_root)
         self.executor = executor
         self.owner_epoch = str(uuid4())
         self.prepared_candidates = {}

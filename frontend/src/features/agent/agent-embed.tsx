@@ -9,18 +9,29 @@ import './agent.css';
 const PAGE = '/agent-app/fusion.html';
 type Theme = 'light' | 'dark';
 interface SidecarStatus { agent: { configured: boolean; model?: string; provider?: string; hint?: string } }
+interface SidecarError extends Error { starting?: boolean }
 
 async function sidecarStatus(signal?: AbortSignal): Promise<SidecarStatus> {
   const response = await fetch('/agent-sidecar/api/status', { signal }).catch(() => null);
   if (!response) throw new Error('连不上本平台的服务，请确认它仍在运行，再重试。');
   const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(body?.error?.message || `Agent 对话服务尚未启动（${response.status}）。请启动对话服务后重试。`);
+  if (!response.ok) {
+    const error: SidecarError = new Error(body?.error?.message || `Agent 对话服务尚未启动（${response.status}）。请启动对话服务后重试。`);
+    error.starting = body?.error?.code === 'SIDECAR_STARTING';
+    throw error;
+  }
   const page = await fetch(PAGE, { method: 'HEAD', signal }).catch(() => null);
   if (!page?.ok) throw new Error('Agent 对话界面尚未准备好。请重新运行启动器，完成界面构建后重试。');
   return body as SidecarStatus;
 }
 
-export const useAgentSidecarStatus = () => useQuery({ queryKey: ['agent-sidecar-status'], queryFn: ({ signal }) => sidecarStatus(signal), retry: false, staleTime: 30_000 });
+export const useAgentSidecarStatus = () => useQuery({
+  queryKey: ['agent-sidecar-status'],
+  queryFn: ({ signal }) => sidecarStatus(signal),
+  retry: (failureCount, error) => Boolean((error as SidecarError)?.starting) && failureCount < 60,
+  retryDelay: 500,
+  staleTime: 30_000,
+});
 
 /** One conversation implementation, used both by Agent mode and by the workbench's contextual panel. */
 export function AgentEmbed({ theme, workspaceId, studyId, context, compact = false, sessionId }: {

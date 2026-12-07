@@ -108,7 +108,7 @@ python scripts/build_release.py --frontend-dist .data/release-build/frontend --p
 - 双击根目录 `CableSimPro.cmd`（源文件 `scripts/start_desktop.cmd`），或由 `runtime\python\pythonw.exe -I -B scripts\desktop_launcher.py` 直接无黑框拉起桌面启动器；
 - 双击根目录 `install-shortcuts.cmd`（源文件 `scripts/install_desktop.cmd`）或运行 PowerShell 脚本 `scripts/install_desktop.ps1`，在桌面与开始菜单创建使用 `design/brand/app.ico` 图标的 `CableSimPro` 快捷方式（支持 `-Remove` 卸载快捷方式）。
 
-`scripts/desktop_launcher.py` 启动后立即弹出基于 `tkinter` 与 `design/brand/` 品牌标记的无边框开屏，并在 `%LOCALAPPDATA%\CableSimPro` 下持有单实例锁（重复双击仅唤醒并聚焦已有窗口）；后台通过 `scripts/run_release.py --in-place` 拉起 8100 主服务与 8111 Agent 边车，工程数据库、Agent 对话记录、日志及独立浏览器配置均保存在 `%LOCALAPPDATA%\CableSimPro`。服务就绪后优先以独立 `--user-data-dir` 打开 Microsoft Edge `--app` 应用窗口（无 Edge 时回退系统默认浏览器并提供系统托盘退出菜单）；窗口关闭后通过 Windows Job Object 回收整棵服务进程树，确保 8100 与 8111 端口无残留监听。
+`scripts/desktop_launcher.py` 启动后立即弹出基于 `tkinter` 与 `design/brand/` 品牌标记的无边框开屏，并在 `%LOCALAPPDATA%\CableSimPro` 下持有单实例锁（重复双击仅唤醒并聚焦已有窗口）；后台在 `CreateProcessW` 时通过 `PROC_THREAD_ATTRIBUTE_JOB_LIST` 将 `scripts/run_release.py --in-place` 原子加入服务 Job Object。8100 主服务与 8111 Agent 边车成功绑定监听套接字后，通过父子专用管道回报本次启动身份（随机 nonce），8100 核对身份与前端入口 HTML 引用的 JS/CSS 后提交升级状态并立即拉起工作台窗口，8111 核对归属后才开放 `/agent-sidecar/*` 代理并转发令牌。工程数据库、CAD 与研究运行目录（`runtime/`）、HPC 配置与作业账本（`hpc/`）、Agent 对话记录、日志及独立浏览器配置均保存在 `%LOCALAPPDATA%\CableSimPro`，支持从普通用户只读安装目录直接首启。工作台优先以独立 `--user-data-dir` 与专属浏览器 Job Object 打开 Microsoft Edge `--app` 应用窗口；无 Edge、Edge 启动失败或建窗超时均自动降级为系统默认浏览器加托盘退出菜单（托盘或浏览器失败时保留显示本机地址与“退出”按钮的可见小窗口）。窗口关闭后通过 Job Object 回收整棵进程树，确保 8100 与 8111 端口无残留监听。
 
 ## 升级与恢复
 

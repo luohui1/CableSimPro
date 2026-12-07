@@ -138,7 +138,10 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     app.include_router(workspace_router(workspace_store))
     app.include_router(foundation_router(workspace_store))
     app.include_router(asset_router(assets, workspace_store))
-    app.include_router(reproduction_library_router(os.environ.get('CABLESIM_REPRODUCTION_LIBRARY',str(ROOT/'.data/simulation/library'))))
+    default_library = (str(database.parent / 'simulation/library')
+                       if db_path is not None or 'CABLESIM_DB' in os.environ
+                       else str(ROOT / '.data/simulation/library'))
+    app.include_router(reproduction_library_router(os.environ.get('CABLESIM_REPRODUCTION_LIBRARY', default_library)))
     app.include_router(research_router(research))
     app.include_router(host_api_router(research, previews))
     from .plugin_host.query_router import make_router as plugin_query_router
@@ -209,4 +212,13 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     return app
 
 
-app = create_app()
+_default_app: FastAPI | None = None
+
+
+def __getattr__(name: str):
+    global _default_app
+    if name == 'app':
+        if _default_app is None:
+            _default_app = create_app()
+        return _default_app
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

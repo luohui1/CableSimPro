@@ -27,9 +27,13 @@ from ..plugin_host.registry import Registry
 ROOT=Path(__file__).resolve().parents[2]
 
 
-def local_allowed():
+def local_allowed(profile=None):
     if os.environ.get('SLURM_JOB_ID'):return True  # pool already inside a paid compute allocation
-    configuration=ROOT/'.data/hpc/config.json'
+    if profile is not None:
+        configuration=Path(profile)
+    else:
+        from .hpc_executor import default_hpc_root
+        configuration=default_hpc_root(root=ROOT)/'config.json'
     return configuration.is_file() and read(configuration).get('allow_local_fallback') is True
 
 

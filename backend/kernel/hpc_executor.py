@@ -24,6 +24,15 @@ ROOT=Path(__file__).resolve().parents[2]
 _CHECK_CONTEXT=ContextVar('hpc_check_operation',default=None)
 
 
+def default_hpc_root(data_dir=None, *, root=None):
+    configured=os.environ.get('CABLESIM_HPC_DIR','').strip()
+    if configured:
+        return Path(configured).expanduser().resolve()
+    if data_dir is not None:
+        return Path(data_dir).resolve()/'hpc'
+    return Path(root or ROOT)/'.data/hpc'
+
+
 class HpcExecutor:
     @contextmanager
     def check_operation(self,identifier,cancelled=None):
@@ -31,16 +40,20 @@ class HpcExecutor:
         try:yield
         finally:_CHECK_CONTEXT.reset(token)
 
-    def __init__(self, local=None, *, profile=None, root=None, ledger=None, operation=None):
+    def __init__(self, local=None, *, profile=None, root=None, ledger=None, operation=None, data_dir=None):
         self.local=local or Executor()
         self.registry=self.local.registry
-        self.profile=Path(profile or ROOT/'.data/hpc/config.json')
-        self.root=Path(root or ROOT/'.data/hpc/research-runs')
-        self.ledger=Path(ledger or ROOT/'.data/hpc/budget.sqlite')
+        self._data_dir=Path(data_dir).resolve() if data_dir is not None else None
+        hpc_dir=default_hpc_root(self._data_dir)
+        self.managed_profile=Path(hpc_dir/'config.json')
+        self.profile=Path(profile or self.managed_profile)
+        self.root=Path(root or hpc_dir/'research-runs')
+        self.ledger=Path(ledger or hpc_dir/'budget.sqlite')
         self.operation=operation
 
     def for_operation(self,identifier):
-        return HpcExecutor(self.local,profile=self.profile,root=self.root,ledger=self.ledger,operation=str(UUID(identifier)))
+        return HpcExecutor(self.local,profile=self.profile,root=self.root,ledger=self.ledger,
+                           operation=str(UUID(identifier)),data_dir=self._data_dir)
 
     def verify_release(self,plugin):
         verifier=getattr(self.local,'verify_release',None)
@@ -48,8 +61,10 @@ class HpcExecutor:
 
     def profile_status(self):
         """Allowlisted configuration metadata; never probe SSH or construct a backend."""
-        try:location=self.profile.resolve().relative_to(ROOT).as_posix()
-        except ValueError:location=None
+        resolved_profile=self.profile.resolve()
+        try:location=resolved_profile.relative_to(ROOT).as_posix()
+        except ValueError:
+            location='hpc/config.json' if (self._data_dir is not None or os.environ.get('CABLESIM_HPC_DIR','').strip()) and resolved_profile==self.managed_profile.resolve() else None
         result={'configured':False,'status':'not_configured','connection_checked':False,
                 'remote_plugins':[],'remote_capabilities':{},'configuration_file':location,
                 'configuration_note':'宿主读取此超算配置文件；连接参数在文件中配置。' if location else

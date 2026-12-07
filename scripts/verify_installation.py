@@ -31,16 +31,18 @@ from uuid import uuid4
 import zipfile
 
 if __package__:
-    from .verify_agent import verify_agent
+    from .verify_agent import listening_addresses, verify_agent
     from .verify_formal_batch import verify_formal_batches
     from .verify_formal_delivery import verify_formal_exports
     from .release_runtime_verification import (assert_no_system_interpreters, base_python, bundled_node,
+                                               desktop_public_command, preinstalled_runtime_identity,
                                                public_command, runtime_identity)
 else:
-    from verify_agent import verify_agent
+    from verify_agent import listening_addresses, verify_agent
     from verify_formal_batch import verify_formal_batches
     from verify_formal_delivery import verify_formal_exports
     from release_runtime_verification import (assert_no_system_interpreters, base_python, bundled_node,
+                                              desktop_public_command, preinstalled_runtime_identity,
                                               public_command, runtime_identity)
 
 
@@ -351,6 +353,7 @@ def no_node_environment(directory: Path) -> dict[str, str]:
     environment = {**os.environ, "PATH": os.pathsep.join(paths), "PYTHONUTF8": "1",
                    "PIP_NO_INDEX": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
     for key in ("CABLESIM_DB", "CABLESIM_DATASETS_DIR", "CABLESIM_REPRODUCTION_LIBRARY",
+                "CABLESIM_ENGINEERING_EVIDENCE", "CABLESIM_HPC_DIR",
                 "CABLESIM_FRONTEND_DIST", "CABLESIM_PLUGIN_PYTHON", "PYTHONPATH"):
         environment.pop(key, None)
     # A developer's own model or Agent link variables must not leak into the isolated installation: the "no model
@@ -708,6 +711,416 @@ def firewall_preflight(output: Path, timeout: int) -> int:
     return 0 if gate.result["status"] == "passed" else 1
 
 
+def _snapshot_tree(root: Path) -> dict[str, tuple[int, int]]:
+    return {
+        path.relative_to(root).as_posix(): (path.stat().st_size, path.stat().st_mtime_ns)
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+class PipProcessMonitor:
+    """Continuously sample Windows process creation to guarantee zero pip subprocesses run."""
+
+    def __init__(self) -> None:
+        import threading
+
+        self.violations: list[dict] = []
+        self.observed_python_commands: list[dict] = []
+        self._stop = threading.Event()
+        self._seen_pids: set[int] = set(self._current_processes())
+        self._thread = threading.Thread(target=self._loop, name="cablesim-pip-monitor", daemon=True)
+
+    @staticmethod
+    def _current_processes() -> dict[int, str]:
+        if os.name != "nt":
+            return {}
+        import ctypes
+        from ctypes import wintypes
+
+        TH32CS_SNAPPROCESS = 0x00000002
+
+        class PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", wintypes.LONG),
+                ("dwFlags", wintypes.DWORD),
+                ("szExeFile", wintypes.WCHAR * 260),
+            ]
+
+        api = ctypes.WinDLL("kernel32", use_last_error=True)
+        api.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        api.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        api.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        api.Process32FirstW.restype = wintypes.BOOL
+        api.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        api.Process32NextW.restype = wintypes.BOOL
+        api.CloseHandle.argtypes = [wintypes.HANDLE]
+        api.CloseHandle.restype = wintypes.BOOL
+
+        snap = api.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        invalid = wintypes.HANDLE(-1).value
+        if not snap or snap == invalid:
+            return {}
+        result: dict[int, str] = {}
+        try:
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            if api.Process32FirstW(snap, ctypes.byref(entry)):
+                while True:
+                    result[int(entry.th32ProcessID)] = str(entry.szExeFile)
+                    if not api.Process32NextW(snap, ctypes.byref(entry)):
+                        break
+        finally:
+            api.CloseHandle(snap)
+        return result
+
+    @staticmethod
+    def _inspect_command_lines(pids: list[int]) -> list[dict]:
+        if os.name != "nt" or not pids:
+            return []
+        powershell = shutil.which("pwsh") or shutil.which("powershell")
+        if not powershell:
+            return []
+        filter_clause = " -or ".join(f"ProcessId={pid}" for pid in pids)
+        cmd = (
+            "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
+            f"@(Get-CimInstance Win32_Process -Filter '{filter_clause}' | "
+            "Select-Object ProcessId, Name, ExecutablePath, CommandLine) | ConvertTo-Json -Compress"
+        )
+        res = subprocess.run(
+            [powershell, "-NoProfile", "-NonInteractive", "-Command", cmd],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=15,
+        )
+        raw = (res.stdout or "").strip().lstrip("\ufeff")
+        if not raw:
+            return []
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return []
+        return [parsed] if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else [])
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            current = self._current_processes()
+            new_python_pids: list[int] = []
+            for pid, name in current.items():
+                if pid in self._seen_pids:
+                    continue
+                self._seen_pids.add(pid)
+                lowered = name.lower()
+                if lowered.startswith("pip") and lowered.endswith(".exe"):
+                    self.violations.append({"pid": pid, "name": name, "reason": "pip executable spawned"})
+                elif lowered in {"python.exe", "pythonw.exe", "python3.exe", "python3.12.exe"}:
+                    new_python_pids.append(pid)
+            if new_python_pids:
+                for row in self._inspect_command_lines(new_python_pids):
+                    cmdline = str(row.get("CommandLine") or "")
+                    record = {
+                        "pid": row.get("ProcessId"),
+                        "name": row.get("Name"),
+                        "executable": row.get("ExecutablePath"),
+                        "command_line": cmdline,
+                    }
+                    self.observed_python_commands.append(record)
+                    lowered_cmd = cmdline.lower()
+                    if ("-m pip" in lowered_cmd or "pip install" in lowered_cmd
+                            or "install_release.py" in lowered_cmd):
+                        self.violations.append({**record, "reason": "pip or offline installer invoked at runtime"})
+            self._stop.wait(0.025)
+
+    def __enter__(self) -> PipProcessMonitor:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_args) -> None:
+        self._stop.set()
+        self._thread.join(timeout=5)
+
+    def assert_clean(self) -> None:
+        require(not self.violations, "检测到首启或运行期间拉起了 pip / 现场安装子进程：" + json.dumps(self.violations, ensure_ascii=False))
+
+
+def _pid_alive_windows(pid: int) -> bool:
+    if os.name != "nt" or pid <= 0:
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    SYNCHRONIZE = 0x00100000
+    WAIT_TIMEOUT = 0x00000102
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    api.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    api.OpenProcess.restype = wintypes.HANDLE
+    api.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    api.WaitForSingleObject.restype = wintypes.DWORD
+    api.CloseHandle.argtypes = [wintypes.HANDLE]
+    api.CloseHandle.restype = wintypes.BOOL
+    handle = api.OpenProcess(SYNCHRONIZE, False, pid)
+    if not handle:
+        return False
+    try:
+        return api.WaitForSingleObject(handle, 0) == WAIT_TIMEOUT
+    finally:
+        api.CloseHandle(handle)
+
+
+def _close_desktop_window_and_verify_reaped(
+    gate: InstallationGate,
+    data_dir: Path,
+    instance: dict,
+    *,
+    ports: tuple[int, int] = (8100, 8111),
+) -> dict:
+    import ctypes
+    from ctypes import wintypes
+
+    WM_CLOSE = 0x0010
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PostMessageW.restype = wintypes.BOOL
+    user32.IsWindow.argtypes = [wintypes.HWND]
+    user32.IsWindow.restype = wintypes.BOOL
+
+    hwnd = int(instance.get("window_hwnd") or 0)
+    launcher_pid = int(instance.get("launcher_pid") or 0)
+    require(hwnd > 0 and user32.IsWindow(wintypes.HWND(hwnd)), f"桌面启动器未登记有效窗口句柄：{instance!r}")
+    require(launcher_pid > 0, f"桌面启动器未登记有效 PID：{instance!r}")
+    require(bool(user32.PostMessageW(wintypes.HWND(hwnd), WM_CLOSE, 0, 0)), "发送 WM_CLOSE 关窗消息失败。")
+
+    deadline = time.monotonic() + 25
+    while _pid_alive_windows(launcher_pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    require(not _pid_alive_windows(launcher_pid), f"关窗后桌面启动器进程（PID {launcher_pid}）未在时限内退出。")
+
+    port_deadline = time.monotonic() + 10
+    while time.monotonic() < port_deadline:
+        occupied = {p: sorted(listening_addresses(p)) for p in ports if listening_addresses(p)}
+        if not occupied:
+            break
+        time.sleep(0.1)
+    else:
+        raise RuntimeError(f"关窗后端口仍有残留监听：{occupied!r}")
+    require(not (data_dir / "desktop-instance.json").exists(), "关窗退出后单实例状态文件未清理。")
+    return {
+        "closed_hwnd": hwnd,
+        "launcher_pid": launcher_pid,
+        "mode": instance.get("mode"),
+        "released_ports": list(ports),
+        "listeners_after_close": {str(p): sorted(listening_addresses(p)) for p in ports},
+    }
+
+
+def run_desktop_entry_acceptance(args, gate: InstallationGate, output: Path) -> int:
+    """Verify the final preinstalled Windows ZIP offline via its real CableSimPro.cmd desktop entry."""
+    require(os.name == "nt", "Windows 桌面入口断网验收只能在 Windows 执行。")
+    for fixed_port in (8100, 8111):
+        require(not listening_addresses(fixed_port),
+                f"验收开始前端口 {fixed_port} 已被占用（{sorted(listening_addresses(fixed_port))}），拒绝混用已有监听。")
+
+    started = time.monotonic()
+    launcher_pid_to_cleanup = 0
+    try:
+        if not args.require_offline:
+            gate.result["offline"] = {"status": "云端无法验证", "reason": "此次运行没有启用操作系统禁网。"}
+        with TemporaryDirectory(prefix="cs-", dir=Path.home()) as directory:
+            temporary = Path(directory)
+            with gate.step("从最终预装 ZIP 解压到全新目录并校验预装清单"):
+                archive = args.archive.resolve()
+                root = extract_release(archive, temporary)
+                with archive.open("rb") as stream:
+                    gate.result["archive"] = {"name": archive.name, "sha256": file_digest(stream, "sha256").hexdigest()}
+                manifest = json.loads((root / "release-manifest.json").read_text("utf-8"))
+                require(isinstance(manifest.get("build_id"), str) and len(manifest["build_id"]) == 64
+                        and all(value in "0123456789abcdef" for value in manifest["build_id"]), "发行标识无效。")
+                require(manifest.get("preinstalled") is True, "Windows 桌面发行包未启用 --preinstall 预装模式。")
+                require(not (root / "wheelhouse").exists() and not any(k.startswith("wheelhouse/") for k in manifest["files"]),
+                        "预装桌面包不应再携带离线 pip wheelhouse。")
+                require((root / "CableSimPro.cmd").is_file() and (root / "install-shortcuts.cmd").is_file(),
+                        "预装桌面包缺少根目录桌面启动或快捷方式脚本。")
+                require((root / "seed/engineering.sqlite").is_file() and (root / "seed/engineering.seed.json").is_file(),
+                        "预装桌面包缺少构建期预生成的种子库。")
+                gate.result["build_id"] = manifest["build_id"]
+                gate.artifact("release-manifest.json", manifest)
+
+            environment = no_node_environment(temporary)
+            local_app_data = temporary / "LocalAppData"
+            data_dir = local_app_data / "CableSimPro"
+            environment["LOCALAPPDATA"] = str(local_app_data)
+            environment["CABLESIM_SUPPRESS_ERROR_MODAL"] = "1"
+            gate.base_url = "http://127.0.0.1:8100"
+
+            release_spec = importlib.util.spec_from_file_location("cablesim_bundle_release_support", root / "scripts/release_support.py")
+            release_support = importlib.util.module_from_spec(release_spec)
+            release_spec.loader.exec_module(release_support)
+
+            with gate.step("预装载荷路径满足 Windows 默认长度限制"):
+                payload_names = list(manifest["files"])
+                policy = release_support.windows_path_policy(root, root / "wheelhouse",
+                                                             long_paths_enabled=False, payload=payload_names)
+                gate.artifact("windows-default-paths.json", {
+                    "actual_registry_long_paths_enabled": release_support.windows_long_paths_enabled(),
+                    "extracted_app_dir": str(root),
+                    "user_data_dir": str(data_dir),
+                    "path_policy": policy,
+                    "registry_changed": False,
+                })
+
+            bundled_py = base_python(root)
+            bundled_pyw = root / "runtime/python/pythonw.exe"
+            bundled_node_exe = bundled_node(root)
+            require(bundled_pyw.is_file(), "预装桌面包缺少 runtime/python/pythonw.exe。")
+
+            tree_before = _snapshot_tree(root)
+            guard = (windows_firewall(temporary, bundled_py, gate,
+                                      additional_programs=(bundled_pyw, bundled_node_exe))
+                     if args.require_offline == "windows-firewall" else nullcontext())
+            with guard, PipProcessMonitor() as pip_monitor:
+                if args.require_offline:
+                    with gate.step("操作系统禁网及实际外网连接探测"):
+                        gate.result["offline"] = {"enforcement": args.require_offline, "probes": offline_probe()}
+
+                command = desktop_public_command(root)
+                gate.artifact("installation-command.json", {
+                    "argv": command,
+                    "desktop_entry": True,
+                    "node_available": False,
+                    "system_python_available": False,
+                    "cwd": str(root),
+                    "localappdata": str(local_app_data),
+                    "discovery": assert_no_system_interpreters(environment),
+                })
+
+                def wait_desktop_instance_ready(phase_label: str) -> dict:
+                    nonlocal launcher_pid_to_cleanup
+                    wrapper = subprocess.run(command, cwd=root, env=environment,
+                                             capture_output=True, text=True, encoding="utf-8",
+                                             errors="replace", timeout=30, check=False)
+                    require(wrapper.returncode == 0, f"{phase_label} 调用 CableSimPro.cmd 失败：{wrapper.stdout}{wrapper.stderr}")
+                    instance_file = data_dir / "desktop-instance.json"
+                    log_file = data_dir / "logs/desktop.log"
+                    deadline = time.monotonic() + gate.timeout
+                    active_instance: dict | None = None
+                    api_ready = False
+                    while time.monotonic() < deadline:
+                        pip_monitor.assert_clean()
+                        if instance_file.is_file():
+                            try:
+                                candidate = json.loads(instance_file.read_text("utf-8"))
+                            except (OSError, ValueError):
+                                candidate = None
+                            if isinstance(candidate, dict):
+                                pid_val = int(candidate.get("launcher_pid") or 0)
+                                if pid_val > 0:
+                                    launcher_pid_to_cleanup = pid_val
+                                if (candidate.get("mode") in {"edge_app", "browser_tray", "fallback_window"}
+                                        and int(candidate.get("window_hwnd") or 0) > 0):
+                                    active_instance = candidate
+                        if not api_ready:
+                            try:
+                                with gate.http.open(gate.base_url + "/api/health", timeout=1) as resp:
+                                    if json.load(resp).get("status") == "ok":
+                                        with gate.http.open(gate.base_url + "/api/workspaces", timeout=5) as ws_resp:
+                                            if ws_resp.status == 200 and isinstance(json.load(ws_resp), list):
+                                                api_ready = True
+                            except (HTTPError, URLError, TimeoutError, OSError, ValueError):
+                                pass
+                        if active_instance is not None and api_ready:
+                            return active_instance
+                        if launcher_pid_to_cleanup and not _pid_alive_windows(launcher_pid_to_cleanup) and not instance_file.is_file():
+                            tail = log_file.read_text("utf-8", errors="replace")[-3000:] if log_file.is_file() else ""
+                            raise RuntimeError(f"{phase_label} 桌面启动器提前退出：{tail}")
+                        time.sleep(0.15)
+                    tail = log_file.read_text("utf-8", errors="replace")[-3000:] if log_file.is_file() else ""
+                    raise RuntimeError(f"{phase_label} 超过等待时限（api_ready={api_ready}, instance={active_instance}）：{tail}")
+
+                with gate.step("桌面入口 CableSimPro.cmd 断网首启：零 pip 子进程、预置种子库加载"):
+                    first_instance = wait_desktop_instance_ready("断网首启")
+                    pip_monitor.assert_clean()
+                    require(not (data_dir / "programs").exists() and not (root / ".venv").exists(),
+                            "桌面预装包首启不应创建 programs/ 离线副本或 .venv。")
+                    require((data_dir / "engineering.sqlite").is_file() and (data_dir / "engineering.seed.json").is_file(),
+                            "用户数据目录未加载预置种子数据库。")
+                    desktop_log = data_dir / "logs/desktop.log"
+                    log_text = desktop_log.read_text("utf-8", errors="replace") if desktop_log.is_file() else ""
+                    require("已加载预置发布工程示例" in log_text, "desktop.log 未记录预置种子库加载完成。")
+                    require("install_release" not in log_text and "pip install" not in log_text.lower(),
+                            "desktop.log 出现了离线安装或 pip 记录。")
+                    receipt_path = data_dir / "installations" / (manifest["build_id"] + ".json")
+                    require(receipt_path.is_file(), "首启未写入完整载荷校验收据。")
+                    receipt = json.loads(receipt_path.read_text("utf-8"))
+                    require(receipt.get("in_place") is True and receipt.get("preinstalled") is True
+                            and receipt.get("complete_payload_verified") is True,
+                            "首启收据内容不符合预装完整载荷契约：" + json.dumps(receipt, ensure_ascii=False))
+                    gate.artifact("installation-receipt.json", receipt)
+                    gate.artifact("desktop-first-instance.json", first_instance)
+                    gate.artifact("python-runtime-verification.json", preinstalled_runtime_identity(root, environment))
+                    release = gate.api("GET", "/api/release-info")
+                    require(release["build_id"] == manifest["build_id"], "健康服务不是刚解压的发行版本。")
+                    gate.artifact("running-release.json", release)
+                    if args.require_offline:
+                        gate.result["offline"]["installed_after_start_probes"] = installed_offline_probe(bundled_py, environment)
+
+                gate.frontend_assets(manifest)
+                gate.result["agent"] = verify_agent(gate, agent_port=8111, manifest=manifest,
+                                                    log=data_dir / "logs/desktop.log", data_dir=data_dir)
+                gate.result["agent"]["node"] = {
+                    "executable": str(bundled_node_exe),
+                    "system_node_on_path": False,
+                    "runtime": manifest["node_runtime"]["version"],
+                }
+                gate.exports()
+                pip_monitor.assert_clean()
+                if args.require_offline:
+                    gate.result["offline"]["after_export_probes"] = offline_probe()
+                    gate.result["offline"]["installed_after_export_probes"] = installed_offline_probe(bundled_py, environment)
+
+                with gate.step("发送 WM_CLOSE 关闭桌面窗口并断言 8100/8111 监听全部释放与解压目录零写入"):
+                    close_report = _close_desktop_window_and_verify_reaped(gate, data_dir, first_instance, ports=(8100, 8111))
+                    launcher_pid_to_cleanup = 0
+                    tree_after = _snapshot_tree(root)
+                    require(tree_after == tree_before, "首启与运行期间修改了解压安装目录文件。")
+                    gate.artifact("desktop-close-verification.json", {**close_report, "install_dir_untouched": True})
+
+                with gate.step("桌面入口热启动并再次关窗释放 8100/8111"):
+                    warm_t0 = time.perf_counter()
+                    second_instance = wait_desktop_instance_ready("热启动")
+                    warm_elapsed_s = round(time.perf_counter() - warm_t0, 3)
+                    workspaces_after = gate.api("GET", "/api/workspaces")
+                    require(len(workspaces_after) >= 2, "热启动后已有工程库未能正常读取。")
+                    warm_close = _close_desktop_window_and_verify_reaped(gate, data_dir, second_instance, ports=(8100, 8111))
+                    launcher_pid_to_cleanup = 0
+                    pip_monitor.assert_clean()
+                    gate.artifact("desktop-warm-restart.json", {
+                        "warm_ready_elapsed_s": warm_elapsed_s,
+                        "instance": second_instance,
+                        "close": warm_close,
+                        "observed_python_processes": pip_monitor.observed_python_commands,
+                    })
+                    if (data_dir / "logs/desktop.log").is_file():
+                        gate.artifact("desktop.log", (data_dir / "logs/desktop.log").read_bytes())
+
+        gate.result["status"] = "passed"
+    except Exception as error:
+        gate.result.update(status="failed", error=str(error), error_type=type(error).__name__)
+    finally:
+        if launcher_pid_to_cleanup and _pid_alive_windows(launcher_pid_to_cleanup):
+            subprocess.run(["taskkill", "/PID", str(launcher_pid_to_cleanup), "/T", "/F"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        gate.result["elapsed_s"] = round(time.monotonic() - started, 3)
+        (output / "result.json").write_text(json.dumps(gate.result, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps({"status": gate.result["status"], "report": str(output / "result.json"),
+                      "error": gate.result.get("error")}, ensure_ascii=False), flush=True)
+    return 0 if gate.result["status"] == "passed" else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -717,6 +1130,8 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True, help="New evidence directory; no generated files are committed.")
     parser.add_argument("--timeout-seconds", type=int, default=900)
     parser.add_argument("--require-offline", choices=("linux-network-namespace", "windows-firewall"))
+    parser.add_argument("--desktop-entry", action="store_true",
+                        help="Verify preinstalled Windows archive via CableSimPro.cmd desktop launcher, zero pip, and WM_CLOSE port reaping.")
     args = parser.parse_args()
     require(args.timeout_seconds > 0, "等待时限须为正数。")
     output = args.output.resolve()
@@ -725,6 +1140,8 @@ def main() -> int:
     if args.windows_firewall_preflight:
         return firewall_preflight(output, args.timeout_seconds)
     gate = InstallationGate(output, args.timeout_seconds)
+    if args.desktop_entry:
+        return run_desktop_entry_acceptance(args, gate, output)
     process = None
     started = time.monotonic()
     try:

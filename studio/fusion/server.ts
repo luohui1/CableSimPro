@@ -3,6 +3,7 @@
 // conversation page is the same page, and it listens on the loopback only: the browser reaches it through the platform, never directly.
 import { EventEmitter } from 'node:events';
 import { timingSafeEqual } from 'node:crypto';
+import { closeSync, writeFileSync, writeSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,7 +41,7 @@ function send(response: ServerResponse, status: number, value: unknown): void {
   response.end(JSON.stringify(value));
 }
 
-export function createSidecar(options: { backendUrl: string; token: string; home: string; port: number; runtime?: ModelConfig }): Sidecar {
+export function createSidecar(options: { backendUrl: string; token: string; home: string; port: number; launchNonce?: string; runtime?: ModelConfig }): Sidecar {
   const events = new EventEmitter();
   const backend = new Backend(options.backendUrl, options.token);
   const agent = new FusionAgent({ home: options.home, backend, emit: event => events.emit('event', event), runtime: options.runtime });
@@ -50,6 +51,10 @@ export function createSidecar(options: { backendUrl: string; token: string; home
     const method = request.method ?? 'GET';
     // A page from another site must not reach this through a name that points at the loopback, nor drive it.
     if (!hosts.has(String(request.headers.host))) throw new StudioError({ code: 'HOST_REFUSED', message: '只接受本机地址。' }, 403);
+    const [head, id, section, item] = path;
+    if (options.launchNonce && method === 'GET' && head === 'ready' && !id) {
+      return send(response, 200, { status: 'ready', nonce: options.launchNonce });
+    }
     const received = Buffer.from(String(request.headers.authorization ?? ''));
     const expected = Buffer.from('Bearer ' + options.token);
     if (!options.token || received.length !== expected.length || !timingSafeEqual(received, expected)) {
@@ -59,7 +64,6 @@ export function createSidecar(options: { backendUrl: string; token: string; home
       const origin = request.headers.origin;
       if (origin && new URL(origin).host !== request.headers.host) throw new StudioError({ code: 'ORIGIN_REFUSED', message: '拒绝来自其他站点的请求。' }, 403);
     }
-    const [head, id, section, item] = path;
     if (method === 'GET' && head === 'status') return send(response, 200, { agent: await agent.status(), home: '' });
     if (method === 'GET' && head === 'events') {
       response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive' });
@@ -137,8 +141,28 @@ if (import.meta.main) {
   const port = Number(process.env.FUSION_PORT ?? 8111);
   const home = process.env.FUSION_HOME ?? join(REPO, '.data', 'agent-fusion');
   const backendUrl = process.env.FUSION_BACKEND_URL ?? 'http://127.0.0.1:8100';
-  const sidecar = createSidecar({ backendUrl, token, home, port });
+  const launchNonce = process.env.FUSION_LAUNCH_NONCE?.trim() || undefined;
+  const readyPipe = process.env.FUSION_READY_PIPE?.trim() || undefined;
+  const readyFd = process.env.FUSION_READY_FD?.trim() || undefined;
+  const sidecar = createSidecar({ backendUrl, token, home, port, launchNonce });
   sidecar.server.listen(port, '127.0.0.1', async () => {
+    if (launchNonce && (readyPipe || readyFd)) {
+      const report = JSON.stringify({ service: 'agent', nonce: launchNonce, pid: process.pid, port }) + '\n';
+      try {
+        if (readyPipe) {
+          writeFileSync(readyPipe, report, 'utf-8');
+        } else if (readyFd) {
+          const fd = Number(readyFd);
+          if (Number.isInteger(fd) && fd >= 3) {
+            writeSync(fd, report, undefined, 'utf-8');
+            closeSync(fd);
+          }
+        }
+      } catch (error) {
+        console.error('未能通过启动管道回报边车身份：' + String((error as Error)?.message ?? error));
+        process.exit(1);
+      }
+    }
     const status = await sidecar.agent.status();
     console.log(`Agent 边车  http://127.0.0.1:${port}/  老平台 ${backendUrl}`);
     console.log(`对话目录    ${home}`);

@@ -4,13 +4,14 @@ Responsibilities:
 - Enforce a single-instance lock per user data directory (%LOCALAPPDATA%\\CableSimPro);
   repeated double-clicks focus the running window instead of starting another server.
 - Immediately show a native borderless tkinter logo splash using design/brand/ assets.
-- Supervise scripts/run_release.py (ports 8100 + 8111 Agent sidecar) inside a
-  kill-on-close Windows Job Object with zero visible console windows.
-- Open an isolated Microsoft Edge --app window (--user-data-dir inside user data);
-  fall back to the default browser plus a native Windows system-tray exit icon when
-  Microsoft Edge is unavailable.
-- Monitor the window/browser lifecycle and reap the entire process tree via Job Object
-  when closed so ports 8100 and 8111 leave zero residual listeners.
+- Atomically assign scripts/run_release.py (ports 8100 + 8111 Agent sidecar) and
+  Microsoft Edge (--app with isolated --user-data-dir) into dedicated kill-on-close
+  Windows Job Objects during CreateProcessW via PROC_THREAD_ATTRIBUTE_JOB_LIST.
+- Degrade cleanly when Edge is absent, fails to launch, or times out creating a window:
+  open the default browser, verify browser and system-tray registration results, show
+  the local URL and exit instructions, and retain a visible Exit control window if tray
+  registration or browser launch fails.
+- Reap the entire process tree when closed so ports 8100 and 8111 leave zero listeners.
 """
 from __future__ import annotations
 
@@ -25,7 +26,6 @@ from pathlib import Path
 import queue
 import re
 import shutil
-import socket
 import struct
 import subprocess
 import sys
@@ -35,6 +35,7 @@ import webbrowser
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.release_support import (
+    MANIFEST,
     ROOT,
     atomic_json,
     config,
@@ -49,25 +50,40 @@ APP_SUBTITLE = "电缆型号与载流量工作台"
 ERROR_ALREADY_EXISTS = 183
 WAIT_OBJECT_0 = 0
 WAIT_TIMEOUT = 0x00000102
-PROCESS_TERMINATE = 0x0001
-PROCESS_SET_QUOTA = 0x0100
-SYNCHRONIZE = 0x00100000
 EVENT_MODIFY_STATE = 0x0002
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 JOB_OBJECT_INFO_BASIC_ACCOUNTING = 1
 JOB_OBJECT_INFO_BASIC_PROCESS_ID_LIST = 3
 JOB_OBJECT_INFO_EXTENDED_LIMIT = 9
 
+PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002
+PROC_THREAD_ATTRIBUTE_JOB_LIST = 0x0002000D
+STARTF_USESTDHANDLES = 0x00000100
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+CREATE_UNICODE_ENVIRONMENT = 0x00000400
+EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+CREATE_NO_WINDOW = 0x08000000
+
 SW_SHOW = 5
 SW_RESTORE = 9
 GW_OWNER = 4
+GA_ROOT = 2
 ASFW_ANY = 0xFFFFFFFF
 MB_OK = 0x00000000
 MB_ICONERROR = 0x00000010
 
+WS_OVERLAPPED = 0x00000000
+WS_CAPTION = 0x00C00000
+WS_SYSMENU = 0x00080000
+WS_MINIMIZEBOX = 0x00020000
+WS_VISIBLE = 0x10000000
+WS_CHILD = 0x40000000
+WS_TABSTOP = 0x00010000
+BS_DEFPUSHBUTTON = 0x00000001
+
+WM_CREATE = 0x0001
 WM_DESTROY = 0x0002
 WM_CLOSE = 0x0010
-WM_QUIT = 0x0012
 WM_COMMAND = 0x0111
 WM_TIMER = 0x0113
 WM_LBUTTONDBLCLK = 0x0203
@@ -77,11 +93,12 @@ WM_APP = 0x8000
 WM_TRAYICON = WM_APP + 41
 
 NIM_ADD = 0x00000000
-NIM_MODIFY = 0x00000001
 NIM_DELETE = 0x00000002
 NIF_MESSAGE = 0x00000001
 NIF_ICON = 0x00000002
 NIF_TIP = 0x00000004
+NIF_INFO = 0x00000010
+NIIF_INFO = 0x00000001
 IMAGE_ICON = 1
 LR_LOADFROMFILE = 0x00000010
 LR_DEFAULTSIZE = 0x00000040
@@ -202,43 +219,107 @@ def find_edge_executable() -> Path | None:
     return Path(found) if found else None
 
 
+def open_default_browser(url: str) -> bool:
+    """Open URL in the user's default browser and report whether launch succeeded."""
+    if os.environ.get("CABLESIM_DISABLE_DEFAULT_BROWSER") == "1":
+        return False
+    if os.name == "nt" and hasattr(os, "startfile"):
+        try:
+            os.startfile(url)  # type: ignore[attr-defined]
+            return True
+        except OSError:
+            pass
+    try:
+        return bool(webbrowser.open(url))
+    except Exception:
+        return False
+
+
+def append_log_safe(log_path: Path, line: str) -> None:
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8", errors="replace") as stream:
+            stream.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {line.rstrip()}\n")
+    except OSError:
+        pass
+
+
 if os.name == "nt":
     LRESULT = ctypes.c_ssize_t
     ULONG_PTR = ctypes.c_size_t
     WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
     WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
-    class BasicLimits(ctypes.Structure):
-        _fields_ = [
-            ("process_time", ctypes.c_longlong),
-            ("job_time", ctypes.c_longlong),
-            ("flags", wintypes.DWORD),
-            ("minimum_working_set", ctypes.c_size_t),
-            ("maximum_working_set", ctypes.c_size_t),
-            ("active_process_limit", wintypes.DWORD),
-            ("affinity", ctypes.c_size_t),
-            ("priority", wintypes.DWORD),
-            ("scheduling", wintypes.DWORD),
-        ]
+    try:
+        # Reuse backend/plugin_host/process.py's PROC_THREAD_ATTRIBUTE_JOB_LIST structs directly
+        # whenever backend dependencies are installed, without modifying sealed plugin_host files.
+        from backend.plugin_host.process import (
+            Accounting as BasicAccounting,
+            ExtendedLimits,
+            ExtendedStartup,
+            ProcessInfo,
+            StartupInfo,
+            checked as _checked_win32,
+            kernel_api as _plugin_host_kernel_api,
+        )
+    except Exception:
+        class BasicLimits(ctypes.Structure):
+            _fields_ = [
+                ("process_time", ctypes.c_longlong),
+                ("job_time", ctypes.c_longlong),
+                ("flags", wintypes.DWORD),
+                ("minimum_working_set", ctypes.c_size_t),
+                ("maximum_working_set", ctypes.c_size_t),
+                ("active_process_limit", wintypes.DWORD),
+                ("affinity", ctypes.c_size_t),
+                ("priority", wintypes.DWORD),
+                ("scheduling", wintypes.DWORD),
+            ]
 
-    class ExtendedLimits(ctypes.Structure):
-        _fields_ = [
-            ("basic", BasicLimits),
-            ("io_counters", ctypes.c_ulonglong * 6),
-            ("process_memory", ctypes.c_size_t),
-            ("job_memory", ctypes.c_size_t),
-            ("peak_process_memory", ctypes.c_size_t),
-            ("peak_job_memory", ctypes.c_size_t),
-        ]
+        class ExtendedLimits(ctypes.Structure):
+            _fields_ = [
+                ("basic", BasicLimits),
+                ("io_counters", ctypes.c_ulonglong * 6),
+                ("process_memory", ctypes.c_size_t),
+                ("job_memory", ctypes.c_size_t),
+                ("peak_process_memory", ctypes.c_size_t),
+                ("peak_job_memory", ctypes.c_size_t),
+            ]
 
-    class BasicAccounting(ctypes.Structure):
-        _fields_ = [
-            ("times", ctypes.c_longlong * 4),
-            ("page_faults", wintypes.DWORD),
-            ("total_processes", wintypes.DWORD),
-            ("active_processes", wintypes.DWORD),
-            ("terminated_processes", wintypes.DWORD),
-        ]
+        class BasicAccounting(ctypes.Structure):
+            _fields_ = [
+                ("times", ctypes.c_longlong * 4),
+                ("page_faults", wintypes.DWORD),
+                ("total_processes", wintypes.DWORD),
+                ("active_processes", wintypes.DWORD),
+                ("terminated_processes", wintypes.DWORD),
+            ]
+
+        class StartupInfo(ctypes.Structure):
+            _fields_ = [
+                ("size", wintypes.DWORD), ("reserved", wintypes.LPWSTR), ("desktop", wintypes.LPWSTR),
+                ("title", wintypes.LPWSTR), ("x", wintypes.DWORD), ("y", wintypes.DWORD),
+                ("width", wintypes.DWORD), ("height", wintypes.DWORD), ("x_chars", wintypes.DWORD),
+                ("y_chars", wintypes.DWORD), ("fill", wintypes.DWORD), ("flags", wintypes.DWORD),
+                ("show", wintypes.WORD), ("reserved_size", wintypes.WORD), ("reserved_data", ctypes.c_void_p),
+                ("stdin", wintypes.HANDLE), ("stdout", wintypes.HANDLE), ("stderr", wintypes.HANDLE),
+            ]
+
+        class ExtendedStartup(ctypes.Structure):
+            _fields_ = [("info", StartupInfo), ("attributes", ctypes.c_void_p)]
+
+        class ProcessInfo(ctypes.Structure):
+            _fields_ = [
+                ("process", wintypes.HANDLE), ("thread", wintypes.HANDLE),
+                ("pid", wintypes.DWORD), ("tid", wintypes.DWORD),
+            ]
+
+        def _checked_win32(value):
+            if not value:
+                raise ctypes.WinError(ctypes.get_last_error())
+            return value
+
+        _plugin_host_kernel_api = None
 
     class WNDCLASSEXW(ctypes.Structure):
         _fields_ = [
@@ -274,7 +355,7 @@ if os.name == "nt":
         ]
 
     def _kernel32():
-        api = ctypes.WinDLL("kernel32", use_last_error=True)
+        api = _plugin_host_kernel_api() if _plugin_host_kernel_api is not None else ctypes.WinDLL("kernel32", use_last_error=True)
         signatures = {
             "CreateJobObjectW": ([ctypes.c_void_p, wintypes.LPCWSTR], wintypes.HANDLE),
             "SetInformationJobObject": ([wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD], wintypes.BOOL),
@@ -284,12 +365,30 @@ if os.name == "nt":
             ),
             "AssignProcessToJobObject": ([wintypes.HANDLE, wintypes.HANDLE], wintypes.BOOL),
             "TerminateJobObject": ([wintypes.HANDLE, wintypes.UINT], wintypes.BOOL),
+            "TerminateProcess": ([wintypes.HANDLE, wintypes.UINT], wintypes.BOOL),
+            "InitializeProcThreadAttributeList": (
+                [ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.c_size_t)],
+                wintypes.BOOL,
+            ),
+            "UpdateProcThreadAttribute": (
+                [ctypes.c_void_p, wintypes.DWORD, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p],
+                wintypes.BOOL,
+            ),
+            "DeleteProcThreadAttributeList": ([ctypes.c_void_p], None),
+            "CreateProcessW": (
+                [
+                    wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p, ctypes.c_void_p, wintypes.BOOL,
+                    wintypes.DWORD, ctypes.c_void_p, wintypes.LPCWSTR,
+                    ctypes.POINTER(ExtendedStartup), ctypes.POINTER(ProcessInfo),
+                ],
+                wintypes.BOOL,
+            ),
             "CreateMutexW": ([ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR], wintypes.HANDLE),
             "CreateEventW": ([ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR], wintypes.HANDLE),
             "OpenEventW": ([wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR], wintypes.HANDLE),
             "SetEvent": ([wintypes.HANDLE], wintypes.BOOL),
             "WaitForSingleObject": ([wintypes.HANDLE, wintypes.DWORD], wintypes.DWORD),
-            "OpenProcess": ([wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE),
+            "GetExitCodeProcess": ([wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)], wintypes.BOOL),
             "GetModuleHandleW": ([wintypes.LPCWSTR], wintypes.HMODULE),
             "CloseHandle": ([wintypes.HANDLE], wintypes.BOOL),
         }
@@ -309,6 +408,7 @@ if os.name == "nt":
             "SetForegroundWindow": ([wintypes.HWND], wintypes.BOOL),
             "BringWindowToTop": ([wintypes.HWND], wintypes.BOOL),
             "GetWindow": ([wintypes.HWND, wintypes.UINT], wintypes.HWND),
+            "GetAncestor": ([wintypes.HWND, wintypes.UINT], wintypes.HWND),
             "EnumWindows": ([WNDENUMPROC, wintypes.LPARAM], wintypes.BOOL),
             "GetWindowThreadProcessId": ([wintypes.HWND, ctypes.POINTER(wintypes.DWORD)], wintypes.DWORD),
             "MessageBoxW": ([wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT], ctypes.c_int),
@@ -316,18 +416,9 @@ if os.name == "nt":
             "UnregisterClassW": ([wintypes.LPCWSTR, wintypes.HINSTANCE], wintypes.BOOL),
             "CreateWindowExW": (
                 [
-                    wintypes.DWORD,
-                    wintypes.LPCWSTR,
-                    wintypes.LPCWSTR,
-                    wintypes.DWORD,
-                    ctypes.c_int,
-                    ctypes.c_int,
-                    ctypes.c_int,
-                    ctypes.c_int,
-                    wintypes.HWND,
-                    wintypes.HMENU,
-                    wintypes.HINSTANCE,
-                    wintypes.LPVOID,
+                    wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                    wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
                 ],
                 wintypes.HWND,
             ),
@@ -382,38 +473,273 @@ def enable_hidpi() -> None:
 
 
 def show_error_dialog(message: str) -> None:
-    if os.name == "nt":
+    if os.name == "nt" and os.environ.get("CABLESIM_SUPPRESS_ERROR_MODAL") != "1":
         _user32().MessageBoxW(None, message, APP_TITLE + " 启动失败", MB_OK | MB_ICONERROR)
     else:
         print(APP_TITLE + " 启动失败：" + message, file=sys.stderr, flush=True)
 
 
+def top_level_tk_hwnd(widget) -> int:
+    try:
+        inner = int(widget.winfo_id())
+    except Exception:
+        return 0
+    if os.name == "nt" and inner:
+        root = int(_user32().GetAncestor(wintypes.HWND(inner), GA_ROOT) or 0)
+        return root or inner
+    return inner
+
+
+class JobProcess:
+    """Popen-compatible process wrapper created atomically inside a Windows Job Object."""
+
+    def __init__(self, api, process_handle, pid: int, *, stdin=None, stdout=None) -> None:
+        self._api = api
+        self._handle = process_handle
+        self.pid = pid
+        self.stdin = stdin
+        self.stdout = stdout
+        self.returncode: int | None = None
+
+    def poll(self) -> int | None:
+        if self.returncode is not None:
+            return self.returncode
+        if not self._handle:
+            self.returncode = 0
+            return 0
+        wait = self._api.WaitForSingleObject(self._handle, 0)
+        if wait == WAIT_TIMEOUT:
+            return None
+        code = wintypes.DWORD(0)
+        if self._api.GetExitCodeProcess(self._handle, ctypes.byref(code)):
+            self.returncode = int(code.value)
+        else:
+            self.returncode = 1
+        self.close_handle()
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        if self.returncode is not None:
+            return self.returncode
+        if not self._handle:
+            self.returncode = 0
+            return 0
+        ms = 0xFFFFFFFF if timeout is None else max(0, int(timeout * 1000))
+        wait = self._api.WaitForSingleObject(self._handle, ms)
+        if wait == WAIT_TIMEOUT:
+            raise subprocess.TimeoutExpired(cmd=f"pid={self.pid}", timeout=timeout or 0)
+        code = wintypes.DWORD(0)
+        if self._api.GetExitCodeProcess(self._handle, ctypes.byref(code)):
+            self.returncode = int(code.value)
+        else:
+            self.returncode = 1
+        self.close_handle()
+        return self.returncode
+
+    def kill(self) -> None:
+        if self._handle and self.returncode is None:
+            self._api.TerminateProcess(self._handle, 1)
+
+    def close_handle(self) -> None:
+        if self._handle:
+            handle, self._handle = self._handle, None
+            self._api.CloseHandle(handle)
+
+    def __del__(self) -> None:
+        try:
+            self.close_handle()
+        except Exception:
+            pass
+
+
 class WindowsJobTree:
-    """Kill-on-close anonymous Windows Job Object owning an entire child tree."""
+    """Kill-on-close anonymous Windows Job Object with atomic CreateProcessW assignment."""
 
     def __init__(self) -> None:
         self._api = _kernel32() if os.name == "nt" else None
         self.handle = None
-        if self._api is not None:
-            job = self._api.CreateJobObjectW(None, None)
-            if not job:
-                raise ctypes.WinError(ctypes.get_last_error())
-            limits = ExtendedLimits()
-            limits.basic.flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            if not self._api.SetInformationJobObject(
-                job, JOB_OBJECT_INFO_EXTENDED_LIMIT, ctypes.byref(limits), ctypes.sizeof(limits)
-            ):
-                self._api.CloseHandle(job)
-                raise ctypes.WinError(ctypes.get_last_error())
-            self.handle = job
+        self._allocate()
 
-    def assign(self, process: subprocess.Popen) -> None:
-        if self._api is None or not self.handle:
+    def _allocate(self) -> None:
+        if self._api is None or self.handle:
+            return
+        job = self._api.CreateJobObjectW(None, None)
+        if not job:
+            raise ctypes.WinError(ctypes.get_last_error())
+        limits = ExtendedLimits()
+        limits.basic.flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not self._api.SetInformationJobObject(
+            job, JOB_OBJECT_INFO_EXTENDED_LIMIT, ctypes.byref(limits), ctypes.sizeof(limits)
+        ):
+            self._api.CloseHandle(job)
+            raise ctypes.WinError(ctypes.get_last_error())
+        self.handle = job
+
+    def spawn(
+        self,
+        command: list[str],
+        *,
+        cwd: Path,
+        env: dict[str, str] | None = None,
+        pipe_stdio: bool = False,
+        no_window: bool = False,
+    ) -> JobProcess | subprocess.Popen:
+        """Launch a child process atomically inside this Job Object via PROC_THREAD_ATTRIBUTE_JOB_LIST."""
+        if self._api is None:
+            if pipe_stdio:
+                return subprocess.Popen(
+                    command, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1,
+                )
+            return subprocess.Popen(command, cwd=cwd, env=env)
+
+        import msvcrt
+
+        self._allocate()
+        assert self.handle is not None
+
+        stdin_r = stdin_w = out_r = out_w = None
+        stdin_stream = stdout_stream = None
+        attributes = None
+        initialized = False
+        process_info = ProcessInfo()
+        handed_off = False
+        try:
+            attr_count = 2 if pipe_stdio else 1
+            size = ctypes.c_size_t()
+            self._api.InitializeProcThreadAttributeList(None, attr_count, 0, ctypes.byref(size))
+            attributes = ctypes.create_string_buffer(size.value)
+            _checked_win32(self._api.InitializeProcThreadAttributeList(attributes, attr_count, 0, ctypes.byref(size)))
+            initialized = True
+
+            jobs = (wintypes.HANDLE * 1)(self.handle)
+            handle_array = None
+            _checked_win32(self._api.UpdateProcThreadAttribute(
+                attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, jobs, ctypes.sizeof(jobs), None, None
+            ))
+
+            startup = ExtendedStartup()
+            startup.info.size = ctypes.sizeof(startup)
+            startup.attributes = ctypes.cast(attributes, ctypes.c_void_p)
+            inherit_handles = False
+
+            if pipe_stdio:
+                stdin_r, stdin_w = os.pipe()
+                out_r, out_w = os.pipe()
+                os.set_inheritable(stdin_w, False)
+                os.set_inheritable(out_r, False)
+                raw_stdin = msvcrt.get_osfhandle(stdin_r)
+                raw_out = msvcrt.get_osfhandle(out_w)
+                os.set_handle_inheritable(raw_stdin, True)
+                os.set_handle_inheritable(raw_out, True)
+
+                h_stdin = wintypes.HANDLE(raw_stdin)
+                h_out = wintypes.HANDLE(raw_out)
+                unique_raw = list(dict.fromkeys([int(raw_stdin), int(raw_out)]))
+                handle_array = (wintypes.HANDLE * len(unique_raw))(*(wintypes.HANDLE(v) for v in unique_raw))
+                _checked_win32(self._api.UpdateProcThreadAttribute(
+                    attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                    handle_array, ctypes.sizeof(handle_array), None, None,
+                ))
+                startup.info.flags = STARTF_USESTDHANDLES
+                startup.info.stdin = h_stdin
+                startup.info.stdout = h_out
+                startup.info.stderr = h_out
+                inherit_handles = True
+
+            exe_path = str(command[0]) if Path(command[0]).is_file() else None
+            cmdline = ctypes.create_unicode_buffer(subprocess.list2cmdline([str(c) for c in command]))
+            flags = EXTENDED_STARTUPINFO_PRESENT
+            env_buffer = None
+            if env is not None:
+                flags |= CREATE_UNICODE_ENVIRONMENT
+                clean_items = [(str(k), str(v)) for k, v in env.items() if k and "\0" not in str(k) and "\0" not in str(v)]
+                env_block = "\0".join(f"{k}={v}" for k, v in sorted(clean_items, key=lambda item: item[0].upper())) + "\0\0"
+                env_buffer = ctypes.create_unicode_buffer(env_block)
+            if no_window:
+                flags |= CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+
+            _checked_win32(self._api.CreateProcessW(
+                exe_path,
+                cmdline,
+                None,
+                None,
+                inherit_handles,
+                flags,
+                env_buffer,
+                str(cwd),
+                ctypes.byref(startup),
+                ctypes.byref(process_info),
+            ))
+            if process_info.thread:
+                self._api.CloseHandle(process_info.thread)
+                process_info.thread = None
+
+            if pipe_stdio:
+                os.close(stdin_r)
+                stdin_r = None
+                os.close(out_w)
+                out_w = None
+                stdin_stream = os.fdopen(stdin_w, "w", encoding="utf-8", errors="replace")
+                stdin_w = None
+                stdout_stream = os.fdopen(out_r, "r", encoding="utf-8", errors="replace", buffering=1)
+                out_r = None
+
+            wrapper = JobProcess(
+                self._api,
+                process_info.process,
+                int(process_info.pid),
+                stdin=stdin_stream,
+                stdout=stdout_stream,
+            )
+            handed_off = True
+            return wrapper
+        finally:
+            if not handed_off:
+                if process_info.thread:
+                    self._api.CloseHandle(process_info.thread)
+                if process_info.process:
+                    self._api.TerminateProcess(process_info.process, 1)
+                    self._api.WaitForSingleObject(process_info.process, 3000)
+                    self._api.CloseHandle(process_info.process)
+                for stream in (stdin_stream, stdout_stream):
+                    if stream is not None:
+                        try:
+                            stream.close()
+                        except OSError:
+                            pass
+                for fd in (stdin_r, stdin_w, out_r, out_w):
+                    if fd is not None:
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
+            if initialized and attributes is not None:
+                self._api.DeleteProcThreadAttributeList(attributes)
+
+    def assign(self, process: subprocess.Popen | JobProcess) -> None:
+        """Assign an existing process; reliably reap the process tree if assignment fails."""
+        if self._api is None or not self.handle or isinstance(process, JobProcess):
             return
         proc_handle = wintypes.HANDLE(int(process._handle))
         if not self._api.AssignProcessToJobObject(self.handle, proc_handle):
+            err = ctypes.get_last_error()
             if process.poll() is None:
-                raise ctypes.WinError(ctypes.get_last_error())
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+                subprocess.run(
+                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+                raise ctypes.WinError(err)
 
     def active_count(self) -> int:
         if self._api is None or not self.handle:
@@ -436,7 +762,6 @@ class WindowsJobTree:
                 self.handle, JOB_OBJECT_INFO_BASIC_PROCESS_ID_LIST, buffer, raw_size, None
             ):
                 assigned, returned = struct.unpack_from("<II", buffer.raw, 0)
-                # JOBOBJECT_BASIC_PROCESS_ID_LIST: 2 DWORDs (8 bytes), followed by ULONG_PTR array.
                 fmt = f"<{returned}{'Q' if ctypes.sizeof(ULONG_PTR) == 8 else 'I'}"
                 values = struct.unpack_from(fmt, buffer.raw, 8)
                 if assigned <= returned:
@@ -510,7 +835,7 @@ def focus_hwnd(hwnd: int) -> bool:
 
 
 class SingleInstanceGuard:
-    """Named Win32 Mutex + Focus Event + instance metadata file per user data_dir."""
+    """Named Win32 Focus Event + Mutex + instance metadata file per user data_dir."""
 
     def __init__(self, data_dir: Path) -> None:
         self.data_dir = data_dir
@@ -528,20 +853,29 @@ class SingleInstanceGuard:
         if self._api is None:
             self.is_primary = True
             return True
+        # Create/open the named focus event BEFORE the mutex so a rapid second click
+        # immediately after mutex creation never misses the event object.
+        event = self._api.CreateEventW(None, False, False, self.event_name)
+        if not event:
+            raise ctypes.WinError(ctypes.get_last_error())
         mutex = self._api.CreateMutexW(None, False, self.mutex_name)
         err = ctypes.get_last_error()
         if not mutex:
+            self._api.CloseHandle(event)
             raise ctypes.WinError(err)
         if err == ERROR_ALREADY_EXISTS:
             self._api.CloseHandle(mutex)
-            self._focus_running_instance()
+            try:
+                self._focus_running_instance(event)
+            finally:
+                self._api.CloseHandle(event)
             return False
         self.mutex = mutex
-        self.focus_event = self._api.CreateEventW(None, False, False, self.event_name)
+        self.focus_event = event
         self.is_primary = True
         return True
 
-    def _focus_running_instance(self) -> None:
+    def _focus_running_instance(self, event_handle=None) -> None:
         user = _user32()
         user.AllowSetForegroundWindow(ASFW_ANY)
         record = {}
@@ -561,12 +895,15 @@ class SingleInstanceGuard:
             candidates = find_visible_windows_for_pids({int(record["browser_pid"])})
             if candidates:
                 focused = focus_hwnd(candidates[0])
-        event = self._api.OpenEventW(EVENT_MODIFY_STATE, False, self.event_name)
-        if event:
+        if event_handle:
+            self._api.SetEvent(event_handle)
+            return
+        opened = self._api.CreateEventW(None, False, False, self.event_name)
+        if opened:
             try:
-                self._api.SetEvent(event)
+                self._api.SetEvent(opened)
             finally:
-                self._api.CloseHandle(event)
+                self._api.CloseHandle(opened)
 
     def publish(self, **fields) -> None:
         if not self.is_primary:
@@ -583,7 +920,10 @@ class SingleInstanceGuard:
 
     def close(self) -> None:
         if self.is_primary:
-            self.state_file.unlink(missing_ok=True)
+            try:
+                self.state_file.unlink(missing_ok=True)
+            except OSError:
+                pass
         if self._api is not None:
             for handle in (self.focus_event, self.mutex):
                 if handle:
@@ -695,10 +1035,7 @@ class SplashWindow:
 
     @property
     def hwnd(self) -> int:
-        try:
-            return int(self.root.winfo_id())
-        except Exception:
-            return 0
+        return top_level_tk_hwnd(self.root)
 
     def set_status(self, text: str) -> None:
         if not self._closed:
@@ -726,18 +1063,6 @@ class SplashWindow:
             pass
 
 
-def wait_agent_port(port: int, server_proc: subprocess.Popen, timeout: float = 3.0) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if server_proc.poll() is not None:
-            return
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-                return
-        except OSError:
-            time.sleep(0.1)
-
-
 def start_release_supervisor(
     app_root: Path,
     config_path: Path | None,
@@ -746,22 +1071,39 @@ def start_release_supervisor(
     log_path: Path,
     events: queue.Queue,
 ) -> None:
-    """Background worker: run install_release (if needed) then supervise run_release.py."""
+    """Background worker: initialize log inside try, verify preinstalled mode, and supervise run_release.py."""
     from scripts import install_release
     from scripts.release_python_runtime import clean_python_environment
 
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    log_stream = log_path.open("a", encoding="utf-8", errors="replace")
+    log_stream = None
 
     def write_log(line: str) -> None:
-        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
-        log_stream.write(f"[{timestamp}] {line.rstrip()}\n")
-        log_stream.flush()
+        if log_stream is None:
+            return
+        try:
+            timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+            log_stream.write(f"[{timestamp}] {line.rstrip()}\n")
+            log_stream.flush()
+        except OSError:
+            pass
 
     try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_stream = log_path.open("a", encoding="utf-8", errors="replace")
+
         resolved_config = config_path if config_path is not None else ensure_desktop_config(app_root, data_dir)
         settings = config(resolved_config)
         in_place = preinstalled_python(app_root)
+        manifest_file = app_root / MANIFEST
+        declared_preinstalled = False
+        if manifest_file.is_file():
+            try:
+                declared_preinstalled = json.loads(manifest_file.read_text("utf-8")).get("preinstalled") is True
+            except (OSError, ValueError):
+                declared_preinstalled = False
+        if declared_preinstalled and not in_place:
+            raise RuntimeError("预装桌面发行包运行环境元数据损坏，拒绝回退到现场 pip 安装。")
+
         run_root = app_root
         if not in_place:
             events.put(("status", "首次初始化离线运行环境…"))
@@ -787,24 +1129,13 @@ def start_release_supervisor(
             command.append("--in-place")
 
         env = clean_python_environment(environment(settings, run_root))
-        creationflags = 0
-        if os.name == "nt":
-            creationflags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-
-        proc = subprocess.Popen(
+        proc = server_job.spawn(
             command,
             cwd=run_root,
             env=env,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
-            creationflags=creationflags,
+            pipe_stdio=True,
+            no_window=True,
         )
-        server_job.assign(proc)
         events.put(("process", proc))
 
         tail: list[str] = []
@@ -824,9 +1155,8 @@ def start_release_supervisor(
                 except ValueError:
                     payload = None
                 if isinstance(payload, dict) and payload.get("status") == "ready":
-                    agent_info = payload.get("agent")
-                    if isinstance(agent_info, dict) and agent_info.get("enabled") and agent_info.get("port"):
-                        wait_agent_port(int(agent_info["port"]), proc, timeout=10.0)
+                    # Do not block opening the workbench on optional sidecar port 8111;
+                    # 8100 unlocks /agent-sidecar/* once 8111 proves pipe nonce ownership.
                     ready_sent = True
                     events.put(("ready", payload))
 
@@ -838,27 +1168,283 @@ def start_release_supervisor(
             events.put(("exited", rc))
     except BaseException as error:
         write_log("Launcher startup error: " + str(error))
-        events.put(("error", str(error)))
+        events.put(("error", f"启动准备失败：{error}"))
     finally:
-        log_stream.close()
+        if log_stream is not None:
+            try:
+                log_stream.close()
+            except OSError:
+                pass
 
 
-def run_system_tray_fallback(
+def run_fallback_control_window(
     app_root: Path,
     url: str,
-    server_proc: subprocess.Popen,
+    server_proc: subprocess.Popen | JobProcess,
     guard: SingleInstanceGuard,
     *,
+    browser_opened: bool,
+    tray_failed: bool,
     auto_close_seconds: float | None = None,
 ) -> None:
-    """Fallback when Microsoft Edge is absent: open default browser + Win32 tray exit menu."""
-    webbrowser.open(url)
+    """Visible small control window with local URL and Exit button when tray or default browser fails."""
+    note = (
+        "未能自动拉起默认浏览器；请复制下方本机地址访问工作台，使用完毕点击“退出”释放端口。"
+        if not browser_opened
+        else "已在浏览器启动工作台（系统托盘不可用）；关闭此窗口或点击“退出”即停止本机服务。"
+        if tray_failed
+        else "已在浏览器启动工作台；关闭此窗口或点击“退出”即停止本机服务。"
+    )
+    started = time.monotonic()
+
+    try:
+        import tkinter as tk
+
+        win = tk.Tk()
+        win.title(f"{APP_TITLE} 本机服务")
+        win.configure(bg="#FFFFFF")
+        win.resizable(False, False)
+        ico_path = app_root / "design/brand/app.ico"
+        if os.name == "nt" and ico_path.is_file():
+            try:
+                win.iconbitmap(default=str(ico_path))
+            except tk.TclError:
+                pass
+
+        width, height = 420, 184
+        pos_x = max(24, (win.winfo_screenwidth() - width) // 2)
+        pos_y = max(24, (win.winfo_screenheight() - height) // 2)
+        win.geometry(f"{width}x{height}+{pos_x}+{pos_y}")
+
+        container = tk.Frame(win, bg="#FFFFFF", padx=18, pady=14)
+        container.pack(fill="both", expand=True)
+
+        tk.Label(
+            container,
+            text=f"{APP_TITLE} 本机服务运行中",
+            bg="#FFFFFF",
+            fg="#0D0D0D",
+            font=("Microsoft YaHei UI", 11, "bold"),
+            anchor="w",
+        ).pack(fill="x")
+
+        tk.Label(
+            container,
+            text=note,
+            bg="#FFFFFF",
+            fg="#5D5D5D",
+            font=("Microsoft YaHei UI", 9),
+            wraplength=380,
+            justify="left",
+            anchor="w",
+        ).pack(fill="x", pady=(4, 8))
+
+        addr_entry = tk.Entry(
+            container,
+            font=("Consolas", 10),
+            fg="#0D0D0D",
+            readonlybackground="#F5F5F5",
+            relief="solid",
+            bd=1,
+        )
+        addr_entry.insert(0, url)
+        addr_entry.configure(state="readonly")
+        addr_entry.pack(fill="x", ipady=3)
+
+        actions = tk.Frame(container, bg="#FFFFFF")
+        actions.pack(fill="x", pady=(12, 0))
+
+        closed = False
+
+        def request_exit() -> None:
+            nonlocal closed
+            if closed:
+                return
+            closed = True
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+        def copy_url() -> None:
+            try:
+                win.clipboard_clear()
+                win.clipboard_append(url)
+                win.update()
+            except Exception:
+                pass
+
+        tk.Button(
+            actions,
+            text="打开工作台",
+            command=lambda: open_default_browser(url),
+            bg="#F5F5F5",
+            fg="#0D0D0D",
+            relief="groove",
+            padx=10,
+            font=("Microsoft YaHei UI", 9),
+        ).pack(side="left")
+
+        tk.Button(
+            actions,
+            text="复制地址",
+            command=copy_url,
+            bg="#F5F5F5",
+            fg="#0D0D0D",
+            relief="groove",
+            padx=10,
+            font=("Microsoft YaHei UI", 9),
+        ).pack(side="left", padx=(8, 0))
+
+        tk.Button(
+            actions,
+            text="退出 CableSimPro",
+            command=request_exit,
+            bg="#AA5827",
+            fg="#FFFFFF",
+            activebackground="#8F481E",
+            activeforeground="#FFFFFF",
+            relief="flat",
+            padx=12,
+            font=("Microsoft YaHei UI", 9, "bold"),
+        ).pack(side="right")
+
+        win.protocol("WM_DELETE_WINDOW", request_exit)
+        win.update_idletasks()
+        win.update()
+
+        hwnd = top_level_tk_hwnd(win)
+        guard.publish(
+            mode="fallback_window",
+            window_hwnd=hwnd,
+            url=url,
+            browser_opened=browser_opened,
+            tray_available=not tray_failed,
+        )
+
+        def poll_lifecycle() -> None:
+            if closed:
+                return
+            if guard.wait_focus_signal(0):
+                if hwnd:
+                    focus_hwnd(hwnd)
+                open_default_browser(url)
+            if server_proc.poll() is not None:
+                request_exit()
+                return
+            if auto_close_seconds is not None and (time.monotonic() - started) >= auto_close_seconds:
+                request_exit()
+                return
+            win.after(150, poll_lifecycle)
+
+        win.after(150, poll_lifecycle)
+        win.mainloop()
+        return
+    except Exception:
+        pass
+
     if os.name != "nt":
         deadline = (time.monotonic() + auto_close_seconds) if auto_close_seconds else None
         while server_proc.poll() is None:
             if deadline is not None and time.monotonic() >= deadline:
                 break
             time.sleep(0.2)
+        return
+
+    # Pure Win32 visible fallback window if Tcl/Tk is unavailable.
+    kernel = _kernel32()
+    user = _user32()
+    hinstance = kernel.GetModuleHandleW(None)
+    class_name = f"CableSimProExitWnd_{os.getpid()}"
+
+    @WNDPROC
+    def wndproc(hwnd, msg, wparam, lparam):
+        if msg == WM_CREATE:
+            user.CreateWindowExW(
+                0, "STATIC", f"工作台地址：{url}\r\n关闭此窗口或点击下方按钮停止服务。",
+                WS_CHILD | WS_VISIBLE, 16, 16, 360, 44, hwnd, None, hinstance, None,
+            )
+            user.CreateWindowExW(
+                0, "BUTTON", "退出 CableSimPro",
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+                220, 74, 156, 32, hwnd, wintypes.HMENU(MENU_EXIT_ID), hinstance, None,
+            )
+            return 0
+        if msg == WM_COMMAND and (int(wparam) & 0xFFFF) == MENU_EXIT_ID:
+            user.DestroyWindow(hwnd)
+            return 0
+        if msg == WM_TIMER and int(wparam) == TRAY_TIMER_ID:
+            if guard.wait_focus_signal(0):
+                focus_hwnd(int(hwnd))
+            if server_proc.poll() is not None:
+                user.DestroyWindow(hwnd)
+                return 0
+            if auto_close_seconds is not None and (time.monotonic() - started) >= auto_close_seconds:
+                user.DestroyWindow(hwnd)
+                return 0
+            return 0
+        if msg == WM_CLOSE:
+            user.DestroyWindow(hwnd)
+            return 0
+        if msg == WM_DESTROY:
+            user.KillTimer(hwnd, TRAY_TIMER_ID)
+            user.PostQuitMessage(0)
+            return 0
+        return user.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    wc = WNDCLASSEXW()
+    wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
+    wc.lpfnWndProc = wndproc
+    wc.hInstance = hinstance
+    wc.hbrBackground = wintypes.HBRUSH(6)
+    wc.lpszClassName = class_name
+    if not user.RegisterClassExW(ctypes.byref(wc)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    hwnd = user.CreateWindowExW(
+        0, class_name, f"{APP_TITLE} 本机服务",
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE,
+        120, 120, 408, 160, None, None, hinstance, None,
+    )
+    if not hwnd:
+        user.UnregisterClassW(class_name, hinstance)
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        guard.publish(mode="fallback_window", window_hwnd=int(hwnd), url=url, browser_opened=browser_opened, tray_available=False)
+        user.SetTimer(hwnd, TRAY_TIMER_ID, 200, None)
+        msg = wintypes.MSG()
+        while user.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            user.TranslateMessage(ctypes.byref(msg))
+            user.DispatchMessageW(ctypes.byref(msg))
+    finally:
+        user.UnregisterClassW(class_name, hinstance)
+
+
+def run_system_tray_fallback(
+    app_root: Path,
+    url: str,
+    server_proc: subprocess.Popen | JobProcess,
+    guard: SingleInstanceGuard,
+    log_path: Path,
+    *,
+    auto_close_seconds: float | None = None,
+) -> None:
+    """Fallback when Edge is absent or failed: open default browser, check tray/browser return values."""
+    browser_opened = open_default_browser(url)
+    append_log_safe(log_path, f"Entering browser fallback -> {url} (default_browser_opened={browser_opened})")
+    if os.name != "nt":
+        run_fallback_control_window(
+            app_root, url, server_proc, guard,
+            browser_opened=browser_opened, tray_failed=True, auto_close_seconds=auto_close_seconds,
+        )
+        return
+
+    if not browser_opened or os.environ.get("CABLESIM_FORCE_TRAY_FAILURE") == "1":
+        run_fallback_control_window(
+            app_root, url, server_proc, guard,
+            browser_opened=browser_opened,
+            tray_failed=os.environ.get("CABLESIM_FORCE_TRAY_FAILURE") == "1",
+            auto_close_seconds=auto_close_seconds,
+        )
         return
 
     kernel = _kernel32()
@@ -889,13 +1475,13 @@ def run_system_tray_fallback(
         if msg == WM_TRAYICON:
             event = int(lparam) & 0xFFFF
             if event == WM_LBUTTONDBLCLK:
-                webbrowser.open(url)
+                open_default_browser(url)
                 return 0
             if event in (WM_RBUTTONUP, WM_CONTEXTMENU):
                 menu = user.CreatePopupMenu()
                 if menu:
                     try:
-                        user.AppendMenuW(menu, MF_STRING, MENU_OPEN_ID, "打开 CableSimPro 工作台")
+                        user.AppendMenuW(menu, MF_STRING, MENU_OPEN_ID, f"打开工作台 ({url})")
                         user.AppendMenuW(menu, MF_SEPARATOR, 0, None)
                         user.AppendMenuW(menu, MF_STRING, MENU_EXIT_ID, "退出 CableSimPro")
                         pt = wintypes.POINT()
@@ -908,14 +1494,14 @@ def run_system_tray_fallback(
         elif msg == WM_COMMAND:
             cmd_id = int(wparam) & 0xFFFF
             if cmd_id == MENU_OPEN_ID:
-                webbrowser.open(url)
+                open_default_browser(url)
                 return 0
             if cmd_id == MENU_EXIT_ID:
                 user.DestroyWindow(hwnd)
                 return 0
         elif msg == WM_TIMER and int(wparam) == TRAY_TIMER_ID:
             if guard.wait_focus_signal(0):
-                webbrowser.open(url)
+                open_default_browser(url)
             if server_proc.poll() is not None:
                 user.DestroyWindow(hwnd)
                 return 0
@@ -940,48 +1526,78 @@ def run_system_tray_fallback(
     wc.hIcon = hicon
     wc.lpszClassName = class_name
     if not user.RegisterClassExW(ctypes.byref(wc)):
-        raise ctypes.WinError(ctypes.get_last_error())
+        if own_icon and hicon:
+            user.DestroyIcon(hicon)
+        run_fallback_control_window(
+            app_root, url, server_proc, guard,
+            browser_opened=browser_opened, tray_failed=True, auto_close_seconds=auto_close_seconds,
+        )
+        return
 
     hwnd = user.CreateWindowExW(0, class_name, APP_TITLE, 0, 0, 0, 0, 0, None, None, hinstance, None)
     if not hwnd:
         user.UnregisterClassW(class_name, hinstance)
-        raise ctypes.WinError(ctypes.get_last_error())
+        if own_icon and hicon:
+            user.DestroyIcon(hicon)
+        run_fallback_control_window(
+            app_root, url, server_proc, guard,
+            browser_opened=browser_opened, tray_failed=True, auto_close_seconds=auto_close_seconds,
+        )
+        return
 
+    tray_registered = False
     try:
-        guard.publish(mode="browser_tray", window_hwnd=int(hwnd), url=url)
         nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
         nid.hWnd = hwnd
         nid.uID = 1
-        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
+        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO
         nid.uCallbackMessage = WM_TRAYICON
         nid.hIcon = hicon
-        nid.szTip = "CableSimPro — 本机服务运行中（右键退出）"
-        shell.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
-        user.SetTimer(hwnd, TRAY_TIMER_ID, 200, None)
-
-        msg = wintypes.MSG()
-        while user.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            user.TranslateMessage(ctypes.byref(msg))
-            user.DispatchMessageW(ctypes.byref(msg))
+        nid.szTip = f"CableSimPro ({url}) — 右键退出"[:127]
+        nid.szInfoTitle = "CableSimPro 已启动"
+        nid.szInfo = f"本机地址：{url}\n右键系统托盘图标可重新打开或退出并释放端口。"[:255]
+        nid.dwInfoFlags = NIIF_INFO
+        tray_registered = bool(shell.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid)))
+        if not tray_registered:
+            append_log_safe(log_path, "Shell_NotifyIconW(NIM_ADD) failed; opening visible fallback control window")
+            user.DestroyWindow(hwnd)
+            hwnd = None
+        else:
+            guard.publish(mode="browser_tray", window_hwnd=int(hwnd), url=url, browser_opened=browser_opened, tray_available=True)
+            user.SetTimer(hwnd, TRAY_TIMER_ID, 200, None)
+            msg = wintypes.MSG()
+            while user.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                user.TranslateMessage(ctypes.byref(msg))
+                user.DispatchMessageW(ctypes.byref(msg))
     finally:
-        remove_tray_icon(hwnd)
+        if hwnd:
+            remove_tray_icon(hwnd)
         if own_icon and hicon:
             user.DestroyIcon(hicon)
         user.UnregisterClassW(class_name, hinstance)
+
+    if not tray_registered and server_proc.poll() is None:
+        run_fallback_control_window(
+            app_root, url, server_proc, guard,
+            browser_opened=browser_opened, tray_failed=True, auto_close_seconds=auto_close_seconds,
+        )
 
 
 def launch_and_monitor_edge_app(
     edge_exe: Path,
     url: str,
     data_dir: Path,
-    splash: SplashWindow,
-    server_proc: subprocess.Popen,
+    splash: SplashWindow | _NullSplash,
+    server_proc: subprocess.Popen | JobProcess,
     guard: SingleInstanceGuard,
     browser_job: WindowsJobTree,
+    log_path: Path,
+    startup_t0: float,
+    server_timings: dict,
     *,
     auto_close_seconds: float | None = None,
-) -> None:
-    """Open Edge --app with an isolated --user-data-dir and return when the window closes."""
+) -> bool:
+    """Open Edge --app atomically inside browser_job; return False to trigger fallback if launch or window creation fails."""
     profile_dir = data_dir / "edge-profile"
     profile_dir.mkdir(parents=True, exist_ok=True)
     command = [
@@ -995,8 +1611,11 @@ def launch_and_monitor_edge_app(
         "--disable-features=msEdgeSidebarV2,msHubApps,msWelcomePage,msImplicitSignin,Translate",
         "--window-size=1440,900",
     ]
-    edge_proc = subprocess.Popen(command, cwd=data_dir)
-    browser_job.assign(edge_proc)
+    try:
+        edge_proc = browser_job.spawn(command, cwd=data_dir)
+    except OSError as error:
+        append_log_safe(log_path, f"Edge launch failed ({error}); degrading to browser fallback")
+        return False
 
     def tracked_pids() -> set[int]:
         pids = browser_job.pids()
@@ -1004,8 +1623,14 @@ def launch_and_monitor_edge_app(
             pids.add(edge_proc.pid)
         return pids
 
+    timeout_override = os.environ.get("CABLESIM_EDGE_WINDOW_TIMEOUT_S", "").strip()
+    try:
+        window_timeout = max(0.2, float(timeout_override)) if timeout_override else 12.0
+    except ValueError:
+        window_timeout = 12.0
+
     primary_hwnd = 0
-    appear_deadline = time.monotonic() + 12.0
+    appear_deadline = time.monotonic() + window_timeout
     while time.monotonic() < appear_deadline:
         splash.step_animation()
         windows = find_visible_windows_for_pids(tracked_pids())
@@ -1014,20 +1639,33 @@ def launch_and_monitor_edge_app(
             break
         if edge_proc.poll() is not None and not browser_job.pids():
             break
-        time.sleep(0.04)
+        time.sleep(0.03)
 
+    if not primary_hwnd:
+        append_log_safe(
+            log_path,
+            f"Edge did not create a visible window within {window_timeout:.1f}s; reaping browser job and entering fallback",
+        )
+        browser_job.terminate_and_close(timeout=2.0)
+        return False
+
+    window_ready_ms = round((time.perf_counter() - startup_t0) * 1000, 1)
     splash.close()
+    append_log_safe(
+        log_path,
+        "Startup timings: " + json.dumps({**server_timings, "window_ready_ms": window_ready_ms, "mode": "edge_app"}, ensure_ascii=False),
+    )
     guard.publish(
         mode="edge_app",
         window_hwnd=primary_hwnd,
         browser_pid=edge_proc.pid,
         url=url,
+        window_ready_ms=window_ready_ms,
     )
-    if primary_hwnd:
-        focus_hwnd(primary_hwnd)
+    focus_hwnd(primary_hwnd)
 
     started = time.monotonic()
-    window_seen = primary_hwnd != 0
+    window_seen = True
     missing_window_streak = 0
     while True:
         if guard.wait_focus_signal(150):
@@ -1063,15 +1701,14 @@ def launch_and_monitor_edge_app(
             missing_window_streak = 0
         elif window_seen:
             missing_window_streak += 1
-            # Once the user closes the --app window, exit promptly even if Edge
-            # attempts to linger a background helper in the isolated profile.
             if missing_window_streak >= 3:
                 break
         elif edge_proc.poll() is not None:
             break
+    return True
 
 
-def shutdown_server_tree(server_proc: subprocess.Popen | None, server_job: WindowsJobTree) -> None:
+def shutdown_server_tree(server_proc: subprocess.Popen | JobProcess | None, server_job: WindowsJobTree) -> None:
     """Close stdin for graceful SQLite/sidecar shutdown, then hard-reap via Job Object."""
     if server_proc is not None and server_proc.poll() is None:
         if server_proc.stdin is not None:
@@ -1116,7 +1753,7 @@ def main() -> int:
     splash: SplashWindow | None = None
     server_job = WindowsJobTree()
     browser_job = WindowsJobTree()
-    server_proc: subprocess.Popen | None = None
+    server_proc: subprocess.Popen | JobProcess | None = None
     startup_t0 = time.perf_counter()
     log_path = data_dir / "logs/desktop.log"
 
@@ -1139,11 +1776,9 @@ def main() -> int:
 
         ready_payload: dict | None = None
         startup_error: str | None = None
-        while ready_payload is None and startup_error is None:
-            if splash is not None:
-                splash.step_animation()
-            if guard.wait_focus_signal(0) and splash is not None and splash.hwnd:
-                focus_hwnd(splash.hwnd)
+
+        def drain_events() -> None:
+            nonlocal server_proc, ready_payload, startup_error
             while True:
                 try:
                     kind, value = events.get_nowait()
@@ -1159,8 +1794,19 @@ def main() -> int:
                     startup_error = str(value)
                 elif kind == "exited" and ready_payload is None:
                     startup_error = f"本机服务未能完成启动（退出码 {value}）。详见 {log_path}"
+
+        while ready_payload is None and startup_error is None:
+            if splash is not None:
+                splash.step_animation()
+            if guard.wait_focus_signal(0) and splash is not None and splash.hwnd:
+                focus_hwnd(splash.hwnd)
+            drain_events()
+            if ready_payload is None and startup_error is None and not worker.is_alive():
+                drain_events()
+                if ready_payload is None and startup_error is None:
+                    startup_error = f"后台启动线程意外退出且未返回状态。请检查数据目录权限与日志：{log_path}"
             if ready_payload is None and startup_error is None:
-                time.sleep(0.03)
+                time.sleep(0.025)
 
         if startup_error is not None or ready_payload is None:
             if splash is not None:
@@ -1170,17 +1816,19 @@ def main() -> int:
             return 1
 
         url = str(ready_payload["url"])
-        elapsed_ms = round((time.perf_counter() - startup_t0) * 1000)
-        with log_path.open("a", encoding="utf-8", errors="replace") as stream:
-            stream.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Ready in {elapsed_ms} ms -> {url}\n")
+        server_ready_ms = round((time.perf_counter() - startup_t0) * 1000, 1)
+        server_timings = dict(ready_payload.get("timings") or {})
+        server_timings["server_ready_ms"] = server_ready_ms
+        append_log_safe(log_path, f"Ready in {round(server_ready_ms)} ms -> {url}")
 
         if splash is not None:
             splash.set_status("正在打开工作台窗口…")
             splash.step_animation()
 
         edge_exe = find_edge_executable()
+        edge_succeeded = False
         if edge_exe is not None and server_proc is not None:
-            launch_and_monitor_edge_app(
+            edge_succeeded = launch_and_monitor_edge_app(
                 edge_exe,
                 url,
                 data_dir,
@@ -1188,18 +1836,30 @@ def main() -> int:
                 server_proc,
                 guard,
                 browser_job,
+                log_path,
+                startup_t0,
+                server_timings,
                 auto_close_seconds=args.auto_close_seconds,
             )
-            splash = None
-        elif server_proc is not None:
+            if edge_succeeded:
+                splash = None
+
+        if not edge_succeeded and server_proc is not None and server_proc.poll() is None:
             if splash is not None:
                 splash.close()
                 splash = None
+            fallback_ready_ms = round((time.perf_counter() - startup_t0) * 1000, 1)
+            append_log_safe(
+                log_path,
+                "Startup timings: "
+                + json.dumps({**server_timings, "window_ready_ms": fallback_ready_ms, "mode": "fallback"}, ensure_ascii=False),
+            )
             run_system_tray_fallback(
                 app_root,
                 url,
                 server_proc,
                 guard,
+                log_path,
                 auto_close_seconds=args.auto_close_seconds,
             )
         return 0

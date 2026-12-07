@@ -138,6 +138,7 @@ def preseed_database(staged: Path) -> dict:
         CABLESIM_DATASETS_DIR=str(staged / "seed/datasets"),
         CABLESIM_REPRODUCTION_LIBRARY=str(staged / "seed/library"),
         CABLESIM_ENGINEERING_EVIDENCE=str(staged / ".tmp/engineering-evidence"),
+        CABLESIM_HPC_DIR=str(staged / ".tmp/hpc"),
         CABLESIM_FRONTEND_DIST=str(staged / "frontend/dist"),
         CABLESIM_PLUGIN_PYTHON=str(interpreter),
         CABLESIM_AGENT_KEY_STORE="memory",

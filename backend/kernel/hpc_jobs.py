@@ -5,6 +5,7 @@ No solver runs from a GET, and list polling never opens the field archive.
 """
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 from uuid import UUID, uuid5
 from fastapi import APIRouter, HTTPException, Query, Response, Request
 from .batch_files import read
@@ -17,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from time import perf_counter
 from ..plugin_host import PluginHostError
 from .hpc_profile import HpcProfile
-from .hpc_executor import ROOT
+from .hpc_executor import ROOT, default_hpc_root
 from .batch_job_reads import plan_identity, study_identities
 
 
@@ -230,7 +231,10 @@ def make_router(research,batches=None):
                     'message':'热容与来源格式检查通过；工况、网格和超算预检仍须单独完成。' if regions and not issues else '热容依据仍有缺项，不能提交暂态求解。'}
         finally:sys.path.pop(0)
 
-    def profile_editor():return HpcProfile(research.executor,managed_path=ROOT/'.data/hpc/config.json')
+    def profile_editor():
+        hpc_root=getattr(research,'hpc_root',None)
+        managed=(Path(hpc_root)/'config.json') if hpc_root is not None else (default_hpc_root(root=ROOT)/'config.json')
+        return HpcProfile(research.executor,managed_path=managed)
 
     def profile_operation(action,*args):
         try:return getattr(profile_editor(),action)(*args)

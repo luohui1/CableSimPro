@@ -588,8 +588,12 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm run build:fusion
-      - name: Build a platform-specific offline release archive
-        run: python scripts/build_release.py --frontend-dist .data/release/frontend --output artifacts/CableSimPro-${{ runner.os }}.zip
+      - name: Build a platform-specific offline release archive (Linux)
+        if: runner.os == 'Linux'
+        run: python scripts/build_release.py --frontend-dist .data/release/frontend --output artifacts/CableSimPro-Linux.zip
+      - name: Build a preinstalled Windows desktop release archive
+        if: runner.os == 'Windows'
+        run: python scripts/build_release.py --frontend-dist .data/release/frontend --preinstall --output artifacts/CableSimPro-Windows.zip
       - name: Prepare evidence tools using the actual bundled Python and shipped wheels
         run: python scripts/prepare_release_verifier.py --archive artifacts/CableSimPro-${{ runner.os }}.zip --directory .data/release-verifier
       - name: Public shell launcher with no system Python or Node and only loopback (Linux)
@@ -604,17 +608,19 @@ jobs:
             --archive artifacts/CableSimPro-Linux.zip \
             --output artifacts/installation-Linux \
             --require-offline linux-network-namespace
-      - name: Public cmd launcher with no system Python or Node and blocked egress (Windows)
+      - name: Preinstalled desktop launcher with no system Python or Node and blocked egress (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          # Both the evidence driver and application use the shipped runtime.
-          # The gate calls start.cmd in a child with no Python/py/Node on PATH.
-          # Firewall rules include base executables as well as venv redirectors.
+          # Both the evidence driver and application use the shipped preinstalled runtime.
+          # The gate launches CableSimPro.cmd with no Python/py/pip/Node on PATH, asserts
+          # zero pip subprocesses, verifies preseeded DB & Agent, and closes the window
+          # via WM_CLOSE asserting ports 8100 and 8111 are released.
           & ".data/release-verifier/CableSimPro/.venv/Scripts/python.exe" scripts/verify_installation.py `
             --archive artifacts/CableSimPro-Windows.zip `
             --output artifacts/installation-Windows `
-            --require-offline windows-firewall
+            --require-offline windows-firewall `
+            --desktop-entry
       - uses: actions/upload-artifact@v4
         if: always()
         with:

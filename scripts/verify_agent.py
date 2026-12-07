@@ -240,7 +240,15 @@ def verify_agent(gate, *, agent_port: int, manifest: dict | None, log: Path, dat
         summary["listening"] = sorted(addresses)
 
     with gate.step("没配模型：Agent 页接口说明去“设置 · AI 模型”，对话被拒且没有结果"):
-        before = get("/agent-sidecar/api/status")
+        gate_deadline = time.monotonic() + 10
+        while True:
+            code_probe, probe_body = refused("GET", "/agent-sidecar/api/status")
+            if code_probe == 503 and probe_body.get("error", {}).get("code") == "SIDECAR_STARTING" and time.monotonic() < gate_deadline:
+                time.sleep(0.05)
+                continue
+            require(code_probe == 200, "边车状态接口未开放代理：" + json.dumps(probe_body, ensure_ascii=False)[:300])
+            before = probe_body
+            break
         gate.artifact("agent/status-before-model.json", before)
         require(before["agent"]["configured"] is False and "设置 · AI 模型" in before["agent"].get("hint", ""),
                 "没配模型时 Agent 状态没有指向“设置 · AI 模型”。")

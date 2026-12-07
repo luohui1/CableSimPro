@@ -335,6 +335,7 @@ def environment(value: dict, app: Path) -> dict[str, str]:
            "CABLESIM_DATASETS_DIR": str(directory / "datasets"),
            "CABLESIM_REPRODUCTION_LIBRARY": str(directory / "library"),
            "CABLESIM_ENGINEERING_EVIDENCE": str(directory / "engineering-evidence"),
+           "CABLESIM_HPC_DIR": str(directory / "hpc"),
            "CABLESIM_FRONTEND_DIST": str(app / "frontend/dist"),
            "CABLESIM_PLUGIN_PYTHON": str(python_path(app)),
            "CABLESIM_TRUSTED_HOSTS": ",".join(trusted_hosts), **connection,
@@ -342,7 +343,9 @@ def environment(value: dict, app: Path) -> dict[str, str]:
            "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1", "NODE_ENV": "production"}
     # The link to the Agent sidecar is made per launch by the launcher (run_release.agent_link) and nowhere else: a
     # token or address left in a developer's shell must not reach the platform, least of all when the Agent is off.
-    for name in ("CABLESIM_AGENT_SIDECAR_TOKEN", "CABLESIM_AGENT_SIDECAR_URL", "CABLESIM_AGENT_UI"):
+    for name in ("CABLESIM_AGENT_SIDECAR_TOKEN", "CABLESIM_AGENT_SIDECAR_URL", "CABLESIM_AGENT_UI",
+                 "CABLESIM_AGENT_SIDECAR_GATE", "CABLESIM_RELEASE_INSTANCE_NONCE",
+                 "CABLESIM_READY_PIPE", "CABLESIM_READY_FD"):
         env.pop(name, None)
     libraries = app / "runtime/linux-libs"
     if sys.platform == "linux" and libraries.is_dir():

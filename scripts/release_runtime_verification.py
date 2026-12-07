@@ -20,6 +20,16 @@ def public_command(root: Path, configuration: Path) -> list[str]:
     return ["/bin/sh", str(root / "start.sh"), "--config", str(configuration), "--no-browser"]
 
 
+def desktop_public_command(root: Path, extra_args: tuple[str, ...] = ()) -> list[str]:
+    """Call the real Windows desktop entry (CableSimPro.cmd) from cwd=root without naming Python."""
+    if os.name != "nt":
+        raise RuntimeError("Desktop entry verification requires Windows")
+    if not (root / "CableSimPro.cmd").is_file():
+        raise RuntimeError("Release archive lacks CableSimPro.cmd desktop entry")
+    shell = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
+    return [str(shell), "/d", "/c", "CableSimPro.cmd", *extra_args]
+
+
 def assert_no_system_interpreters(environment: dict[str, str]) -> dict:
     observed = {name: shutil.which(name, path=environment["PATH"]) for name in ABSENT_COMMANDS}
     if any(observed.values()):
@@ -85,6 +95,41 @@ def runtime_identity(root: Path, environment: dict[str, str]) -> dict:
             or prefix not in Path(observed["stdlib"]).resolve().parents
             or observed["version"] != [int(part) for part in metadata["version"].split(".")]):
         raise RuntimeError("Application venv depends on a Python outside its installed runtime: " + repr(observed))
+    observed["upstream"] = metadata
+    observed["evidence_driver"] = sys.executable
+    observed["uses_evidence_driver"] = Path(sys.executable).resolve() == interpreter.resolve()
+    if observed["uses_evidence_driver"]:
+        raise RuntimeError("The acceptance driver must not masquerade as the installed application")
+    observed["discovery"] = assert_no_system_interpreters(environment)
+    return observed
+
+
+def preinstalled_runtime_identity(root: Path, environment: dict[str, str]) -> dict:
+    """Observe the preinstalled in-place bundled CPython runtime and its preloaded libraries."""
+    interpreter = base_python(root)
+    metadata = json.loads((root / "runtime/python-runtime.json").read_text("utf-8"))
+    if metadata.get("preinstalled") is not True:
+        raise RuntimeError("Release runtime metadata is not marked preinstalled")
+    if os.name == "nt" and not (root / "runtime/python/pythonw.exe").is_file():
+        raise RuntimeError("Preinstalled Windows release lacks runtime/python/pythonw.exe")
+    source = (
+        "import json,sys,sysconfig,ssl,sqlite3,ctypes,fastapi,numpy,scipy,reportlab,openpyxl,cadquery;"
+        "print(json.dumps({'executable':sys.executable,'base_executable':sys._base_executable,"
+        "'base_prefix':sys.base_prefix,'prefix':sys.prefix,'stdlib':sysconfig.get_path('stdlib'),"
+        "'version':list(sys.version_info[:3]),'openssl':ssl.OPENSSL_VERSION,"
+        "'sqlite':sqlite3.sqlite_version,'cadquery':cadquery.__version__}))"
+    )
+    result = subprocess.run([str(interpreter), "-I", "-B", "-c", source], env=environment,
+                            cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=90, check=True)
+    observed = json.loads(result.stdout)
+    prefix = (root / "runtime/python").resolve()
+    if (Path(observed["executable"]).resolve() != interpreter.resolve()
+            or not bundled_base_is_local(root, observed["base_executable"], metadata)
+            or Path(observed["base_prefix"]).resolve() != prefix
+            or Path(observed["prefix"]).resolve() != prefix
+            or prefix not in Path(observed["stdlib"]).resolve().parents
+            or observed["version"] != [int(part) for part in metadata["version"].split(".")]):
+        raise RuntimeError("Preinstalled runtime depends on an external Python: " + repr(observed))
     observed["upstream"] = metadata
     observed["evidence_driver"] = sys.executable
     observed["uses_evidence_driver"] = Path(sys.executable).resolve() == interpreter.resolve()

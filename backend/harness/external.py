@@ -56,6 +56,7 @@ MAX_MODEL_REQUEST = 8 * 1024 * 1024
 MAX_FORWARD_BODY = 2 * 1024 * 1024
 DISABLED = ('Agent 的对话服务没有启用。安装包请检查 release.toml 的 [agent]（enabled = true）后重新启动；'
             '开发环境需要设置边车令牌并启动它，方法见 studio/README.md 的“并入老版本的 Agent”一节。')
+STARTING = 'Agent 的对话服务正在启动并核验端口归属，请稍候。'
 UNREACHABLE = ('Agent 的对话服务没有运行，暂时不能使用。安装包请重新启动，并查看启动窗口里的边车输出；'
                '开发环境方法见 studio/README.md 的“并入老版本的 Agent”一节。')
 LOGGER = logging.getLogger(__name__)
@@ -66,12 +67,22 @@ class Link:
     token: str
     sidecar: str
     ui: Path
+    require_verified: bool = False
+    instance_nonce: str = ''
 
     @classmethod
     def from_environment(cls, root):
         return cls(os.environ.get('CABLESIM_AGENT_SIDECAR_TOKEN', '').strip(),
                    os.environ.get('CABLESIM_AGENT_SIDECAR_URL', 'http://127.0.0.1:8111').strip().rstrip('/'),
-                   Path(os.environ.get('CABLESIM_AGENT_UI', str(root / 'studio/dist-fusion'))))
+                   Path(os.environ.get('CABLESIM_AGENT_UI', str(root / 'studio/dist-fusion'))),
+                   os.environ.get('CABLESIM_AGENT_SIDECAR_GATE', '').strip() == '1',
+                   os.environ.get('CABLESIM_RELEASE_INSTANCE_NONCE', '').strip())
+
+
+class SidecarOwnershipGate:
+    def __init__(self, link: Link):
+        self.state = 'starting' if link.require_verified else 'ready'
+        self.instance_nonce = link.instance_nonce
 
 
 class OpenSession(StrictModel):
@@ -330,8 +341,25 @@ def model_preferences(payload, instructions):
 
 def make_router(harness, link):
     tools = ExternalTools(harness)
+    gate = SidecarOwnershipGate(link)
     # Not part of the platform's public API contract (the generated client types are made from it): the kernel's own interface.
     router = APIRouter(tags=['agent-external'], include_in_schema=False)
+
+    @router.post('/internal/agent/sidecar-ready')
+    async def mark_sidecar_ready(request: Request):
+        given = request.headers.get('x-cablesim-instance-nonce', '').strip()
+        if not gate.instance_nonce or not hmac.compare_digest(given.encode(), gate.instance_nonce.encode()):
+            raise HTTPException(401, {'code': 'RELEASE_NONCE_INVALID', 'message': '启动身份校验未通过。'})
+        raw = await request.body()
+        try:
+            payload = json.loads(raw or b'{}')
+        except ValueError:
+            raise HTTPException(400, {'code': 'INVALID_JSON', 'message': '请求不是有效 JSON。'}) from None
+        state = payload.get('state') if isinstance(payload, dict) else None
+        if state not in ('ready', 'failed'):
+            raise HTTPException(422, {'code': 'INVALID_SIDECAR_STATE', 'message': '边车状态须为 ready 或 failed。'})
+        gate.state = state
+        return {'status': 'ok', 'sidecar_state': gate.state}
 
     def authorized(request: Request):
         if not link.token:
@@ -511,6 +539,11 @@ def make_router(harness, link):
         """The page's way to the kernel: the same origin as the page, so the kernel is never exposed to a browser directly."""
         if not link.token:
             return JSONResponse({'error': {'code': 'AGENT_SIDECAR_DISABLED', 'message': DISABLED}}, status_code=503)
+        if gate.state == 'starting':
+            return JSONResponse({'error': {'code': 'SIDECAR_STARTING', 'message': STARTING}}, status_code=503,
+                                headers={'Retry-After': '1'})
+        if gate.state != 'ready':
+            return JSONResponse({'error': {'code': 'SIDECAR_UNREACHABLE', 'message': UNREACHABLE}}, status_code=502)
         if not re.fullmatch(r'api/(?:status|events|chat/(?:messages|sessions(?:/[A-Za-z0-9_-]+(?:/stop)?)?)|proposals/[A-Za-z0-9_-]+/decision)', path):
             return JSONResponse({'error': {'code': 'SIDECAR_PATH_REJECTED', 'message': '此地址不是对话界面接口。'}}, status_code=404)
         body = await request.body() if request.method != 'GET' else None

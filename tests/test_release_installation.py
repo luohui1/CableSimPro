@@ -710,22 +710,23 @@ def test_windows_desktop_single_instance_job_tree_and_shortcuts(tmp_path):
         secondary.close()
         primary.close()
 
-    # 2. Windows Job Object reaps orphaned grandchildren holding listening sockets.
+    # 2. Windows Job Object atomically owns child + immediate grandchild at CreateProcessW.
     ready = tmp_path / "grandchild-port.txt"
     grandchild = (
         "import socket, time; from pathlib import Path; "
         "s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(1); "
         f"Path({str(ready)!r}).write_text(str(s.getsockname()[1])); time.sleep(60)"
     )
-    parent = "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', " + repr(grandchild) + "]); time.sleep(0.2)"
+    parent = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', " + repr(grandchild) + "])"
     job = desktop_launcher.WindowsJobTree()
-    proc = subprocess.Popen(
+    proc = job.spawn(
         [sys.executable, "-c", parent],
         cwd=tmp_path,
-        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
+        pipe_stdio=True,
+        no_window=True,
     )
     try:
-        job.assign(proc)
+        proc.wait(timeout=10)
         deadline = time.monotonic() + 10
         while not ready.is_file() and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -733,6 +734,7 @@ def test_windows_desktop_single_instance_job_tree_and_shortcuts(tmp_path):
         port = int(ready.read_text("utf-8"))
         with socket.create_connection(("127.0.0.1", port), timeout=1):
             pass
+        assert len(job.pids()) >= 1
         job.terminate_and_close(timeout=5.0)
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
@@ -828,3 +830,299 @@ def test_windows_desktop_single_instance_job_tree_and_shortcuts(tmp_path):
         check=True,
     )
     assert not desktop_lnk.exists() and not start_lnk.exists()
+
+
+def test_runtime_and_hpc_writable_paths_follow_user_data_dir(tmp_path, monkeypatch):
+    user_data = tmp_path / "LocalAppData/CableSimPro"
+    database = user_data / "engineering.sqlite"
+    monkeypatch.setenv("CABLESIM_DB", str(database))
+    monkeypatch.setenv("CABLESIM_DATASETS_DIR", str(user_data / "datasets"))
+    monkeypatch.setenv("CABLESIM_REPRODUCTION_LIBRARY", str(user_data / "library"))
+    monkeypatch.setenv("CABLESIM_HPC_DIR", str(user_data / "hpc"))
+
+    from backend.main import create_app
+
+    app = create_app(database)
+    research = app.state.research
+    previews = app.state.previews
+    batches = app.state.batches
+
+    assert research.runtime_root == (user_data / "runtime").resolve()
+    assert previews.jobs == (user_data / "runtime/cad-jobs").resolve()
+    assert research.hpc_root == (user_data / "hpc").resolve()
+    assert research.executor.profile == (user_data / "hpc/config.json").resolve()
+    assert research.executor.root == (user_data / "hpc/research-runs").resolve()
+    assert research.executor.ledger == (user_data / "hpc/budget.sqlite").resolve()
+    assert batches.profile == (user_data / "hpc/config.json").resolve()
+    assert batches.ledger_path == (user_data / "hpc/budget.sqlite").resolve()
+
+    with TestClient(app) as client:
+        cfg = client.get("/api/hpc/profile/configuration")
+        assert cfg.status_code == 200
+        assert cfg.json()["editable"] is True
+        status = client.get("/api/hpc/profile")
+        assert status.status_code == 200
+        assert status.json()["configuration_file"] == "hpc/config.json"
+
+
+def test_ready_pipe_authenticates_child_pid_and_nonce_and_rejects_mismatch(tmp_path):
+    pipe = run_release.ReadyPipe(
+        "backend", "expected-launch-nonce", 8100,
+        pipe_env="CABLESIM_READY_PIPE", fd_env="CABLESIM_READY_FD",
+    )
+    child_code = (
+        "import sys; from pathlib import Path; "
+        f"sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r}); "
+        "from scripts.run_release import report_ready_to_parent; "
+        "report_ready_to_parent('backend', 'expected-launch-nonce', 8100, {'timings': {'db_init_ms': 12.5}})"
+    )
+    env = {**os.environ, **pipe.child_env}
+    proc = run_release.spawn([sys.executable, "-c", child_code], cwd=tmp_path, env=env, pass_fds=pipe.pass_fds)
+    try:
+        pipe.start_reader(proc.pid)
+        assert pipe.done.wait(timeout=10) is True
+        assert pipe.verified is True and pipe.error is None
+        assert pipe.payload["timings"] == {"db_init_ms": 12.5}
+    finally:
+        pipe.close()
+        run_release.stop_process(proc)
+
+    bad_pipe = run_release.ReadyPipe(
+        "backend", "expected-nonce", 8100,
+        pipe_env="CABLESIM_READY_PIPE", fd_env="CABLESIM_READY_FD",
+    )
+    bad_code = (
+        "import sys; from pathlib import Path; "
+        f"sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r}); "
+        "from scripts.run_release import report_ready_to_parent; "
+        "report_ready_to_parent('backend', 'forged-nonce', 8100)"
+    )
+    bad_proc = run_release.spawn(
+        [sys.executable, "-c", bad_code], cwd=tmp_path,
+        env={**os.environ, **bad_pipe.child_env}, pass_fds=bad_pipe.pass_fds,
+    )
+    try:
+        bad_pipe.start_reader(bad_proc.pid)
+        assert bad_pipe.done.wait(timeout=10) is True
+        assert bad_pipe.verified is False and "不匹配" in (bad_pipe.error or "")
+    finally:
+        bad_pipe.close()
+        run_release.stop_process(bad_proc)
+
+
+def test_sidecar_proxy_withholds_token_until_pipe_ownership_is_confirmed(tmp_path, monkeypatch):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    received_headers: list[str] = []
+
+    class Listener(BaseHTTPRequestHandler):
+        def do_GET(self):
+            received_headers.append(self.headers.get("Authorization", ""))
+            raw = b'{"agent":{"configured":false,"hint":"verified-sidecar"}}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *_args):
+            pass
+
+    sidecar_srv = ThreadingHTTPServer(("127.0.0.1", 0), Listener)
+    sidecar_thread = Thread(target=sidecar_srv.serve_forever, daemon=True)
+    sidecar_thread.start()
+
+    try:
+        root = tmp_path / "program"
+        package(root)
+        monkeypatch.setattr(run_release, "ROOT", root)
+        data_dir = tmp_path / "data"
+        data_dir.mkdir()
+        monkeypatch.setenv("CABLESIM_DB", str(data_dir / "engineering.sqlite"))
+        monkeypatch.setenv("CABLESIM_DATASETS_DIR", str(data_dir / "datasets"))
+        monkeypatch.setenv("CABLESIM_REPRODUCTION_LIBRARY", str(data_dir / "library"))
+        monkeypatch.setenv("CABLESIM_HPC_DIR", str(data_dir / "hpc"))
+        monkeypatch.setenv("CABLESIM_AGENT_SIDECAR_TOKEN", "secret-per-launch-token")
+        monkeypatch.setenv("CABLESIM_AGENT_SIDECAR_URL", f"http://127.0.0.1:{sidecar_srv.server_port}")
+        monkeypatch.setenv("CABLESIM_AGENT_SIDECAR_GATE", "1")
+        monkeypatch.setenv("CABLESIM_RELEASE_INSTANCE_NONCE", "backend-launch-nonce-123")
+
+        with TestClient(run_release.create_release_app()) as client:
+            rel = client.get("/api/release-info")
+            assert rel.headers.get("X-CableSim-Instance-Nonce") == "backend-launch-nonce-123"
+
+            # Before supervisor confirms 8111 ownership, 8100 must NOT contact 8111 or send the token.
+            starting = client.get("/agent-sidecar/api/status")
+            assert starting.status_code == 503
+            assert starting.json()["error"]["code"] == "SIDECAR_STARTING"
+            assert received_headers == []
+
+            # Wrong supervisor nonce cannot open the gate.
+            denied = client.post(
+                "/internal/agent/sidecar-ready",
+                json={"state": "ready"},
+                headers={"X-CableSim-Instance-Nonce": "wrong-nonce"},
+            )
+            assert denied.status_code == 401
+            assert received_headers == []
+
+            # If ownership fails (e.g. squatter port), gate fails closed without sending token.
+            failed = client.post(
+                "/internal/agent/sidecar-ready",
+                json={"state": "failed"},
+                headers={"X-CableSim-Instance-Nonce": "backend-launch-nonce-123"},
+            )
+            assert failed.status_code == 200
+            unreachable = client.get("/agent-sidecar/api/status")
+            assert unreachable.status_code == 502
+            assert unreachable.json()["error"]["code"] == "SIDECAR_UNREACHABLE"
+            assert received_headers == []
+
+            # Once ownership is verified, proxy opens and forwards the shared bearer token.
+            unlocked = client.post(
+                "/internal/agent/sidecar-ready",
+                json={"state": "ready"},
+                headers={"X-CableSim-Instance-Nonce": "backend-launch-nonce-123"},
+            )
+            assert unlocked.status_code == 200
+            ok = client.get("/agent-sidecar/api/status")
+            assert ok.status_code == 200
+            assert ok.json()["agent"]["hint"] == "verified-sidecar"
+            assert received_headers == ["Bearer secret-per-launch-token"]
+    finally:
+        sidecar_srv.shutdown()
+        sidecar_srv.server_close()
+
+
+def test_complete_in_place_payload_and_entry_asset_readiness_checks(tmp_path):
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.request import ProxyHandler, build_opener
+
+    root = tmp_path / "bundle"
+    (root / "backend").mkdir(parents=True)
+    (root / "backend/core.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (root / "runtime/python/Lib/site-packages/pkg").mkdir(parents=True)
+    (root / "runtime/python/Lib/site-packages/pkg/__init__.py").write_text("OK = True\n", encoding="utf-8")
+    (root / "frontend/dist/assets").mkdir(parents=True)
+    (root / "frontend/dist/index.html").write_text(
+        '<!doctype html><link rel="stylesheet" href="/assets/app.css">'
+        '<div id="root"></div><script type="module" src="/assets/app.js"></script>',
+        encoding="utf-8",
+    )
+    (root / "frontend/dist/assets/app.js").write_text("export const boot = 1;\n", encoding="utf-8")
+    (root / "frontend/dist/assets/app.css").write_text("body{margin:0}\n", encoding="utf-8")
+
+    files = {
+        path.relative_to(root).as_posix(): {
+            "size_bytes": path.stat().st_size,
+            "sha256": release_support.digest(path),
+        }
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+    manifest_data = {
+        "format": release_support.FORMAT,
+        "target": release_support.target(),
+        "git_commit": "complete-check",
+        "includes_prebuilt_frontend": True,
+        "files": files,
+    }
+    manifest_data["build_id"] = sha256(
+        json.dumps(manifest_data, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    release_support.atomic_json(root / release_support.MANIFEST, manifest_data)
+
+    # Full verification passes on intact bundle and catches backend / site-packages / JS tampering.
+    verified = run_release.verify_in_place_payload(root)
+    assert verified["build_id"] == manifest_data["build_id"]
+
+    for rel_target in (
+        "backend/core.py",
+        "runtime/python/Lib/site-packages/pkg/__init__.py",
+        "frontend/dist/assets/app.js",
+    ):
+        target_file = root / rel_target
+        original = target_file.read_bytes()
+        target_file.write_bytes(original + b"# tampered\n")
+        try:
+            with pytest.raises(RuntimeError, match="缺失或摘要不一致"):
+                run_release.verify_in_place_payload(root)
+        finally:
+            target_file.write_bytes(original)
+
+    # Entry HTML readiness check fetches referenced JS and CSS and rejects missing JS even when index.html returns 200.
+    class QuietHandler(SimpleHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(root / "frontend/dist")))
+    Thread(target=httpd.serve_forever, daemon=True).start()
+    opener = build_opener(ProxyHandler({}))
+    base_url = f"http://127.0.0.1:{httpd.server_port}"
+    try:
+        html_bytes = (root / "frontend/dist/index.html").read_bytes()
+        run_release.verify_entry_assets(opener, base_url, html_bytes, manifest_data)
+        js_path = root / "frontend/dist/assets/app.js"
+        saved_js = js_path.read_bytes()
+        js_path.unlink()
+        try:
+            with pytest.raises(Exception):
+                run_release.verify_entry_assets(opener, base_url, html_bytes, manifest_data)
+        finally:
+            js_path.write_bytes(saved_js)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_desktop_launcher_reports_log_failure_and_degrades_on_edge_timeout(tmp_path, monkeypatch):
+    import queue as queue_mod
+    from scripts import desktop_launcher
+
+    # 1. Unwritable log path (parent is a regular file) reports error through queue instead of hanging splash.
+    blocked_parent = tmp_path / "blocked-logs-file"
+    blocked_parent.write_text("not a directory", encoding="utf-8")
+    events: queue_mod.Queue = queue_mod.Queue()
+    job = desktop_launcher.WindowsJobTree()
+    try:
+        desktop_launcher.start_release_supervisor(
+            tmp_path, None, tmp_path / "data", job, blocked_parent / "desktop.log", events
+        )
+        kind, message = events.get(timeout=5)
+        assert kind == "error" and "启动准备失败" in str(message)
+    finally:
+        job.terminate_and_close(timeout=1.0)
+
+    # 2. On Windows, an Edge process that runs without creating a visible window times out, is reaped, and returns False.
+    if os.name == "nt":
+        sleeper = tmp_path / "fake-headless-edge.cmd"
+        sleeper.write_text("@echo off\nping -n 30 127.0.0.1 >nul\n", encoding="utf-8")
+        monkeypatch.setenv("CABLESIM_EDGE_WINDOW_TIMEOUT_S", "0.4")
+        guard = desktop_launcher.SingleInstanceGuard(tmp_path / "edge-timeout-data")
+        assert guard.acquire_or_signal_existing() is True
+        browser_job = desktop_launcher.WindowsJobTree()
+        dummy_server = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        try:
+            ok = desktop_launcher.launch_and_monitor_edge_app(
+                sleeper,
+                "http://127.0.0.1:8100/",
+                tmp_path / "edge-timeout-data",
+                desktop_launcher._NullSplash(),
+                dummy_server,
+                guard,
+                browser_job,
+                tmp_path / "edge-timeout-data/logs/desktop.log",
+                time.perf_counter(),
+                {},
+            )
+            assert ok is False
+            assert browser_job.active_count() == 0
+        finally:
+            dummy_server.kill()
+            dummy_server.wait(timeout=5)
+            browser_job.terminate_and_close(timeout=1.0)
+            guard.close()

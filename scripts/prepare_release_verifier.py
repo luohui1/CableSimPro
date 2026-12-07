@@ -32,9 +32,9 @@ def prepare(archive: Path, directory: Path) -> Path:
     directory.mkdir(parents=True)
     root = extract_release(archive, directory)
     base = installed_base_python(root)
+    runtime_meta = json.loads((root / "runtime/python-runtime.json").read_text("utf-8"))
     environment = clean_python_environment()
     environment["PIP_NO_INDEX"] = "1"
-    create_environment(root, environment)
     python = root / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     locks = []
     for line in (root / "requirements.lock").read_text("utf-8").splitlines():
@@ -44,15 +44,23 @@ def prepare(archive: Path, directory: Path) -> Path:
     present = {re.sub(r"[-_.]+", "-", line.split("==")[0]).lower() for line in locks}
     if not {"pymupdf", "openpyxl", "pillow", "et-xmlfile"} <= present:
         raise RuntimeError("The release lacks hash-locked evidence inspection dependencies")
-    lock = directory / "inspection.lock"
-    lock.write_text("\n".join(locks) + "\n", encoding="utf-8")
-    subprocess.run([str(python), "-I", "-B", "-m", "pip", "install", "--no-index", "--no-cache-dir",
-                    "--disable-pip-version-check", "--require-hashes", "--find-links", str(root / "wheelhouse"),
-                    "-r", str(lock)], env=environment, check=True)
+    if runtime_meta.get("preinstalled") is True:
+        subprocess.run(
+            [str(base), "-I", "-B", "-m", "venv", "--without-pip", "--system-site-packages", "--copies", str(root / ".venv")],
+            env=environment,
+            check=True,
+        )
+    else:
+        create_environment(root, environment)
+        lock = directory / "inspection.lock"
+        lock.write_text("\n".join(locks) + "\n", encoding="utf-8")
+        subprocess.run([str(python), "-I", "-B", "-m", "pip", "install", "--no-index", "--no-cache-dir",
+                        "--disable-pip-version-check", "--require-hashes", "--find-links", str(root / "wheelhouse"),
+                        "-r", str(lock)], env=environment, check=True)
     subprocess.run([str(python), "-I", "-B", "-c", "import fitz,openpyxl,PIL,ssl,sqlite3"],
                    env=environment, check=True)
     (directory / "verifier.json").write_text(json.dumps({"python": str(python), "base_python": str(base),
-        "archive": str(archive), "runtime": json.loads((root / "runtime/python-runtime.json").read_text("utf-8")),
+        "archive": str(archive), "runtime": runtime_meta,
         "scope": "evidence tools only; application installation is a separate fresh extraction"}, indent=2), encoding="utf-8")
     return python
 
