@@ -443,7 +443,7 @@ export function StudyWorkspace(): ReactElement {
     ? <EmptyState
         title="载流量尚未运行"
         description={`本研究最近一次运行在「${otherModuleLabel}」，结果在该模块查看。`}
-        action={<Button onClick={() => void navigate({ params: { sid, module: latestRunModule, tab: studyEntryTab(latestRunModule) }, search: { ...currentSearch(), run: latestRunId, case: undefined, delivery: '', generate: false } })}>查看该运行</Button>}
+        action={<Button onClick={() => void navigate({ params: { sid, module: latestRunModule, tab: studyEntryTab(latestRunModule) }, search: { ...currentSearch(), run: latestRunId, case: undefined, compare: '', delivery: '', generate: false } })}>查看该运行</Button>}
       />
     : undefined;
   const answer = pendingRun || !run ? null
