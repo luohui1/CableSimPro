@@ -598,3 +598,233 @@ def test_release_sources_support_isolated_manufacturer_structure_preview(tmp_pat
         "plugin_calls": [["cablesim.standards-basis", "lookup", 11],
                          ["cablesim.iec60287", "model-completion", 11]],
     }
+
+
+def test_preinstalled_runtime_paths_and_relocatability_guard(tmp_path):
+    from scripts import release_python_runtime
+
+    app = tmp_path / "CableSimPro"
+    runtime_dir = app / "runtime/python"
+    runtime_dir.mkdir(parents=True)
+    exe = runtime_dir / ("python.exe" if os.name == "nt" else "bin/python3.12")
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_bytes(b"stub")
+    if os.name == "nt":
+        (runtime_dir / "pythonw.exe").write_bytes(b"stubw")
+
+    # Without preinstalled metadata, python_path still points to .venv.
+    assert release_support.preinstalled_python(app) is False
+    assert release_support.python_prefix(app) == app / ".venv"
+
+    release_support.atomic_json(app / "runtime/python-runtime.json", {"preinstalled": True})
+    assert release_support.preinstalled_python(app) is True
+    assert release_support.python_prefix(app) == runtime_dir
+    assert release_support.python_path(app) == exe
+    if os.name == "nt":
+        assert release_support.pythonw_path(app) == runtime_dir / "pythonw.exe"
+
+    # Embedded builder paths inside the runtime tree must be rejected.
+    leaked = runtime_dir / "Lib/site-packages/leaked.txt"
+    leaked.parent.mkdir(parents=True, exist_ok=True)
+    leaked.write_text("installed at " + str(app.resolve()), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="embeds builder path"):
+        release_python_runtime.assert_relocatable_tree(runtime_dir, (app,))
+    leaked.write_text("clean relocatable metadata", encoding="utf-8")
+    release_python_runtime.assert_relocatable_tree(runtime_dir, (app,))
+
+
+def test_prebuilt_seed_database_loads_without_live_seeding_and_rejects_tampering(tmp_path, monkeypatch):
+    app = tmp_path / "bundle"
+    seed_source_dir = tmp_path / "donor"
+    seed_source_dir.mkdir()
+    donor_db = host_database(seed_source_dir, monkeypatch)
+
+    # Switch donor DB out of WAL into single-file DELETE mode like build_release.preseed_database.
+    with closing(sqlite3.connect(donor_db)) as db:
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        db.execute("PRAGMA journal_mode=DELETE")
+
+    (app / "seed/library").mkdir(parents=True)
+    shutil.copy2(donor_db, app / "seed/engineering.sqlite")
+    release_support.atomic_json(
+        app / "seed/engineering.seed.json",
+        {"database": "seed/engineering.sqlite", "complete": True, "types": [], "studies": []},
+    )
+    (app / "seed/library/sample.json").write_text('{"verified": true}\n', encoding="utf-8")
+    package(app, identity="preseeded-release")
+
+    user_data = tmp_path / "user-data"
+    monkeypatch.setattr(run_release, "ROOT", app)
+    run_release.initialize_examples(user_data, {"initialization": {"seed_examples": True}})
+
+    installed_db = user_data / "engineering.sqlite"
+    assert installed_db.is_file()
+    assert (user_data / "engineering.seed.json").is_file()
+    assert (user_data / "library/sample.json").is_file()
+    with closing(sqlite3.connect(installed_db)) as db:
+        assert db.execute("SELECT value FROM customer_records WHERE name='订单'").fetchone()[0] == "保留的工程数据"
+
+    # Tampered prebuilt seed must be rejected before copying to a fresh user data directory.
+    (app / "seed/engineering.sqlite").write_bytes(b"corrupted")
+    with pytest.raises(RuntimeError, match="摘要不一致"):
+        run_release.initialize_examples(tmp_path / "fresh-data", {"initialization": {"seed_examples": True}})
+    assert not (tmp_path / "fresh-data/engineering.sqlite").exists()
+
+
+def test_desktop_launcher_config_and_brand_icon_extraction(tmp_path, monkeypatch):
+    from scripts import desktop_launcher
+
+    repo_root = Path(__file__).resolve().parents[1]
+    png_bytes = desktop_launcher.extract_ico_png(repo_root / "design/brand/app.ico")
+    assert png_bytes is not None and png_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    assert (repo_root / "design/brand/logo.png").is_file()
+
+    if os.name == "nt":
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
+        assert desktop_launcher.default_user_data_dir() == (tmp_path / "LocalAppData/CableSimPro").resolve()
+
+    app_root = tmp_path / "app"
+    app_root.mkdir()
+    shutil.copy2(repo_root / "scripts/release.toml", app_root / "release.toml")
+    data_dir = tmp_path / "user-cablesim"
+    cfg_path = desktop_launcher.ensure_desktop_config(app_root, data_dir)
+    parsed = release_support.config(cfg_path)
+    assert parsed["data_dir"] == data_dir.resolve()
+    assert parsed["server"]["open_browser"] is False
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows single-instance mutex, Job Object and shortcut scripts")
+def test_windows_desktop_single_instance_job_tree_and_shortcuts(tmp_path):
+    from scripts import desktop_launcher
+
+    # 1. Single-instance lock signals focus event on repeated launch.
+    data_dir = tmp_path / "instance-data"
+    primary = desktop_launcher.SingleInstanceGuard(data_dir)
+    secondary = desktop_launcher.SingleInstanceGuard(data_dir)
+    assert primary.acquire_or_signal_existing() is True
+    try:
+        primary.publish(mode="splash", window_hwnd=0, url="http://127.0.0.1:8100/")
+        assert secondary.acquire_or_signal_existing() is False
+        assert primary.wait_focus_signal(500) is True
+    finally:
+        secondary.close()
+        primary.close()
+
+    # 2. Windows Job Object reaps orphaned grandchildren holding listening sockets.
+    ready = tmp_path / "grandchild-port.txt"
+    grandchild = (
+        "import socket, time; from pathlib import Path; "
+        "s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(1); "
+        f"Path({str(ready)!r}).write_text(str(s.getsockname()[1])); time.sleep(60)"
+    )
+    parent = "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', " + repr(grandchild) + "]); time.sleep(0.2)"
+    job = desktop_launcher.WindowsJobTree()
+    proc = subprocess.Popen(
+        [sys.executable, "-c", parent],
+        cwd=tmp_path,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
+    )
+    try:
+        job.assign(proc)
+        deadline = time.monotonic() + 10
+        while not ready.is_file() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert ready.is_file()
+        port = int(ready.read_text("utf-8"))
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            pass
+        job.terminate_and_close(timeout=5.0)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            with socket.socket() as probe:
+                if probe.connect_ex(("127.0.0.1", port)) != 0:
+                    break
+            time.sleep(0.05)
+        else:
+            pytest.fail("Orphan grandchild socket remained open after Job Object close")
+    finally:
+        job.terminate_and_close(timeout=2.0)
+
+    # 3. PowerShell shortcut installer creates and removes Desktop & Start Menu .lnk items.
+    repo_root = Path(__file__).resolve().parents[1]
+    fake_app = tmp_path / "CableSimPro"
+    (fake_app / "runtime/python").mkdir(parents=True)
+    (fake_app / "scripts").mkdir(parents=True)
+    (fake_app / "design/brand").mkdir(parents=True)
+    shutil.copy2(sys.executable, fake_app / "runtime/python/pythonw.exe")
+    shutil.copy2(repo_root / "scripts/desktop_launcher.py", fake_app / "scripts/desktop_launcher.py")
+    shutil.copy2(repo_root / "scripts/install_desktop.ps1", fake_app / "scripts/install_desktop.ps1")
+    shutil.copy2(repo_root / "design/brand/app.ico", fake_app / "design/brand/app.ico")
+
+    desktop_dir = tmp_path / "Desktop"
+    programs_dir = tmp_path / "StartMenuPrograms"
+    powershell = shutil.which("powershell.exe") or shutil.which("pwsh")
+    assert powershell is not None
+    install_res = subprocess.run(
+        [
+            powershell,
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(fake_app / "scripts/install_desktop.ps1"),
+            "-AppRoot",
+            str(fake_app),
+            "-DesktopDir",
+            str(desktop_dir),
+            "-StartMenuDir",
+            str(programs_dir),
+            "-Json",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    report = json.loads(install_res.stdout)
+    desktop_lnk = desktop_dir / "CableSimPro.lnk"
+    start_lnk = programs_dir / "CableSimPro/CableSimPro.lnk"
+    assert desktop_lnk.is_file() and start_lnk.is_file()
+    assert Path(report["target"]).resolve() == (fake_app / "runtime/python/pythonw.exe").resolve()
+    assert str((fake_app / "design/brand/app.ico").resolve()) in report["icon"]
+
+    inspect_code = (
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
+        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CABLESIM_TEST_LNK); "
+        "@{target=$s.TargetPath; arguments=$s.Arguments; icon=$s.IconLocation; cwd=$s.WorkingDirectory} | ConvertTo-Json"
+    )
+    inspected = json.loads(
+        subprocess.run(
+            [powershell, "-NoProfile", "-Command", inspect_code],
+            env={**os.environ, "CABLESIM_TEST_LNK": str(desktop_lnk)},
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout
+    )
+    assert Path(inspected["target"]).resolve() == (fake_app / "runtime/python/pythonw.exe").resolve()
+    assert "desktop_launcher.py" in inspected["arguments"]
+    assert inspected["icon"].lower().endswith("app.ico,0")
+
+    subprocess.run(
+        [
+            powershell,
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(fake_app / "scripts/install_desktop.ps1"),
+            "-DesktopDir",
+            str(desktop_dir),
+            "-StartMenuDir",
+            str(programs_dir),
+            "-Remove",
+            "-Json",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    assert not desktop_lnk.exists() and not start_lnk.exists()

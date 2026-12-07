@@ -25,6 +25,16 @@ SOURCE_ROOTS = {"backend", "cablesim_sdk", "plugin-spec", "plugins"}
 SCRIPTS = ("release_support.py", "install_release.py", "run_release.py", "workspace_db.py", "release_python.sh",
            "release_python_runtime.py", "python_runtime.lock.json", "release_node_runtime.py", "node_runtime.lock.json")
 SEED_SCRIPTS = ("seed-engineering-demo.py", "engineering_resources.py")
+DESKTOP_FILES = (
+    ("scripts/desktop_launcher.py", "scripts/desktop_launcher.py"),
+    ("scripts/install_desktop.ps1", "scripts/install_desktop.ps1"),
+    ("scripts/install_desktop.cmd", "install-shortcuts.cmd"),
+    ("scripts/start_desktop.cmd", "CableSimPro.cmd"),
+    ("design/brand/app.ico", "design/brand/app.ico"),
+    ("design/brand/logo.png", "design/brand/logo.png"),
+    ("design/brand/mark.svg", "design/brand/mark.svg"),
+    ("design/brand/wordmark.svg", "design/brand/wordmark.svg"),
+)
 
 
 def wheel_lock(wheels: Path) -> str:
@@ -76,6 +86,12 @@ def copy_sources(root: Path, destination: Path) -> None:
     for source, output in (("release.toml", "release.toml"), ("start_release.sh", "start.sh"),
                            ("start_release.cmd", "start.cmd")):
         shutil.copy2(root / "scripts" / source, destination / output)
+    for source_rel, output_rel in DESKTOP_FILES:
+        source_path = root / source_rel
+        if source_path.is_file():
+            output_path = destination / output_rel
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source_path, output_path)
     documentation = destination / "docs/architecture/release-installation.md"
     documentation.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(root / "docs/architecture/release-installation.md", documentation)
@@ -112,7 +128,116 @@ def payload_files(root: Path, *, platform_name: str) -> dict:
     return dict(sorted(result.items()))
 
 
-def build(frontend: Path, wheels: Path, output: Path, *, root: Path = ROOT, agent_dist: Path | None = None) -> dict:
+def preseed_database(staged: Path) -> dict:
+    """Generate the release engineering seed inside the staged runtime at build time."""
+    interpreter = release_python_runtime.runtime_path(staged)
+    env = release_python_runtime.clean_python_environment()
+    env.update(
+        PIP_NO_INDEX="1",
+        CABLESIM_DB=str(staged / "seed/engineering.sqlite"),
+        CABLESIM_DATASETS_DIR=str(staged / "seed/datasets"),
+        CABLESIM_REPRODUCTION_LIBRARY=str(staged / "seed/library"),
+        CABLESIM_ENGINEERING_EVIDENCE=str(staged / ".tmp/engineering-evidence"),
+        CABLESIM_FRONTEND_DIST=str(staged / "frontend/dist"),
+        CABLESIM_PLUGIN_PYTHON=str(interpreter),
+        CABLESIM_AGENT_KEY_STORE="memory",
+    )
+    libraries = staged / "runtime/linux-libs"
+    if sys.platform == "linux" and libraries.is_dir():
+        previous = env.get("LD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = str(libraries) + (os.pathsep + previous if previous else "")
+        shim = staged / "scripts/release_python.sh"
+        if shim.is_file():
+            shim.chmod(0o755)
+            env["CABLESIM_PLUGIN_PYTHON"] = str(shim)
+    seed_dir = staged / "seed"
+    seed_dir.mkdir(parents=True, exist_ok=True)
+    code = (
+        "import importlib.util, sys;"
+        "from pathlib import Path;"
+        "staged = Path(sys.argv[1]).resolve();"
+        "sys.path.insert(0, str(staged));"
+        "spec = importlib.util.spec_from_file_location('release_seed', staged / 'frontend/scripts/seed-engineering-demo.py');"
+        "mod = importlib.util.module_from_spec(spec);"
+        "spec.loader.exec_module(mod);"
+        "mod.seed_release(staged / 'seed/engineering.sqlite')"
+    )
+    subprocess.run([str(interpreter), "-I", "-B", "-c", code, str(staged)], cwd=staged, env=env, check=True)
+    (seed_dir / "engineering.sqlite.owner").unlink(missing_ok=True)
+    database = seed_dir / "engineering.sqlite"
+    marker = seed_dir / "engineering.seed.json"
+    if not database.is_file() or not marker.is_file():
+        raise RuntimeError("构建期预生成种子库失败：缺少 engineering.sqlite 或完成标记。")
+    stray = [path.relative_to(staged).as_posix() for path in seed_dir.rglob("*")
+             if path.name.endswith((".owner", "-wal", "-shm", ".part", ".partial"))]
+    if stray:
+        raise RuntimeError("构建期种子库残留临时锁或日志：" + ", ".join(sorted(stray)))
+    marker_text = marker.read_text("utf-8")
+    staged_resolved = str(staged.resolve())
+    for raw_prefix in (
+        staged_resolved,
+        staged_resolved.replace("\\", "\\\\"),
+        staged_resolved.replace("\\", "/"),
+    ):
+        marker_text = marker_text.replace(raw_prefix, ".")
+    marker_data = json.loads(marker_text)
+    marker_data["database"] = "seed/engineering.sqlite"
+    marker.write_text(json.dumps(marker_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    for transient in (".data", ".tmp"):
+        transient_dir = staged / transient
+        if transient_dir.exists():
+            shutil.rmtree(transient_dir)
+    for folder in ("runtime/python", "backend", "cablesim_sdk", "plugins", "scripts", "frontend"):
+        target_dir = staged / folder
+        if target_dir.is_dir():
+            release_python_runtime.prune_bytecode(target_dir)
+    release_python_runtime.assert_relocatable_tree(seed_dir, (staged,))
+    return {
+        "database": "seed/engineering.sqlite",
+        "marker": "seed/engineering.seed.json",
+        "sha256": digest(database),
+        "size_bytes": database.stat().st_size,
+    }
+
+
+def ensure_builder_python(cache: Path, root: Path = ROOT) -> Path:
+    """Bootstrap into the pinned CPython 3.12 runtime when invoked from another host Python."""
+    builder = cache / "builder-cpython-3.12"
+    lock = json.loads(release_python_runtime.LOCK.read_text("utf-8"))
+    metadata_path = builder / release_python_runtime.METADATA
+    ready_marker = builder / "builder-deps.json"
+    requirements_sha = digest(root / "backend/requirements.txt")
+    if metadata_path.is_file() and ready_marker.is_file():
+        try:
+            saved = json.loads(metadata_path.read_text("utf-8"))
+            deps = json.loads(ready_marker.read_text("utf-8"))
+            exe = release_python_runtime.runtime_path(builder)
+            if (saved.get("version") == lock.get("version")
+                    and saved.get("sha256") == lock["targets"][sys.platform]["sha256"]
+                    and deps.get("requirements_sha256") == requirements_sha
+                    and exe.is_file()):
+                return exe
+        except (OSError, ValueError, KeyError):
+            pass
+    cache.mkdir(parents=True, exist_ok=True)
+    if not metadata_path.is_file():
+        with TemporaryDirectory(prefix="builder-py312-", dir=cache) as scratch:
+            staged = Path(scratch) / "root"
+            staged.mkdir()
+            release_python_runtime.bundle_runtime(staged, cache=cache)
+            if builder.exists():
+                shutil.rmtree(builder)
+            staged.rename(builder)
+    exe = release_python_runtime.runtime_path(builder)
+    subprocess.run([str(exe), "-I", "-B", "-m", "pip", "install", "--disable-pip-version-check",
+                    "-r", str(root / "backend/requirements.txt")],
+                   env=release_python_runtime.clean_python_environment(), check=True)
+    ready_marker.write_text(json.dumps({"requirements_sha256": requirements_sha}), encoding="utf-8")
+    return exe
+
+
+def build(frontend: Path, wheels: Path, output: Path, *, root: Path = ROOT, agent_dist: Path | None = None,
+          preinstall: bool = False) -> dict:
     if sys.version_info[:2] != (3, 12) or target()["pointer_bits"] != 64 or sys.platform not in {"linux", "win32"}:
         raise RuntimeError("发行构建使用 Windows/Linux 的 64 位 CPython 3.12。")
     if (not (frontend / "index.html").is_file() or not any(frontend.rglob("*.js"))
@@ -120,10 +245,13 @@ def build(frontend: Path, wheels: Path, output: Path, *, root: Path = ROOT, agen
         raise RuntimeError("请先完成经 OCCT 资产校验的真实前端生产构建（index.html、JS、WASM）。")
     if any(path.is_symlink() for path in frontend.rglob("*")):
         raise RuntimeError("前端构建目录不能包含符号链接。")
+    for source_rel, _ in DESKTOP_FILES:
+        if not (root / source_rel).is_file():
+            raise RuntimeError("发行桌面启动或品牌素材缺失：" + source_rel)
     lock = wheel_lock(wheels)
     subprocess.run([sys.executable, str(root / "scripts/plugin_sdk.py"), "verify"], cwd=root, check=True)
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
-    print(json.dumps({"stage": "release-builder", "git_commit": commit,
+    print(json.dumps({"stage": "release-builder", "git_commit": commit, "preinstall": preinstall,
                       "platform": sys.platform, "interpreter": sys.executable,
                       "source_sha256": {name: digest(root / "scripts" / name) for name in
                                         ("build_release.py", "release_support.py", "release_python_runtime.py")}},
@@ -134,14 +262,15 @@ def build(frontend: Path, wheels: Path, output: Path, *, root: Path = ROOT, agen
         staged.mkdir()
         copy_sources(root, staged)
         shutil.copytree(frontend, staged / "frontend/dist")
-        shutil.copytree(wheels, staged / "wheelhouse")
+        if not preinstall:
+            shutil.copytree(wheels, staged / "wheelhouse")
         runtime = release_python_runtime.bundle_runtime(staged, cache=root / ".data/python-downloads")
         native = release_native.bundle_native_runtime(staged)
         node = release_node_runtime.bundle_runtime(staged, cache=root / ".data/node-downloads")
         agent = release_agent.bundle_agent(root, staged, ui=(agent_dist or root / "studio/dist-fusion").resolve(),
                                            node=release_node_runtime.runtime_path(staged))
         subprocess.run([sys.executable, str(root / "scripts/third_party_notices.py"),
-                        "--wheelhouse", str(staged / "wheelhouse"),
+                        "--wheelhouse", str(wheels if preinstall else staged / "wheelhouse"),
                         "--output", str(staged / "THIRD_PARTY_NOTICES.txt"),
                         "--node-modules", str(root / "frontend/node_modules"),
                         "--node-modules", str(staged / "agent/node_modules")], check=True)
@@ -154,12 +283,18 @@ def build(frontend: Path, wheels: Path, output: Path, *, root: Path = ROOT, agen
                 notices.write("Full package copyright and referenced licenses: runtime/licenses/\n"
                               "Binary provenance, SHA256 and GLIBC requirement: " + release_native.METADATA + "\n")
         (staged / "requirements.lock").write_text(lock, encoding="utf-8", newline="\n")
-        # Resolve the complete lock using the shipped interpreter, not merely
-        # the builder's ABI tags. Do not install into the immutable base runtime.
-        subprocess.run([str(release_python_runtime.runtime_path(staged)), "-I", "-B", "-m", "pip", "install",
-                        "--dry-run", "--ignore-installed", "--no-index", "--no-cache-dir", "--require-hashes",
-                        "--find-links", str(staged / "wheelhouse"), "-r", str(staged / "requirements.lock")],
-                       env=release_python_runtime.clean_python_environment(), check=True)
+        seeded = None
+        if preinstall:
+            runtime = release_python_runtime.preinstall_packages(
+                staged, wheels=wheels, lock_file=staged / "requirements.lock")
+            seeded = preseed_database(staged)
+        else:
+            # Resolve the complete lock using the shipped interpreter, not merely
+            # the builder's ABI tags. Do not install into the immutable base runtime.
+            subprocess.run([str(release_python_runtime.runtime_path(staged)), "-I", "-B", "-m", "pip", "install",
+                            "--dry-run", "--ignore-installed", "--no-index", "--no-cache-dir", "--require-hashes",
+                            "--find-links", str(staged / "wheelhouse"), "-r", str(staged / "requirements.lock")],
+                           env=release_python_runtime.clean_python_environment(), check=True)
         with (staged / "THIRD_PARTY_NOTICES.txt").open("a", encoding="utf-8") as notices:
             notices.write("\nNode.js " + node["version"] + " / " + node["distribution"] + "\n")
             notices.write(node["url"] + "\nSHA256 " + node["sha256"] + "\n")
@@ -174,7 +309,9 @@ def build(frontend: Path, wheels: Path, output: Path, *, root: Path = ROOT, agen
                  "includes_prebuilt_frontend": True, "includes_geometry_dependencies": True,
                  "python_runtime": runtime, "node_runtime": node, "agent": agent,
                  "native_runtime": {"manifest": release_native.METADATA, "minimum_glibc": native["minimum_glibc"]}
-                 if native else None, "files": files}
+                 if native else None,
+                 **({"preinstalled": True, "preseeded_database": seeded} if preinstall else {}),
+                 "files": files}
         value["build_id"] = sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         (staged / MANIFEST).write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
         partial = Path(scratch) / output.name
@@ -189,7 +326,8 @@ def build(frontend: Path, wheels: Path, output: Path, *, root: Path = ROOT, agen
     receipt = {"source_archive": {"name": source_archive.name, "sha256": digest(source_archive),
                                   "size_bytes": source_archive.stat().st_size, "git_commit": commit},
                "archive": str(output), "sha256": digest(output), "size_bytes": output.stat().st_size,
-               "build_id": value["build_id"], "git_commit": commit, "target": target()}
+               "build_id": value["build_id"], "git_commit": commit, "target": target(),
+               **({"preinstalled": True} if preinstall else {})}
     output.with_suffix(output.suffix + ".json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
     return receipt
 
@@ -202,10 +340,16 @@ def main() -> int:
     parser.add_argument("--wheelhouse", type=Path, help="Reuse an already resolved platform wheel directory")
     parser.add_argument("--agent-dist", type=Path, default=ROOT / "studio/dist-fusion",
                         help="Built Agent chat page (in studio: npm run build:fusion)")
+    parser.add_argument("--preinstall", action="store_true",
+                        help="Preinstall Python packages into bundled runtime/python and prebuild the seed database")
     args = parser.parse_args()
+    if sys.version_info[:2] != (3, 12) and sys.platform in {"linux", "win32"} and target()["pointer_bits"] == 64:
+        builder_python = ensure_builder_python(ROOT / ".data/python-downloads")
+        return subprocess.run([str(builder_python), str(Path(__file__).resolve()), *sys.argv[1:]],
+                              env=release_python_runtime.clean_python_environment(), check=False).returncode
     if args.wheelhouse:
         receipt = build(args.frontend_dist.resolve(), args.wheelhouse.resolve(), args.output.resolve(),
-                        agent_dist=args.agent_dist)
+                        agent_dist=args.agent_dist, preinstall=args.preinstall)
     else:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix="cablesim-wheels-", dir=args.output.parent) as scratch:
@@ -214,7 +358,8 @@ def main() -> int:
                             "--disable-pip-version-check", "--wheel-dir", str(wheels),
                             "-r", str(ROOT / "backend/requirements.txt"),
                             "-r", str(ROOT / "plugins/cablesim.cable-geometry/src/requirements.txt")], check=True)
-            receipt = build(args.frontend_dist.resolve(), wheels, args.output.resolve(), agent_dist=args.agent_dist)
+            receipt = build(args.frontend_dist.resolve(), wheels, args.output.resolve(),
+                            agent_dist=args.agent_dist, preinstall=args.preinstall)
     print(json.dumps(receipt, ensure_ascii=False, indent=2), flush=True)
     return 0
 

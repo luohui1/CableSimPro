@@ -7,4 +7,7 @@ if [ -d "$release_root/runtime/linux-libs" ]; then
     LD_LIBRARY_PATH="$release_root/runtime/linux-libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export LD_LIBRARY_PATH
 fi
-exec "$release_root/.venv/bin/python" "$@"
+if [ -x "$release_root/.venv/bin/python" ]; then
+    exec "$release_root/.venv/bin/python" "$@"
+fi
+exec "$release_root/runtime/python/bin/python3.12" "$@"

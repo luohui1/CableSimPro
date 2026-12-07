@@ -40,6 +40,7 @@ def verify_node(app: Path, bundle: dict, settings: dict) -> dict | None:
 
 def install(source: Path, settings: dict) -> Path:
     bundle = manifest(source)
+    preinstalled = bool(bundle.get("preinstalled"))
     directory = settings["data_dir"]
     if directory == source or source in directory.parents:
         raise RuntimeError("data_dir 必须位于解压目录之外，以便升级时保留工程和程序历史。")
@@ -47,7 +48,7 @@ def install(source: Path, settings: dict) -> Path:
     receipt = directory / "installations" / (bundle["build_id"] + ".json")
     native_policy = native_runtime_policy(source)
     path_policy = (windows_path_policy(app, source / "wheelhouse", long_paths_enabled=windows_long_paths_enabled(),
-                                       payload=agent_files(bundle))
+                                       payload=list(bundle["files"]) if preinstalled else agent_files(bundle))
                    if sys.platform == "win32" else None)
     if path_policy is not None:
         print(json.dumps({"windows_path_policy": path_policy}), flush=True)
@@ -80,18 +81,24 @@ def install(source: Path, settings: dict) -> Path:
             if saved.get("requirements_sha256") == digest(app / "requirements.lock"):
                 print("发行环境已安装并通过文件完整性检查。", flush=True)
                 return app
-        print("从随包 wheelhouse 离线安装 Python 依赖（包含 CAD 几何依赖）。", flush=True)
-        if not python.is_file():
-            create_environment(app, environment(settings, app))
         env = clean_python_environment(environment(settings, app))
-        subprocess.run([str(python), "-m", "pip", "install", "--no-index", "--no-cache-dir",
-                        "--disable-pip-version-check", "--require-hashes", "--find-links", str(app / "wheelhouse"),
-                        "-r", str(app / "requirements.lock")], cwd=app, env=env, check=True)
-        subprocess.run([str(python), "-m", "pip", "check"], cwd=app, env=env, check=True)
-        subprocess.run([str(python), "-c", "import fastapi, numpy, scipy, reportlab, openpyxl, cadquery"],
+        if preinstalled:
+            if not python.is_file():
+                raise RuntimeError("预装发行包缺少 Python 运行解释器：" + str(python))
+            print("校验随包预装 Python 依赖（无需联网或现场 pip 安装）。", flush=True)
+        else:
+            print("从随包 wheelhouse 离线安装 Python 依赖（包含 CAD 几何依赖）。", flush=True)
+            if not python.is_file():
+                create_environment(app, environment(settings, app))
+            subprocess.run([str(python), "-m", "pip", "install", "--no-index", "--no-cache-dir",
+                            "--disable-pip-version-check", "--require-hashes", "--find-links", str(app / "wheelhouse"),
+                            "-r", str(app / "requirements.lock")], cwd=app, env=env, check=True)
+        subprocess.run([str(python), "-I", "-B", "-m", "pip", "check"], cwd=app, env=env, check=True)
+        subprocess.run([str(python), "-I", "-B", "-c", "import fastapi, numpy, scipy, reportlab, openpyxl, cadquery"],
                        cwd=app, env=env, check=True)
         atomic_json(receipt, {"build_id": bundle["build_id"], "app_dir": str(app),
                               "requirements_sha256": digest(app / "requirements.lock"), "offline": True,
+                              "preinstalled": preinstalled,
                               "base_python": str(base_python), "python_runtime": bundle.get("python_runtime"),
                               "node_runtime": bundle.get("node_runtime"), "node_observed": node_report,
                               "windows_path_policy": path_policy, "native_runtime_policy": native_policy})

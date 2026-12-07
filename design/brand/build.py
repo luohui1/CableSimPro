@@ -1,4 +1,4 @@
-"""Rebuild app.ico from mark.svg geometry and the canonical light theme tokens.
+"""Rebuild app.ico and logo.png from mark.svg geometry and canonical light theme tokens.
 
 Usage from design/: npm run brand (requires Pillow).
 The icon uses a neutral paper disk so its outline remains visible on either taskbar.
@@ -34,4 +34,5 @@ for node in root.findall('{http://www.w3.org/2000/svg}circle'):
     else:
         draw.ellipse(box, fill=color(node.get('fill')))
 canvas.save(HERE / 'app.ico', sizes=[(s, s) for s in (16, 24, 32, 48, 256)])
-print('app.ico: 16 / 24 / 32 / 48 / 256')
+canvas.resize((96, 96), Image.Resampling.LANCZOS).save(HERE / 'logo.png', optimize=True)
+print('app.ico: 16 / 24 / 32 / 48 / 256; logo.png: 96x96')

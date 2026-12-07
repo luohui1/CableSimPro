@@ -9,10 +9,13 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
 import sys
+import _thread
+from threading import Thread
 import time
 from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
@@ -21,9 +24,9 @@ import webbrowser
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import release_node_runtime
-from scripts.release_support import (InstallLock, ROOT, agent_payload, atomic_json, config, environment, installation,
-                                    manifest, native_runtime_policy, node_runtime_policy, python_path, run_installed,
-                                    utf8_output)
+from scripts.release_support import (InstallLock, MANIFEST, ROOT, agent_payload, atomic_json, config, digest,
+                                    environment, installation, manifest, native_runtime_policy, node_runtime_policy,
+                                    python_path, python_prefix, run_installed, safe_relative, utf8_output)
 
 
 def create_release_app():
@@ -159,11 +162,74 @@ def prepare_upgrade(directory: Path, bundle: dict) -> dict | None:
         return record
 
 
+def install_prebuilt_seed(app_root: Path, directory: Path) -> bool:
+    """Copy a build-time preseeded engineering DB after verifying its manifest digests and SQLite integrity."""
+    seed_root = app_root / "seed"
+    source_db = seed_root / "engineering.sqlite"
+    source_marker = seed_root / "engineering.seed.json"
+    if not source_db.is_file() or not source_marker.is_file():
+        return False
+    if (app_root / MANIFEST).is_file():
+        bundle = manifest(app_root, check_files=False)
+        seed_entries = {name: record for name, record in bundle["files"].items() if name.startswith("seed/")}
+        if "seed/engineering.sqlite" not in seed_entries or "seed/engineering.seed.json" not in seed_entries:
+            raise RuntimeError("发行清单未声明随包预置种子库文件。")
+        for name, record in seed_entries.items():
+            path = app_root / safe_relative(name)
+            if (path.is_symlink() or not path.is_file()
+                    or path.stat().st_size != record["size_bytes"] or digest(path) != record["sha256"]):
+                raise RuntimeError("随包预置种子库缺失或摘要不一致：" + name)
+    from backend.kernel.database_ops import validate
+    database = directory / "engineering.sqlite"
+    with database_owner(database):
+        if database.exists():
+            return True
+        for folder_name in ("library", "datasets"):
+            source_dir = seed_root / folder_name
+            if not source_dir.is_dir():
+                continue
+            for item in sorted(source_dir.rglob("*")):
+                if not item.is_file():
+                    continue
+                target_file = directory / folder_name / item.relative_to(source_dir)
+                if target_file.is_file() and target_file.read_bytes() == item.read_bytes():
+                    continue
+                target_file.parent.mkdir(parents=True, exist_ok=True)
+                partial_aux = target_file.with_name(target_file.name + "." + uuid4().hex + ".partial")
+                try:
+                    with item.open("rb") as src_stream, partial_aux.open("xb") as dst_stream:
+                        shutil.copyfileobj(src_stream, dst_stream, length=1024 * 1024)
+                        dst_stream.flush()
+                        os.fsync(dst_stream.fileno())
+                    os.replace(partial_aux, target_file)
+                finally:
+                    partial_aux.unlink(missing_ok=True)
+        directory.mkdir(parents=True, exist_ok=True)
+        partial_db = directory / ("engineering.sqlite." + uuid4().hex + ".partial")
+        try:
+            with source_db.open("rb") as src_stream, partial_db.open("xb") as dst_stream:
+                shutil.copyfileobj(src_stream, dst_stream, length=1024 * 1024)
+                dst_stream.flush()
+                os.fsync(dst_stream.fileno())
+            validate(partial_db)
+            os.replace(partial_db, database)
+        finally:
+            partial_db.unlink(missing_ok=True)
+        marker_data = json.loads(source_marker.read_text("utf-8"))
+        marker_data["database"] = str(database)
+        marker_data["complete"] = True
+        atomic_json(database.with_suffix(".seed.json"), marker_data)
+    print("已加载预置发布工程示例：" + str(database), flush=True)
+    return True
+
+
 def initialize_examples(directory: Path, settings: dict) -> None:
     database = directory / "engineering.sqlite"
     # seed_release deliberately replaces changed demo identities. That behavior
     # remains unchanged for run_demo, and is NEVER applied to an existing product DB.
     if database.exists() or not settings["initialization"]["seed_examples"]:
+        return
+    if install_prebuilt_seed(ROOT, directory):
         return
     spec = importlib.util.spec_from_file_location("release_seed", ROOT / "frontend/scripts/seed-engineering-demo.py")
     seed = importlib.util.module_from_spec(spec)
@@ -219,7 +285,7 @@ def rollback(directory: Path) -> Path:
 
 def spawn(command: list[str], *, cwd: Path, env: dict) -> subprocess.Popen:
     options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
-    return subprocess.Popen(command, cwd=cwd, env=env, **options)
+    return subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, **options)
 
 
 _windows_job = None
@@ -368,7 +434,20 @@ def check_server_port(host: str, port: int) -> None:
         probe.bind((host, port))
 
 
-def serve(settings: dict, bundle: dict, no_browser: bool) -> int:
+def watch_stdin_eof() -> None:
+    """Interrupt the supervisor cleanly when the desktop GUI launcher closes stdin."""
+    def reader():
+        try:
+            while sys.stdin.buffer.read(4096):
+                pass
+        except (OSError, ValueError):
+            pass
+        _thread.interrupt_main()
+
+    Thread(target=reader, name="cablesim-parent-eof", daemon=True).start()
+
+
+def serve(settings: dict, bundle: dict, no_browser: bool, *, stop_on_stdin_eof: bool = False) -> int:
     directory = settings["data_dir"]
     server = settings["server"]
     env = environment(settings, ROOT)
@@ -396,6 +475,8 @@ def serve(settings: dict, bundle: dict, no_browser: bool) -> int:
 
     for signum in (signal.SIGINT, signal.SIGTERM, *((signal.SIGBREAK,) if os.name == "nt" else ())):
         previous_handlers[signum] = signal.signal(signum, interrupted)
+    if stop_on_stdin_eof:
+        watch_stdin_eof()
     try:
         initialize_examples(directory, settings)
         process = spawn([str(python_path(ROOT)), "-m", "uvicorn", "scripts.run_release:create_release_app", "--factory",
@@ -477,14 +558,87 @@ def serve(settings: dict, bundle: dict, no_browser: bool) -> int:
             signal.signal(signum, handler)
 
 
+def verify_in_place_payload(root: Path) -> dict:
+    """Verify manifest signature and critical runtime/UI/seed digests without scanning 37k library files."""
+    bundle = manifest(root, check_files=False)
+    files = bundle["files"]
+    critical = [
+        name for name in files
+        if name in {
+            "requirements.lock",
+            "runtime/python-runtime.json",
+            "runtime/python/python.exe",
+            "runtime/python/pythonw.exe",
+            "runtime/python/bin/python3.12",
+            "runtime/node-runtime.json",
+            "runtime/node/node.exe",
+            "runtime/node/bin/node",
+            "agent/agent.json",
+            "agent/fusion/server.ts",
+            "frontend/dist/index.html",
+        }
+        or name.startswith(("scripts/", "seed/"))
+        or (name.startswith("frontend/dist/") and name.endswith(".wasm"))
+    ]
+    resolved_root = root.resolve()
+    for name in critical:
+        record = files[name]
+        path = root / safe_relative(name)
+        if (resolved_root not in path.resolve().parents or path.is_symlink() or not path.is_file()
+                or path.stat().st_size != record["size_bytes"] or digest(path) != record["sha256"]):
+            raise RuntimeError("发行关键文件缺失或摘要不一致：" + name)
+    return bundle
+
+
 def main() -> int:
     utf8_output()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--in-place", action="store_true",
+                        help="Run a preinstalled release directly from its extracted directory")
+    parser.add_argument("--stop-on-stdin-eof", action="store_true",
+                        help="Stop cleanly when the parent desktop launcher closes stdin")
     parser.add_argument("--rollback", action="store_true", help="Restore the previous release and its pre-upgrade database snapshot")
     args = parser.parse_args()
     settings = config(args.config)
+    if args.in_place:
+        if args.rollback:
+            raise RuntimeError("原地桌面启动模式不支持程序目录回退；请使用 workspace_db.py 恢复数据库快照。")
+        if settings["data_dir"] == ROOT or ROOT in settings["data_dir"].parents:
+            raise RuntimeError("data_dir 必须位于程序目录之外，以便升级时保留工程数据。")
+        native_runtime_policy(ROOT)
+        header = manifest(ROOT, check_files=False)
+        stamp = settings["data_dir"] / "installations" / (header["build_id"] + ".json")
+        manifest_sha = digest(ROOT / MANIFEST)
+        verified = False
+        if stamp.is_file():
+            try:
+                saved = json.loads(stamp.read_text("utf-8"))
+                verified = (saved.get("build_id") == header["build_id"]
+                            and saved.get("app_dir") == str(ROOT.resolve())
+                            and saved.get("manifest_sha256") == manifest_sha)
+            except (OSError, ValueError):
+                verified = False
+        bundle = header if verified else verify_in_place_payload(ROOT)
+        python = python_path(ROOT)
+        if not python.is_file():
+            raise RuntimeError("预装发行环境缺少 Python 解释器：" + str(python))
+        if not (ROOT / "frontend/dist/index.html").is_file():
+            raise RuntimeError("发行前端构建文件缺失。")
+        if Path(sys.prefix).resolve() != python_prefix(ROOT).resolve():
+            command = [str(python), str(ROOT / "scripts/run_release.py"), "--config", str(settings["path"]), "--in-place"]
+            if args.no_browser:
+                command.append("--no-browser")
+            if args.stop_on_stdin_eof:
+                command.append("--stop-on-stdin-eof")
+            return run_installed(command, app=ROOT, env=environment(settings, ROOT))
+        with InstallLock(settings["data_dir"] / "release.lock"):
+            if not verified:
+                atomic_json(stamp, {"build_id": bundle["build_id"], "app_dir": str(ROOT.resolve()),
+                                    "manifest_sha256": manifest_sha, "in_place": True,
+                                    "preinstalled": bool(bundle.get("preinstalled"))})
+            return serve(settings, bundle, args.no_browser, stop_on_stdin_eof=args.stop_on_stdin_eof)
     bundle = manifest(ROOT)
     native_runtime_policy(ROOT)
     app = installation(settings["data_dir"], bundle["build_id"])
@@ -495,15 +649,19 @@ def main() -> int:
         raise RuntimeError("发行环境尚未安装；请先运行 scripts/install_release.py。")
     if manifest(app, check_files=False)["build_id"] != bundle["build_id"]:
         raise RuntimeError("安装目录与请求的完整发行身份不一致；已拒绝启动。")
-    if app != ROOT or Path(sys.prefix).resolve() != (app / ".venv").resolve():
+    if app != ROOT or Path(sys.prefix).resolve() != python_prefix(app).resolve():
         command = [str(python), str(app / "scripts/run_release.py"), "--config", str(settings["path"])]
-        command.extend(flag for flag, enabled in (("--no-browser", args.no_browser), ("--rollback", args.rollback)) if enabled)
+        command.extend(flag for flag, enabled in (
+            ("--no-browser", args.no_browser),
+            ("--stop-on-stdin-eof", args.stop_on_stdin_eof),
+            ("--rollback", args.rollback),
+        ) if enabled)
         return run_installed(command, app=app, env=environment(settings, app))
     with InstallLock(settings["data_dir"] / "release.lock"):
         if args.rollback:
             previous = rollback(settings["data_dir"])
         else:
-            return serve(settings, bundle, args.no_browser)
+            return serve(settings, bundle, args.no_browser, stop_on_stdin_eof=args.stop_on_stdin_eof)
     command = [str(python_path(previous)), str(previous / "scripts/run_release.py"), "--config", str(settings["path"])]
     if args.no_browser:
         command.append("--no-browser")

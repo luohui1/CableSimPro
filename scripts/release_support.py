@@ -80,16 +80,18 @@ def manifest(root: Path, *, check_files: bool = True) -> dict:
     if value.get("target") != target():
         raise RuntimeError("发行包与当前系统/架构/Python版本不匹配：需要 "
                            + json.dumps(value.get("target"), ensure_ascii=False))
+    resolved_root = root.resolve() if check_files else None
     for name, record in value["files"].items():
         relative = safe_relative(name)
-        path = root / relative
-        if root.resolve() not in path.resolve().parents:
-            raise RuntimeError("发行文件路径不在发行目录内：" + name)
         if not isinstance(record, dict) or not re.fullmatch(r"[0-9a-f]{64}", record.get("sha256", "")):
             raise RuntimeError("发行文件摘要格式不支持。")
-        if check_files and (path.is_symlink() or not path.is_file()
-                            or path.stat().st_size != record["size_bytes"] or digest(path) != record["sha256"]):
-            raise RuntimeError("发行文件缺失或摘要不一致：" + name)
+        if check_files:
+            path = root / relative
+            if resolved_root not in path.resolve().parents:
+                raise RuntimeError("发行文件路径不在发行目录内：" + name)
+            if (path.is_symlink() or not path.is_file()
+                    or path.stat().st_size != record["size_bytes"] or digest(path) != record["sha256"]):
+                raise RuntimeError("发行文件缺失或摘要不一致：" + name)
     return value
 
 
@@ -171,8 +173,38 @@ def config(path: Path) -> dict:
     return value
 
 
+def preinstalled_python(app: Path) -> bool:
+    path = app / "runtime/python-runtime.json"
+    if not path.is_file():
+        return False
+    try:
+        return json.loads(path.read_text("utf-8")).get("preinstalled") is True
+    except (OSError, ValueError):
+        return False
+
+
+def python_prefix(app: Path) -> Path:
+    venv = app / ".venv"
+    if venv.exists() or not preinstalled_python(app):
+        return venv
+    return app / "runtime/python"
+
+
 def python_path(app: Path) -> Path:
-    return app / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    venv = app / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if venv.is_file() or not preinstalled_python(app):
+        return venv
+    return app / "runtime/python" / ("python.exe" if os.name == "nt" else "bin/python3.12")
+
+
+def pythonw_path(app: Path) -> Path:
+    if os.name != "nt":
+        return python_path(app)
+    venv = app / ".venv/Scripts/pythonw.exe"
+    if venv.is_file() or not preinstalled_python(app):
+        return venv if venv.is_file() else python_path(app)
+    candidate = app / "runtime/python/pythonw.exe"
+    return candidate if candidate.is_file() else python_path(app)
 
 
 def installation(directory: Path, build_id: str) -> Path:
@@ -194,10 +226,10 @@ def windows_long_paths_enabled() -> bool | None:
 
 def windows_path_policy(app: Path, wheels: Path, *, long_paths_enabled: bool | None, payload=()) -> dict:
     """Check real wheel destinations (and any named payload files) before extracting into a default MAX_PATH system."""
-    prefix = app / ".venv"
+    prefix = python_prefix(app)
     site = prefix / "Lib/site-packages"
-    longest = str(prefix / "Scripts/python.exe")
-    for wheel in sorted(wheels.glob("*.whl")):
+    longest = str(python_path(app))
+    for wheel in (sorted(wheels.glob("*.whl")) if wheels.is_dir() else ()):
         candidates = [app / "wheelhouse" / wheel.name]
         with zipfile.ZipFile(wheel) as archive:
             for name in archive.namelist():

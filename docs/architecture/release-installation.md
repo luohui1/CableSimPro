@@ -93,6 +93,23 @@ sh start.sh
 不要把密钥写进配置。已有后端模型设置仍按现有规则优先。对外网络断开时，计算与导出
 使用本地方法、字体、前端资产和依赖；不需要模型服务。
 
+## Windows 桌面免安装直启（预装包）
+
+构建面向 Windows x64 桌面双击直启的发行包时，向 `scripts/build_release.py` 传入 `--preinstall`：
+
+```sh
+python scripts/build_release.py --frontend-dist .data/release-build/frontend --preinstall --output artifacts/CableSimPro-win-x64.zip
+```
+
+`--preinstall` 在构建机将哈希锁定的全部 wheel 直接装入随包的 `runtime/python/Lib/site-packages`（清理含构建机路径的控制台脚本包装器与字节码缓存，确保整包可任意目录重定位），并用随包解释器在构建期预生成 `seed/engineering.sqlite` 及 `seed/engineering.seed.json`（均纳入 `release-manifest.json` 摘要校验），不再随包重复携带 `wheelhouse/`。用户首次启动无需运行 `pip`，也无需现场执行教学算例播种。
+
+解压后可通过以下入口使用：
+
+- 双击根目录 `CableSimPro.cmd`（源文件 `scripts/start_desktop.cmd`），或由 `runtime\python\pythonw.exe -I -B scripts\desktop_launcher.py` 直接无黑框拉起桌面启动器；
+- 双击根目录 `install-shortcuts.cmd`（源文件 `scripts/install_desktop.cmd`）或运行 PowerShell 脚本 `scripts/install_desktop.ps1`，在桌面与开始菜单创建使用 `design/brand/app.ico` 图标的 `CableSimPro` 快捷方式（支持 `-Remove` 卸载快捷方式）。
+
+`scripts/desktop_launcher.py` 启动后立即弹出基于 `tkinter` 与 `design/brand/` 品牌标记的无边框开屏，并在 `%LOCALAPPDATA%\CableSimPro` 下持有单实例锁（重复双击仅唤醒并聚焦已有窗口）；后台通过 `scripts/run_release.py --in-place` 拉起 8100 主服务与 8111 Agent 边车，工程数据库、Agent 对话记录、日志及独立浏览器配置均保存在 `%LOCALAPPDATA%\CableSimPro`。服务就绪后优先以独立 `--user-data-dir` 打开 Microsoft Edge `--app` 应用窗口（无 Edge 时回退系统默认浏览器并提供系统托盘退出菜单）；窗口关闭后通过 Windows Job Object 回收整棵服务进程树，确保 8100 与 8111 端口无残留监听。
+
 ## 升级与恢复
 
 停止当前服务，把新发行包解压到另一个目录，使用原配置执行同一安装命令：

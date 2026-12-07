@@ -273,3 +273,67 @@ def create_environment(root: Path, environment: dict[str, str]) -> None:
     interpreter = installed_base_python(root)
     subprocess.run([str(interpreter), "-I", "-B", "-m", "venv", "--copies", str(root / ".venv")],
                    env=clean_python_environment(environment), cwd=root, check=True)
+
+
+def assert_relocatable_tree(prefix: Path, forbidden_roots: tuple[Path, ...]) -> None:
+    """Ensure no installed package metadata or wrapper embeds a build-machine path."""
+    markers: list[bytes] = []
+    for item in forbidden_roots:
+        resolved = str(item.resolve())
+        for text in {resolved, resolved.replace("\\", "/")}:
+            markers.append(text.encode("utf-8"))
+            if sys.platform == "win32":
+                markers.append(text.encode("utf-16le"))
+    for path in sorted(prefix.rglob("*")):
+        if not path.is_file():
+            continue
+        raw = path.read_bytes()
+        lower = raw.lower() if sys.platform == "win32" else raw
+        for marker in markers:
+            probe = marker.lower() if sys.platform == "win32" else marker
+            if probe and probe in lower:
+                raise RuntimeError("Preinstalled Python runtime embeds builder path in "
+                                   + path.relative_to(prefix).as_posix())
+
+
+def preinstall_packages(root: Path, *, wheels: Path, lock_file: Path) -> dict:
+    """Install hash-locked offline wheels directly into the relocatable bundled runtime."""
+    interpreter = installed_base_python(root)
+    prefix = root / "runtime/python"
+    scripts_dir = prefix / ("Scripts" if sys.platform == "win32" else "bin")
+    had_scripts_dir = scripts_dir.is_dir()
+    before_scripts = set(scripts_dir.iterdir()) if had_scripts_dir else set()
+    env = clean_python_environment()
+    env["PIP_NO_INDEX"] = "1"
+    subprocess.run([str(interpreter), "-I", "-B", "-m", "pip", "install",
+                    "--no-index", "--no-cache-dir", "--disable-pip-version-check",
+                    "--no-compile", "--no-warn-script-location", "--require-hashes",
+                    "--find-links", str(wheels), "-r", str(lock_file)],
+                   cwd=root, env=env, check=True)
+    # Remove console-script wrappers that embed build-machine absolute paths;
+    # the host and plugins always invoke the interpreter directly (-m / script).
+    if scripts_dir.is_dir():
+        for created in sorted(set(scripts_dir.iterdir()) - before_scripts):
+            if created.is_dir() and not created.is_symlink():
+                shutil.rmtree(created)
+            else:
+                created.unlink()
+        if not had_scripts_dir and not any(scripts_dir.iterdir()):
+            scripts_dir.rmdir()
+    for direct_url in sorted(prefix.rglob("*.dist-info/direct_url.json")):
+        direct_url.unlink()
+    subprocess.run([str(interpreter), "-I", "-B", "-m", "pip", "check"], cwd=root, env=env, check=True)
+    imports = "import fastapi, uvicorn, numpy, scipy, reportlab, openpyxl, cadquery"
+    if sys.platform == "win32":
+        imports += ", tkinter"
+        if not (prefix / "pythonw.exe").is_file():
+            raise RuntimeError("Windows bundled Python runtime must include pythonw.exe")
+    subprocess.run([str(interpreter), "-I", "-B", "-c", imports],
+                   cwd=root, env=env, check=True)
+    prune_bytecode(prefix)
+    assert_relocatable_tree(prefix, (root, wheels))
+    metadata = json.loads((root / METADATA).read_text("utf-8"))
+    metadata["preinstalled"] = True
+    metadata["requirements_sha256"] = digest(lock_file)
+    (root / METADATA).write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return metadata
