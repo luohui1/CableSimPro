@@ -7,18 +7,22 @@ import { readableEvidence } from './study-workbench-config';
 import { StudyDetailGroup } from './study-detail-group';
 import { StudyMaterialBasis } from './study-material-basis';
 import { StudyCorrection } from './study-correction';
+import { IecAmpacityFormula } from './iec-ampacity-formula';
 import { savedCaseLabel, savedEntityLabel } from './study-run-label';
 
 type Row = Record<string, unknown>;
 const K = 273.15;
 const TRACE = 'x-cablesim.iec60287-trace';
 
-/** 从一次运行的某个工况里读出“运行工况”下的逐电缆物理量。只读插件已给出的值，缺失就显示“—”。 */
+/** 从一次运行的某个工况里读出“运行工况”（或单回路额定工况）下的逐电缆物理量。只读插件已给出的值，缺失就显示“—”。 */
 function operating(caseRow: Row) {
+  const results = (Array.isArray(caseRow.results) ? caseRow.results : []).map(optionalRecord);
+  const hasOperating = results.some(r => text(r.case) === 'operating' && text(r.status) === 'available');
   const values = new Map<string, number>();
-  for (const item of Array.isArray(caseRow.results) ? caseRow.results : []) {
-    const r = optionalRecord(item);
-    if (text(r.case) !== 'operating' || text(r.status) === 'unavailable') continue;
+  for (const r of results) {
+    const c = text(r.case);
+    if (hasOperating ? c !== 'operating' : c !== '' && c !== 'operating') continue;
+    if (text(r.status) === 'unavailable') continue;
     const v = numeric(r.value);
     if (v !== null) values.set(`${text(r.key)}|${text(r.entity)}`, v);
   }
@@ -85,6 +89,8 @@ export function StudyHeatDetail({ run, cases, initialCase }: { run?: Row; cases:
         <div><dt>互热温升</dt><dd>{fmt(v('x-cablesim.iec60287.temperature_rise.mutual'))} K</dd></div>
       </dl>
     </header>
+
+    <IecAmpacityFormula caseRow={current} />
 
     <StudyDetailGroup id="heat:losses" title="损耗构成"><section className="heat-section" aria-label="损耗构成">
       <h3>损耗构成</h3>
