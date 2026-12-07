@@ -99,6 +99,31 @@ def test_four_core_not_extrapolated_and_missing_receipt_rejected(client):
     with pytest.raises(MissingBasis):evidence(None,{'standard':'GB/T 12706.1','edition':'2020','locator':'B.1'})
 
 
+def test_type_standards_summaries_batch_multiple_workspaces(client):
+    from backend.kernel.scenarios import system_models
+    workspaces = []
+    for model in system_models()[:2]:
+        response = client.post('/api/design/type-workspaces', json={
+            'model_id': model['id'],
+            'content_sha256': model['content_sha256'],
+        })
+        assert response.status_code == 201, response.text
+        workspaces.append(response.json())
+    response = client.get('/api/types/standards-summaries', params=[
+        ('wid', workspaces[0]['id']),
+        ('wid', workspaces[1]['id']),
+    ])
+    assert response.status_code == 200, response.text
+    summaries = response.json()
+    assert set(summaries) == {workspace['id'] for workspace in workspaces}
+    for workspace in workspaces:
+        assert summaries[workspace['id']] == {
+            'revision': workspace['revision'],
+            'standards': [],
+            'reason': '在要求与标准里添加并批准',
+        }
+
+
 def test_missing_basis_installation_is_actionable_without_creating_draft():
     from types import SimpleNamespace
     from fastapi import HTTPException

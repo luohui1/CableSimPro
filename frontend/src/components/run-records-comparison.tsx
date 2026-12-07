@@ -10,6 +10,7 @@ import { EmptyState, ErrorState, LoadingState } from './states';
 import { domainFieldUnits, snapshotFieldLabels } from './study-workbench-config';
 import { statusLabel } from '@/lib/status-vocabulary';
 import { savedRunLabel } from './study-run-label';
+import { comparisonHeadlineRows } from '@/lib/run-comparison-headlines.mjs';
 import './run-records-comparison.css';
 
 type Cell = { value: unknown; unit: string; name?: string; display?: string };
@@ -94,16 +95,7 @@ export function RunRecordsComparison({ workspace, ids, ordinals }: { workspace: 
   const sources = records(query.data?.sources);
   if (sources.length !== 2) return <EmptyState title="缺少两次保存运行" />;
   const [a, b] = sources;
-  const quantities = (source: Record<string, unknown>) => new Map(records(source.headlines).map(row => [
-    [row.key, row.entity, row.condition, row.case_id].map(String).join('|'), row,
-  ]));
-  const qa = quantities(a), qb = quantities(b);
-  const headlines: Difference[] = [...new Set([...qa.keys(), ...qb.keys()])].map(id => {
-    const x = qa.get(id), y = qb.get(id), row = x || y!;
-    return { id, name: [text(row.title), text(row.entity), text(row.condition)].filter(Boolean).join(' · '),
-      a: x ? { value: x.display_value ?? x.value, unit: text(x.display_unit ?? x.unit) } : undefined,
-      b: y ? { value: y.display_value ?? y.value, unit: text(y.display_unit ?? y.unit) } : undefined };
-  });
+  const headlines: Difference[] = comparisonHeadlineRows(sources, records(query.data?.differences));
   const inputs = frozenInputDifferences(optionalRecord(a.snapshot), optionalRecord(b.snapshot));
   const limits = (source: Record<string, unknown>) => records(source.limiting_objects).map((row, i) => ({
     id: `${text(row.case_id)}/${text(row.entity)}/${i}`, name: [displayName(text(row.case_id)), entityLabel(optionalRecord(records(optionalRecord(source.snapshot).cases).find(c => c.case_id === row.case_id)).input, text(row.entity))].filter(Boolean).join(' · '),
@@ -115,7 +107,7 @@ export function RunRecordsComparison({ workspace, ids, ordinals }: { workspace: 
   const inputGroups = inputs.length
     ? [...new Set(inputs.map(row => row.id.startsWith('/cases/') ? row.id.split('/').slice(0, 3).join('/') : '研究配置'))].map(id => ({
       id: `inputs:${id}`, label: `输入差异 · ${id === '研究配置' ? id : displayName(id.split('/').at(-1) || '')}`,
-      defaultCollapsed: id !== '研究配置',
+      defaultCollapsed: inputs.length + headlines.length + limiting.length > 20,
       rows: inputs.filter(row => (row.id.startsWith('/cases/') ? row.id.split('/').slice(0, 3).join('/') : '研究配置') === id),
     }))
     : [{ id: 'inputs-empty', label: '输入差异', rows: [{ id: 'inputs-empty', name: '输入相同', a: { value: '—', unit: '' }, b: { value: '—', unit: '' } }] }];

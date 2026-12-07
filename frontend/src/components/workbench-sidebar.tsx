@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearch } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
+import { cloudAccountStatus } from '@/api/cloud-account';
 import { typeIndex, workspaces } from '@/api/research';
 import { indexAll, indexInbox } from '@/api/object-index';
 import { useIdleStart } from '@/lib/use-deferred-start';
@@ -64,6 +65,7 @@ export function WorkbenchSidebar({ theme, onTheme, onSlot, collapsed, onCollapse
   const studies = useQuery({ queryKey: ['study-index', 'sidebar-cards'], queryFn: ({ signal }) => indexAll('study', signal), enabled: idle });
   // 待办数：需要人处理的审核、过期与缺项；进行中的作业不计入
   const inbox = useQuery({ queryKey: ['index-inbox'], queryFn: ({ signal }) => indexInbox(signal), refetchInterval: 60_000, retry: false, enabled: idle });
+  const cloud = useQuery({ queryKey: ['cloud-account'], queryFn: ({ signal }) => cloudAccountStatus(signal), enabled: idle, retry: false, staleTime: 60_000 });
   const todo = inbox.data ? inbox.data.counts.review + inbox.data.counts.stale + inbox.data.counts.missing : 0;
   const activeStudy = pathname.match(/^\/studies\/([^/]+)/)?.[1] || '';
   const activeType = pathname.match(/^\/types\/([^/]+)/)?.[1] || '';
@@ -136,7 +138,7 @@ export function WorkbenchSidebar({ theme, onTheme, onSlot, collapsed, onCollapse
       {inGallery && <nav ref={onSlot} className="sidebar-modules" aria-label="陈列导航" />}
     </nav>
     <nav className="sidebar-foot" aria-label="系统">
-      <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" className="sidebar-user"><Icon name="nav/settings" /><span>本机用户</span><Icon name="action/chevrons-up-down" /></Button></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuItem onSelect={onTheme}>{theme === 'light' ? '切换深色模式' : '切换浅色模式'}</DropdownMenuItem><DropdownMenuItem onSelect={() => void navigate({ to: '/settings', search: { theme } })}>设置</DropdownMenuItem>{import.meta.env.DEV && <DropdownMenuItem onSelect={() => void navigate({ to: '/gallery', search: { theme } })}>组件陈列（开发）</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>
+      <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" className="sidebar-user"><Icon name="nav/settings" /><span>{cloud.data?.status === 'signed_in' ? cloud.data.account?.display_name || '云端账户' : '本机用户'}</span><Icon name="action/chevrons-up-down" /></Button></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuItem onSelect={() => void navigate({ to: '/account', search: { theme } })}>账户</DropdownMenuItem><DropdownMenuItem onSelect={onTheme}>{theme === 'light' ? '切换深色模式' : '切换浅色模式'}</DropdownMenuItem><DropdownMenuItem onSelect={() => void navigate({ to: '/settings', search: { theme } })}>设置</DropdownMenuItem>{import.meta.env.DEV && <DropdownMenuItem onSelect={() => void navigate({ to: '/gallery', search: { theme } })}>组件陈列（开发）</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>
     </nav>
     <CreateStudyDialog open={create} onOpenChange={setCreate} theme={theme} />
   </aside>;

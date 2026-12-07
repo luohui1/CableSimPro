@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { message } from '@/api/client';
 import { CatalogShell } from '@/components/catalog-shell';
 import { DataTable } from '@/components/data-table';
@@ -20,10 +20,12 @@ import { cleanLabel } from './labels';
 import { DesignCard } from './design-card';
 import { designSummary, publicationLabels, versionLabel } from './design-summary';
 import { TypeBatchActions, typePlanName, typeRowLabel } from './batch-actions';
+import { runTypeIndexQuery } from '@/lib/catalog-queries';
 
 export function TypeListPage() {
   const { location, navigate } = useTypeNavigation();
-  const types = useQuery({ queryKey: ['type-list'], queryFn: ({ signal }) => listTypes(signal) });
+  const queries = useQueryClient();
+  const types = useQuery({ queryKey: ['type-list'], queryFn: ({ signal }) => listTypes(signal, queries.fetchQuery(runTypeIndexQuery())) });
   const [filter, setFilter] = useState(''), [open, setOpen] = useState(!!location.create);
   useEffect(() => { if (location.create) setOpen(true); }, [location.create]);
   const [picked, setPicked] = useState(''), [statusFilter, setStatusFilter] = useState('all'), [groupBy, setGroupBy] = useState('status');

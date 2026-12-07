@@ -53,7 +53,7 @@ export function runOwnerCardsQuery() {
 }
 
 export function runTypeIndexQuery() {
-  return queryOptions({ queryKey: ['type-index'], queryFn: ({ signal }) => typeIndex(signal) });
+  return queryOptions({ queryKey: ['type-index'], queryFn: ({ signal }) => typeIndex(signal), staleTime: 30_000 });
 }
 
 export function prefetchHomePage(client: QueryClient): void {

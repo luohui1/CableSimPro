@@ -1075,18 +1075,58 @@ class Types:
             return result
 
     def standards_summary(self, wid):
-        """Read only approved standards, without loading unrelated rating fields."""
+        return self.standards_summaries([wid])[wid]
+
+    def standards_summaries(self, wids):
+        """Read approved standards for several type workspaces with one run-index query."""
         from .requirements import Requirements
+        identities = tuple(dict.fromkeys(wids))
+        if not identities:
+            return {}
+        rows = {}
+        run_ids = {wid: [] for wid in identities}
         with self.store.db() as db:
-            row, _ = self._type(db, wid)
-            ids = [r['id'] for r in db.execute("SELECT id FROM study_runs WHERE workspace=? AND status IN ('succeeded','partial') AND json_extract(snapshot,'$.definition.method.plugin_id')='cablesim.standard-check' AND json_extract(snapshot,'$.definition.method.capability')='dimensions' ORDER BY sequence DESC", (wid,))]
-        for rid in ids:
-            ledger = Requirements(self.research).read(wid, rid)
-            if not ledger['source_current']:
-                continue
-            names = list(dict.fromkeys(p['definition']['standard'] for p in ledger['items'] if p['state']=='approved' and p['bindable']))
-            return {'revision': row['revision'], 'standards': names, 'reason': '当前已批准执行标准；条款与批准记录见要求与标准。' if names else '在要求与标准里添加并批准'}
-        return {'revision': row['revision'], 'standards': [], 'reason': '在要求与标准里添加并批准'}
+            for wid in identities:
+                rows[wid], _ = self._type(db, wid)
+            placeholders = ','.join('?' for _ in identities)
+            recent = db.execute(
+                f"""SELECT workspace,id FROM study_runs
+                    WHERE workspace IN ({placeholders})
+                      AND status IN ('succeeded','partial')
+                      AND json_extract(snapshot,'$.definition.method.plugin_id')='cablesim.standard-check'
+                      AND json_extract(snapshot,'$.definition.method.capability')='dimensions'
+                    ORDER BY workspace,sequence DESC""",
+                identities,
+            ).fetchall()
+            for run in recent:
+                run_ids[run['workspace']].append(run['id'])
+
+        requirements = Requirements(self.research)
+        summaries = {}
+        for wid in identities:
+            row = rows[wid]
+            for rid in run_ids[wid]:
+                ledger = requirements.read(wid, rid)
+                if not ledger['source_current']:
+                    continue
+                names = list(dict.fromkeys(
+                    item['definition']['standard']
+                    for item in ledger['items']
+                    if item['state'] == 'approved' and item['bindable']
+                ))
+                summaries[wid] = {
+                    'revision': row['revision'],
+                    'standards': names,
+                    'reason': '当前已批准执行标准；条款与批准记录见要求与标准。' if names else '在要求与标准里添加并批准',
+                }
+                break
+            else:
+                summaries[wid] = {
+                    'revision': row['revision'],
+                    'standards': [],
+                    'reason': '在要求与标准里添加并批准',
+                }
+        return summaries
 
     def display_runs(self, wid, after, limit, recent=False, module=None):
         """Verified display evidence; full immutable archives retain their inputs."""
@@ -2304,7 +2344,7 @@ def make_router(service):
         from .read_responses import read_response
         identities = tuple(dict.fromkeys(wid))
         return await read_response(service.research, ('type-standards-summaries', identities), dict,
-            lambda: {identity: service.standards_summary(identity) for identity in identities}, request=request)
+            lambda: service.standards_summaries(identities), request=request)
 
     @router.get('/{wid}/standards-summary')
     async def standards_summary(wid: str, request: Request):

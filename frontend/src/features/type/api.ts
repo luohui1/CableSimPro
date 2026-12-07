@@ -90,8 +90,8 @@ export async function typeRequirements(wid:string, runId:string, signal?:AbortSi
     params:{path:{wid},query:{run_id:runId}},signal:AbortSignal.any([AbortSignal.timeout(20000),...(signal?[signal]:[])]) })), '要求目录'); }
   catch(error) { if(error instanceof Error&&error.name==='TimeoutError')throw new Error('要求目录读取超过 20 秒，请重新读取。');throw error; }
 }
-export async function listTypes(signal?: AbortSignal): Promise<TypeRow[]> {
-  const [drafts, published] = await Promise.all([typeIndex(signal), publishedTypes(signal)]);
+export async function listTypes(signal?: AbortSignal, draftIndex?: Promise<Record<string, unknown>[]>): Promise<TypeRow[]> {
+  const [drafts, published] = await Promise.all([draftIndex ?? typeIndex(signal), publishedTypes(signal)]);
   const ids = [...new Set([...drafts.map(item => text(item.id)), ...published.map(item => text(item.workspace_id))])];
   const indexed = new Map(drafts.map(item => [text(item.id), item]));
   const query = new URLSearchParams();
