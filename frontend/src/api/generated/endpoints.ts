@@ -705,5 +705,8 @@ export const endpoints = {
   ],
   "/": [
     "get"
+  ],
+  "/__e2e/close-previews": [
+    "post"
   ]
 } as const;

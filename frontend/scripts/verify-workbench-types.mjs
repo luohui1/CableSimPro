@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { walkthrough } from './verify-workbench-support.mjs';
+import { verifyTypeGeometryInput } from './verify-type-geometry-input.mjs';
 
 const fixedTypeRoutes = {
   structure: { module: 'structure', tab: 'quantities', page: 'quantities', label: '结构推导', table: '外径与用料', action: '更新结构推导' },
@@ -12,19 +13,7 @@ const fixedTypeRoutes = {
 };
 let fixedTypeArchiveSources;
 let declaredTypeSeedIds, declaredTypeSeedId;
-// Both screen sizes share one isolated database. A type version this walk
-// publishes at 1366 is newer than the seeded library and has no structure
-// citation, so every fixture starts from a seeded library version instead.
-function seededLibrarySource(options) {
-  // Published versions lead the list and carry no `source`; seeded catalogue
-  // and manufacturer entries say where they came from.
-  const seeded = options.library.filter(item => ['catalogue', 'manufacturer'].includes(item.source));
-  return seeded.find(item => /YJV22/.test(item.name) && /300/.test(item.name)) || seeded[0] || options.library[0];
-}
-// The teaching copy is a plan of one seeded type. Once one size published it,
-// the library holds a later version and the host rightly refuses to publish
-// another plan of the same base; the next size reviews up to human approval.
-const publishedTeachingSeeds = new Set();
+let incompleteLibrarySource, publishedTeachingVersion;
 function archivedTypeModule(run) {
   const definition = run?.snapshot?.definition, method = definition?.method, driver = definition?.driver;
   if (run?.integrity !== 'verified' || !['succeeded', 'partial'].includes(run.status) || !method?.release_digest) return null;
@@ -45,7 +34,7 @@ function archivedTypeModule(run) {
 // Run with isolated-e2e.mjs and the engineering demo database. All writes below
 // are mouse/keyboard actions; GETs only verify the state returned by this host.
 // Deliberately incomplete engineering inputs remain visible in the evidence.
-await walkthrough('types', async ({ page, expect, base, api, choose, capture, step, check, out, size, tag, report }) => {
+await walkthrough('types', async ({ page, expect, base, api, choose, capture, step, check, out, size, tag, report, confirmExpectedGeometryFailure }) => {
   const name = origin => `T1 型号走查 · ${origin} · ${tag}`;
   const versionLabel = value => String(value || '').replace(/\+engineering$/, '（工程版）').replace(/\+[^\s]+$/, '（定制版）') || '未提供';
   const workspace = id => api(`/api/workspaces/${encodeURIComponent(id)}`);
@@ -190,15 +179,35 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
   let teachingSource;
   async function teachingDesign() {
     if (teachingSource) return teachingSource;
-    const candidates = (await api('/api/design/type-workspaces')).filter(item => item.name === 'YJV22-8.7/15 3×300');
+    const owners = await api('/api/design/type-workspaces');
+    let publication;
+    if (publishedTeachingVersion) {
+      // The prior viewport really published this family. Read its current
+      // immutable release and branch that saved design, never the old seed.
+      const library = await api('/api/types/library');
+      publication = library.items.find(item => item.asset_id === publishedTeachingVersion.asset_id);
+      check('后续尺寸从真实最新教学发布版本建立方案', publication?.status === 'published'
+        && typeof publication.workspace_id === 'string' && /^[a-f0-9]{64}$/.test(publication.content_sha256),
+      { previous: publishedTeachingVersion, current: publication });
+    }
+    const candidates = publication ? owners.filter(item => item.id === publication.workspace_id)
+      : owners.filter(item => item.name === 'YJV22-8.7/15 3×300');
     for (const seed of candidates) {
       const original = await workspace(seed.id);
-      // A previous viewport's independent copy retains the engineering model
-      // name. Resolve the actual seed identity, never that more-recent copy.
-      if (original.type_plan_source) continue;
-      const studies = await api(`/api/workspaces/${seed.id}/studies`);
+      // An unrelated earlier copy must not replace the genuine seed. A chosen
+      // published design is allowed only after its fixed receipt is verified.
+      if (original.type_plan_source && !publication) continue;
+      if (publication) {
+        const spec = await api('/api/types/' + seed.id + '/specification?audience=customer&view=detail');
+        expect(spec.lifecycle.status).toBe('published');
+        expect(spec.lifecycle.asset_id).toBe(publication.id);
+        expect(spec.payload.workspace_id).toBe(seed.id);
+        expect(spec.payload.revision).toBe(original.revision);
+        expect(spec.payload.document).toEqual(original.domain);
+      }
+      const studies = await api('/api/workspaces/' + seed.id + '/studies');
       if (!studies.some(item => item.definition.driver.kind === 'batch' && /教学/.test(item.definition.parameters?.source || ''))) continue;
-      teachingSource = { seed, original, studies }; return teachingSource;
+      teachingSource = { seed, original, studies, publication }; return teachingSource;
     }
     return null;
   }
@@ -383,6 +392,13 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       applicable: true, navigations: [] };
     (report.fixedTypeRunNavigation ||= []).push(evidence);
     const historyRequests = [], historyByRequest = new WeakMap(), historyUpdates = new Set();
+    const archiveRequests = [];
+    evidence.archiveRequests = archiveRequests;
+    const onArchiveRequest = request => {
+      const url = new URL(request.url());
+      if (request.method() === 'GET' && url.pathname === fullEndpoint && url.searchParams.get('view') === 'full')
+        archiveRequests.push({ url: url.pathname + url.search, requestedAt: Date.now() });
+    };
     const historyEndpoint = '/api/types/' + encodeURIComponent(source.wid) + '/display-runs';
     evidence.historyRequests = historyRequests;
     const notifyHistory = () => { for (const wake of [...historyUpdates]) wake(); };
@@ -430,6 +446,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       read.finishedAt = Date.now(); notifyHistory();
     };
     page.on('request', onHistoryRequest);
+    page.on('request', onArchiveRequest);
     page.on('response', onHistoryResponse);
     page.on('requestfailed', onHistoryFailed);
     async function completedHistory(readsBefore) {
@@ -508,7 +525,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       return { link, href: url.pathname + url.search };
     }
     async function openFixed(label, action) {
-      const readsBefore = historyRequests.length, startedAt = Date.now();
+      const readsBefore = historyRequests.length, archivesBefore = archiveRequests.length, startedAt = Date.now();
       const [archiveResponse, ratingResponse] = await Promise.all([
         page.waitForResponse(response => {
           const url = new URL(response.url());
@@ -567,7 +584,8 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
         ratingHttp: ratingResponse?.status(), run: observed.id, inputDigest: observed.input_digest,
         outputDigest: observed.output_digest, workspaceRevision: observed.snapshot.workspace_revision,
         studyRevision: observed.snapshot.study_revision, subjectReadyMs, subjectCaptureMs: Date.now() - startedAt,
-        historyAtCapture: historyRequests.slice(readsBefore).map(read => ({ after: read.after, state: read.state, nextCursor: read.nextCursor })) };
+        historyAtCapture: historyRequests.slice(readsBefore).map(read => ({ after: read.after, state: read.state, nextCursor: read.nextCursor })),
+        archiveRequests: archiveRequests.slice(archivesBefore).map(read => ({ ...read, requestedMs: read.requestedAt - startedAt })) };
       evidence.navigations.push(navigation);
       // This verification wait starts after the ready-subject screenshot. It
       // does not replace first-paint evidence or alter the performance budget.
@@ -576,6 +594,11 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
         navigation.historyReads = await completedHistory(readsBefore);
         navigation.historyCompleteMs = Math.max(...navigation.historyReads.map(read => read.finishedAt)) - startedAt;
         navigation.historyVerificationWaitMs = Date.now() - historyWaitStarted;
+        navigation.archiveRequests = archiveRequests.slice(archivesBefore).map(read => ({ ...read, requestedMs: read.requestedAt - startedAt }));
+        expect(navigation.archiveRequests, '同一次固定入口只读取一次选定运行完整档案，不因 provider 和结果组件挂载重复读取').toHaveLength(1);
+        check(target.label + ' · ' + label + '的真实完整档案请求与目录读取时序已记录', true,
+          { archiveRequests: navigation.archiveRequests, historyReads: navigation.historyReads,
+            subjectReadyMs, historyCompleteMs: navigation.historyCompleteMs });
         await expect(surface).toHaveAttribute('data-type-state', /^(success|historical)$/);
         expect(page.url(), '后台历史完成不能替换当前选中运行').toBe(navigation.url);
         await expect(page.getByText('保存运行目录不可用', { exact: true })).toHaveCount(0);
@@ -664,7 +687,48 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
         await openFixed('当前型号返回保存运行', () => record.link.click());
         check('历史结构推导可键鼠返回同一当前型号并重新打开原保存运行', true, evidence.currentInputEntry);
       }
+      if (source.module === 'standard-check') {
+        // These are cold real type URLs. The missing/foreign run must stop at
+        // exact identity resolution, without replacing it with a current run.
+        const owners = await api('/api/design/type-workspaces');
+        const other = owners.find(owner => owner.id !== source.wid);
+        expect(other, '错型号校验需要另一个真实型号工作区').toBeTruthy();
+        const otherBefore = await workspace(other.id);
+        const knownRuns = evidence.navigations.flatMap(item => item.historyReads || []).flatMap(read => read.runs);
+        const absent = 'missing-' + source.rid;
+        expect(knownRuns.some(run => run.id === absent)).toBe(false);
+        const rejected = [
+          { label: '不存在的运行', wid: source.wid, rid: absent },
+          { label: '其他型号的运行身份', wid: other.id, rid: source.rid },
+        ];
+        evidence.rejectedIdentities = [];
+        for (const rejectedRun of rejected) {
+          const url = new URL(base + '/types/' + encodeURIComponent(rejectedRun.wid) + '/standard-check/results');
+          url.searchParams.set('theme', 'light'); url.searchParams.set('run', rejectedRun.rid);
+          const archiveCount = archiveRequests.length;
+          await page.goto(url.href);
+          await expect(page.getByText('型号读取失败', { exact: true })).toBeVisible();
+          await expect(page.getByRole('button', { name: '重新读取', exact: true })).toBeVisible();
+          await expect(page.locator('[data-type-page="standard-check-results"]')).toHaveCount(0);
+          await expect(page.getByRole('table', { name: target.table, exact: true })).toHaveCount(0);
+          expect(new URL(page.url()).pathname).toBe(url.pathname);
+          expect(new URL(page.url()).searchParams.get('run')).toBe(rejectedRun.rid);
+          expect(archiveRequests.length, '被拒绝的身份不能回退读取原运行完整档案').toBe(archiveCount);
+          expect(report.writes.length, '拒绝错身份入口不得保存或运行').toBe(writesBefore);
+          const shot = await capture('固定型号运行-标准核对-' + rejectedRun.label + '-明确拒绝');
+          evidence.rejectedIdentities.push({ ...rejectedRun, url: page.url(), screenshot: shot.screenshot,
+            state: await visibleText(), writes: report.writes.slice(writesBefore) });
+        }
+        const otherAfter = await workspace(other.id);
+        expect(otherAfter.revision).toBe(otherBefore.revision);
+        expect(otherAfter.domain).toEqual(otherBefore.domain);
+        const valid = new URL(base + '/types/' + encodeURIComponent(source.wid) + '/standard-check/results');
+        valid.searchParams.set('theme', 'light'); valid.searchParams.set('run', source.rid);
+        await openFixed('拒绝错身份后冷恢复原运行', () => page.goto(valid.href));
+        check('错运行与错型号冷入口明确拒绝且可恢复确切原运行', true, evidence.rejectedIdentities);
+      }
     } finally {
+      page.off('request', onArchiveRequest);
       page.off('request', onHistoryRequest);
       page.off('response', onHistoryResponse);
       page.off('requestfailed', onHistoryFailed);
@@ -806,6 +870,12 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     check(`${origin} 起点保留真实来源且建立独立草稿`, result.type_creation?.kind === origin && result.type_lifecycle?.status === 'draft', {
       workspace: result.id, creation: result.type_creation, lifecycle: result.type_lifecycle,
     });
+    if (origin === 'library') {
+      const actual = result.type_creation?.source;
+      check('两尺寸库引用严格保留同一原始资料身份与摘要', Boolean(incompleteLibrarySource)
+        && ['id', 'version', 'content_sha256', 'source'].every(key => actual?.[key] === incompleteLibrarySource[key]),
+      { expected: incompleteLibrarySource, actual });
+    }
     await expectIdentity(result);
     return result;
   }
@@ -1007,30 +1077,62 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     const iframe = specification ? page.locator('iframe[title="正式规格书预览"]') : null;
     const surface = specification ? page.frameLocator('iframe[title="正式规格书预览"]') : page;
     let before, specBefore, frameBefore;
+    const writesBeforeNotation = report.writes.length;
     try {
       before = await savedNotationInputs(id);
       await write('-saved-before.json', JSON.stringify(before, null, 2));
       await expect(surface.locator('body')).toBeVisible();
       await surface.locator('body').evaluate(async () => { await document.fonts.ready; });
+      specBefore = await api('/api/types/' + id + '/specification?audience=customer&view=detail');
+      await write('-specification-before.json', JSON.stringify(specBefore, null, 2));
+      expect(specBefore.payload.workspace_id).toBe(id);
+      expect(specBefore.payload.revision).toBe(before.workspace.revision);
+      const source = specBefore.payload.sources.find(item => item.channel === 'standards');
+      const result = specBefore.payload.results.standards, artifact = result?.artifact;
+      expect(source?.freshness).toBe('current');
+      expect(source?.method?.plugin_id).toBe('cablesim.standard-check');
+      expect(artifact?.schema).toBe('cablesim.standard-check/1');
+      // Bind the text to the actual full saved run, preserving the original GET
+      // bytes before parsing. No obsolete wording or plugin version is imposed.
+      const endpoint = '/api/workspaces/' + id + '/studies/' + source.study_id + '/runs/' + source.run_id + '?view=full';
+      const response = await page.request.get(base + endpoint, { timeout: 90000 });
+      let full;
+      try {
+        const raw = await response.body();
+        entry.standardRunOriginal = { endpoint, status: response.status(), bytes: raw.length, sha256: digest(raw),
+          file: await write('-standard-run-original.json', raw) };
+        expect(response.ok()).toBe(true);
+        full = JSON.parse(raw.toString('utf8'));
+      } finally { await response.dispose(); }
+      expect(full.id).toBe(source.run_id);
+      expect(full.workspace).toBe(id);
+      expect(full.study).toBe(source.study_id);
+      expect(full.integrity).toBe('verified');
+      expect(full.input_digest).toBe(source.input_digest);
+      expect(full.output_digest).toBe(source.output_digest);
+      expect(full.snapshot.definition.method).toEqual(source.method);
+      const savedCase = full.output.cases.find(item => item.case_id === result.case_id);
+      expect(savedCase?.status).toBe('succeeded');
+      expect(Object.values(savedCase.artifacts).find(item => item?.schema === artifact.schema)).toEqual(artifact);
+      const uncovered = artifact.rows.filter(row => row.verdict === 'uncovered');
+      expect(uncovered.length).toBe(artifact.counts.uncovered || 0);
+      expect(uncovered.every(row => typeof row.reason === 'string' && row.reason.trim())).toBe(true);
+      const normativeTokens = uncovered.length ? [...new Set(uncovered.map(row => row.reason))]
+        : [artifact.rows.find(row => typeof row.citation === 'string' && row.citation.trim())?.citation.replace(/（PDF.*$/, '')];
+      expect(normativeTokens.every(token => typeof token === 'string' && token.trim()),
+        '规范原文目标必须来自本次保存工件的实际原因或引用').toBe(true);
+      entry.standardSource = { ...source, case_id: result.case_id, method_version: artifact.method_version,
+        uncovered: uncovered.map(row => ({ id: row.id, title: row.title, verdict: row.verdict, reason: row.reason, clause: row.clause })),
+        normativeTokens };
+      await write('-standard-source.json', JSON.stringify(entry.standardSource, null, 2));
       if (specification) {
-        specBefore = await api(`/api/types/${id}/specification?audience=customer&view=detail`);
         await write('-host-before.html', specBefore.html);
-        await write('-specification-before.json', JSON.stringify(specBefore, null, 2));
         frameBefore = await iframe.getAttribute('srcdoc');
         await write('-iframe-before.html', frameBefore || '');
         await write('-iframe-aria.txt', await surface.locator('body').ariaSnapshot());
         await write('-iframe-text.txt', await surface.locator('body').textContent() || '');
       } else await write('-body-aria.txt', await page.locator('body').ariaSnapshot());
-      // Require a notation only where the saved results carry it: standard
-      // coverage changes between releases, and the walk must not demand text
-      // that no saved result contains. The detail view holds every channel.
-      const savedText = JSON.stringify(specBefore ?? await api(`/api/types/${id}/specification?audience=customer&view=detail`));
-      for (const token of specification ? ['Case2/10', '附录 A/B'] : ['附录 A/B']) {
-        if (!savedText.includes(token)) {
-          entry.targets.push({ token, absentFromSavedResults: true });
-          check(label + '保留原文 ' + token, true, { token, evidence: prefix, note: '本次保存结果没有这段原文，界面不应出现' }, { fatal: false });
-          continue;
-        }
+      for (const token of specification ? ['Case2/10', ...normativeTokens] : normativeTokens) {
         const targets = surface.getByText(token, { exact: false });
         try { await expect(targets.first()).toBeAttached(); }
         catch (error) {
@@ -1039,7 +1141,9 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
           continue;
         }
         const count = await targets.count();
-        check(label + '保留原文 ' + token, count > 0, { token, count, evidence: prefix }, { fatal: false });
+        const expectedCount = uncovered.filter(row => row.reason === token).length || 1;
+        check(label + '保留原文 ' + token, count >= expectedCount,
+          { token, count, expectedCount, run: source.run_id, evidence: prefix }, { fatal: false });
         for (let index = 0; index < count; index++) {
           const target = targets.nth(index), item = { token, index }; entry.targets.push(item);
           try {
@@ -1072,7 +1176,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
               return stable;
             }, { timeout: 3000 }).toBe(true);
             geometry = await notationGeometry(target, token, iframe);
-            const shot = await capture(label + '-' + (token === 'Case2/10' ? '算例来源' : '附录诊断') + '-' + (index + 1));
+            const shot = await capture(label + '-' + (token === 'Case2/10' ? '算例来源' : '规范追溯') + '-' + (index + 1));
             item.screenshot = shot.screenshot;
             item.geometry = await write(`-target-${entry.targets.length}.json`, JSON.stringify(geometry, null, 2));
             item.originalText = await write(`-target-${entry.targets.length}.txt`, geometry.text || '');
@@ -1095,8 +1199,9 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       try {
         const after = await savedNotationInputs(id);
         await write('-saved-after.json', JSON.stringify(after, null, 2));
-        check(label + '滚动未改动保存输入引用及方法版本', Boolean(before) && JSON.stringify(after) === JSON.stringify(before),
-          { before: prefix + '-saved-before.json', after: prefix + '-saved-after.json' }, { fatal: false });
+        check(label + '滚动未改动保存输入引用及方法版本', Boolean(before) && JSON.stringify(after) === JSON.stringify(before)
+          && report.writes.length === writesBeforeNotation,
+          { before: prefix + '-saved-before.json', after: prefix + '-saved-after.json', writes: report.writes.slice(writesBeforeNotation) }, { fatal: false });
         if (specification && specBefore) {
           const specAfter = await api(`/api/types/${id}/specification?audience=customer&view=detail`);
           const frameAfter = await iframe.getAttribute('srcdoc');
@@ -1520,7 +1625,27 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       await attempt('00b-' + target.label + '从真实运行目录与旧链接回到固定只读结果', () => verifyFixedTypeNavigation(source));
     }
   }
+  if (report.phase === 'after') await attempt('00c-真实屏蔽层缺项的诊断下载和输入定位', () =>
+    verifyTypeGeometryInput({ page, expect, base, api, capture, check, out, size, tag, report, confirmExpectedGeometryFailure }));
   const options = await api('/api/types/creation-options');
+  async function originalLibraryChoice(dialog) {
+    if (!incompleteLibrarySource) {
+      const source = options.library.find(item => ['catalogue', 'manufacturer'].includes(item.source)
+        && /YJV22/.test(item.name) && /300/.test(item.name));
+      check('缺项走查有真实厂家资料起点', Boolean(source), options.library.map(item => ({
+        id: item.id, name: item.name, version: item.version, source: item.source, content_sha256: item.content_sha256,
+      })));
+      incompleteLibrarySource = { ...source };
+      report.incompleteLibrarySource = incompleteLibrarySource;
+    }
+    const source = options.library.find(item => ['id', 'version', 'content_sha256', 'source']
+      .every(key => item[key] === incompleteLibrarySource[key]));
+    check('原始厂家资料固定版本在本尺寸仍可选择', Boolean(source), { expected: incompleteLibrarySource });
+    const label = source.name + ' · ' + versionLabel(source.version);
+    expect(options.library.filter(item => item.name + ' · ' + versionLabel(item.version) === label)).toHaveLength(1);
+    await choose('型号版本', label, dialog);
+    return source;
+  }
   await attempt('01-型号列表与批量操作入口', async () => {
     await page.goto(base + '/types?theme=light');
     await expect(page.locator('[data-type-page="list"]')).toHaveAttribute('data-type-state', 'success');
@@ -1537,9 +1662,8 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
 
   const library = await attempt('02-从真实型号库引用建立草稿', async () => {
     const dialog = await openNew('从型号库复制', name('库引用'));
-    const source = seededLibrarySource(options);
+    const source = await originalLibraryChoice(dialog);
     if (!check('库引用起点可开始', Boolean(source), await dialog.innerText())) return null;
-    await choose('型号版本', source.name + ' · ' + versionLabel(source.version), dialog);
     await capture('库引用-固定型号版本与来源');
     const created = await create(dialog, 'library');
     const next = await primary('标准核对', '新建型号的已保存结构页');
@@ -1597,9 +1721,8 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     // Keep this editable fixture independent of the calculation model, whose
     // original missing provenance must remain available to the rating check.
     const dialog = await openNew('从型号库复制', name('名称与来源编辑'));
-    const source = seededLibrarySource(options);
+    const source = await originalLibraryChoice(dialog);
     if (!check('名称与来源编辑有真实独立起点', Boolean(source), await dialog.innerText())) return;
-    await choose('型号版本', source.name + ' · ' + versionLabel(source.version), dialog);
     editFixture = await create(dialog, 'library');
     const before = await workspace(editFixture.id), title = name('名称已编辑');
     const opener = page.getByRole('button', { name: '修改型号名称', exact: true });
@@ -2076,16 +2199,29 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     await readableResultColumns('标准核对');
     await capture('标准核对-真实结果');
     if (await issues.count()) {
-      // Each unmet row carries its own locate action; act on the row just opened.
-      const firstIssue = issues.first();
-      await firstIssue.click();
-      const locate = firstIssue.getByRole('button', { name: '定位结构层', exact: true });
-      const repair = firstIssue.getByRole('button').first();
-      if (await locate.isVisible()) {
+      const issue = issues.first();
+      await issue.click();
+      await expect(issue).toHaveAttribute('aria-selected', 'true');
+      const rowId = await issue.getAttribute('id');
+      const specification = await api('/api/types/' + main.id + '/specification?audience=customer&view=detail');
+      const savedRow = specification.payload.results.standards.artifact.rows
+        .find(row => rowId === 'row-标准核对-' + row.id);
+      expect(savedRow, '所选检查行须对应本型号的真实保存标准结果').toBeTruthy();
+      const locate = issue.getByRole('button', { name: '定位结构层', exact: true });
+      const repair = issue.getByRole('button').first();
+      if (await locate.count()) {
+        await expect(locate).toHaveCount(1);
+        const target = savedRow.target;
+        expect(typeof target?.role).toBe('string');
+        const layer = (target.scope === 'core' ? target.core_id : 'common') + '/' + target.role;
         await locate.click();
-        await expect(page).toHaveURL(/\/structure\/table.*layer=/);
-        await expect(layers().getByRole('row', { selected: true })).toBeVisible();
-        check('标准核对不满足项可定位到结构层', true);
+        await page.waitForURL(next => next.pathname === '/types/' + main.id + '/structure/table'
+          && next.searchParams.get('layer') === layer);
+        const selected = layers().getByRole('row', { selected: true });
+        await expect(selected).toHaveAttribute('id', 'row-型号分层-' + layer);
+        check('标准核对不满足项可定位到其原始结构层', true, {
+          checkId: savedRow.id, title: savedRow.title, target: savedRow.target, layer, url: page.url(),
+        });
       } else if (await repair.isVisible()) {
         const from = page.url();
         await repair.click();
@@ -2343,7 +2479,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
   const delivery = await attempt('13-打开来源完整的教学型号并建立独立交付方案', async () => {
     const teaching = await teachingDesign();
     if (!check('发布种子提供独立的三芯教学型号', Boolean(teaching), '按真实型号名、非方案副本及已保存教学条件定位原始种子')) return null;
-    const { seed, original, studies } = teaching;
+    const { seed, original, studies, publication } = teaching;
     const conditions = parameters => parameters && Object.fromEntries(Object.entries(parameters)
       .filter(([key]) => !['basis_references', 'cable_type_id', 'circuit_id'].includes(key)));
     const electrical = conditions(studies.find(item => item.definition.parameters?.temperature_k
@@ -2371,6 +2507,13 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     const title = name('教学交付副本');
     await field('方案名称', title, dialog);
     const branch = await responseFor('POST', `/api/types/${seed.id}/plans`, () => dialog.getByRole('button', { name: '建立方案', exact: true }).click());
+    if (publication) {
+      expect(branch.base_reference).toMatchObject({
+        id: publication.asset_id, version: publication.version, content_sha256: publication.content_sha256,
+        source: 'published_type',
+      });
+      (report.teachingPublicationBases ||= []).push({ ...size, source: seed.id, publication, branch });
+    }
     await expect(page).toHaveURL(new RegExp('/types/' + branch.workspace_id + '/structure/section'));
     await expect(layers()).toBeVisible();
     // The plan name distinguishes this copy; preserve its engineering model
@@ -2388,6 +2531,101 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     return { id: branch.workspace_id, source: seed.id, original, electrical, short, rating };
   });
   if (!delivery) return;
+
+  await attempt('13a-迁移材料名称显示保留原始材料并可撤销', async () => {
+    await module('结构 ·');
+    await page.getByRole('button', { name: '电缆截面', exact: true }).click();
+    await savedState();
+    const before = await workspace(delivery.id), writesBefore = report.writes.length;
+    const material = before.domain.materials.find(item => item.label === 'v0 insulation');
+    expect(material, '本次教学输入必须实际含有已注册迁移材料，不能制造替代标签').toBeTruthy();
+    expect(material.category).toBe('insulation');
+    const cable = before.domain.cable_types[0];
+    const core = cable.cores.find(item => item.layers.some(layer => layer.role === 'insulation' && layer.material !== material.id));
+    expect(core, '使用现有绝缘层核对真实材料引用，不新增虚拟结构').toBeTruthy();
+    const layer = core.layers.find(item => item.role === 'insulation');
+    const row = layers().locator('[id="row-型号分层-' + core.id + '/insulation"]');
+    const reference = page.getByRole('combobox', { name: '材料引用', exact: true });
+    const expectedLabel = '旧版绝缘材料';
+    const entry = { ...size, workspace: delivery.id, material: structuredClone(material),
+      target: { cable: cable.id, core: core.id, role: layer.role, originalMaterial: layer.material },
+      writesBefore, screenshots: [] };
+    (report.migratedMaterialDisplay ||= []).push(entry);
+    const keep = async (suffix, value) => {
+      const file = path.join(out, 'material-display-' + tag + '-' + suffix + '.json');
+      const content = JSON.stringify(value, null, 2) + '\n';
+      await fs.writeFile(file, content);
+      return { file, bytes: Buffer.byteLength(content), sha256: createHash('sha256').update(content).digest('hex'),
+        representation: 'parsed API workspace object; not raw HTTP bytes' };
+    };
+    entry.before = await keep('before', before);
+    await row.click();
+    await expect(reference).toBeEnabled();
+    const originalReference = await reference.innerText();
+    let failure;
+    try {
+      await choose('材料引用', expectedLabel);
+      await expect.poll(dirty).toBe(true);
+      await expect(reference).toHaveText(expectedLabel);
+      await expect(row).toContainText(expectedLabel);
+      await expect(row.getByRole('checkbox', { name: '选择全部旧版绝缘材料层', exact: true })).toBeVisible();
+      await expect(page.getByRole('complementary', { name: '所选对象属性', exact: true })).toContainText(expectedLabel);
+      const section = page.locator('.type-canvas [data-cable-section-state="success"]');
+      await expect(section).toBeVisible();
+      const summary = section.locator('.drawing-layer-detail[aria-label="所选层尺寸与材料"]');
+      await expect(summary).toContainText(expectedLabel);
+      const compact = section.locator('.drawing-compact-layers');
+      entry.compactSummaryVisible = await compact.isVisible();
+      if (entry.compactSummaryVisible) await expect(compact).toContainText(expectedLabel);
+      await expect(page.getByText(material.label, { exact: true }).filter({ visible: true })).toHaveCount(0);
+      entry.screenshots.push(await capture('迁移材料-分层属性与截面摘要'));
+      const parameters = page.locator('details.type-property-detail')
+        .filter({ has: page.locator('summary').filter({ hasText: /^材料参数$/ }) });
+      await expect(parameters).toHaveCount(1);
+      if (await parameters.getAttribute('open') === null) await parameters.locator(':scope > summary').click();
+      const rawName = parameters.getByRole('textbox', { name: '材料名称', exact: true });
+      await expect(rawName).toBeVisible();
+      await expect(rawName).toHaveValue(material.label);
+      entry.rawEditorValue = await rawName.inputValue();
+      entry.screenshots.push(await capture('迁移材料-原始名称编辑值保持'));
+      await parameters.locator(':scope > summary').click();
+      const trigger = page.getByRole('button', { name: '添加结构层', exact: true });
+      await trigger.click();
+      const dialog = page.getByRole('dialog', { name: '添加结构层', exact: true });
+      await choose('新层材料', expectedLabel, dialog);
+      await expect(dialog.getByRole('combobox', { name: '新层材料', exact: true })).toHaveText(expectedLabel);
+      await expect(dialog.getByText(material.label, { exact: true })).toHaveCount(0);
+      entry.screenshots.push(await capture('迁移材料-新增层材料选项'));
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      await expect(trigger).toBeFocused();
+    } catch (error) {
+      entry.error = error.stack || error.message;
+      failure = error;
+    } finally {
+      try {
+        await dismissDialog();
+        if (await dirty()) {
+          const undo = await command('撤销', true);
+          await expect(undo).toBeEnabled();
+          await undo.click();
+        }
+        await savedState();
+        await expect(reference).toHaveText(originalReference);
+        const after = await workspace(delivery.id);
+        entry.after = await keep('after', after);
+        entry.writes = report.writes.slice(writesBefore);
+        expect(after, '材料显示与撤销不得改原始实体、密度、来源、绑定或版本').toEqual(before);
+        expect(entry.writes, '此回归只选择本地材料引用并撤销，不保存或计算').toEqual([]);
+      } catch (error) {
+        entry.cleanupError = error.stack || error.message;
+        failure = failure ? new AggregateError([failure, error], '迁移材料显示检查及撤销核验失败') : error;
+      }
+    }
+    if (failure) throw failure;
+    entry.complete = true;
+    check('已注册迁移材料在分层属性摘要及新增层中显示中文且原值与来源不变', true, entry);
+  });
 
   await attempt('14-教学交付副本运行真实结构推导', async () => {
     await module('结构 ·');
@@ -2494,9 +2732,14 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
   await attempt('17b-教学交付逐项限定范围并保留未闭合门禁', () => declareTeachingScope(delivery.id));
   await attempt('18-教学交付副本生成客户规格书并下载真实PDF', () => generateSpecification(delivery.id, '教学交付规格书', 'teaching'));
   await attempt('19-教学交付副本逐项审核并执行版本流程', async () => {
-    const publishedEarlier = publishedTeachingSeeds.has(delivery.source);
-    await reviewSpecification(delivery.id, '教学交付规格书', false, { stopBeforePublish: publishedEarlier });
-    if (!publishedEarlier) publishedTeachingSeeds.add(delivery.source);
+    await reviewSpecification(delivery.id, '教学交付规格书');
+    const library = await api('/api/types/library');
+    const published = library.items.filter(item => item.workspace_id === delivery.id
+      && item.source_design?.id === delivery.id && item.status === 'published');
+    expect(published, '仅记录本次真实审核发布成功的版本').toHaveLength(1);
+    publishedTeachingVersion = Object.fromEntries(['id', 'asset_id', 'version', 'content_sha256', 'workspace_id']
+      .map(key => [key, published[0][key]]));
+    (report.teachingPublishedVersions ||= []).push({ ...size, ...publishedTeachingVersion });
   });
   const sourceAfterDelivery = await workspace(delivery.source);
   check('交付计算和文档流程没有改动原教学型号', sourceAfterDelivery.revision === delivery.original.revision
