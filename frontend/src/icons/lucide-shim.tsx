@@ -7,7 +7,7 @@ export type LucideProps = SVGProps<SVGSVGElement> & { size?: number | string; ab
 export type LucideIcon = (props: LucideProps) => React.JSX.Element;
 
 const make = (name: string): LucideIcon => {
-  const C = ({ size, absoluteStrokeWidth: _a, ...p }: LucideProps) => <Icon name={name} width={size} height={size} {...p} />;
+  const C = ({ size = 16, strokeWidth = 1.5, absoluteStrokeWidth: _a, ...p }: LucideProps) => <Icon name={name} width={size} height={size} strokeWidth={strokeWidth} {...p} />;
   return C;
 };
 

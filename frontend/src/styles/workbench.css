@@ -456,10 +456,10 @@
 .inspector-conditions .input-section h2 { font-size: var(--text-note); color: var(--text-secondary); font-weight: var(--weight-strong); }
 
 /* 侧栏工程树：工程 → 模型 / 计算 / 交付，每类节点有图标 */
-.tree-caption .icon, .tree-row .icon, .tree-group .icon { flex: none; width: var(--space-4); height: var(--space-4); color: var(--text-secondary); }
+.tree-caption .icon, .tree-row .icon, .tree-group .icon { flex: none; width: var(--icon-size); height: var(--icon-size); color: var(--text-secondary); }
 .tree-caption { align-items: center; }
 .tree-group { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-1); color: var(--text-secondary); font-size: var(--text-note); }
-.tree-group .icon { width: var(--space-3); height: var(--space-3); }
+.tree-group .icon { width: var(--icon-size); height: var(--icon-size); }
 .tree-leaf { gap: var(--space-2); padding-left: var(--space-3); }
 .tree-leaf[aria-current] .icon { color: var(--text); }
 .tree-add { width: 100%; border: 0; background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--text-note); cursor: pointer; text-align: left; }
@@ -494,9 +494,9 @@
 .project-explorer > header { display: flex; flex-direction: column; gap: var(--space-1); padding: 0 var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); }
 .project-explorer > header strong { font-size: var(--text-body); line-height: 1.5; }
 .explorer-kicker { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--text-secondary); font-size: var(--text-note); }
-.explorer-kicker .icon { width: var(--space-3); height: var(--space-3); }
+.explorer-kicker .icon { width: var(--icon-size); height: var(--icon-size); }
 .explorer-section h3 { display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2) var(--space-1); color: var(--text-secondary); font-size: var(--text-note); font-weight: var(--weight-strong); }
-.explorer-section h3 .icon { width: var(--space-3); height: var(--space-3); }
+.explorer-section h3 .icon { width: var(--icon-size); height: var(--icon-size); }
 .explorer-section h3 span { margin-left: auto; font-weight: var(--weight-normal); font-variant-numeric: tabular-nums; }
 .explorer-items { display: flex; flex-direction: column; gap: var(--space-1); }
 .explorer-item { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--control-compact); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-item); background: transparent; color: var(--text); font: inherit; font-size: var(--text-note); text-align: left; cursor: pointer; }
@@ -521,11 +521,11 @@
 /* 工作窗口顶栏已有撤销/重做（覆盖模型与研究），画布工具栏不再重复 */
 .workbench-canvas .drawing-toolbar > [aria-label^="撤销"], .workbench-canvas .drawing-toolbar > [aria-label^="重做"] { display: none; }
 
-/* 画布浮动工具条（CAD 式）：视图切换在左上，绘图工具在右上，结构操作在左下；画布占满整块区域 */
-.workbench-canvas { position: relative; padding: 0; gap: 0; }
-.workbench-canvas > .workbench-views { position: absolute; z-index: 4; top: var(--space-3); left: var(--space-3); padding: var(--space-1); border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--panel); box-shadow: var(--shadow-float); }
+/* 画布浮动工具条（CAD 式）：克制 2.5D（1px 内高光 + 双层柔和投影）与玻璃质感 */
+.workbench-canvas { position: relative; padding: 0; gap: 0; background: var(--ground); box-shadow: var(--canvas-inset); }
+.workbench-canvas > .workbench-views { position: absolute; z-index: 4; top: var(--space-3); left: var(--space-3); padding: var(--space-1); border: 1px solid var(--control-border); border-radius: var(--radius-pill); background: var(--surface-glass); backdrop-filter: var(--backdrop-glass); -webkit-backdrop-filter: var(--backdrop-glass); box-shadow: var(--shadow-float-25d); }
 .workbench-canvas > .study-drawing, .type-canvas > .drawing-frame, .type-canvas > .cad-viewport, .type-canvas > .state-view { flex: 1; min-height: 0; }
-.workbench-canvas .drawing-toolbar { position: absolute; z-index: 3; top: var(--space-3); right: var(--space-3); flex-wrap: nowrap; gap: var(--space-1); padding: var(--space-1); border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--panel); box-shadow: var(--shadow-float); }
+.workbench-canvas .drawing-toolbar { position: absolute; z-index: 3; top: var(--space-3); right: var(--space-3); flex-wrap: nowrap; gap: var(--space-1); padding: var(--space-1); border: 1px solid var(--control-border); border-radius: var(--radius-pill); background: var(--surface-glass); backdrop-filter: var(--backdrop-glass); -webkit-backdrop-filter: var(--backdrop-glass); box-shadow: var(--shadow-float-25d); }
 .workbench-canvas .drawing-toolbar .button-compact { height: var(--control-compact); padding-inline: var(--space-3); border-color: transparent; font-size: var(--text-note); }
 .workbench-canvas .drawing-toolbar .button-compact[aria-pressed="true"] { background: var(--fill); }
 .workbench-canvas .drawing-toolbar .button-icon { width: var(--control-compact); height: var(--control-compact); border-color: transparent; }
@@ -627,11 +627,13 @@
 }
 .workbench-dock-bar .spacer { flex: 1; }
 
-/* 右侧属性：输入 / 方法 两页 */
+/* 右侧属性检查器标题栏：玻璃质感（72% 表面不透明度 + blur 12px saturate 1.2 + 1px 内高光） */
+.inspector-header { position: sticky; top: 0; z-index: 4; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); background: var(--surface-glass); backdrop-filter: var(--backdrop-glass); -webkit-backdrop-filter: var(--backdrop-glass); box-shadow: var(--surface-highlight); flex: none; }
 .inspector-switch { display: flex; gap: var(--space-1); margin: var(--space-3) var(--space-4) 0; padding: var(--space-1); border-radius: var(--radius-pill); background: var(--fill); }
+.inspector-header > .inspector-switch { margin: 0; }
 .inspector-switch button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); height: var(--control-compact); border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--text-note); cursor: pointer; }
-.inspector-switch button[aria-selected="true"] { background: var(--panel); color: var(--text); font-weight: var(--weight-strong); box-shadow: var(--shadow-float); }
-.inspector-switch .icon { width: var(--space-4); height: var(--space-4); }
+.inspector-switch button[aria-selected="true"] { background: var(--panel); color: var(--text); font-weight: var(--weight-strong); box-shadow: var(--shadow-float-25d); }
+.inspector-switch .icon { width: var(--icon-size); height: var(--icon-size); }
 .inspector-method { padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-4); }
 .inspector-method .parameter-form, .inspector-method .parameter-fields { max-width: none; }
 .inspector-method .parameter-group .parameter-fields { grid-template-columns: minmax(0, 1fr); }
