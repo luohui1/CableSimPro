@@ -37,8 +37,129 @@ const verdicts: Record<string, { variant: 'success' | 'destructive' | 'warning' 
   uncovered: { variant: 'outline', label: '未覆盖' },
 };
 type StandardRow = Record<string, unknown> & { id: string };
-function resultCounts(rows: StandardRow[]) {
-  return Object.fromEntries(Object.keys(verdicts).map(key => [key, rows.filter(row => row.verdict === key).length]));
+export type StandardVerdictKey = 'passed' | 'failed' | 'missing' | 'uncovered';
+export type StandardCheckCoreRef = { id: string };
+export type StandardCheckGroup<T extends Record<string, unknown> = StandardRow> = {
+  id: string;
+  baseLabel: string;
+  label: string;
+  rows: T[];
+};
+
+function resultCounts(rows: readonly Record<string, unknown>[]) {
+  return Object.fromEntries(
+    Object.keys(verdicts).map(key => [key, rows.filter(row => row.verdict === key).length]),
+  ) as Record<StandardVerdictKey, number>;
+}
+
+/**
+ * 校验保存工件 `counts` 与逐行判定完全一致：
+ * - 声明的每个键必须属于已知判定且数值等于实际行数；
+ * - 逐行结果中实际出现的每个判定类别（行数 > 0）必须出现在保存 `counts` 中。
+ * 返回值仅保留保存工件显式声明的键，不补出未声明的类别。
+ */
+export function validateStandardCheckCounts(
+  rawCounts: unknown,
+  rows: readonly Record<string, unknown>[],
+): Partial<Record<StandardVerdictKey, number>> {
+  const counts = record(rawCounts, '要求统计');
+  const actual = resultCounts(rows);
+  const validated: Partial<Record<StandardVerdictKey, number>> = {};
+  for (const [key, value] of Object.entries(counts)) {
+    const parsed = numeric(value);
+    if (!(key in actual) || parsed === null || !Number.isInteger(parsed) || parsed !== actual[key as StandardVerdictKey]) {
+      throw new ApiError(502, '要求统计与保存的逐行判定不一致，未给出合规结论');
+    }
+    validated[key as StandardVerdictKey] = parsed;
+  }
+  for (const [key, count] of Object.entries(actual) as [StandardVerdictKey, number][]) {
+    if (count > 0 && !Object.hasOwn(counts, key)) {
+      throw new ApiError(502, '要求统计缺少已出现判定的保存计数，未给出合规结论');
+    }
+  }
+  return validated;
+}
+
+function collectExtraCoreIds(
+  rows: readonly Record<string, unknown>[],
+  coreOrder: readonly StandardCheckCoreRef[],
+): string[] {
+  const knownIds = new Set(coreOrder.map(core => core.id));
+  const extra: string[] = [];
+  for (const row of rows) {
+    const coreId = text(optionalRecord(row.target).core_id);
+    if (coreId && !knownIds.has(coreId) && !extra.includes(coreId)) {
+      extra.push(coreId);
+    }
+  }
+  return extra.sort((left, right) => {
+    const leftNum = /^core[-_]?(\d+)$/i.exec(left);
+    const rightNum = /^core[-_]?(\d+)$/i.exec(right);
+    if (leftNum && rightNum) return Number(leftNum[1]) - Number(rightNum[1]);
+    return 0;
+  });
+}
+
+export function resolveStandardCheckGroup(
+  row: Record<string, unknown>,
+  coreOrder: readonly StandardCheckCoreRef[],
+  extraCoreIds: readonly string[],
+): { id: string; label: string; order: number } {
+  const coreId = text(optionalRecord(row.target).core_id);
+  if (coreId) {
+    const knownIndex = coreOrder.findIndex(core => core.id === coreId);
+    if (knownIndex >= 0) {
+      return { id: `core:${coreId}`, label: `芯 ${knownIndex + 1}`, order: knownIndex };
+    }
+    const extraIndex = extraCoreIds.indexOf(coreId);
+    const match = /^core[-_]?(\d+)$/i.exec(coreId);
+    const seq = coreOrder.length + (extraIndex >= 0 ? extraIndex : 0) + 1;
+    const label = match ? `芯 ${Number(match[1])}` : `芯 ${seq}（${coreId}）`;
+    return {
+      id: `core:${coreId}`,
+      label,
+      order: coreOrder.length + (extraIndex >= 0 ? extraIndex : extraCoreIds.length),
+    };
+  }
+  return { id: 'common', label: '公共', order: Number.MAX_SAFE_INTEGER };
+}
+
+/** 按保存工件 `target.core_id` 动态分组，支持低压四芯及以上任意芯数。 */
+export function groupStandardCheckRows<T extends Record<string, unknown>>(
+  rows: readonly T[],
+  coreOrder: readonly StandardCheckCoreRef[],
+  filter: string = 'all',
+): StandardCheckGroup<T>[] {
+  const extraCoreIds = collectExtraCoreIds(rows, coreOrder);
+  const buckets = new Map<string, { id: string; baseLabel: string; order: number; rows: T[] }>();
+  for (const row of rows) {
+    if (filter !== 'all' && text(row.verdict) !== filter) continue;
+    const meta = resolveStandardCheckGroup(row, coreOrder, extraCoreIds);
+    let bucket = buckets.get(meta.id);
+    if (!bucket) {
+      bucket = { id: meta.id, baseLabel: meta.label, order: meta.order, rows: [] };
+      buckets.set(meta.id, bucket);
+    }
+    bucket.rows.push(row);
+  }
+  return [...buckets.values()]
+    .sort((left, right) => left.order - right.order)
+    .map(bucket => {
+      const sortedRows = [...bucket.rows].sort(
+        (left, right) => (verdictPriority[text(left.verdict)] ?? 9) - (verdictPriority[text(right.verdict)] ?? 9),
+      );
+      const groupCounts = resultCounts(sortedRows);
+      const verdictSummary = Object.entries(verdicts)
+        .filter(([key]) => (groupCounts[key as StandardVerdictKey] ?? 0) > 0)
+        .map(([key, item]) => `${item.label} ${groupCounts[key as StandardVerdictKey]}`)
+        .join(' · ');
+      return {
+        id: bucket.id,
+        baseLabel: bucket.baseLabel,
+        label: `${bucket.baseLabel} · ${verdictSummary}`,
+        rows: sortedRows,
+      };
+    });
 }
 const verdictPriority: Record<string, number> = { failed: 0, missing: 1, uncovered: 2, passed: 3 };
 const basisLabels: Record<string, string> = {
@@ -112,7 +233,7 @@ export function standardMissingFields(
     ? text(row.verdict_reason) || text(row.reason) || text(row.basis_reason)
     : '';
   const reasonMatch =
-    /(?:缺字段|缺少|未提供|待补齐|请填写)[：:\s]*([^；。\n]+)/u.exec(reason);
+    /(?:(?:缺字段|缺少|未提供|待补齐|请填写)[：:\s]*|待补[：:])([^；。\n]+)/u.exec(reason);
   reasonMatch?.[1]
     .split(/[、，,]/u)
     .map((label) => label.trim())
@@ -259,7 +380,7 @@ export async function standardDefinition(wid: string, name: string, cableId: str
 export function TypeStandardCheck() {
   const state = useTypeWorkspace(), evidence = useTypeResultEvidence(), inspector = useTypeInspector(), navigation = useTypeNavigation();
   const [filter, setFilter] = useState('all'), [selected, setSelected] = useState(''), [running, setRunning] = useState(false);
-  let saved: ReturnType<typeof chooseEvidence> = null, rows: StandardRow[] = [], error = '';
+  let saved: ReturnType<typeof chooseEvidence> = null, rows: StandardRow[] = [], savedCounts: Partial<Record<StandardVerdictKey, number>> = {}, error = '';
   try {
     saved = chooseEvidence(evidence.data, 'cablesim.standard-check/1', navigation.location.run, navigation.location.revision);
     if (saved) {
@@ -267,9 +388,7 @@ export function TypeStandardCheck() {
         if (!text(row.id) || !text(row.title) || !verdicts[text(row.verdict)]) throw new ApiError(502, '标准工件含未知判定或缺少要求身份');
         return { ...row, id: text(row.id) };
       });
-      const counts = record(saved.artifact.counts, '要求统计');
-      const actual = resultCounts(rows);
-      if (Object.entries(counts).some(([key, value]) => !(key in actual) || numeric(value) !== actual[key])) throw new ApiError(502, '要求统计与保存的逐行判定不一致，未给出合规结论');
+      savedCounts = validateStandardCheckCounts(saved.artifact.counts, rows);
     }
   } catch (failure) { error = message(failure); }
 
@@ -290,24 +409,12 @@ export function TypeStandardCheck() {
     ], <ResultTrace items={[{ label: '完整实际值', value: row.actual == null ? '未提供' : String(row.actual) + ' ' + text(row.unit) }, { label: '完整余量', value: row.margin == null ? '未提供' : String(row.margin) + ' ' + text(row.unit) }]} />);
   }
 
-  const counts = resultCounts(rows);
   const bodyState = running || evidence.isPending ? 'loading' : error || evidence.error ? 'error' : !saved ? 'empty' : current ? 'success' : 'historical';
   const coreRows = state.document?.cable_types[0]?.cores || [];
-  const groupFor = (row: StandardRow) => {
-    const target = optionalRecord(row.target), coreIndex = coreRows.findIndex(core => core.id === text(target.core_id));
-    return coreIndex >= 0 ? { id: `core-${coreIndex + 1}`, label: `芯 ${coreIndex + 1}`, order: coreIndex } : { id: 'common', label: '公共', order: 3 };
-  };
+  const extraCoreIds = collectExtraCoreIds(rows, coreRows);
+  const groupFor = (row: StandardRow) => resolveStandardCheckGroup(row, coreRows, extraCoreIds);
   const standards = [...new Set(rows.map(row => text(row.standard)).filter(Boolean))];
-  const groupedRows = ['core-1', 'core-2', 'core-3', 'common'].map((id, order) => {
-    const sourceRows = rows.filter(row => groupFor(row).id === id && (filter === 'all' || row.verdict === filter))
-      .sort((left, right) => (verdictPriority[text(left.verdict)] ?? 9) - (verdictPriority[text(right.verdict)] ?? 9));
-    if (!sourceRows.length) return null;
-    const label = id === 'common' ? '公共' : `芯 ${order + 1}`;
-    const groupCounts = resultCounts(sourceRows);
-    const verdictSummary = Object.entries(verdicts).filter(([key]) => (numeric(groupCounts[key]) ?? 0) > 0)
-      .map(([key, item]) => `${item.label} ${groupCounts[key]}`).join(' · ');
-    return { id, label: `${label} · ${verdictSummary}`, rows: sourceRows };
-  }).filter((group): group is NonNullable<typeof group> => group !== null);
+  const groupedRows = groupStandardCheckRows(rows, coreRows, filter);
 
   const [measurementOpen, setMeasurementOpen] = useState(false);
   const [engineeringOpen, setEngineeringOpen] = useState(false);
@@ -325,17 +432,22 @@ export function TypeStandardCheck() {
     missing: 'warning',
     uncovered: 'muted',
   };
-  const kpiItems = saved ? Object.entries(verdicts).map(([key, item]) => ({
-    id: key,
-    label: item.label,
-    value: numeric(counts[key]) ?? 0,
-    unit: '项',
-    tone: verdictTone[key],
-    active: filter === key,
-    ariaLabel: `按${item.label}筛选，共 ${numeric(counts[key]) ?? 0} 项`,
-    source: filter === key ? '已筛选 · 再次点击显示全部' : key === 'passed' ? `共 ${totalRequirements} 项 · 点击筛选` : `点击仅看${item.label}`,
-    onClick: () => toggleVerdictFilter(key),
-  })) : [];
+  const savedVerdictEntries = (Object.entries(verdicts) as [StandardVerdictKey, (typeof verdicts)[string]][])
+    .filter(([key]) => savedCounts[key] !== undefined);
+  const kpiItems = saved ? savedVerdictEntries.map(([key, item], index) => {
+    const count = savedCounts[key]!;
+    return {
+      id: key,
+      label: item.label,
+      value: count,
+      unit: '项',
+      tone: verdictTone[key],
+      active: filter === key,
+      ariaLabel: `按${item.label}筛选，共 ${count} 项`,
+      source: filter === key ? '已筛选 · 再次点击显示全部' : index === 0 ? `共 ${totalRequirements} 项 · 点击筛选` : `点击仅看${item.label}`,
+      onClick: () => toggleVerdictFilter(key),
+    };
+  }) : [];
 
   return (
     <div className="type-page" data-type-page="standard-check-results" data-type-layout="result" data-type-state={bodyState}>

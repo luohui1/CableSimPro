@@ -257,6 +257,7 @@ export function InputPageLayout({
   inspectorLabel = "参数输入",
   inspectorId,
   inspectorCollapsed = false,
+  canvasMax = false,
   className,
 }: {
   header?: ReactNode;
@@ -267,12 +268,15 @@ export function InputPageLayout({
   inspectorLabel?: string;
   inspectorId?: string;
   inspectorCollapsed?: boolean;
+  canvasMax?: boolean;
   className?: string;
 }) {
+  const hideInspector = inspectorCollapsed || canvasMax;
   return (
     <div
       data-slot="input-page-layout"
       data-inspector-collapsed={inspectorCollapsed || undefined}
+      data-canvas-max={canvasMax || undefined}
       className={cn("input-page-layout", className)}
     >
       {header}
@@ -284,7 +288,7 @@ export function InputPageLayout({
           id={inspectorId}
           className="input-page-inspector"
           aria-label={inspectorLabel}
-          inert={inspectorCollapsed || undefined}
+          inert={hideInspector || undefined}
         >
           {inspector}
         </aside>

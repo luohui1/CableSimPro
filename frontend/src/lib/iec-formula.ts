@@ -291,12 +291,17 @@ export function buildIec60287Formula(caseRow: Record<string, unknown>): FormulaP
     : `${sDTheta} − ${plainNumber(dielectricRiseK!, 3)}`;
   const plainDenominator = `${plainNumber(R, 3)} × [${plainNumber(t1, 3)} + 1 × (1 + ${plainNumber(l1, 3)}) × ${plainNumber(t2, 3)} + 1 × (1 + ${plainNumber(l1, 3)} + ${plainNumber(l2, 3)}) × (${plainNumber(t3, 3)} + ${plainNumber(t4, 3)})]`;
 
-  const symbolicNumerator = String.raw`\begin{aligned}
+  const symbolicNumerator = useExpandedBasicFormula
+    ? String.raw`\begin{aligned}
 \Delta\theta - W_{\mathrm{d}}\left[\begin{aligned}
 0.5\,T_1\\
 + n\left(T_2 + T_3 + T_4\right)
 \end{aligned}\right]
-\end{aligned}`;
+\end{aligned}`
+    : String.raw`\Delta\theta - \Delta\theta_{\mathrm{d}}`;
+  const plainSymbolicNumerator = useExpandedBasicFormula
+    ? 'Δθ − Wd × [0.5 × T1 + n × (T2 + T3 + T4)]'
+    : 'Δθ − Δθd';
   const symbolicDenominator = String.raw`R\left[\begin{aligned}
 T_1\\
 + n\left(1 + \lambda_1\right)T_2\\
@@ -311,7 +316,7 @@ I &= \sqrt{\frac{${symbolicNumerator}}{${symbolicDenominator}}}\\
 &= \sqrt{\frac{${numerator}}{${denominator}}}\\
 &= ${sI}\;\mathrm{A}
 \end{aligned}`,
-    substitutionAccessibleText: `I = √((Δθ − Wd × [0.5 × T1 + n × (T2 + T3 + T4)]) / (R × [T1 + n × (1 + λ1) × T2 + n × (1 + λ1 + λ2) × (T3 + T4)])) = √((${plainNumerator}) / (${plainDenominator})) = ${sI} A`,
+    substitutionAccessibleText: `I = √((${plainSymbolicNumerator}) / (R × [T1 + n × (1 + λ1) × T2 + n × (1 + λ1 + λ2) × (T3 + T4)])) = √((${plainNumerator}) / (${plainDenominator})) = ${sI} A`,
     missingTerms: [],
     note: !useExpandedBasicFormula
       ? '分子介质损耗温升项 Δθd 直接代入保存输出值（含缓冲层或实际介质热阻路径）。'

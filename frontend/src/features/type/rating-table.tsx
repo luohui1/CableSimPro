@@ -39,7 +39,100 @@ const statusKinds: Record<string, StatusKind> = { 已计算: 'success', 未运�
 const conditionLabels: Record<string, [string, string?]> = { frequency_hz: ['交流频率', 'Hz'], ambient_temperature_c: ['环境温度', '°C'], bonding: ['接地'], depth_m: ['实际中心埋深', 'm'], soil_rho_k_m_w: ['土壤热阻率', 'K·m/W'], actual_spacing_m: ['实际中心距', 'm'], spacing_m: ['给定中心距', 'm'], duct_inner_m: ['管内径', 'm'], duct_outer_m: ['管外径', 'm'], duct_rho_k_m_w: ['管材热阻率', 'K·m/W'], source: ['条件来源'], name: ['名称'], layout: ['实际排列'], rating_basis_name: ['负荷口径'], circuit_count: ['回路数'] };
 export function ratingConditionNumber(key:string,value:number,unit?:string){return key==='circuit_count'?formatNumber(value,0):unit==='m'?formatNumber(value,2):engineeringQuantity(key,value,unit||'1').text;}
 type Row = RatingCondition & { id: string };
-const ratingReadOnlyFields = { '/rating_mode': '全局额定模式只读，保留已保存值；计算采用每行的载流量口径，请在“结果表 → 所选工况条件”修改。' };
+type RatingResultGridRow = {
+  id: string;
+  display: RatingResultRowDisplay;
+  result?: Record<string, unknown>;
+  snapshotCondition?: Record<string, unknown>;
+  editableRow?: Row;
+};
+
+export type RatingResultRowDisplay = {
+  name: string;
+  layout: string;
+  layoutLabel: string;
+  ambientTemperatureC: number | null;
+  depthM: number | null;
+  soilRhoKMW: number | null;
+  source: string;
+  conditionSummary: string;
+  conditionTitle: string;
+  hasSavedCondition: boolean;
+};
+
+/**
+ * 结果行只读取所选运行保存的 condition 或固定输入快照，不读草稿或当前研究。
+ * 若结果行存在但保存条件缺失，明确显示“未输出”。
+ */
+export function resolveRatingResultRowDisplay(
+  result: Record<string, unknown> | undefined,
+  snapshotCondition: Record<string, unknown> | undefined,
+  unrunFallbackName?: string,
+): RatingResultRowDisplay {
+  const isSavedRow = result !== undefined || snapshotCondition !== undefined;
+  const savedCondition = optionalRecord(result?.condition);
+  const snapshot = optionalRecord(snapshotCondition);
+
+  if (!isSavedRow) {
+    return {
+      name: unrunFallbackName?.trim() || '未输出',
+      layout: '',
+      layoutLabel: '未输出',
+      ambientTemperatureC: null,
+      depthM: null,
+      soilRhoKMW: null,
+      source: '',
+      conditionSummary: '未输出',
+      conditionTitle: '所选运行无此工况记录；待算条件见下方编辑区',
+      hasSavedCondition: false,
+    };
+  }
+
+  const name = text(savedCondition.name) || text(result?.name) || text(snapshot.name) || '未输出';
+  const layout = text(savedCondition.layout) || text(snapshot.layout);
+  const layoutLabel = layout ? (layouts[layout as keyof typeof layouts] || layout) : '未输出';
+  const ambientTemperatureC = numeric(savedCondition.ambient_temperature_c) ?? numeric(snapshot.ambient_temperature_c);
+  const depthM = numeric(savedCondition.depth_m) ?? numeric(snapshot.depth_m);
+  const soilRhoKMW = numeric(savedCondition.soil_rho_k_m_w) ?? numeric(snapshot.soil_rho_k_m_w);
+  const source = text(savedCondition.source) || text(snapshot.source);
+  const hasSavedCondition = Boolean(layout) || ambientTemperatureC !== null || depthM !== null || soilRhoKMW !== null;
+
+  let conditionSummary = '未输出';
+  if (hasSavedCondition) {
+    const tempText = ambientTemperatureC !== null ? `${formatNumber(ambientTemperatureC, 1)} °C` : '未输出';
+    if (layout === 'air') {
+      conditionSummary = `${layoutLabel} · ${tempText}`;
+    } else if (layout) {
+      const depthText = depthM !== null ? `${formatNumber(depthM, 2)} m` : '未输出';
+      const rhoText = soilRhoKMW !== null ? `${formatNumber(soilRhoKMW, 2)} K·m/W` : '未输出';
+      conditionSummary = `${layoutLabel} · ${tempText} · ${depthText} · ${rhoText}`;
+    } else {
+      const parts = [layoutLabel, tempText];
+      if (depthM !== null) parts.push(`${formatNumber(depthM, 2)} m`);
+      if (soilRhoKMW !== null) parts.push(`${formatNumber(soilRhoKMW, 2)} K·m/W`);
+      conditionSummary = parts.join(' · ');
+    }
+  }
+
+  const conditionTitle = hasSavedCondition
+    ? `${conditionSummary} · ${source || '条件来源未输出'}`
+    : '所选运行未输出保存工况条件';
+
+  return {
+    name,
+    layout,
+    layoutLabel,
+    ambientTemperatureC,
+    depthM,
+    soilRhoKMW,
+    source,
+    conditionSummary,
+    conditionTitle,
+    hasSavedCondition,
+  };
+}
+
+const ratingReadOnlyFields = { '/rating_mode': '全局额定模式只读，保留已保存值；计算采用每行的载流量口径，请在“结果表 → 待算工况条件（编辑区）”修改。' };
 export function TypeRatingTable({ tab }: { tab: string }) {
   const state = useTypeWorkspace(), { location, navigate } = useTypeNavigation(), history = useTypeEvidence(), inspector = useTypeInspector();
   const queries = useQueryClient();
@@ -64,8 +157,44 @@ export function TypeRatingTable({ tab }: { tab: string }) {
     catch (failure) { projectionError = message(failure); }
   }
   const snapshotStudy = saved && state.readOnly ? { ...savedStudy, id: text(saved.study.id), definition: record(optionalRecord(saved.run.snapshot).definition, '固定工况配置') } as components['schemas']['StudyResponse'] : savedStudy;
+  const savedSnapshotConditions = new Map<string, Record<string, unknown>>();
+  if (saved) {
+    try {
+      const savedDefinition = optionalRecord(saved.run.snapshot).definition;
+      if (isRatingDefinition(savedDefinition)) {
+        for (const item of ratingBody({ id: text(saved.study.id), definition: savedDefinition } as components['schemas']['StudyResponse']).rows) {
+          savedSnapshotConditions.set(item.case_id, item as unknown as Record<string, unknown>);
+        }
+      }
+    } catch {
+      // 保存定义不可解析时仅读取 result.condition，缺失字段显示“未输出”。
+    }
+  }
+  const resultRowById = new Map<string, Record<string, unknown>>();
+  for (const item of results.data?.rows || []) {
+    const id = text(item.id) || text(item.case_id);
+    if (id) resultRowById.set(id, item as unknown as Record<string, unknown>);
+  }
   let body = state.ratingDraft && !state.readOnly ? state.ratingDraft.body : snapshotStudy ? ratingBody(snapshotStudy) : { rows: [], parameters: {}, selected_case_ids: null };
   const rows: Row[] = body.rows.map(row => ({ ...row, id: row.case_id }));
+  const editableRowById = new Map<string, Row>(rows.map(row => [row.id, row]));
+  const gridRowIds: string[] = [];
+  for (const row of rows) gridRowIds.push(row.id);
+  for (const id of resultRowById.keys()) {
+    if (!editableRowById.has(id)) gridRowIds.push(id);
+  }
+  const gridRows: RatingResultGridRow[] = gridRowIds.map(id => {
+    const result = resultRowById.get(id);
+    const snapshotCondition = savedSnapshotConditions.get(id);
+    const editableRow = editableRowById.get(id);
+    return {
+      id,
+      result,
+      snapshotCondition,
+      editableRow,
+      display: resolveRatingResultRowDisplay(result, snapshotCondition, editableRow?.name),
+    };
+  });
   const chosenCount = rows.filter(row => !body.selected_case_ids || body.selected_case_ids.includes(row.id)).length;
   const current = !!saved && currentEvidence(saved.run, state.workspace?.revision, state.inputDirty || !!state.ratingDraft) && (state.readOnly || savedStudy?.id === saved.study.id && savedStudy?.revision === optionalRecord(saved.run.snapshot).study_revision);
   function draft(): RatingDraft { return state.ratingDraft || { body: structuredClone(body), revision: state.workspace!.revision, study: savedStudy, fields: {} }; }
@@ -114,16 +243,33 @@ export function TypeRatingTable({ tab }: { tab: string }) {
       state.setRatingDraft(current => current ? { ...current, body: { ...current.body, rows: [...current.body.rows, added] } } : null); setOpen(false); setName('');
     } catch (failure) { if (startedWithoutDraft) state.setRatingDraft(current => current === next ? null : current); setError(message(failure)); } finally { setAdding(false); }
   }
-  function select(row: Row) {
-    setSelected(row.id); const result = results.data?.rows.find(item => item.id === row.id), condition = optionalRecord(result?.condition);
-    inspector.show(row.name, [
+  function select(gridRow: RatingResultGridRow) {
+    setSelected(gridRow.id);
+    const result = gridRow.result;
+    const rawCondition = optionalRecord(result?.condition);
+    const condition = Object.keys(rawCondition).length ? rawCondition : optionalRecord(gridRow.snapshotCondition);
+    const savedConditionItems = Object.entries(condition)
+      .filter(([key]) => key !== 'case_id' && key !== 'name' && key !== 'rating_basis' && (condition.layout === 'ducts' || condition.layout === 'three_core_ducts_horizontal' || !key.startsWith('duct_')))
+      .map(([key, value]) => {
+        const [label, unit] = conditionLabels[key] || [displayName(key)];
+        const display = key === 'layout'
+          ? layouts[text(value) as keyof typeof layouts] || text(value) || '未输出'
+          : key === 'bonding'
+            ? ({ both_ends: '两端接地', single_point: '单点接地', unspecified: '待明确' }[text(value)] || text(value) || '未输出')
+            : numeric(value) === null
+              ? value === null || value === undefined || value === '' ? '未输出' : String(value)
+              : ratingConditionNumber(key, numeric(value)!, unit);
+        return { label, value: display, unit: display === '未输出' ? undefined : unit, source: numeric(value) === null ? undefined : 'user' as const, sourceDetail: text(condition.source) || undefined };
+      });
+    inspector.show(gridRow.display.name, [
       { label: '真实结果与范围', items: [{ label: '允许电流', value: formatNumber(numeric(result?.value_a),1), unit: 'A', source: result && numeric(result.value_a) !== null ? 'calculation' : undefined, sourceDetail: saved ? methodLabel(saved.run) : undefined }, { label: '状态', value: text(result?.status) || '未运行' }, { label: '原因', value: text(result?.reason) || '—' }] },
-      { label: '保存的实际工况', items: Object.entries(condition).filter(([key]) => key !== 'case_id' && key !== 'name' && key !== 'rating_basis' && (condition.layout === 'ducts' || condition.layout === 'three_core_ducts_horizontal' || !key.startsWith('duct_'))).map(([key, value]) => { const [label, unit] = conditionLabels[key] || [displayName(key)]; const display = key === 'layout' ? layouts[text(value) as keyof typeof layouts] || text(value) : key === 'bonding' ? ({ both_ends: '两端接地', single_point: '单点接地', unspecified: '待明确' }[text(value)] || text(value)) : numeric(value) === null ? value === null ? '未提供' : String(value) : ratingConditionNumber(key,numeric(value)!,unit); return { label, value: display, unit, source: numeric(value) === null ? undefined : 'user' as const, sourceDetail: text(condition.source) || undefined }; }) },
+      { label: '保存的实际工况', items: savedConditionItems.length ? savedConditionItems : [{ label: '保存工况', value: '未输出' }] },
       { label: '方法', items: [{ label: '方法', value: saved ? methodLabel(saved.run) : '未运行' }] },
-    ], <ResultTrace items={[{label:'完整电流精度 / A',value:result?.value_a==null?'未提供':String(result.value_a)},{label:'原始工况',value:JSON.stringify(condition)},{label:'运行',value:saved?<EvidenceDigest value={saved.run.id} />:'未运行'},{label:'工件摘要',value:result?Object.entries(optionalRecord(result.artifact_digests)).map(([key,value])=><span key={key}>{displayName(key)} · <EvidenceDigest value={value} /> </span>):'未运行'}]} />);
+    ], <ResultTrace items={[{label:'完整电流精度 / A',value:result?.value_a==null?'未输出':String(result.value_a)},{label:'原始工况',value:Object.keys(condition).length?JSON.stringify(condition):'未输出'},{label:'运行',value:saved?<EvidenceDigest value={saved.run.id} />:'未运行'},{label:'工件摘要',value:result?Object.entries(optionalRecord(result.artifact_digests)).map(([key,value])=><span key={key}>{displayName(key)} · <EvidenceDigest value={value} /> </span>):'未运行'}]} />);
   }
   async function definition() { if (!savedStudy) throw Error('请先保存工况表'); return compileRating(state.workspace!.id, state.workspace!.revision, ratingBody(savedStudy)); }
   const row = rows.find(row => row.id === selected) || rows[0];
+  const selectedGridRow = gridRows.find(item => item.id === selected);
   // Current conditions are owned by the saved study. Only a historical form
   // reads its parameters from the verified result snapshot.
   const independentParameters=tab==='parameters' && !state.readOnly && !!savedStudy;
@@ -283,7 +429,7 @@ export function TypeRatingTable({ tab }: { tab: string }) {
             step="步骤 6 / 8 · 分析"
             title="载流量表"
             description="维护典型敷设排列与环境工况矩阵，批量计算本型号各工况允许电流；仅显示保存运行输出的数值与余量。"
-            count={rows.length ? `${rows.length} 项工况` : undefined}
+            count={gridRows.length ? `${gridRows.length} 项工况` : undefined}
             actions={
               <Button size="compact" variant="outline" disabled={state.busy || state.readOnly || studies.isPending || !!studies.error || !!studyProjectionError || body.rows.length >= 100} onClick={() => { setOpen(true); setName(''); setLayout(threeCore ? 'three_core_buried_single' : 'trefoil'); }}>
                 添加工况
@@ -295,22 +441,18 @@ export function TypeRatingTable({ tab }: { tab: string }) {
         banner={saved && !current ? <StaleBanner description="型号、方法或工况已变化；电流与拒算原因保留原运行数据。" /> : undefined}
       >
         {bodyState === 'loading' ? <LoadingState title="正在读取载流量工况与结果" /> : bodyState === 'error' ? <ErrorState title="载流量表不可用" description={bodyError} action={<Button onClick={() => { setError(''); void evidence.refetch(); void studies.refetch(); void results.refetch(); }}>重新读取</Button>} /> : <>
-          {!rows.length ? <EmptyState title="尚无载流量工况" description="添加工况，核对尺寸与来源后保存。" /> : <>
-            <div className="type-result-toolbar type-result-toolbar-inline"><Field orientation="horizontal" className="type-check-label w-auto"><Checkbox id="rating-select-all" aria-label="选择全部工况" checked={chosenCount===rows.length?true:chosenCount===0?false:'indeterminate'} disabled={state.readOnly||state.busy} onCheckedChange={checked=>{const next=draft();state.setRatingDraft({...next,body:{...next.body,selected_case_ids:checked===true?rows.map(row=>row.id):[]}});}} /><FieldLabel htmlFor="rating-select-all">全选工况</FieldLabel></Field><Badge variant="outline">已选 {chosenCount} / {rows.length}</Badge></div>
-            <EngineeringGrid<Row> label="载流量表" rowLabel={row => row.name} selectedId={selected} onSelect={select} rows={rows} columns={[
-              { id: 'chosen', label: '计算', pinned: 'left', width: 50, minWidth: 46, sortable: false, filter: false, resizable: false, render: row => <Checkbox aria-label={'计算 ' + row.name} checked={!body.selected_case_ids || body.selected_case_ids.includes(row.id)} disabled={state.readOnly || state.busy} onCheckedChange={checked => { const next = draft(), ids = new Set(next.body.selected_case_ids ?? next.body.rows.map(row => row.case_id)); checked === true ? ids.add(row.id) : ids.delete(row.id); state.setRatingDraft({ ...next, body: { ...next.body, selected_case_ids: [...ids] } }); }} /> },
-              { id: 'name', label: '工况', pinned: 'left', width: 132, minWidth: 112, sortValue: row => row.name, render: row => <span className="engineering-grid-ellipsis" title={row.name}>{row.name}</span> },
-              { id: 'current', label: '允许电流', unit: 'A', numeric: true, flex: 1, minWidth: 96, sortValue: row => numeric(results.data?.rows.find(result => result.id === row.id)?.value_a), render: row => formatNumber(numeric(results.data?.rows.find(result => result.id === row.id)?.value_a), 1) },
-              { id: 'status', label: '状态', flex: 0.85, minWidth: 84, sortValue: row => text(results.data?.rows.find(item => item.id === row.id)?.status) || '未运行', render: row => { const result = results.data?.rows.find(item => item.id === row.id); return <StatusMark kind={statusKinds[text(result?.status)] || 'unknown'} label={text(result?.status) || '未运行'} detail={text(result?.reason) || undefined} />; } },
-              { id: 'margin', label: '余量', unit: 'A', numeric: true, flex: 0.75, minWidth: 74, sortValue: row => numeric(optionalRecord(results.data?.rows.find(item => item.id === row.id)).margin_a), render: row => { const result = optionalRecord(results.data?.rows.find(item => item.id === row.id)); return <span title="只显示保存运行提供的余量；未提供时保持缺项">{formatNumber(numeric(result.margin_a), 1)}</span>; } },
-              { id: 'conditions', label: '条件', unit: '°C · m', flex: 1.8, minWidth: 150, sortValue: row => numeric(row.ambient_temperature_c), filterValue: row => `${formatNumber(numeric(row.ambient_temperature_c), 1)} ${row.layout === 'air' ? '空气敷设' : `${formatNumber(numeric(row.depth_m), 2)} ${formatNumber(numeric(row.soil_rho_k_m_w), 2)}`} ${row.source || ''}`, render: row => {
-                const summary = `${formatNumber(numeric(row.ambient_temperature_c), 1)} °C${row.layout === 'air' ? ' · 空气敷设' : ` · ${formatNumber(numeric(row.depth_m), 2)} m · ${formatNumber(numeric(row.soil_rho_k_m_w), 2)} K·m/W`}`;
-                const full = `${summary} · ${row.source || '条件来源待补'}`;
-                return <span className="type-rating-condition" title={full}>{summary}</span>;
-              } },
+          {!gridRows.length ? <EmptyState title="尚无载流量工况" description="添加工况，核对尺寸与来源后保存。" /> : <>
+            <div className="type-result-toolbar type-result-toolbar-inline"><Field orientation="horizontal" className="type-check-label w-auto"><Checkbox id="rating-select-all" aria-label="选择全部工况" checked={rows.length>0 && chosenCount===rows.length?true:chosenCount===0?false:'indeterminate'} disabled={state.readOnly||state.busy||!rows.length} onCheckedChange={checked=>{const next=draft();state.setRatingDraft({...next,body:{...next.body,selected_case_ids:checked===true?rows.map(row=>row.id):[]}});}} /><FieldLabel htmlFor="rating-select-all">全选工况</FieldLabel></Field><Badge variant="outline">已选 {chosenCount} / {rows.length}</Badge></div>
+            <EngineeringGrid<RatingResultGridRow> label="载流量表" rowLabel={gridRow => gridRow.display.name} selectedId={selected} onSelect={select} rows={gridRows} columns={[
+              { id: 'chosen', label: '计算', pinned: 'left', width: 50, minWidth: 46, sortable: false, filter: false, resizable: false, render: gridRow => gridRow.editableRow ? <Checkbox aria-label={'计算 ' + gridRow.display.name} checked={!body.selected_case_ids || body.selected_case_ids.includes(gridRow.id)} disabled={state.readOnly || state.busy} onCheckedChange={checked => { const next = draft(), ids = new Set(next.body.selected_case_ids ?? next.body.rows.map(item => item.case_id)); checked === true ? ids.add(gridRow.id) : ids.delete(gridRow.id); state.setRatingDraft({ ...next, body: { ...next.body, selected_case_ids: [...ids] } }); }} /> : <span className="muted" title="已从待算列表移除，仅保留所选运行结果">—</span> },
+              { id: 'name', label: '工况', pinned: 'left', width: 132, minWidth: 112, sortValue: gridRow => gridRow.display.name, render: gridRow => <span className="engineering-grid-ellipsis" title={gridRow.display.name}>{gridRow.display.name}</span> },
+              { id: 'current', label: '允许电流', unit: 'A', numeric: true, flex: 1, minWidth: 96, sortValue: gridRow => numeric(gridRow.result?.value_a), render: gridRow => formatNumber(numeric(gridRow.result?.value_a), 1) },
+              { id: 'status', label: '状态', flex: 0.85, minWidth: 84, sortValue: gridRow => text(gridRow.result?.status) || '未运行', render: gridRow => <StatusMark kind={statusKinds[text(gridRow.result?.status)] || 'unknown'} label={text(gridRow.result?.status) || '未运行'} detail={text(gridRow.result?.reason) || undefined} /> },
+              { id: 'margin', label: '余量', unit: 'A', numeric: true, flex: 0.75, minWidth: 74, sortValue: gridRow => numeric(optionalRecord(gridRow.result).margin_a), render: gridRow => <span title="只显示保存运行提供的余量；未提供时保持缺项">{formatNumber(numeric(optionalRecord(gridRow.result).margin_a), 1)}</span> },
+              { id: 'conditions', label: '保存条件', unit: '°C · m', flex: 1.8, minWidth: 150, sortValue: gridRow => gridRow.display.ambientTemperatureC, filterValue: gridRow => `${gridRow.display.conditionSummary} ${gridRow.display.source}`, render: gridRow => <span className="type-rating-condition" title={gridRow.display.conditionTitle}>{gridRow.display.conditionSummary}</span> },
             ]} />
         {row && (
-          <Disclosure className="type-rating-edit" defaultOpen title={`所选工况条件 · ${row.name}`}>
+          <Disclosure className="type-rating-edit" defaultOpen title={`${state.readOnly ? '保存工况条件' : '待算工况条件（编辑区）'} · ${row.name}${selectedGridRow && !selectedGridRow.editableRow ? '（所选历史结果已从待算列表移除）' : ''}`}>
             <div className="type-rating-fields">
               <Field>
                 <FieldLabel htmlFor={`rating-name-${row.id}`}>工况名称</FieldLabel>

@@ -18,19 +18,38 @@ const server = await createServer({
 });
 after(() => server.close());
 
-const { PageHeader, KpiStrip, visibleKpiItems } = await server.ssrLoadModule("/src/components/page-layout.tsx");
+const { PageHeader, KpiStrip, InputPageLayout, visibleKpiItems } = await server.ssrLoadModule("/src/components/page-layout.tsx");
 const { UnitField } = await server.ssrLoadModule("/src/components/unit-field.tsx");
 const { TraceDisclosure } = await server.ssrLoadModule("/src/components/trace-disclosure.tsx");
 const { IecPipelineCard } = await server.ssrLoadModule("/src/components/iec-pipeline-card.tsx");
 const { extractResultBreakdowns, resultBreakdownSourceLabel } = await server.ssrLoadModule("/src/lib/result-breakdowns.ts");
 const { iecRunBasis } = await server.ssrLoadModule("/src/lib/iec-run-basis.ts");
-const { restoreStudyResultSelection, resolveResultInspectorCollapsed } = await server.ssrLoadModule("/src/lib/study-result-selection.ts");
-const { extractStandardMissingField, standardMissingFields, standardCheckAction, standardCheckFieldPath } = await server.ssrLoadModule("/src/features/type/standard-check.tsx");
+const {
+  computeResultInspectorTargetCollapsed,
+  restoreStudyResultSelection,
+  resolveResultInspectorCollapsed,
+} = await server.ssrLoadModule("/src/lib/study-result-selection.ts");
+const {
+  batchAxisSampleCount,
+  batchGridSampleCounts,
+  createBatchConfigurationSummary,
+  createBatchDatasetSnapshotSummary,
+} = await server.ssrLoadModule("/src/lib/batch-space.ts");
+const { focusPreflightField } = await server.ssrLoadModule("/src/lib/missing-input.ts");
+const { resolveRatingResultRowDisplay } = await server.ssrLoadModule("/src/features/type/rating-table.tsx");
+const { matchConvergenceJobForRun } = await server.ssrLoadModule("/src/features/field/adaptive-convergence.tsx");
+const {
+  extractStandardMissingField,
+  groupStandardCheckRows,
+  standardCheckAction,
+  standardCheckFieldPath,
+  validateStandardCheckCounts,
+} = await server.ssrLoadModule("/src/features/type/standard-check.tsx");
 const { TypeBatchActions, shouldShowTypeBatchBar } = await server.ssrLoadModule("/src/features/type/batch-actions.tsx");
 const { TypeNavigationContext } = await server.ssrLoadModule("/src/features/type/navigation.tsx");
 const { sweepSummarySourceLabel } = await server.ssrLoadModule("/src/lib/sweep-summary.ts");
 const { ResourceSourceReference } = await server.ssrLoadModule("/src/features/resources/source-reference.tsx");
-const { focusRequestField } = await server.ssrLoadModule("/src/features/documents/request-fields.ts");
+const { focusRequestField, resolveRequestFocusTarget } = await server.ssrLoadModule("/src/features/documents/request-fields.ts");
 
 test("PageHeader 单行呈现步骤标签、标题、Tooltip 说明图标、数量 Badge 与下一步出口（不渲染说明段落）", () => {
   const html = renderToStaticMarkup(
@@ -498,4 +517,417 @@ test("ResourceSourceReference 与 focusRequestField 兼容标准 Disclosure 折�
   }
   assert.equal(triggerClicked, true);
   assert.equal(innerFocused, true);
+});
+
+test("resolveRatingResultRowDisplay 结果行仅读取保存 condition 或固定快照，不混入草稿，缺失显示未输出", () => {
+  const fromSaved = resolveRatingResultRowDisplay(
+    {
+      id: "case-1",
+      name: "原结果名",
+      value_a: 620.5,
+      condition: {
+        name: "夏季直埋",
+        layout: "trefoil",
+        ambient_temperature_c: 25,
+        depth_m: 1.0,
+        soil_rho_k_m_w: 1.2,
+        source: "GB 50217",
+      },
+    },
+    {
+      name: "快照旧名",
+      layout: "flat",
+      ambient_temperature_c: 20,
+    },
+    "草稿改名-冬季空气",
+  );
+  assert.equal(fromSaved.name, "夏季直埋");
+  assert.equal(fromSaved.layout, "trefoil");
+  assert.equal(fromSaved.ambientTemperatureC, 25);
+  assert.equal(fromSaved.depthM, 1.0);
+  assert.match(fromSaved.conditionSummary, /直埋 · 品字 · 25\.0 °C · 1\.00 m · 1\.20 K·m\/W/);
+
+  const fromSnapshot = resolveRatingResultRowDisplay(
+    { id: "case-2", value_a: 510 },
+    { name: "空气工况", layout: "air", ambient_temperature_c: 40, source: "设计任务书" },
+    "草稿新名",
+  );
+  assert.equal(fromSnapshot.name, "空气工况");
+  assert.equal(fromSnapshot.conditionSummary, "空气 · 40.0 °C");
+
+  const missingSavedCondition = resolveRatingResultRowDisplay(
+    { id: "case-3", value_a: 480 },
+    undefined,
+    "草稿新名不可回退",
+  );
+  assert.equal(missingSavedCondition.name, "未输出");
+  assert.equal(missingSavedCondition.conditionSummary, "未输出");
+  assert.equal(missingSavedCondition.hasSavedCondition, false);
+
+  const unrunDraft = resolveRatingResultRowDisplay(undefined, undefined, "新增待算工况");
+  assert.equal(unrunDraft.name, "新增待算工况");
+  assert.equal(unrunDraft.conditionSummary, "未输出");
+});
+
+test("低压四芯标准核对仅第 4 芯不满足时 KPI=1、筛选出 1 组 1 行，且保留历史快照额外芯", () => {
+  const cores = [{ id: "core-1" }, { id: "core-2" }, { id: "core-3" }, { id: "core-4" }];
+  const rows = [
+    { id: "r1", title: "绝缘最薄厚度", verdict: "passed", target: { scope: "core", core_id: "core-1" } },
+    { id: "r2", title: "绝缘最薄厚度", verdict: "passed", target: { scope: "core", core_id: "core-2" } },
+    { id: "r3", title: "绝缘最薄厚度", verdict: "passed", target: { scope: "core", core_id: "core-3" } },
+    { id: "r4", title: "绝缘最薄厚度", verdict: "failed", target: { scope: "core", core_id: "core-4" } },
+    { id: "r5", title: "外护套标称厚度", verdict: "passed", target: { scope: "common" } },
+  ];
+  const counts = validateStandardCheckCounts({ passed: 4, failed: 1 }, rows);
+  assert.equal(counts.failed, 1);
+  assert.equal(counts.passed, 4);
+  assert.equal("missing" in counts, false);
+  assert.equal("uncovered" in counts, false);
+
+  const failedGroups = groupStandardCheckRows(rows, cores, "failed");
+  assert.equal(failedGroups.length, 1);
+  assert.equal(failedGroups[0].baseLabel, "芯 4");
+  assert.equal(failedGroups[0].label, "芯 4 · 不满足 1");
+  assert.deepEqual(failedGroups[0].rows.map((r) => r.id), ["r4"]);
+
+  const historicalExtraCore = groupStandardCheckRows(rows, cores.slice(0, 3), "failed");
+  assert.equal(historicalExtraCore.length, 1);
+  assert.equal(historicalExtraCore[0].baseLabel, "芯 4");
+  assert.equal(historicalExtraCore[0].rows[0].id, "r4");
+});
+
+test("validateStandardCheckCounts 拒绝缺失已出现判定的保存计数，且只保留已声明键", () => {
+  const rows = [
+    { id: "r1", verdict: "passed" },
+    { id: "r2", verdict: "failed" },
+  ];
+  assert.throws(
+    () => validateStandardCheckCounts({ passed: 1 }, rows),
+    /要求统计缺少已出现判定的保存计数/,
+  );
+  assert.throws(
+    () => validateStandardCheckCounts({ passed: 2, failed: 1 }, rows),
+    /不一致/,
+  );
+  assert.deepEqual(
+    validateStandardCheckCounts({ passed: 1, failed: 1, missing: 0 }, rows),
+    { passed: 1, failed: 1, missing: 0 },
+  );
+});
+
+test("铜带屏蔽实际“待补：”前缀可提取缺项并打开工程输入聚焦第一个缺项", () => {
+  const row = {
+    verdict: "missing",
+    actual: 25,
+    unit: "mm²",
+    target: { scope: "core", core_id: "core-1", role: "screen" },
+    reason:
+      "需工程输入与短路容量依据；待补：屏蔽短路电流、屏蔽短路持续时间、屏蔽短路容量依据。标准未规定固定截面，不据此判为通过。",
+    engineering_inputs: [
+      { field: "/cable_types/c1/cores/core-1/layers/screen/engineering/screen_area", label: "屏蔽设计截面" },
+      { field: "/cable_types/c1/cores/core-1/layers/screen/engineering/fault_current", label: "屏蔽短路电流" },
+      { field: "/cable_types/c1/cores/core-1/layers/screen/engineering/fault_duration", label: "屏蔽短路持续时间" },
+      { field: "/cable_types/c1/cores/core-1/layers/screen/engineering/capacity_reference", label: "屏蔽短路容量依据" },
+    ],
+  };
+  assert.deepEqual(extractStandardMissingField(row), {
+    shortText: "缺：屏蔽短路电流、屏蔽短路持续时间、屏蔽短路容量依据",
+    detailText: row.reason,
+  });
+  assert.deepEqual(standardCheckAction(row, "c1"), {
+    kind: "engineering",
+    field: "/cable_types/c1/cores/core-1/layers/screen/engineering/fault_current",
+    label: "屏蔽短路电流",
+  });
+
+  // 兼容“待补齐：”，不误匹配泛化“待补数据”
+  assert.equal(
+    extractStandardMissingField({ verdict: "missing", reason: "待补齐：导体直流电阻" })?.shortText,
+    "缺：导体直流电阻",
+  );
+  assert.equal(
+    extractStandardMissingField({ verdict: "missing", reason: "待补数据后重算" }),
+    null,
+  );
+  // 原因中的名称不在 engineering_inputs 中时，不盲目匹配第一个工程输入定义
+  const unmatched = standardCheckAction({
+    verdict: "missing",
+    reason: "待补：未登记项。",
+    engineering_inputs: [{ field: "/eng/other", label: "其他字段" }],
+  }, "c1");
+  assert.notEqual(unmatched?.kind, "engineering");
+});
+
+test("matchConvergenceJobForRun 仅按明确运行 ID 关联匹配，不因 study 相同误绑其他历史运行", () => {
+  const jobA = {
+    id: "conv-a",
+    study: "study-1",
+    source_run_id: "run-source-a",
+    rating_run_id: "run-rating-a",
+    current_run_id: "run-current-a",
+    rows: [{ run_id: "run-mesh-2" }],
+    attempts: [{ run_id: "run-attempt-3" }],
+    history_attempts: [{ run_id: "run-parent-1" }],
+    validation_history: { rows: [{ run_id: "run-val-4" }] },
+    run_executions: { "run-exec-5": { actual_cpu_seconds: 10 } },
+  };
+  for (const id of [
+    "run-source-a",
+    "run-rating-a",
+    "run-current-a",
+    "run-mesh-2",
+    "run-attempt-3",
+    "run-parent-1",
+    "run-val-4",
+    "run-exec-5",
+  ]) {
+    assert.equal(matchConvergenceJobForRun([jobA], id)?.id, "conv-a");
+  }
+  assert.equal(matchConvergenceJobForRun([jobA], "run-unrelated-same-study"), undefined);
+  assert.equal(matchConvergenceJobForRun([jobA], ""), undefined);
+});
+
+test("离散与连续采样轴点数计数共用函数：未完成返回 null 不显示兜底总数", () => {
+  assert.equal(batchAxisSampleCount({ choices: ["a", "b", "c"], levels: 2 }), 3);
+  assert.equal(batchAxisSampleCount({ choices: [], levels: 4 }), null);
+  assert.equal(batchAxisSampleCount({ levels: "5" }), 5);
+  assert.equal(batchAxisSampleCount({ levels: 2 }), 2);
+  assert.equal(batchAxisSampleCount({ levels: "" }), null);
+  assert.equal(batchAxisSampleCount({ levels: "1" }), null);
+  assert.equal(batchAxisSampleCount({ levels: "2.5" }), null);
+
+  assert.deepEqual(
+    batchGridSampleCounts([
+      { choices: ["trefoil", "flat", "ducts"], levels: "2" },
+      { levels: "4" },
+    ]),
+    { perAxis: [3, 4], total: 12 },
+  );
+  assert.deepEqual(
+    batchGridSampleCounts([
+      { choices: ["trefoil", "flat", "ducts"] },
+      { levels: "" },
+    ]),
+    { perAxis: [3, null], total: null },
+  );
+  assert.deepEqual(batchGridSampleCounts([]), { perAxis: [], total: null });
+});
+
+test("批量历史数据集快照摘要仅读所选数据集固定来源与配置，与当前可编辑配置区分", () => {
+  const datasetSummary = createBatchDatasetSnapshotSummary(
+    {
+      id: "ds-old",
+      created: "2026-08-01T10:00:00Z",
+      status: "completed",
+      historical: true,
+      configuration_revision: 2,
+      sample_count: 12,
+      valid_count: 11,
+      plan_sha256: "b".repeat(64),
+      source: { workspace_revision: 3, study_revision: 5 },
+      parameter_space: {
+        sampling: "grid",
+        seed: 7,
+        source: "任务书 v2",
+        axes: [{ name: "layout", label: "排列", choices: ["a", "b", "c"] }],
+      },
+      execution: { backend: "slurm" },
+      method: { name: "FEM", version: "1.2.0" },
+    },
+    undefined,
+    false,
+    false,
+  );
+  assert.ok(datasetSummary);
+  assert.match(datasetSummary.caseLabel, /固定数据集快照/);
+  assert.equal(datasetSummary.items.find((i) => i.label === "配置修订")?.value, "第 2 版（固定）");
+  assert.equal(datasetSummary.items.find((i) => i.label === "固定来源")?.value, "工程 v3 · 研究 v5");
+  assert.equal(datasetSummary.items.find((i) => i.label === "排列")?.value, "离散 · 3 个选项");
+  assert.equal(createBatchDatasetSnapshotSummary(undefined, undefined, false, false), null);
+
+  const configSummary = createBatchConfigurationSummary(
+    {
+      lock_digest: "c".repeat(64),
+      configuration: {
+        revision: 9,
+        definition: {
+          source_module: "thermal-field",
+          parameter_space: {
+            sampling: "grid",
+            axes: [{ choices: ["a", "b", "c"] }, { levels: 4 }],
+          },
+        },
+      },
+      source_modules: [{ id: "thermal-field", title: "稳态温度场" }],
+    },
+    undefined,
+    null,
+    false,
+    false,
+  );
+  assert.equal(configSummary.caseLabel, "当前可编辑配置");
+  assert.equal(configSummary.items.find((i) => i.label === "采样规模")?.value, "N = 12 个独立样本（网格）");
+});
+
+test("computeResultInspectorTargetCollapsed 区分手动偏好、断点默认与临时展开恢复", () => {
+  // 普通视图显式应用手动偏好
+  assert.equal(computeResultInspectorTargetCollapsed({ viewportWidth: 1920, userOverride: true, temporaryExpanded: false }), true);
+  assert.equal(computeResultInspectorTargetCollapsed({ viewportWidth: 1366, userOverride: false, temporaryExpanded: false }), false);
+  // 无偏好按 1600px 断点
+  assert.equal(computeResultInspectorTargetCollapsed({ viewportWidth: 1366, userOverride: null, temporaryExpanded: false }), true);
+  assert.equal(computeResultInspectorTargetCollapsed({ viewportWidth: 1600, userOverride: null, temporaryExpanded: false }), false);
+  // 方法 / Agent / 聚焦临时展开覆盖收起偏好，退出后恢复收起
+  assert.equal(computeResultInspectorTargetCollapsed({ viewportWidth: 1920, userOverride: true, temporaryExpanded: true }), false);
+  assert.equal(computeResultInspectorTargetCollapsed({ viewportWidth: 1920, userOverride: true, temporaryExpanded: true, temporaryDismissed: true }), true);
+  assert.equal(computeResultInspectorTargetCollapsed({ viewportWidth: 1920, userOverride: true, temporaryExpanded: false }), true);
+});
+
+test("resolveRequestFocusTarget 与 focusRequestField 优先可用 combobox 并跳过 hidden / disabled / inert 控件", () => {
+  const makeNode = (tag, attrs = {}, parentElement = null) => ({
+    tagName: tag.toUpperCase(),
+    parentElement,
+    focused: false,
+    hasAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name) && attrs[name] !== false; },
+    getAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name) ? String(attrs[name]) : null; },
+    matches(sel) {
+      if (tag === "input" && sel.includes("input")) return true;
+      if (attrs.role === "combobox" && sel.includes('[role="combobox"]')) return true;
+      return false;
+    },
+    focus() { this.focused = true; },
+    scrollIntoView() {},
+  });
+
+  const hiddenInput = makeNode("input", { type: "hidden", name: "conductor" });
+  const disabledCombo = makeNode("button", { role: "combobox", disabled: true });
+  const inertParent = makeNode("aside", { inert: true });
+  const inertCombo = makeNode("button", { role: "combobox" }, inertParent);
+  const visibleCombo = makeNode("button", { role: "combobox" });
+
+  const container = {
+    dataset: { requestPath: "/new_model/conductor" },
+    tagName: "DIV",
+    parentElement: null,
+    hasAttribute() { return false; },
+    getAttribute() { return null; },
+    matches() { return false; },
+    closest() { return null; },
+    querySelectorAll(sel) {
+      if (sel === '[role="combobox"]') return [disabledCombo, inertCombo, visibleCombo];
+      if (sel.includes("input")) return [hiddenInput];
+      return [];
+    },
+  };
+  assert.equal(resolveRequestFocusTarget(container), visibleCombo);
+
+  const prevDoc = globalThis.document;
+  globalThis.document = { querySelectorAll: () => [container] };
+  try {
+    assert.equal(focusRequestField("/new_model/conductor"), true);
+    assert.equal(visibleCombo.focused, true);
+    assert.equal(hiddenInput.focused, false);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  // 仅有 hidden / disabled 时返回 false，不聚焦隐藏 input
+  const blockedContainer = {
+    ...container,
+    querySelectorAll(sel) {
+      if (sel === '[role="combobox"]') return [disabledCombo, inertCombo];
+      if (sel.includes("input")) return [hiddenInput];
+      return [];
+    },
+  };
+  assert.equal(resolveRequestFocusTarget(blockedContainer), null);
+});
+
+test("focusPreflightField 在检查器 inert 解除并成功聚焦后才触发 onFocused", async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  let isInert = true;
+  let focused = false;
+  let activeEl = null;
+
+  const aside = {
+    tagName: "ASIDE",
+    parentElement: null,
+    hasAttribute: (name) => name === "inert" && isInert,
+    getAttribute: () => null,
+  };
+  const input = {
+    tagName: "INPUT",
+    parentElement: aside,
+    hasAttribute: () => false,
+    getAttribute: (name) => (name === "type" ? "number" : null),
+    matches: (sel) => sel.includes("input"),
+    focus() { activeEl = input; },
+    scrollIntoView() {},
+  };
+  const fieldNode = {
+    dataset: { fieldPath: "/sections/0/placements/0/x" },
+    tagName: "DIV",
+    parentElement: aside,
+    hasAttribute: () => false,
+    getAttribute: () => null,
+    matches: () => false,
+    closest: () => null,
+    querySelectorAll: (sel) => (sel.includes("input") ? [input] : []),
+  };
+
+  const intervals = new Map();
+  let nextId = 1;
+  globalThis.document = {
+    get activeElement() { return activeEl; },
+    querySelector: () => null,
+    querySelectorAll: (sel) => (sel === "[data-field-path]" ? [fieldNode] : []),
+  };
+  globalThis.window = {
+    setInterval(fn) {
+      const id = nextId++;
+      intervals.set(id, fn);
+      return id;
+    },
+    clearInterval(id) { intervals.delete(id); },
+  };
+  try {
+    const cancel = focusPreflightField("/sections/0/placements/0/x", undefined, {
+      onFocused: () => { focused = true; },
+    });
+    assert.equal(focused, false, "检查器处于 inert 时不应提前触发 onFocused");
+    for (const fn of [...intervals.values()]) fn();
+    assert.equal(focused, false, "仍为 inert 时保持等待");
+    isInert = false;
+    for (const fn of [...intervals.values()]) fn();
+    assert.equal(focused, true, "解除 inert 且聚焦成功后触发 onFocused");
+    assert.equal(activeEl, input);
+    cancel();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test("InputPageLayout 支持 canvasMax，且建议项 #13/#14/#15 与 #8 接线正确", () => {
+  const html = renderToStaticMarkup(
+    createElement(InputPageLayout, {
+      canvas: createElement("div", null, "模型"),
+      inspector: createElement("div", null, "参数"),
+      canvasMax: true,
+    }),
+  );
+  assert.match(html, /data-canvas-max="true"/);
+  assert.match(html, /class="input-page-inspector"[^>]*inert/);
+
+  const addStudySrc = fs.readFileSync(path.join(frontend, "src/components/add-study-dialog.tsx"), "utf8");
+  assert.match(addStudySrc, /maxContentHeight="roomy"/);
+
+  const workbenchCss = fs.readFileSync(path.join(frontend, "src/styles/workbench.css"), "utf8");
+  assert.doesNotMatch(workbenchCss, /\.study-workbench\[data-canvas="max"\]\s*>\s*\.workbench-canvas/);
+
+  const batchCss = fs.readFileSync(path.join(frontend, "src/features/type/batch.css"), "utf8");
+  assert.match(batchCss, /\.type-batch-select-content\s+\.select-item[\s\S]*white-space:\s*nowrap/);
+
+  const studyWorkspaceSrc = fs.readFileSync(path.join(frontend, "src/pages/study-workspace.tsx"), "utf8");
+  assert.match(studyWorkspaceSrc, /onViewResults=\{returnToResults\}/);
 });

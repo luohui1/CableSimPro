@@ -18,6 +18,8 @@ import type { components } from "@/api/generated/schema";
 import type { CatalogRow } from "@/api/catalogs";
 import { engineeringQuantity } from "@/lib/format";
 import { STATUS_WORDS } from '@/lib/status-vocabulary';
+import { batchAxisSampleCount, batchGridSampleCounts } from "@/lib/batch-space";
+export { batchAxisSampleCount, batchGridSampleCounts };
 import { domainInputChoices } from "@/lib/domain-input-choices";
 import type { DomainDocument } from "@/lib/domain-fields";
 import { downloadBlob } from "@/lib/download";
@@ -110,7 +112,7 @@ function inputFrom(meta: Record<string, unknown>): BatchInput {
             : String(
                 engineeringQuantity(axis.name, axis.maximum, axis.unit).value,
               ),
-        levels: String(axis.levels ?? 2),
+        levels: Array.isArray(axis.choices) ? "" : String(axis.levels ?? 2),
       };
     }),
   };
@@ -147,6 +149,7 @@ export function StudyBatch({
     queryKey: ["batch-configuration", wid, sid, requestedModule],
     queryFn: ({ signal }) =>
       batchConfiguration(wid, sid, requestedModule ?? undefined, signal),
+    enabled: tab === "space",
   });
   const history = useQuery({
     queryKey: ["batch-runs", wid, sid],
@@ -166,6 +169,16 @@ export function StudyBatch({
         : false,
   });
   const editor = (staged?.value || inputFrom(meta.data || {})) as BatchInput;
+  const editorGridCounts = batchGridSampleCounts(
+    editor.axes.map((item) => ({ choices: item.axis.choices, levels: item.levels })),
+  );
+  const parsedNonGridSampleCount =
+    editor.sampleCount.trim() &&
+    Number.isInteger(Number(editor.sampleCount)) &&
+    Number(editor.sampleCount) >= 1 &&
+    Number(editor.sampleCount) <= 100000
+      ? Number(editor.sampleCount)
+      : null;
   const hasSavedConfiguration = Object.keys(optionalRecord(meta.data?.configuration)).length > 0;
   const baseInput = optionalRecord(optionalRecord(meta.data?.base_case).input);
   const fields = [
@@ -213,7 +226,14 @@ export function StudyBatch({
       throw Error("请添加至少一个来自基准输入的采样参数。");
     if (!editor.source.trim()) throw new ApiError(422, "请填写参数空间的出处。", {field:'batch-space-source'});
     const axes = editor.axes.map((value, index) => {
-      if (value.axis.choices?.length) return value.axis;
+      if (Array.isArray(value.axis.choices)) {
+        if (!value.axis.choices.length) {
+          throw new ApiError(422, value.axis.label + "：离散采样轴缺少有效选项", {
+            field: "batch-axis-" + index + "-source",
+          });
+        }
+        return value.axis;
+      }
       const presentation = engineeringQuantity(
         value.axis.name,
         0,
@@ -246,12 +266,17 @@ export function StudyBatch({
         levels: integer(value.levels, "轴点数", 2, 10000),
       };
     });
+    const submittedGrid = batchGridSampleCounts(
+      axes.map((axis) => ({ choices: axis.choices, levels: axis.levels })),
+    );
     const sampleCount =
       editor.sampling === "grid"
-        ? axes.reduce(
-            (count, axis) => count * (axis.choices?.length || axis.levels || 2),
-            1,
-          )
+        ? (() => {
+            if (submittedGrid.total === null) {
+              throw Error("请先补齐各采样轴的有效选项或网格点数。");
+            }
+            return submittedGrid.total;
+          })()
         : integer(editor.sampleCount, "样本数", 1, 100000);
     if (sampleCount > 100000)
       throw Error("网格样本数超过 100000，请减少各轴点数。");
@@ -529,10 +554,14 @@ export function StudyBatch({
                 <Badge variant="outline">② 采样规模</Badge>
                 <FieldDescription className="study-batch-sample-summary">
                   {editor.sampling === "grid"
-                    ? editor.axes.length
-                      ? `N = ${editor.axes.map((axis) => Number(axis.levels || 2)).join(" × ")} = ${editor.axes.reduce((count, axis) => count * Number(axis.levels || 2), 1)} 个独立样本`
-                      : "添加变化轴后按网格点数乘积计算样本总数"
-                    : `N = ${Number(editor.sampleCount) || 0} 个独立样本（${editor.sampling === "latin_hypercube" ? "拉丁超立方" : "随机"}）`}
+                    ? !editor.axes.length
+                      ? "添加变化轴后按网格点数乘积计算样本总数"
+                      : editorGridCounts.total !== null
+                        ? `N = ${editorGridCounts.perAxis.join(" × ")} = ${editorGridCounts.total} 个独立样本`
+                        : "待补齐各轴有效选项或网格点数后计算总数"
+                    : parsedNonGridSampleCount !== null
+                      ? `N = ${parsedNonGridSampleCount} 个独立样本（${editor.sampling === "latin_hypercube" ? "拉丁超立方" : "随机"}）`
+                      : `待填写有效样本数（${editor.sampling === "latin_hypercube" ? "拉丁超立方" : "随机"}）`}
                   <small>{staged ? "草稿 · 未保存" : hasSavedConfiguration ? "来自已保存配置" : "默认值 · 未保存"}</small>
                 </FieldDescription>
               </div>
@@ -587,11 +616,10 @@ export function StudyBatch({
               label="样本数"
               value={
                 editor.sampling === "grid"
-                  ? editor.axes.reduce(
-                      (count, axis) => count * Number(axis.levels || 2),
-                      1,
-                    )
-                  : Number(editor.sampleCount)
+                  ? editorGridCounts.total
+                  : editor.sampleCount.trim() && Number.isFinite(Number(editor.sampleCount))
+                    ? Number(editor.sampleCount)
+                    : null
               }
               locked={readOnly || editor.sampling === "grid"}
               unit="—"

@@ -48,7 +48,24 @@
 .type-batch-toolbar .select-trigger {
   height: var(--control-compact);
   width: auto;
-  min-width: calc(var(--space-12) * 2.2);
+  min-width: calc(var(--space-12) * 3);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.type-batch-toolbar .select-trigger > span:first-child {
+  white-space: nowrap;
+}
+.type-batch-select-content {
+  width: max-content;
+}
+.type-batch-select-content .select-item {
+  align-items: center;
+  white-space: nowrap;
+}
+.type-batch-select-content .select-item-copy > span:first-child {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
 }
 .type-list-selection { display: inline-flex; gap: var(--space-2); align-items: center; flex: none; white-space: nowrap; }
 .type-list-toolbar { flex-wrap: wrap; }

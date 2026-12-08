@@ -346,9 +346,9 @@ export function TypeBatchActions({ selected, hiddenCount, inactive = false, onCl
         <span id="type-batch-selection" className="type-batch-count" role="status">
           已选 {selected.length} 项{hiddenCount > 0 ? `（含筛选外 ${hiddenCount} 项）` : ''}
         </span>
-        <Select label="操作" value={action} disabled={busy || unresolved || !!recoveryError} onChange={value => setAction(value as Action)}
+        <Select label="操作" value={action} contentClassName="type-batch-select-content" disabled={busy || unresolved || !!recoveryError} onChange={value => setAction(value as Action)}
           options={Object.entries(actions).map(([value, label]) => ({ value, label, group: '批量操作' }))} />
-        {(action === 'generate' || action === 'download') && <Select label="文档版本" value={audience} disabled={busy || unresolved || !!recoveryError} onChange={value => setAudience(value as SpecificationAudience)}
+        {(action === 'generate' || action === 'download') && <Select label="文档版本" value={audience} contentClassName="type-batch-select-content" disabled={busy || unresolved || !!recoveryError} onChange={value => setAudience(value as SpecificationAudience)}
           options={[{ value: 'customer', label: '客户版', group: '文档版本' }, { value: 'internal', label: '内部审核版', group: '文档版本' }]} />}
         {unresolved && <span className="type-batch-note">上次批次有待核实请求，请先恢复原批次</span>}
         <div className="spacer" />

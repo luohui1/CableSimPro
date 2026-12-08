@@ -267,7 +267,7 @@ export function AddStudyDialog({ open, onOpenChange, theme, workspaceId, project
                 side="bottom"
                 avoidCollisions={false}
                 collisionPadding={12}
-                maxContentHeight="compact"
+                maxContentHeight="roomy"
                 options={options.map((choice) => ({
                   value: choice.id,
                   label: choice.label,

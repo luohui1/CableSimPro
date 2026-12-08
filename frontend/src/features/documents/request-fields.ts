@@ -30,19 +30,92 @@ export function requestFieldLabel(path: string): string {
   return requestFieldNames[requestFieldMatch(path, Object.keys(requestFieldNames)) || ''] || '输入字段';
 }
 
-export function focusRequestField(path: string) {
+const REQUEST_CONTROL_GROUPS = [
+  '[role="combobox"]',
+  'input,textarea,select',
+  '[role="radio"],[role="checkbox"],button',
+  '[tabindex]:not([tabindex="-1"])',
+] as const;
+
+function isControlHiddenOrBlocked(node: HTMLElement): boolean {
+  const tag = node.tagName?.toLowerCase?.();
+  if (tag === 'input') {
+    const type = (
+      node.getAttribute?.('type') ??
+      (node as HTMLInputElement).type ??
+      ''
+    ).toLowerCase();
+    if (type === 'hidden') return true;
+  }
+  if (
+    node.hasAttribute?.('hidden') ||
+    (node as HTMLElement & { hidden?: boolean }).hidden === true ||
+    node.hasAttribute?.('disabled') ||
+    (node as HTMLButtonElement).disabled === true ||
+    node.getAttribute?.('aria-disabled') === 'true' ||
+    node.getAttribute?.('aria-hidden') === 'true'
+  ) {
+    return true;
+  }
+  for (let current: HTMLElement | null = node; current; current = current.parentElement ?? null) {
+    if (
+      current.hasAttribute?.('inert') ||
+      Boolean((current as HTMLElement & { inert?: boolean }).inert) ||
+      current.hasAttribute?.('hidden') ||
+      (current as HTMLElement & { hidden?: boolean }).hidden === true ||
+      current.getAttribute?.('aria-hidden') === 'true'
+    ) {
+      return true;
+    }
+    if (
+      current.tagName?.toLowerCase?.() === 'fieldset' &&
+      (current.hasAttribute?.('disabled') || Boolean((current as HTMLFieldSetElement).disabled))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 优先定位可用的 `role="combobox"`，排除 hidden / disabled / inert 控件。 */
+export function resolveRequestFocusTarget(field: HTMLElement): HTMLElement | null {
+  const isDirectControl =
+    typeof field.matches === 'function' &&
+    field.matches('[role="combobox"],input,textarea,select,button');
+  if (isDirectControl) {
+    return isControlHiddenOrBlocked(field) ? null : field;
+  }
+  if (typeof field.querySelectorAll === 'function') {
+    for (const selector of REQUEST_CONTROL_GROUPS) {
+      const candidate = Array.from(field.querySelectorAll<HTMLElement>(selector)).find(
+        node => !isControlHiddenOrBlocked(node),
+      );
+      if (candidate) return candidate;
+    }
+  } else if (typeof field.querySelector === 'function') {
+    for (const selector of REQUEST_CONTROL_GROUPS) {
+      const candidate = field.querySelector<HTMLElement>(selector);
+      if (candidate && !isControlHiddenOrBlocked(candidate)) return candidate;
+    }
+  }
+  if (isControlHiddenOrBlocked(field)) return null;
+  if (typeof field.focus === 'function') return field;
+  return null;
+}
+
+export function focusRequestField(path: string): boolean {
   const fields = Array.from(document.querySelectorAll<HTMLElement>('[data-request-path]'));
   const match = requestFieldMatch(path, fields.map(node => node.dataset.requestPath || ''));
   const field = fields.find(node => match !== undefined && node.dataset.requestPath === match);
-  if (!field) return;
-  field.closest('details')?.setAttribute('open', '');
-  const disclosure = field.closest<HTMLElement>('[data-slot="disclosure"][data-state="closed"]');
+  if (!field) return false;
+  field.closest?.('details')?.setAttribute('open', '');
+  const disclosure = field.closest?.<HTMLElement>('[data-slot="disclosure"][data-state="closed"]');
   disclosure?.querySelector<HTMLElement>('[data-slot="collapsible-trigger"]')?.click();
-  const focusTarget = field.matches('input,textarea,select,button,[role="combobox"],[tabindex]')
-    ? field
-    : field.querySelector<HTMLElement>('input,textarea,select,[role="combobox"],button') || field;
+  const focusTarget = resolveRequestFocusTarget(field);
+  if (!focusTarget) return false;
   focusTarget.focus();
-  focusTarget.scrollIntoView({ block: 'center' });
+  focusTarget.scrollIntoView?.({ block: 'center' });
+  return true;
 }
 
 export function focusRequestFieldAfterOpen(path: string) {

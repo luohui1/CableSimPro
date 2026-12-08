@@ -1427,7 +1427,7 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
   assert.equal(navTarget.params?.tab, 'results');
   assert.equal(navTarget.search?.inspector, 'method');
 
-  // 7d. 预审 2 阻断 4：目标页保存了折叠检查器布局（inspector: 0）时，从无检查器的交付页点击型号缺项跳转后，必须在目标页挂载后按实际 inspectorRef 展开移除 inert，再把焦点送到目标字段
+  // 7d. 预检缺项聚焦：从无检查器的交付页点击型号缺项时进入实际输入模块 cable/layers，展开 #inspector 移除 inert 并聚焦目标字段；方法参数缺项在 3pane inspector: 0 缓存下也展开移除 inert
   state.navigations.length = 0;
   globalThis.localStorage.setItem(
     key3Pane,
@@ -1468,24 +1468,25 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
   });
   const cableNav = state.navigations.at(-1);
   assert.ok(cableNav, '点击型号缺项应触发跨页导航');
-  assert.equal(cableNav.params?.module, 'ampacity');
+  assert.equal(cableNav.params?.module, 'cable', '型号缺项应进入实际承载字段的 cable 输入模块，避免落入只读运行快照');
+  assert.equal(cableNav.params?.tab, 'layers');
   assert.equal(cableNav.search?.inspector, 'input', '型号缺项使用 input 检查器页签');
 
-  // 模拟路由器提交跳转：挂载目标页 3pane（初始从 localStorage 读取 inspector: 0 折叠布局）
+  // 模拟路由器提交跳转：挂载目标输入页并展开输入检查器
   state.params = cableNav.params;
   state.search = { ...state.search, ...cableNav.search };
   await renderWp5Pass();
 
   const mountedInspector = findNode(wp5Container, n => n.getAttribute('id') === 'inspector');
-  assert.ok(mountedInspector, '跳转到目标计算页后应挂载 #inspector 面板');
+  assert.ok(mountedInspector, '跳转到目标输入页后应挂载 #inspector 面板');
   assert.equal(
     mountedInspector.hasAttribute('inert'),
     false,
-    '目标页挂载后必须根据实际 inspectorRef 展开并移除 inert 属性',
+    '目标页挂载后必须展开并移除 inert 属性',
   );
   assert.ok(
     mountedInspector.offsetWidth > 0,
-    '目标页折叠的检查器面板应已实际展开为正宽度',
+    '目标页检查器面板应为正宽度',
   );
   assert.ok(doc.activeElement, '展开移除 inert 后应将键盘焦点送到目标输入控件');
   assert.equal(
@@ -1493,6 +1494,15 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
     '/cable_types/cable-1/rating/u0',
     '焦点必须准确落到 #inspector 内的目标型号额定电压字段',
   );
+
+  // 同步验证 3pane 保存 inspector: 0 折叠缓存时，方法参数缺项跳转后临时展开移除 inert
+  state.params = { sid: 'study-1', module: 'ampacity', tab: 'results' };
+  state.search = { run: '', delivery: '', theme: 'light', workspace: 'ws-1', inspector: 'method' };
+  await renderWp5Pass();
+  const methodInspector = findNode(wp5Container, n => n.getAttribute('id') === 'inspector');
+  assert.ok(methodInspector, '方法参数页应挂载 3pane #inspector 面板');
+  assert.equal(methodInspector.hasAttribute('inert'), false, '方法参数临时展开时必须移除 inert');
+  assert.ok(methodInspector.offsetWidth > 0, '方法参数临时展开后检查器应为正宽度');
 
   // 7e. 预审 2 阻断 2：查看多工况历史运行时，右侧属性栏与模型视图共同使用已核验的工况输入，未取得时显示明确不可用状态，绝不回退基础模型
   const baseHistDomain = structuredClone(domain);

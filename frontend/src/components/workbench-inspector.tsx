@@ -66,7 +66,7 @@ function Groups({ groups }: { groups: PropertyGroup[] }) {
  * 工作窗口右侧检查器：所选对象（截面中的电缆、排管、介质，或结果表中的候选）在上，
  * 工况始终可改，计算方法在最下。字段直接编辑，进入同一份模型草稿。
  */
-export function WorkbenchInspector({ view = "input", onView, methodPanel, agentPanel, relationPanel, document, historical, inputStatus = "ready", onRetryInput, selection, candidate, method, activeRun, inputWorkspace, runInputSummary, runInputSummaryTitle = "本次运行输入快照", runInputSummaryActionLabel = "修改输入", onModifyInputs }: {
+export function WorkbenchInspector({ view = "input", onView, methodPanel, agentPanel, relationPanel, document, historical, inputStatus = "ready", onRetryInput, selection, candidate, method, activeRun, inputWorkspace, runInputSummary, runInputSummaryTitle = "本次运行输入快照", runInputSummaryTabLabel = "运行快照", runInputSummaryActionLabel = "修改输入", onModifyInputs }: {
   /** 右侧“改输入”分两页：输入（所选对象、工况）与方法（方法参数、问询条件、扫描设置）。 */
   view?: "input" | "method" | "agent";
   onView?: (view: "input" | "method" | "agent") => void;
@@ -86,6 +86,7 @@ export function WorkbenchInspector({ view = "input", onView, methodPanel, agentP
   inputWorkspace?: { module: string; tab: string };
   runInputSummary?: RunSnapshotSummary | null;
   runInputSummaryTitle?: string;
+  runInputSummaryTabLabel?: string;
   runInputSummaryActionLabel?: string;
   onModifyInputs?: () => void;
 }) {
@@ -115,7 +116,7 @@ export function WorkbenchInspector({ view = "input", onView, methodPanel, agentP
   return <aside className="workbench-inspector study-inspector" aria-label="属性">
     {(methodPanel || agentPanel) && <header className="inspector-header"><div className="inspector-switch" role="tablist" aria-label="属性分页">
       {inspectorViews.filter(item => item.id === 'input' || item.id === 'method' && methodPanel || item.id === 'agent' && agentPanel).map(item =>
-        <Button key={item.id} type="button" size="compact" variant="ghost" role="tab" aria-selected={view === item.id} onClick={() => onView?.(item.id)}><Icon name={item.icon} />{item.id === 'input' && runInputSummary !== undefined ? '运行快照' : item.label}</Button>)}
+        <Button key={item.id} type="button" size="compact" variant="ghost" role="tab" aria-selected={view === item.id} onClick={() => onView?.(item.id)}><Icon name={item.icon} />{item.id === 'input' && runInputSummary !== undefined ? runInputSummaryTabLabel : item.label}</Button>)}
     </div></header>}
     {agentPanel && view === "agent" ? <div className="inspector-agent"><Suspense fallback={<LoadingState title="正在读取 Agent" />}>{agentPanel}</Suspense></div> : methodPanel && view === "method" ? <div className="inspector-method">{methodPanel}</div> : inputWorkspace ? <div className="inspector-input-workspace" aria-label="输入">
       {inputWorkspace.module === "conditions" ? <ConditionsInputs document={document} historical={historical} tab={inputWorkspace.tab} onSelect={() => {}} />
@@ -149,14 +150,14 @@ export function WorkbenchInspector({ view = "input", onView, methodPanel, agentP
             </Block>}
           </>}
     </div> : runInputSummary !== undefined ? <div className="inspector-run-input-summary">
-      <Block icon="object/conditions" title={runInputSummaryTitle} aside={<Button size="compact" variant="outline" onClick={onModifyInputs}>{runInputSummaryActionLabel}</Button>}>
+      <Block icon="object/conditions" title={runInputSummaryTitle} aside={onModifyInputs ? <Button size="compact" variant="outline" onClick={onModifyInputs}>{runInputSummaryActionLabel}</Button> : undefined}>
         {runInputSummary ? <>
-          {(runInputSummary.sequence !== null || runInputSummary.caseLabel) && <FieldDescription>{runInputSummary.sequence !== null ? `第 ${runInputSummary.sequence} 次运行` : "保存运行"}{runInputSummary.caseLabel ? ` · ${runInputSummary.caseLabel}` : ""}</FieldDescription>}
-          {runInputSummary.inputStatus === "loading" ? <FieldDescription>正在读取该工况保存输入…</FieldDescription>
-            : runInputSummary.inputStatus === "unavailable" ? <FieldDescription>该工况输入摘要不可用，完整快照仍可在运行记录中核对。</FieldDescription>
+          {(runInputSummary.sequence !== null || runInputSummary.caseLabel) && <FieldDescription>{runInputSummary.sequence !== null ? `第 ${runInputSummary.sequence} 次运行${runInputSummary.caseLabel ? ` · ${runInputSummary.caseLabel}` : ""}` : runInputSummary.caseLabel || "保存运行"}</FieldDescription>}
+          {runInputSummary.inputStatus === "loading" ? <FieldDescription>正在读取保存输入…</FieldDescription>
+            : runInputSummary.inputStatus === "unavailable" ? <FieldDescription>输入摘要不可用，完整快照仍可在记录中核对。</FieldDescription>
               : runInputSummary.items.length ? <dl className="inspector-list">{runInputSummary.items.map(item => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl>
-                : <FieldDescription>本次运行未提供可摘要的输入项。</FieldDescription>}
-        </> : <FieldDescription>尚无保存运行输入；可先补充工况并预检。</FieldDescription>}
+                : <FieldDescription>未提供可摘要的输入项。</FieldDescription>}
+        </> : <FieldDescription>{runInputSummaryTitle === "所选数据集基准快照" ? "尚无批量数据集快照；可先配置批量参数并提交。" : "尚无保存运行输入；可先补充工况并预检。"}</FieldDescription>}
       </Block>
     </div> : <>
     {candidate ? <Block icon="calc/selection" title={candidate.title}><Groups groups={candidate.groups} /></Block>

@@ -173,9 +173,60 @@ export function cancelPreflightFieldFocus(): void {
   activeFocusCleanup = null;
 }
 
+export type FocusPreflightOptions = {
+  onFocused?: () => void;
+  onGiveUp?: () => void;
+};
+
+function isPreflightControlBlocked(node: HTMLElement): boolean {
+  const tag = node.tagName?.toLowerCase?.();
+  if (tag === "input") {
+    const type = (
+      node.getAttribute?.("type") ??
+      (node as HTMLInputElement).type ??
+      ""
+    ).toLowerCase();
+    if (type === "hidden") return true;
+  }
+  if (
+    node.hasAttribute?.("hidden") ||
+    (node as HTMLElement & { hidden?: boolean }).hidden === true ||
+    node.hasAttribute?.("disabled") ||
+    (node as HTMLButtonElement).disabled === true ||
+    node.getAttribute?.("aria-disabled") === "true" ||
+    node.getAttribute?.("aria-hidden") === "true"
+  ) {
+    return true;
+  }
+  for (
+    let ancestor: HTMLElement | null = node;
+    ancestor;
+    ancestor = ancestor.parentElement ?? null
+  ) {
+    if (
+      ancestor.hasAttribute?.("inert") ||
+      Boolean((ancestor as HTMLElement & { inert?: boolean }).inert) ||
+      ancestor.hasAttribute?.("hidden") ||
+      (ancestor as HTMLElement & { hidden?: boolean }).hidden === true ||
+      ancestor.getAttribute?.("aria-hidden") === "true"
+    ) {
+      return true;
+    }
+    if (
+      ancestor.tagName?.toLowerCase?.() === "fieldset" &&
+      (ancestor.hasAttribute?.("disabled") ||
+        Boolean((ancestor as HTMLFieldSetElement).disabled))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function focusPreflightField(
   path: string,
   domain?: unknown,
+  options?: FocusPreflightOptions,
 ): () => void {
   cancelPreflightFieldFocus();
   if (
@@ -187,9 +238,13 @@ export function focusPreflightField(
       new CustomEvent("cablesim:focus-field", { detail: { path } }),
     );
   }
-  const selector =
-    'input,select,textarea,button,[role="combobox"],[tabindex="0"]';
+  const controlGroups = [
+    '[role="combobox"]',
+    'input,select,textarea',
+    'button,[tabindex="0"]',
+  ] as const;
   let cancelled = false;
+  let settled = false;
   let rafId: number | undefined;
   let timer: number | undefined;
 
@@ -210,6 +265,41 @@ export function focusPreflightField(
     if (activeFocusCleanup === stop) {
       activeFocusCleanup = null;
     }
+  };
+
+  const finishFocused = () => {
+    if (settled) return;
+    settled = true;
+    stop();
+    options?.onFocused?.();
+  };
+
+  const finishGiveUp = () => {
+    if (settled) return;
+    settled = true;
+    stop();
+    options?.onGiveUp?.();
+  };
+
+  const findTarget = (node: HTMLElement): HTMLElement | null => {
+    const isDirect =
+      typeof node.matches === "function" &&
+      node.matches('input,select,textarea,button,[role="combobox"],[tabindex="0"]');
+    if (isDirect) return isPreflightControlBlocked(node) ? null : node;
+    if (typeof node.querySelectorAll === "function") {
+      for (const group of controlGroups) {
+        const hit = Array.from(node.querySelectorAll<HTMLElement>(group)).find(
+          (candidate) => !isPreflightControlBlocked(candidate),
+        );
+        if (hit) return hit;
+      }
+      return null;
+    }
+    for (const group of controlGroups) {
+      const hit = node.querySelector<HTMLElement>(group);
+      if (hit && !isPreflightControlBlocked(hit)) return hit;
+    }
+    return null;
   };
 
   const focus = () => {
@@ -250,9 +340,7 @@ export function focusPreflightField(
     const openedAccordion = expandFieldAncestors(node);
     const applyFocus = () => {
       if (cancelled) return false;
-      const input = node.matches(selector)
-        ? node
-        : node.querySelector<HTMLElement>(selector);
+      const input = findTarget(node);
       if (!input) return false;
       input.focus();
       input.scrollIntoView?.({ block: "center" });
@@ -260,7 +348,7 @@ export function focusPreflightField(
     };
     if (openedAccordion && typeof requestAnimationFrame === "function") {
       rafId = requestAnimationFrame(() => {
-        if (applyFocus()) stop();
+        if (applyFocus()) finishFocused();
       });
       return false;
     }
@@ -269,21 +357,25 @@ export function focusPreflightField(
 
   activeFocusCleanup = stop;
   if (focus()) {
-    stop();
+    finishFocused();
     return () => undefined;
   }
   if (typeof window === "undefined") {
-    stop();
+    finishGiveUp();
     return () => undefined;
   }
   const started = Date.now();
   timer = window.setInterval(() => {
     try {
-      if (cancelled || focus() || Date.now() - started > 4000) {
+      if (cancelled) {
         stop();
+      } else if (focus()) {
+        finishFocused();
+      } else if (Date.now() - started > 4000) {
+        finishGiveUp();
       }
     } catch {
-      stop();
+      finishGiveUp();
     }
   }, 50);
   return stop;

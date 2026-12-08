@@ -25,6 +25,28 @@ export function resolveResultInspectorCollapsed(
   return viewportWidth < RESULT_INSPECTOR_COLLAPSE_BREAKPOINT;
 }
 
+export type ResultInspectorTargetOptions = {
+  viewportWidth: number | undefined;
+  userOverride: boolean | null;
+  temporaryExpanded: boolean;
+  temporaryDismissed?: boolean;
+};
+
+/**
+ * 结果模式右侧检查器目标折叠状态：
+ * - 方法面板、Agent 面板、对象选择或预检缺项聚焦触发临时展开（不改写 userOverride）；
+ * - 退出临时展开回到普通结果视图后，显式恢复 userOverride，无偏好时按 1600px 断点决定。
+ */
+export function computeResultInspectorTargetCollapsed({
+  viewportWidth,
+  userOverride,
+  temporaryExpanded,
+  temporaryDismissed = false,
+}: ResultInspectorTargetOptions): boolean {
+  if (temporaryExpanded) return temporaryDismissed;
+  return resolveResultInspectorCollapsed(viewportWidth, userOverride);
+}
+
 export function readResultInspectorOverride(): boolean | null {
   try {
     if (typeof localStorage === "undefined") return null;

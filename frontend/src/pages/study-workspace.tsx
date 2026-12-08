@@ -28,10 +28,14 @@ import { studyPresentation, StudyRecalculate, useMethodPresentationNotice } from
 import { CommandBar, type CommandAction } from '@/components/command-bar';
 import { taskName, STATUS_WORDS } from '@/lib/status-vocabulary';
 import { deliveries } from '@/api/delivery';
-import { batchConfiguration } from '@/api/batch';
+import { batchConfiguration, batchDataset, batchRuns } from '@/api/batch';
+import {
+  createBatchConfigurationSummary,
+  createBatchDatasetSnapshotSummary,
+} from '@/lib/batch-space';
 import { inputContractQuery } from '@/api/input-contracts';
 import { preferences, savePreferences } from '@/lib/preferences';
-import { extractRunSnapshotSummary, resolveSavedCaseDomain, resolveStudyActiveRun, formatAgentActiveContext, type RunSnapshotSummary } from '@/lib/study-active-run';
+import { extractRunSnapshotSummary, resolveSavedCaseDomain, resolveStudyActiveRun, formatAgentActiveContext } from '@/lib/study-active-run';
 import { deriveStudyFlowSteps, type StudyFlowStep } from '@/lib/study-flow-steps';
 import { StudyFlowBar, RunSnapshotSummaryCard, StudyNextSteps, StudyStartGuide } from '@/components/study-flow-bar';
 import { savedCaseLabel } from '@/components/study-run-label';
@@ -80,8 +84,8 @@ import { StudyMethodForm } from "@/components/study-method-form";
 import { StudyResults } from "@/components/study-results";
 import { filterStudyPreviewHeadlines } from "@/lib/study-preview-headlines";
 import {
+  computeResultInspectorTargetCollapsed,
   readResultInspectorOverride,
-  resolveResultInspectorCollapsed,
   restoreStudyResultSelection,
   writeResultInspectorOverride,
   type StudyResultSelection,
@@ -111,62 +115,6 @@ const StudySimulation = lazy(() => import('@/components/study-simulation').then(
 export { moduleDefinitions } from "./study-modules";
 function hasSavedViewIntent(search: { view?: string; delivery?: string; generate?: boolean; inspector?: string }) {
   return !!search.view || !!search.delivery || !!search.generate || ['method', 'agent'].includes(search.inspector || '');
-}
-function createBatchSnapshotSummary(
-  data: Record<string, unknown> | undefined,
-  run: Record<string, unknown> | undefined,
-  sequence: number | null,
-  isLoading: boolean,
-  hasError: boolean,
-): RunSnapshotSummary {
-  const configuration = optionalRecord(data?.configuration);
-  const definition = optionalRecord(configuration.definition);
-  const space = optionalRecord(definition.parameter_space);
-  const axes = Array.isArray(space.axes) ? space.axes.map(optionalRecord) : [];
-  const sourceModule = text(definition.source_module);
-  const moduleTitle = (Array.isArray(data?.source_modules) ? data.source_modules : [])
-    .map(optionalRecord)
-    .find((item) => text(item.id) === sourceModule);
-  const saved = Object.keys(configuration).length > 0;
-  const sampling = text(space.sampling);
-  const savedCount = numeric(space.sample_count);
-  const gridCount = sampling === "grid" && axes.length && axes.every((axis) => numeric(axis.levels) !== null)
-    ? axes.reduce((count, axis) => count * Number(axis.levels), 1)
-    : null;
-  const sampleCount = savedCount ?? gridCount;
-  const sampleSummary = sampleCount !== null
-    ? `N = ${sampleCount} 个独立样本${sampling ? `（${sampling === "grid" ? "网格" : sampling === "latin_hypercube" ? "拉丁超立方" : "随机"}）` : ""}`
-    : saved ? "样本数未声明" : "N = 2 个独立样本（默认值 · 未保存）";
-  const baseCase = optionalRecord(data?.base_case);
-  const fields = (Array.isArray(data?.fields) ? data.fields : [])
-    .map(optionalRecord)
-    .filter((field) => text(field.label) && field.value !== null && field.value !== undefined)
-    .slice(0, 5)
-    .map((field) => ({
-      label: text(field.label),
-      value: `${String(field.value)}${text(field.unit) ? ` ${text(field.unit)}` : ""}`,
-    }));
-  const method = optionalRecord(data?.method);
-  const items = data ? [
-    { label: "批量配置", value: saved ? `第 ${numeric(configuration.revision) ?? "—"} 版 · 已保存` : "默认参数 · 未保存" },
-    { label: "采样规模", value: sampleSummary },
-    { label: "基准模块", value: text(moduleTitle?.title) || displayName(sourceModule) || sourceModule || "未选择" },
-    { label: "基准工况", value: text(baseCase.case_id) || "保存快照" },
-    ...fields,
-  ] : [];
-  return {
-    runId: text(run?.id),
-    caseId: text(baseCase.case_id),
-    caseLabel: "批量基准快照",
-    sequence,
-    createdText: "",
-    methodName: text(method.name) || text(method.plugin_id),
-    methodVersion: text(method.version),
-    items,
-    inputDigest: text(data?.lock_digest),
-    caseInputDigest: "",
-    inputStatus: isLoading ? "loading" : hasError ? "unavailable" : "ready",
-  };
 }
 /** Resolve only an exact saved archive; pending/invalid evidence never guesses a result page. */
 function savedRunEntry(context: ReturnType<typeof useStudy>, search: { run: string; theme: 'light' | 'dark' }, onTheme: () => void): ReactElement | null {
@@ -472,11 +420,31 @@ export function StudyWorkspace(): ReactElement {
     staleTime: 15000,
     queryFn: ({ signal }) => deliveries(study.workspace, signal),
   });
+  const isBatchSpaceTab = module === "batch" && tab === "space";
+  const isBatchDatasetTab = module === "batch" && tab !== "space";
   const batchSnapshotQuery = useQuery({
     queryKey: ["batch-configuration", study.workspace, sid, null],
-    enabled: module === "batch" && !!study.workspace,
+    enabled: isBatchSpaceTab && !!study.workspace,
     staleTime: 15000,
     queryFn: ({ signal }) => batchConfiguration(study.workspace, sid, undefined, signal),
+  });
+  const batchHistoryQuery = useQuery({
+    queryKey: ["batch-runs", study.workspace, sid],
+    enabled: isBatchDatasetTab && !!study.workspace,
+    staleTime: 15000,
+    queryFn: ({ signal }) => batchRuns(study.workspace, sid, signal),
+  });
+  const chosenBatchDatasetId =
+    search.dataset || batchHistoryQuery.data?.[0]?.id || "";
+  const chosenBatchHistoryRow = batchHistoryQuery.data?.find(
+    (item) => item.id === chosenBatchDatasetId,
+  );
+  const batchDatasetQuery = useQuery({
+    queryKey: ["batch-dataset", study.workspace, sid, chosenBatchDatasetId, 0, "all"],
+    enabled: isBatchDatasetTab && !!study.workspace && !!chosenBatchDatasetId,
+    staleTime: 15000,
+    queryFn: ({ signal }) =>
+      batchDataset(study.workspace, sid, chosenBatchDatasetId, 0, "all", signal),
   });
   const inputModule = moduleBehavior.input.has(module);
   const studyMode = module === "report" ? "report" : inputModule ? "input" : "result";
@@ -638,31 +606,78 @@ export function StudyWorkspace(): ReactElement {
   const [inputInspectorCollapsed, setInputInspectorCollapsed] = useState(false);
   const [resultInspectorOverride, setResultInspectorOverride] = useState<boolean | null>(() => readResultInspectorOverride());
   const autoCollapsedInspector = useRef(false);
-  const effectiveInspectorCollapsed = useInputPageLayout ? inputInspectorCollapsed : inspectorCollapsed;
+  const resultTempExpandKey =
+    studyMode !== "result" || !showResizableInspector
+      ? ""
+      : search.inspector === "method"
+        ? "method"
+        : search.inspector === "agent"
+          ? "agent"
+          : inspectorSelection
+            ? `selection:${inspectorSelection.title}`
+            : pendingInspectorFocus?.expand &&
+                module === pendingInspectorFocus.targetModule &&
+                tab === pendingInspectorFocus.targetTab
+              ? `focus:${pendingInspectorFocus.field || pendingInspectorFocus.scrollId || ""}`
+              : "";
+  const resultInspectorTempExpanded = Boolean(resultTempExpandKey);
+  const [dismissedTempKey, setDismissedTempKey] = useState("");
+  const temporaryDismissed =
+    resultInspectorTempExpanded && dismissedTempKey === resultTempExpandKey;
+  const preserveInitialCollapsedRef = useRef(
+    panelLayout.defaultLayout?.inspector === 0 &&
+      readResultInspectorOverride() !== true,
+  );
+  const wasTempExpandedRef = useRef(false);
   useLayoutEffect(() => {
     if (panelLayout.defaultLayout?.explorer !== undefined) return;
     const panel = explorerRef.current;
     if (panel && !panel.isCollapsed() && panel.getSize().inPixels < 240) panel.resize(240);
   }, [explorerRef, panelLayout.defaultLayout]);
-  // 模板 C 宽度预算：视口宽度 < 1600px 时，研究结果模式右侧“运行快照”检查器默认收起；用户手动切换后记住。
+  useEffect(() => {
+    if (!resultInspectorTempExpanded && dismissedTempKey) {
+      setDismissedTempKey("");
+    }
+  }, [resultInspectorTempExpanded, dismissedTempKey]);
+  // 模板 C 宽度预算与偏好恢复：
+  // - 方法、Agent、对象选择、预检缺项聚焦使用临时展开，不覆写用户偏好；
+  // - 普通结果视图显式应用用户手动收起/展开偏好，无偏好时按 1600px 断点决定。
   useLayoutEffect(() => {
     if (studyMode !== "result" || !showResizableInspector) return;
-    if (resultInspectorOverride !== null) return;
-    if (search.inspector === "method" || search.inspector === "agent" || inspectorSelection) return;
+    if (resultInspectorTempExpanded) {
+      preserveInitialCollapsedRef.current = false;
+      wasTempExpandedRef.current = true;
+    } else if (wasTempExpandedRef.current) {
+      preserveInitialCollapsedRef.current = false;
+      wasTempExpandedRef.current = false;
+    }
     const sync = () => {
       const panel = inspectorRef.current;
       if (!panel) return;
-      const viewportWidth = typeof window !== "undefined" ? window.innerWidth : undefined;
-      if (typeof viewportWidth !== "number" || !Number.isFinite(viewportWidth) || viewportWidth <= 0) {
+      if (preserveInitialCollapsedRef.current && !resultInspectorTempExpanded) {
         return;
       }
-      const shouldCollapse = resolveResultInspectorCollapsed(viewportWidth, null);
+      const viewportWidth = typeof window !== "undefined" ? window.innerWidth : undefined;
+      if (
+        !resultInspectorTempExpanded &&
+        resultInspectorOverride === null &&
+        (typeof viewportWidth !== "number" || !Number.isFinite(viewportWidth) || viewportWidth <= 0)
+      ) {
+        return;
+      }
+      const shouldCollapse = computeResultInspectorTargetCollapsed({
+        viewportWidth,
+        userOverride: resultInspectorOverride,
+        temporaryExpanded: resultInspectorTempExpanded,
+        temporaryDismissed,
+      });
       if (shouldCollapse && !panel.isCollapsed()) {
         panel.collapse();
         const collapsedNow = panel.isCollapsed();
-        autoCollapsedInspector.current = collapsedNow;
+        autoCollapsedInspector.current =
+          !resultInspectorTempExpanded && resultInspectorOverride === null && collapsedNow;
         setInspectorCollapsed(collapsedNow);
-      } else if (!shouldCollapse && autoCollapsedInspector.current && panel.isCollapsed()) {
+      } else if (!shouldCollapse && panel.isCollapsed()) {
         panel.expand();
         const collapsedNow = panel.isCollapsed();
         autoCollapsedInspector.current = false;
@@ -670,25 +685,31 @@ export function StudyWorkspace(): ReactElement {
       }
     };
     sync();
-    if (typeof window === "undefined" || typeof window.addEventListener !== "function") {
+    if (
+      resultInspectorTempExpanded ||
+      resultInspectorOverride !== null ||
+      typeof window === "undefined" ||
+      typeof window.addEventListener !== "function"
+    ) {
       return;
     }
     window.addEventListener("resize", sync);
     return () => window.removeEventListener("resize", sync);
-  }, [studyMode, showResizableInspector, resultInspectorOverride, search.inspector, inspectorSelection, inspectorRef]);
+  }, [
+    studyMode,
+    showResizableInspector,
+    resultInspectorOverride,
+    resultInspectorTempExpanded,
+    temporaryDismissed,
+    inspectorRef,
+  ]);
   useEffect(() => {
-    if (useInputPageLayout) {
-      if (search.inspector === "method" || search.inspector === "agent" || inspectorSelection) {
-        setInputInspectorCollapsed(false);
-      }
-      return;
+    if (!useInputPageLayout) return;
+    if (search.inspector === "method" || search.inspector === "agent" || inspectorSelection) {
+      setInputInspectorCollapsed(false);
+      setCanvasMax(false);
     }
-    const panel = inspectorRef.current;
-    if (hasInspector && (inputModule || search.inspector === "method" || search.inspector === "agent" || inspectorSelection) && panel?.isCollapsed()) {
-      panel.expand();
-      setInspectorCollapsed(panel.isCollapsed());
-    }
-  }, [hasInspector, useInputPageLayout, inputModule, search.inspector, inspectorSelection, inspectorRef]);
+  }, [useInputPageLayout, search.inspector, inspectorSelection]);
   useEffect(() => {
     if (!pendingInspectorFocus) return;
     if (
@@ -700,6 +721,10 @@ export function StudyWorkspace(): ReactElement {
     if (pendingInspectorFocus.expand) {
       if (!hasInspector) return;
       if (useInputPageLayout) {
+        if (canvasMax) {
+          setCanvasMax(false);
+          return;
+        }
         if (inputInspectorCollapsed) {
           setInputInspectorCollapsed(false);
           return;
@@ -720,23 +745,54 @@ export function StudyWorkspace(): ReactElement {
         }
       }
     }
-    const { field, scrollId } = pendingInspectorFocus;
-    setPendingInspectorFocus(null);
+    const activeRequest = pendingInspectorFocus;
+    const { field, scrollId } = activeRequest;
     if (field) {
       focusCleanupRef.current?.();
-      focusCleanupRef.current = focusPreflightField(
+      const cleanup = focusPreflightField(
         field,
         context.domain || workspace.domain,
+        {
+          onFocused: () => {
+            setPendingInspectorFocus((current) =>
+              current === activeRequest ? null : current,
+            );
+          },
+          onGiveUp: () => {
+            setPendingInspectorFocus((current) =>
+              current === activeRequest ? null : current,
+            );
+          },
+        },
       );
-    } else if (scrollId && typeof document !== "undefined") {
-      document.getElementById(scrollId)?.scrollIntoView?.({ block: "nearest" });
+      focusCleanupRef.current = cleanup;
+      return () => {
+        cleanup();
+        if (focusCleanupRef.current === cleanup) {
+          focusCleanupRef.current = null;
+        }
+      };
     }
+    if (scrollId && typeof document !== "undefined") {
+      const target = document.getElementById(scrollId);
+      if (target) {
+        target.scrollIntoView?.({ block: "nearest" });
+        setPendingInspectorFocus((current) =>
+          current === activeRequest ? null : current,
+        );
+      }
+      return;
+    }
+    setPendingInspectorFocus((current) =>
+      current === activeRequest ? null : current,
+    );
   }, [
     pendingInspectorFocus,
     module,
     tab,
     hasInspector,
     useInputPageLayout,
+    canvasMax,
     inputInspectorCollapsed,
     inspectorCollapsed,
     search.inspector,
@@ -806,6 +862,9 @@ export function StudyWorkspace(): ReactElement {
     (savedCaseResolution.status === "loading" ||
       savedCaseResolution.status === "unavailable");
   const showCanvas = module !== "report" && !workspaceMethod && (!!canvasDocument || historicalModelWaiting) && (canvasExpanded || studyMode === "input") && !selectionError;
+  const effectiveInspectorCollapsed = useInputPageLayout
+    ? inputInspectorCollapsed || (showCanvas && canvasMax)
+    : inspectorCollapsed;
   // A maximized result starts without a hidden lazy canvas. Once the engineer
   // opens it, keep the existing canvas mounted across maximize/restore so its
   // local drawing state and the provider's unsaved inputs remain intact.
@@ -1007,16 +1066,29 @@ export function StudyWorkspace(): ReactElement {
         },
       )
     : null;
-  const runInputSummary = module === "batch"
-    ? createBatchSnapshotSummary(batchSnapshotQuery.data, run, activeRun.sequence, batchSnapshotQuery.isPending, Boolean(batchSnapshotQuery.error))
-    : studyMode === "result" && run
-      ? extractRunSnapshotSummary(run, activeRun.sequence, effectiveCaseId, (catalog.data || []).map(optionalRecord), {
-        hydratedRun: historicalCaseInput.data,
-        inputLoading: historicalCaseInputEnabled && historicalCaseInput.isPending,
-        inputError: Boolean(historicalCaseInput.error),
-        caseLabel: effectiveCaseLabel || undefined,
-      })
-      : undefined;
+  const runInputSummary = isBatchSpaceTab
+    ? createBatchConfigurationSummary(
+        batchSnapshotQuery.data,
+        run,
+        activeRun.sequence,
+        batchSnapshotQuery.isPending,
+        Boolean(batchSnapshotQuery.error),
+      )
+    : isBatchDatasetTab
+      ? createBatchDatasetSnapshotSummary(
+          batchDatasetQuery.data,
+          chosenBatchHistoryRow,
+          batchHistoryQuery.isPending || (Boolean(chosenBatchDatasetId) && batchDatasetQuery.isPending),
+          Boolean(batchHistoryQuery.error || batchDatasetQuery.error),
+        )
+      : studyMode === "result" && run
+        ? extractRunSnapshotSummary(run, activeRun.sequence, effectiveCaseId, (catalog.data || []).map(optionalRecord), {
+          hydratedRun: historicalCaseInput.data,
+          inputLoading: historicalCaseInputEnabled && historicalCaseInput.isPending,
+          inputError: Boolean(historicalCaseInput.error),
+          caseLabel: effectiveCaseLabel || undefined,
+        })
+        : undefined;
   const activeModuleLabel =
     analyses.find((item) => item.value === currentAnalysis)?.label ||
     definition?.label ||
@@ -1068,8 +1140,10 @@ export function StudyWorkspace(): ReactElement {
   });
 
   function expandInspector() {
+    setDismissedTempKey("");
     if (useInputPageLayout) {
       setInputInspectorCollapsed(false);
+      setCanvasMax(false);
       return;
     }
     const panel = inspectorRef.current;
@@ -1077,6 +1151,26 @@ export function StudyWorkspace(): ReactElement {
       panel.expand();
       setInspectorCollapsed(panel.isCollapsed());
     }
+  }
+  function returnToResults() {
+    const restored = restoreStudyResultSelection(
+      lastResultSelection.current?.studyId === sid
+        ? lastResultSelection.current.selection
+        : null,
+      { calculatedModule, resultModules, runs },
+    );
+    lastResultSelection.current = { studyId: sid, selection: restored };
+    void navigate({
+      params: { sid, module: restored.module, tab: studyEntryTab(restored.module) },
+      search: {
+        ...currentSearch(),
+        run: restored.run,
+        case: restored.case || undefined,
+        view: restored.view,
+        delivery: "",
+        generate: false,
+      },
+    });
   }
   function returnToLatestRun() {
     void navigate({
@@ -1109,14 +1203,9 @@ export function StudyWorkspace(): ReactElement {
       field.startsWith("/modules/") ||
       field.startsWith("/crosschecks/") ||
       destination === targetCalc;
-    const targetModule =
-      destination === "cable" || destination === "conditions"
-        ? targetCalc
-        : destination;
+    const targetModule = destination;
     const resolvedTab =
-      targetModule !== destination ||
-      nextTab === "parameters" ||
-      nextTab === "settings"
+      nextTab === "parameters" || nextTab === "settings"
         ? studyEntryTab(targetModule)
         : nextTab;
     const targetWorkspaceMethod =
@@ -1124,10 +1213,14 @@ export function StudyWorkspace(): ReactElement {
       ["thermal-field", "transient", "sheath-losses", "electrothermal"].includes(
         targetModule,
       );
-    const shouldExpandInspector =
-      destination !== "section" && !targetWorkspaceMethod;
+    const shouldExpandInspector = !targetWorkspaceMethod;
     setCanvasExpanded(true);
+    setCanvasMax(false);
     setDockMax(false);
+    setDismissedTempKey("");
+    if (shouldExpandInspector && moduleBehavior.input.has(targetModule)) {
+      setInputInspectorCollapsed(false);
+    }
     setPendingInspectorFocus({
       field,
       expand: shouldExpandInspector,
@@ -1325,22 +1418,41 @@ export function StudyWorkspace(): ReactElement {
       document={inputModule ? inputDocument : canvasDocument}
       inputWorkspace={inputModule ? { module, tab } : undefined}
       runInputSummary={studyMode === "result" && (run || module === "batch") ? runInputSummary ?? null : undefined}
-      runInputSummaryTitle={module === "batch" ? "批量配置与基准快照" : undefined}
-      runInputSummaryActionLabel={module === "batch" ? "修改批量配置" : undefined}
-      onModifyInputs={() => {
-        expandInspector();
-        if (module === "batch") {
-          void navigate({
-            params: { sid, module: "batch", tab: "space" },
-            search: { ...currentSearch(), run: "", case: undefined, dataset: "", inspector: "method" },
-          });
-          return;
-        }
-        void navigate({
-          params: { sid, module: "conditions", tab: "inputs" },
-          search: { ...currentSearch(), run: "", case: undefined, delivery: "", inspector: "input" },
-        });
-      }}
+      runInputSummaryTitle={
+        isBatchSpaceTab
+          ? "当前批量配置"
+          : isBatchDatasetTab
+            ? "所选数据集基准快照"
+            : undefined
+      }
+      runInputSummaryTabLabel={
+        isBatchSpaceTab
+          ? "当前配置"
+          : isBatchDatasetTab
+            ? "数据集快照"
+            : undefined
+      }
+      runInputSummaryActionLabel={isBatchDatasetTab ? "修改批量配置" : undefined}
+      onModifyInputs={
+        isBatchSpaceTab
+          ? undefined
+          : () => {
+              if (module === "batch") {
+                setDismissedTempKey("");
+                void navigate({
+                  params: { sid, module: "batch", tab: "space" },
+                  search: { ...currentSearch(), run: "", case: undefined, dataset: "", inspector: "input" },
+                });
+                return;
+              }
+              setInputInspectorCollapsed(false);
+              setCanvasMax(false);
+              void navigate({
+                params: { sid, module: "conditions", tab: "inputs" },
+                search: { ...currentSearch(), run: "", case: undefined, delivery: "", inspector: "input" },
+              });
+            }
+      }
       historical={viewingOldInput}
       inputStatus={viewingOldInput ? savedCaseResolution.status : "ready"}
       onRetryInput={
@@ -1540,7 +1652,12 @@ export function StudyWorkspace(): ReactElement {
                   title={studyMode === "result" ? "展开或收起运行快照检查器" : "展开或收起参数检查器"}
                   onClick={() => {
                     if (useInputPageLayout) {
-                      setInputInspectorCollapsed((value) => !value);
+                      if (showCanvas && canvasMax) {
+                        setCanvasMax(false);
+                        setInputInspectorCollapsed(false);
+                      } else {
+                        setInputInspectorCollapsed((value) => !value);
+                      }
                       return;
                     }
                     const panel = inspectorRef.current;
@@ -1554,9 +1671,23 @@ export function StudyWorkspace(): ReactElement {
                     const nextCollapsed = panel.isCollapsed();
                     setInspectorCollapsed(nextCollapsed);
                     if (studyMode === "result" && nextCollapsed !== wasCollapsed) {
+                      preserveInitialCollapsedRef.current = false;
                       autoCollapsedInspector.current = false;
-                      setResultInspectorOverride(nextCollapsed);
-                      writeResultInspectorOverride(nextCollapsed);
+                      if (resultInspectorTempExpanded) {
+                        if (nextCollapsed) {
+                          setDismissedTempKey(resultTempExpandKey);
+                        } else {
+                          const wasDismissed = dismissedTempKey === resultTempExpandKey;
+                          setDismissedTempKey("");
+                          if (!wasDismissed) {
+                            setResultInspectorOverride(false);
+                            writeResultInspectorOverride(false);
+                          }
+                        }
+                      } else {
+                        setResultInspectorOverride(nextCollapsed);
+                        writeResultInspectorOverride(nextCollapsed);
+                      }
                     }
                   }}
                 >
@@ -1594,32 +1725,15 @@ export function StudyWorkspace(): ReactElement {
                       };
                     }
                     setCanvasExpanded(true);
+                    setCanvasMax(false);
                     setDockMax(false);
                     setInputInspectorCollapsed(false);
-                    expandInspector();
                     void navigate({
                       params: { sid, module: "section", tab: "coordinates" },
                       search: { ...currentSearch(), run: "", case: undefined, delivery: "", view: "section", inspector: "input" },
                     });
                   } else {
-                    const restored = restoreStudyResultSelection(
-                      lastResultSelection.current?.studyId === sid
-                        ? lastResultSelection.current.selection
-                        : null,
-                      { calculatedModule, resultModules, runs },
-                    );
-                    lastResultSelection.current = { studyId: sid, selection: restored };
-                    void navigate({
-                      params: { sid, module: restored.module, tab: studyEntryTab(restored.module) },
-                      search: {
-                        ...currentSearch(),
-                        run: restored.run,
-                        case: restored.case || undefined,
-                        view: restored.view,
-                        delivery: "",
-                        generate: false,
-                      },
-                    });
+                    returnToResults();
                   }
                 }}
                 onSelectStep={handleSelectFlowStep}
@@ -1698,6 +1812,7 @@ export function StudyWorkspace(): ReactElement {
                 inspectorLabel="研究参数检查器"
                 inspectorId="inspector"
                 inspectorCollapsed={inputInspectorCollapsed}
+                canvasMax={showCanvas && canvasMax}
                 canvas={canvasSection ?? <InlineEmpty title="当前输入视图没有可预览模型" />}
                 inspector={inspectorNode}
                 trialBar={
@@ -1707,7 +1822,7 @@ export function StudyWorkspace(): ReactElement {
                     caseId={activeRun.caseId}
                     dirty={context.dirty}
                     currentSaved={!!run && ["succeeded", "partial"].includes(text(run.status)) && !context.dirty && !activeRun.isHistorical && !activeRun.isStaleRun && run.integrity === "verified"}
-                    onViewResults={() => void navigate({ params: { sid, module: calculatedModule, tab: studyEntryTab(calculatedModule) }, search: { ...currentSearch(), run: preview.result ? "" : activeRun.runId, case: undefined, delivery: "" } })}
+                    onViewResults={returnToResults}
                     onPreflight={() => void navigate({ params: { sid, module: calculatedModule, tab: studyEntryTab(calculatedModule) }, search: { ...currentSearch(), run: "", case: undefined, delivery: "", preflight: true } })}
                   />
                 }

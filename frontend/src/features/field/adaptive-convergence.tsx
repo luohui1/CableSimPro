@@ -15,6 +15,44 @@ import './field.css';
 
 const records = (value: unknown) => Array.isArray(value) ? value.map(optionalRecord) : [];
 
+export function convergenceJobRunIds(row: Record<string, unknown>): Set<string> {
+  const ids = new Set<string>();
+  const add = (value: unknown) => {
+    const id = text(value);
+    if (id) ids.add(id);
+  };
+  add(row.source_run_id);
+  add(row.rating_run_id);
+  add(row.current_run_id);
+  add(optionalRecord(row.pending).run_id);
+  add(optionalRecord(row.current_execution).run_id);
+  add(optionalRecord(row.current_grid_recheck).source_run_id);
+  add(optionalRecord(row.current_grid_recheck).run_id);
+  for (const entry of [
+    ...records(row.rows),
+    ...records(row.attempts),
+    ...records(row.history_attempts),
+    ...records(optionalRecord(row.validation_history).rows),
+  ]) {
+    add(entry.run_id);
+  }
+  const runExecutions = optionalRecord(row.run_executions);
+  for (const key of Object.keys(runExecutions)) {
+    add(key);
+  }
+  return ids;
+}
+
+/** 仅按所选运行与收敛作业的明确运行 ID 关联匹配，不回退到 study === sid。 */
+export function matchConvergenceJobForRun(
+  items: readonly Record<string, unknown>[],
+  runId: string,
+): Record<string, unknown> | undefined {
+  const target = text(runId);
+  if (!target) return undefined;
+  return items.find(row => convergenceJobRunIds(row).has(target));
+}
+
 export function AdaptiveConvergence({ run }: { run: Record<string, unknown> }) {
   const [open, setOpen] = useState(false), [budget, setBudget] = useState('100');
   const [retainDomains, setRetainDomains] = useState('2');
@@ -23,7 +61,8 @@ export function AdaptiveConvergence({ run }: { run: Record<string, unknown> }) {
   const history = useQuery({ queryKey: ['adaptive-convergence', wid, sid], enabled: !!wid && !!sid, staleTime: 3000,
     queryFn: ({ signal }) => hpcJson(`/convergence?workspace=${encodeURIComponent(wid)}&study=${encodeURIComponent(sid)}`, { signal }),
     refetchInterval: query => records(query.state.data?.items).some(row => ['queued', 'running'].includes(text(row.status))) ? 3000 : false, retry: false });
-  const item = records(history.data?.items).find(row => row.source_run_id === run.id || row.study === sid);
+  const historyItems = records(history.data?.items);
+  const item = matchConvergenceJobForRun(historyItems, text(run.id));
   const pendingRating = item?.status === 'completed' && optionalRecord(item.verdict).status === 'converged' && !item.rating_run_id;
   const continuation = item && (pendingRating || ['cancelled', 'blocked', 'budget_exhausted', 'failed'].includes(text(item.status)))
     ? records(item.rows).filter(row => row.kind === 'mesh').at(-1) : undefined;
@@ -67,7 +106,11 @@ export function AdaptiveConvergence({ run }: { run: Record<string, unknown> }) {
         await hpcJson(`/workspaces/${encodeURIComponent(wid)}/studies/${encodeURIComponent(sourceStudy)}/convergence`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ request_id: request.current.id, source_run_id: sourceRun, max_core_hours: Number(budget), tolerance_k: tolerance, max_steps: 12, budget_confirmed: true, max_nodes: 4000000, upgrade_method: true, calculate_final_rating: true,
             ...(continuation ? { continue_from: item?.id } : {}), ...(retained ? { retain_domain_levels: retained } : {}) }) });
-      } else await hpcJson(`/convergence/${text(item?.id)}/${action}`, { method: 'POST' });
+      } else {
+        const jobId = text(item?.id);
+        if (!jobId) return;
+        await hpcJson(`/convergence/${encodeURIComponent(jobId)}/${action}`, { method: 'POST' });
+      }
       setOpen(false); await history.refetch();
     } catch (failure) { setError(message(failure)); }
     finally { lock.current = false; setBusy(false); }
@@ -80,7 +123,7 @@ export function AdaptiveConvergence({ run }: { run: Record<string, unknown> }) {
       {history.error && <Button variant="ghost" onClick={() => void history.refetch()}>重试</Button>}
     </div>
     {(history.error || error) && !open && <ErrorState description={error || message(history.error)} />}
-    {history.isPending ? <LoadingState title="读取逐级收敛记录" /> : !item && !history.error ? rows.length ? <p>保存核验{savedProof.status === 'converged' ? '已达到门槛' : '尚未收敛'} · 门槛 {tolerance} K</p> : <EmptyState title="尚未启动自动收敛" description="网格尺寸逐级减半，计算域宽度与深度逐级加倍；保留原门槛。" /> : item && <>
+    {history.isPending ? <LoadingState title="读取逐级收敛记录" /> : !item && !history.error ? rows.length ? <Alert><AlertDescription>无关联收敛记录（未匹配到当前运行的收敛作业；已隐藏停止与恢复操作）。保存核验{savedProof.status === 'converged' ? '已达到门槛' : '尚未收敛'} · 门槛 {tolerance} K。</AlertDescription></Alert> : <EmptyState title="无关联收敛记录" description={historyItems.length > 0 ? '当前研究存在其他运行的收敛作业，但未关联到所选运行；已隐藏停止与恢复操作。' : '当前运行尚未关联自动收敛作业。网格尺寸逐级减半，计算域宽度与深度逐级加倍；保留原门槛。'} /> : item && <>
       <dl className="field-scope"><div><dt>状态</dt><dd>{hpcStatus(item.status)} · {verdict.status === 'converged' ? '达到门槛' : '尚未收敛'}</dd></div>
         <div><dt>门槛</dt><dd>网格与扩域各连续两级变化均小于 {numeric(verdict.tolerance_k) ?? .1} K</dd></div>
         <div><dt>边界</dt><dd>{boundary} · 地表等温</dd></div>

@@ -792,12 +792,14 @@ test("阻断 4：KaTeX 直接代入已保存 dielectric_rise_k，不在皱纹护
     },
   });
   assert.ok(withBasicComponents.symbolicLatex.includes("\\Delta\\theta"));
+  assert.ok(withBasicComponents.substitutionLatex?.includes("0.5\\,T_1"));
   assert.ok(withBasicComponents.substitutionLatex?.includes("0.5 \\times 0.412"));
   assert.ok(withBasicComponents.substitutionLatex?.includes("648.2"));
+  assert.ok(withBasicComponents.substitutionAccessibleText?.includes("Δθ − Wd × [0.5 × T1"));
 
   // 4b. Scalar corrugated sheath WITHOUT trace.corrugated_sheaths array:
   // buffer resistance makes dielectric_rise_k (0.608) > Wd * (0.5*T1 + T3 + T4) (0.540).
-  // Must substitute 0.608 directly so left-hand side equals 748.3 A!
+  // Must substitute 0.608 directly AND use Δθ − Δθd in the symbolic numerator & accessible text so left-hand side equals right-hand side!
   const den = 3.188e-5 * (0.835 + (1 + 0.834) * (0.16 + 1.351));
   const solvedI = Math.sqrt((65 - 0.608) / den);
   const scalarCorrugated = buildIec60287Formula({
@@ -820,8 +822,13 @@ test("阻断 4：KaTeX 直接代入已保存 dielectric_rise_k，不在皱纹护
       },
     },
   });
+  assert.ok(scalarCorrugated.symbolicLatex.includes("0.5\\,T_1"), "标准符号式区保留 IEC 基础展开式");
+  assert.ok(scalarCorrugated.substitutionLatex?.includes("\\Delta\\theta - \\Delta\\theta_{\\mathrm{d}}"));
+  assert.ok(!scalarCorrugated.substitutionLatex?.includes("0.5\\,T_1"));
   assert.ok(scalarCorrugated.substitutionLatex?.includes("65.0 - 0.608"));
   assert.ok(!scalarCorrugated.substitutionLatex?.includes("0.5 \\times 0.835"));
+  assert.ok(scalarCorrugated.substitutionAccessibleText?.includes("Δθ − Δθd"));
+  assert.ok(!scalarCorrugated.substitutionAccessibleText?.includes("0.5 × T1"));
 
   // 4c. Missing headroom or inconsistent equation without dielectric_rise_k refuses substitution
   const missingHeadroom = buildIec60287Formula({
