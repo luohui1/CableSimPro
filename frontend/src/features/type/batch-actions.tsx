@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, array, message, numeric, optionalRecord, text } from '@/api/client';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Disclosure } from '@/components/ui/disclosure';
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -329,12 +332,12 @@ export function TypeBatchActions({ selected, hiddenCount, inactive = false, onCl
     <div className="type-batch-toolbar" role="group" aria-label="型号批量操作">
       <span id="type-batch-selection" role="status">已选择 {selected.length} 项{hiddenCount > 0 ? '，其中 ' + hiddenCount + ' 项不在当前筛选结果中' : ''}</span>
       <Select label="批量操作" value={action} disabled={busy || unresolved || !!recoveryError} onChange={value => setAction(value as Action)}
-        options={Object.entries(actions).map(([value, label]) => ({ value, label }))} />
+        options={Object.entries(actions).map(([value, label]) => ({ value, label, group: '批量操作' }))} />
       {(action === 'generate' || action === 'download') && <Select label="批量文档版本" value={audience} disabled={busy || unresolved || !!recoveryError} onChange={value => setAudience(value as SpecificationAudience)}
-        options={[{ value: 'customer', label: '客户版' }, { value: 'internal', label: '内部审核版' }]} />}
+        options={[{ value: 'customer', label: '客户版', group: '文档版本' }, { value: 'internal', label: '内部审核版', group: '文档版本' }]} />}
       <Button ref={previewButton} variant={selected.length && !open && !inactive ? 'primary' : 'outline'} disabled={(!selected.length && !unresolved) || busy || !!recoveryError} aria-describedby="type-batch-selection" onClick={() => void prepare()}>{unresolved ? '恢复待核实批次' : '预览批量操作'}</Button>
       {!!selected.length && <Button variant="ghost" disabled={busy} onClick={onClear}>清除选择</Button>}
-      {unresolved ? <span className="muted">上次批次有待核实请求，请先恢复原批次；操作和文档版本暂不能更换。</span> : !selected.length && <span className="muted">先勾选列表中的型号，再预览操作。</span>}
+      {unresolved ? <FieldDescription>上次批次有待核实请求，请先恢复原批次；操作和文档版本暂不能更换。</FieldDescription> : !selected.length && <FieldDescription>先勾选列表中的型号，再预览操作。</FieldDescription>}
     </div>
     {recoveryError && <div className="type-batch-receipt" role="alert"><span>{recoveryError}</span><Button onClick={retryRecovery}>重新读取批次</Button></div>}
     {started && !open && <div className="type-batch-receipt" role="status"><span>{actions[batchAction]}：共 {items.length} 项，{summary}。</span><Button ref={resultButton} onClick={show}>查看批量结果</Button></div>}
@@ -347,10 +350,10 @@ export function TypeBatchActions({ selected, hiddenCount, inactive = false, onCl
         <div className="type-batch-body">
           {batchAction === 'submit' && !unresolved && items.some(item => item.state === 'ready' && !item.attempt) && <fieldset className="type-batch-shared" disabled={loading || busy}>
             <legend>统一填写（可选，应用后仍可逐项修改）</legend>
-            <label>统一编制人<Input value={commonAuthor} maxLength={120} onChange={event => setCommonAuthor(event.target.value)} /></label>
-            <label>统一变更摘要<Input value={commonSummary} maxLength={500} onChange={event => setCommonSummary(event.target.value)} /></label>
+            <Field><FieldLabel htmlFor="batch-common-author">统一编制人</FieldLabel><Input id="batch-common-author" value={commonAuthor} maxLength={120} onChange={event => setCommonAuthor(event.target.value)} /></Field>
+            <Field><FieldLabel htmlFor="batch-common-summary">统一变更摘要</FieldLabel><Input id="batch-common-summary" value={commonSummary} maxLength={500} onChange={event => setCommonSummary(event.target.value)} /></Field>
             <Button disabled={!commonAuthor.trim() && !commonSummary.trim()} onClick={() => { setAck(false); replaceItems(currentItems.current.map(item => item.state === 'ready' ? { ...item, author: commonAuthor.trim() || item.author, summary: commonSummary.trim() || item.summary } : item)); }}>应用到可提交项</Button>
-            {!commonAuthor.trim() && !commonSummary.trim() && <p className="muted">填写任一项后可应用；各项原有编制信息显示在下面。</p>}
+            {!commonAuthor.trim() && !commonSummary.trim() && <FieldDescription>填写任一项后可应用；各项原有编制信息显示在下面。</FieldDescription>}
           </fieldset>}
           <div className="type-batch-items" role="list" aria-label="批量操作清单">
             {items.map((item, index) => <section key={item.row.id} role="listitem" className="type-batch-item" data-batch-state={item.state} data-batch-workspace={item.row.id}>
@@ -359,26 +362,26 @@ export function TypeBatchActions({ selected, hiddenCount, inactive = false, onCl
                   aria-describedby={'type-batch-reason-' + index} onCheckedChange={value => edit(item.row.id, { included: value === true })} />
                 <label htmlFor={'type-batch-item-' + index}>{typeRowLabel(item.row)}</label><strong>{item.uncertain ? '待核实' : stateLabels[item.state]}</strong>
               </div>
-              <p className="muted">基准版本 {versionLabel(item.row.version)} · 保存于 {localTime(item.row.updated)}{item.revision > 0 ? ' · 修订 ' + item.revision : ''}</p>
+              <FieldDescription>基准版本 {versionLabel(item.row.version)} · 保存于 {localTime(item.row.updated)}{item.revision > 0 ? ' · 修订 ' + item.revision : ''}</FieldDescription>
               <p id={'type-batch-reason-' + index} className={item.state === 'failed' || item.state === 'blocked' ? 'type-batch-problem' : undefined}>
                 {item.reason || (item.state === 'checking' ? '正在读取当前版本与操作资格。' : batchAction === 'generate' ? '可发起预检；是否能补算以实际预检结果为准。' : '请核对以下内容。')}
                 {formReason(item, batchAction) && !['checking', 'blocked', 'success'].includes(item.state) && ' ' + formReason(item, batchAction)}
               </p>
               {item.diagnostic && <MethodErrorDetail value={item.diagnostic} />}
-              {item.uncertain && item.attempt && <details className="type-batch-checks"><summary>原请求核实信息</summary><p>请求标识：{item.attempt.id} · 原修订：{item.revision}。重试保留此标识、原修订和填写内容，不会自动改成新的请求。</p></details>}
-              {batchAction === 'branch' && item.state !== 'checking' && <label className="type-batch-field">新方案名称
-                <Input aria-label={'新方案名称：' + typeRowLabel(item.row)} maxLength={80} value={item.name} disabled={busy || unresolved || !!item.attempt || item.state === 'success'} onChange={event => edit(item.row.id, { name: event.target.value })} />
-              </label>}
+              {item.uncertain && item.attempt && <Disclosure className="type-batch-checks" title="原请求核实信息"><FieldDescription>请求标识：{item.attempt.id} · 原修订：{item.revision}。重试保留此标识、原修订和填写内容，不会自动改成新的请求。</FieldDescription></Disclosure>}
+              {batchAction === 'branch' && item.state !== 'checking' && <Field className="type-batch-field"><FieldLabel htmlFor={'batch-branch-name-' + index}>新方案名称</FieldLabel>
+                <Input id={'batch-branch-name-' + index} aria-label={'新方案名称：' + typeRowLabel(item.row)} maxLength={80} value={item.name} disabled={busy || unresolved || !!item.attempt || item.state === 'success'} onChange={event => edit(item.row.id, { name: event.target.value })} />
+              </Field>}
               {batchAction === 'submit' && ['ready', 'failed', 'stopped'].includes(item.state) && !item.attempt && <div className="type-batch-fields">
-                <label>编制人<Input aria-label={'编制人：' + typeRowLabel(item.row)} value={item.author} maxLength={120} disabled={busy || unresolved} onChange={event => edit(item.row.id, { author: event.target.value })} /></label>
-                <label>变更摘要<Input aria-label={'变更摘要：' + typeRowLabel(item.row)} value={item.summary} maxLength={500} disabled={busy || unresolved} onChange={event => edit(item.row.id, { summary: event.target.value })} /></label>
+                <Field><FieldLabel htmlFor={'batch-author-' + index}>编制人</FieldLabel><Input id={'batch-author-' + index} aria-label={'编制人：' + typeRowLabel(item.row)} value={item.author} maxLength={120} disabled={busy || unresolved} onChange={event => edit(item.row.id, { author: event.target.value })} /></Field>
+                <Field><FieldLabel htmlFor={'batch-summary-' + index}>变更摘要</FieldLabel><Input id={'batch-summary-' + index} aria-label={'变更摘要：' + typeRowLabel(item.row)} value={item.summary} maxLength={500} disabled={busy || unresolved} onChange={event => edit(item.row.id, { summary: event.target.value })} /></Field>
               </div>}
-              {batchAction === 'submit' && started && <p>编制人：{item.attempt?.author || item.author || '未填写'} · 变更摘要：{item.attempt?.summary || item.summary || '未填写'}</p>}
-              {batchAction === 'generate' && item.spec && <details open className="type-batch-scope"><summary>核对补算范围与已保存结果</summary><ul>{channels.map(([channel, label]) => {
+              {batchAction === 'submit' && started && <FieldDescription>编制人：{item.attempt?.author || item.author || '未填写'} · 变更摘要：{item.attempt?.summary || item.summary || '未填写'}</FieldDescription>}
+              {batchAction === 'generate' && item.spec && <Disclosure defaultOpen className="type-batch-scope" title="核对补算范围与已保存结果"><ul>{channels.map(([channel, label]) => {
                 const source = sources(item.spec).find(source => source.channel === channel), pending = checks(item.spec).filter(check => check.channel === channel && check.blocking === true);
                 return <li key={channel}><strong>{label}</strong>：{!source ? '没有保存结果，待预检后补算。' : source.freshness !== 'current' ? '已有结果为历史，待预检后补算。' : pending.length ? '有当前结果，仍有 ' + pending.length + ' 项校核问题；服务将核对能否复用或补算。' : '已有当前结果，服务核对完整性后可复用。'}</li>;
-              })}</ul></details>}
-              {!!checks(item.spec).length && <details className="type-batch-checks"><summary>所选内容的校核清单（{checks(item.spec).length} 项）</summary><ul>{checks(item.spec).map((check, position) => <li key={text(check.id) || position}>{text(check.message) || '请在规格书页查看此项校核。'}{check.blocking === true ? '（阻止发布）' : ''}</li>)}</ul></details>}
+              })}</ul></Disclosure>}
+              {!!checks(item.spec).length && <Disclosure className="type-batch-checks" title={`所选内容的校核清单（${checks(item.spec).length} 项）`}><ul>{checks(item.spec).map((check, position) => <li key={text(check.id) || position}>{text(check.message) || '请在规格书页查看此项校核。'}{check.blocking === true ? '（阻止发布）' : ''}</li>)}</ul></Disclosure>}
               {!!item.steps?.length && <ul className="type-batch-steps">{item.steps.map((step, position) => <li key={position}>{channels.find(([key]) => key === step.channel)?.[1] || '计算步骤'}：{step.status === 'reused' ? '复用已保存结果' : step.status === 'calculated' ? '已完成计算并保存' : '请查看保存记录'}</li>)}</ul>}
               <div className="type-batch-item-actions">
                 {item.blob && item.filename && <Button size="compact" onClick={() => downloadBlob(item.blob!, item.filename!)}>下载 PDF</Button>}
@@ -388,11 +391,11 @@ export function TypeBatchActions({ selected, hiddenCount, inactive = false, onCl
           </div>
         </div>
         <div className="type-batch-confirm">
-          {storageWarning && <p role="alert">{storageWarning}</p>}
-          {unresolved && <p>请先核实待确认项。关闭窗口或返回列表会保留原批次；确认前不会开始其他条目，也不会用新的选择覆盖原请求。</p>}
-          {started && (batchAction === 'branch' || batchAction === 'submit') && <p className="muted">已开始的请求保留原有填写内容。需要修改时，请重新核对未完成项；结果未确认的条目应先重试同一请求。</p>}
+          {storageWarning && <Alert variant="destructive" role="alert"><AlertDescription>{storageWarning}</AlertDescription></Alert>}
+          {unresolved && <FieldDescription>请先核实待确认项。关闭窗口或返回列表会保留原批次；确认前不会开始其他条目，也不会用新的选择覆盖原请求。</FieldDescription>}
+          {started && (batchAction === 'branch' || batchAction === 'submit') && <FieldDescription>已开始的请求保留原有填写内容。需要修改时，请重新核对未完成项；结果未确认的条目应先重试同一请求。</FieldDescription>}
           {!busy && !!eligible.length && <div><Checkbox id="type-batch-confirm" checked={ack} onCheckedChange={value => setAck(value === true)} /><Label htmlFor="type-batch-confirm">{unresolved ? '同意使用原请求重试并核实；服务可能返回已有结果或继续原操作，其他条目继续暂停。' : batchAction === 'generate' ? '已核对各型号的补算范围与保存条件，同意预检通过后计算。' : batchAction === 'submit' ? '已核对各项当前版本、校核清单、编制人与变更摘要，同意提交人工审核。' : '已核对所选对象与操作内容，同意执行勾选项。'}</Label></div>}
-          <p id="type-batch-execute-reason" className="muted">{disabledReason || (unresolved ? '本次只重试待核实的原请求；核实后可重新确认剩余项。' : '将依次执行 ' + eligible.length + ' 项；失败项保留原因。若结果待核实，将暂停后续条目；已完成项不会重复执行。')}</p>
+          <FieldDescription id="type-batch-execute-reason">{disabledReason || (unresolved ? '本次只重试待核实的原请求；核实后可重新确认剩余项。' : '将依次执行 ' + eligible.length + ' 项；失败项保留原因。若结果待核实，将暂停后续条目；已完成项不会重复执行。')}</FieldDescription>
         </div>
         <DialogFooter>
           {!busy && !loading && !unresolved && items.some(item => item.state !== 'success') && <Button onClick={() => void prepare(true)}>重新核对未完成项</Button>}

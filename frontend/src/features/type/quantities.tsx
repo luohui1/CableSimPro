@@ -5,6 +5,8 @@ import { DataTable } from '@/components/data-table';
 import { InlineEmpty, ErrorState, LoadingState, StaleBanner } from '@/components/states';
 import { SourceBadge } from '@/components/source-badge';
 import { Button } from '@/components/ui/button';
+import { Disclosure } from '@/components/ui/disclosure';
+import { TraceDisclosure } from '@/components/trace-disclosure';
 import { formatNumber, significantNumber } from '@/lib/format';
 import type { CableType } from '@/features/drawing/types';
 import { useTypeWorkspace } from './provider';
@@ -89,12 +91,12 @@ export function TypeQuantities({ cable }: { cable: CableType }) {
         { id: 'mass', label: '用量', unit: 'kg/km', numeric: true, render: row => row.mass_kg_per_km == null ? '缺项' : formatNumber(numeric(row.mass_kg_per_km), 1) },
         { id: 'basis', label: '依据', wrap: true, render: row => <span title={(row.quantity_missing as string[]).join('、') || text(row.quantity_basis)}>{(row.quantity_missing as string[]).length ? (row.quantity_missing as string[]).join('、') : '推导'}</span> },
       ]} />
-      {Array.isArray(saved.artifact.material_usage) && <details className="type-meta" open><summary>主要材料用量</summary><DataTable label="主要材料用量" showGroups={false} groups={[{ id: 'materials', label: '材料', rows: saved.artifact.material_usage.map((value, index) => ({ ...record(value, '材料用量'), id: String(index) } as QuantityRow)) }]} rowLabel={row => cleanLabel(text(row.label))} columns={[
+      {Array.isArray(saved.artifact.material_usage) && <Disclosure className="type-meta" title="主要材料用量" defaultOpen><DataTable label="主要材料用量" showGroups={false} groups={[{ id: 'materials', label: '材料', rows: saved.artifact.material_usage.map((value, index) => ({ ...record(value, '材料用量'), id: String(index) } as QuantityRow)) }]} rowLabel={row => cleanLabel(text(row.label))} columns={[
         { id: 'material', label: '材料', render: row => cleanLabel(text(row.label)) },
         { id: 'mass', label: '单位长度用量', unit: 'kg/km', numeric: true, render: row => row.mass_kg_per_km == null ? '缺项' : formatNumber(numeric(row.mass_kg_per_km), 1) },
-        { id: 'density-source', label: '密度出处', wrap: true, render: row => <span title={densityNote(row)}>{text(optionalRecord(row.density_source).kind) === 'demo' ? '教学值 · 详情' : '保存出处 · 详情'}<details><summary>追溯</summary>{densityNote(row)}</details></span> },
-      ]} /></details>}
-      <details className="type-meta"><summary>范围与近似</summary><ul>{array(optionalRecord(saved.run.output).limitations, '方法范围').map((item, index) => <li key={index}>{String(item)}</li>)}</ul></details>
+        { id: 'density-source', label: '密度出处', wrap: true, render: row => <span title={densityNote(row)}>{text(optionalRecord(row.density_source).kind) === 'demo' ? '教学值 · 详情' : '保存出处 · 详情'}<TraceDisclosure title="追溯">{densityNote(row)}</TraceDisclosure></span> },
+      ]} /></Disclosure>}
+      <Disclosure className="type-meta" title="范围与近似"><ul>{array(optionalRecord(saved.run.output).limitations, '方法范围').map((item, index) => <li key={index}>{String(item)}</li>)}</ul></Disclosure>
     </>}
   </div>;
 }

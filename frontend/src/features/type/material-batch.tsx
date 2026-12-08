@@ -7,6 +7,9 @@ import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { NumberField } from '@/components/ui/number-field';
 import { Select } from '@/components/ui/select';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
+import { TraceDisclosure } from '@/components/trace-disclosure';
 import { InlineEmpty } from '@/components/states';
 import { fieldSource, pointer } from '@/lib/domain-fields';
 import type { LayerRow } from './layers';
@@ -100,9 +103,9 @@ export function MaterialBatchBindings({ rows, selectedIds }: { rows: LayerRow[];
           {notice && <span role="status">{notice}</span>}
           {targets.filter(t => Object.hasOwn(choices, t.id)).map((target, index, selection) => <div className="type-material-choice" key={target.id}>
             <span>{target.name} · {rows.filter(r => r.material.id === target.id).length} 层</span>
-            <Select label={target.name + '资源版本'} value={choices[target.id]} options={[{ value: '', label: '本次不绑定' }, ...(query.data?.resources || []).filter(r => r.kind === 'material').map(r => ({ value: r.id, label: r.name + ' · ' + r.version }))]} onChange={value => setChoices(current => ({ ...current, [target.id]: value }))} />
+            <Select label={target.name + '资源版本'} value={choices[target.id]} options={[{ value: '', label: '本次不绑定', group: '资源版本' }, ...(query.data?.resources || []).filter(r => r.kind === 'material').map(r => ({ value: r.id, label: r.name + ' · ' + r.version, group: '已发布材料资源' }))]} onChange={value => setChoices(current => ({ ...current, [target.id]: value }))} />
             {index > 0 && choices[selection[index - 1].id] && <Button variant="ghost" size="compact" aria-label={target.name + '采用上一项版本'} title="明确选择上一项的固定版本；仍须查看本项差异后确认。" onClick={() => setChoices(current => ({ ...current, [target.id]: current[selection[index - 1].id] }))}>同上一项</Button>}
-            <span className="muted">{target.exact_name_reason}</span>
+            {target.exact_name_reason && <FieldDescription>{target.exact_name_reason}</FieldDescription>}
           </div>)}
           {!Object.keys(choices).length && <InlineEmpty title="没有待确认材料；请先在分层表选择设计材料。" />}
         </> : <>
@@ -112,13 +115,13 @@ export function MaterialBatchBindings({ rows, selectedIds }: { rows: LayerRow[];
             <p>{row.before_resource ? row.before_resource.name + ' · ' + row.before_resource.version : '未绑定资源'} → {row.after_resource.name} · {row.after_resource.version}</p>
             <dl>{row.differences.map(diff => <div key={diff.field}><dt>{diff.label}{diff.unit && `（${diff.unit}）`}</dt><dd>{readable(diff.before)} → {readable(diff.after)}
               {JSON.stringify(diff.before_source) !== JSON.stringify(diff.after_source) && <span className="type-material-source">出处：{sourceLabel(diff.before_source)} → {sourceLabel(diff.after_source)}</span>}</dd></div>)}</dl>
-            {!row.differences.length && <p className="muted">保存的材料事实未变化；本次核对资源版本。</p>}
-            <details><summary>追溯</summary><pre>{JSON.stringify(row, null, 2)}</pre></details>
+            {!row.differences.length && <FieldDescription>保存的材料事实未变化；本次核对资源版本。</FieldDescription>}
+            <TraceDisclosure title="追溯"><pre>{JSON.stringify(row, null, 2)}</pre></TraceDisclosure>
             <span data-review-end={row.id}>{seen.includes(row.id) ? '已展示全部差异' : '请向下查看此项差异'}</span>
           </section>)}
-          <p role="status">已展示 {seen.length}/{preview.rows.length} 项完整差异；确认后一起固定版本。</p>
+          <Alert variant="info"><AlertDescription>已展示 {seen.length}/{preview.rows.length} 项完整差异；确认后一起固定版本。</AlertDescription></Alert>
         </>}
-        {mutation.error && <p role="alert" className="field-error">{message(mutation.error)}</p>}
+        {mutation.error && <FieldError className="field-error">{message(mutation.error)}</FieldError>}
       </div>
     </Dialog>
   </div>;
@@ -156,21 +159,21 @@ export function MaterialBatchDensity({ rows, selectedIds }: { rows: LayerRow[]; 
         setOpen(false);
       }}>写入材料草稿</Button>}>
       <div className="type-material-batch">
-        <Select label="批量密度来源类别" value={kind} onChange={v => { setKind(v); setAck(false); }} options={[{ value: 'auto', label: '按逐项出处的类别声明' }, { value: 'standard', label: '标准参考值' }, { value: 'manufacturer', label: '厂家值' }, { value: 'measurement', label: '实测值' }, { value: 'demo', label: '教学值' }, { value: 'user', label: '工程输入' }]} />
+        <Select label="批量密度来源类别" value={kind} onChange={v => { setKind(v); setAck(false); }} options={[{ value: 'auto', label: '按逐项出处的类别声明', group: '来源类别' }, { value: 'standard', label: '标准参考值', group: '来源类别' }, { value: 'manufacturer', label: '厂家值', group: '来源类别' }, { value: 'measurement', label: '实测值', group: '来源类别' }, { value: 'demo', label: '教学值', group: '来源类别' }, { value: 'user', label: '工程输入', group: '来源类别' }]} />
         {Object.entries(values).map(([id, value]) => <section key={id} aria-label={rows.find(r => r.material.id === id)!.material.label + '密度输入'}>
           <strong>{rows.find(r => r.material.id === id)!.material.label} · {rows.filter(r => r.material.id === id).length} 层</strong>
-          {locked(id) && <p role="status">此材料字段已锁定；请在分层表另选可编辑材料，或建立独立草稿。</p>}
+          {locked(id) && <Alert variant="warning"><AlertDescription>此材料字段已锁定；请在分层表另选可编辑材料，或建立独立草稿。</AlertDescription></Alert>}
           <div className="type-material-density-row">
-            <label>设计材料名称<Input aria-label={id + '设计材料名称'} value={value.name} onChange={e => update(id, { name: e.target.value })} /></label>
-            <Select label={rows.find(r => r.material.id === id)!.material.label + '标准材料类别'} value={value.category} onChange={v => update(id, { category: v })} options={[{ value: '', label: '未声明' }, { value: 'copper_bare', label: '裸铜' }, { value: 'copper_coated', label: '镀金属铜' }, { value: 'aluminium', label: '铝' }, { value: 'XLPE', label: '交联聚乙烯' }, { value: 'PVC', label: '聚氯乙烯' }, { value: 'EPR', label: '乙丙橡胶' }, ...(!['', 'copper_bare', 'copper_coated', 'aluminium', 'XLPE', 'PVC', 'EPR'].includes(value.category) ? [{ value: value.category, label: '保留现有类别' }] : [])]} />
+            <Field><FieldLabel>设计材料名称</FieldLabel><Input aria-label={id + '设计材料名称'} value={value.name} onChange={e => update(id, { name: e.target.value })} /></Field>
+            <Select label={rows.find(r => r.material.id === id)!.material.label + '标准材料类别'} value={value.category} onChange={v => update(id, { category: v })} options={[{ value: '', label: '未声明', group: '标准材料类别' }, { value: 'copper_bare', label: '裸铜', group: '标准材料类别' }, { value: 'copper_coated', label: '镀金属铜', group: '标准材料类别' }, { value: 'aluminium', label: '铝', group: '标准材料类别' }, { value: 'XLPE', label: '交联聚乙烯', group: '标准材料类别' }, { value: 'PVC', label: '聚氯乙烯', group: '标准材料类别' }, { value: 'EPR', label: '乙丙橡胶', group: '标准材料类别' }, ...(!['', 'copper_bare', 'copper_coated', 'aluminium', 'XLPE', 'PVC', 'EPR'].includes(value.category) ? [{ value: value.category, label: '保留现有类别', group: '标准材料类别' }] : [])]} />
             <NumberField label={rows.find(r => r.material.id === id)!.material.label + '材料密度'} value={value.amount} draftText={value.draft} onDraftChange={draft => update(id, { draft })} onCommit={amount => update(id, { amount })} unit="kg/m³" precision={1} min={0} minExclusive max={1000000} required />
           </div>
-          <label>密度出处<Input aria-label={id + '密度出处'} value={densityReference(value.reference)} maxLength={4000} onChange={e => update(id, { reference: editDensityReference(value.reference, e.target.value) })} /></label>
-          {value.reference.trim().startsWith('{') && <details><summary>追溯</summary><pre>{value.reference}</pre><Button variant="ghost" size="compact" aria-label={value.name + '改用新出处'} onClick={() => update(id, { reference: '' })}>改用新出处</Button></details>}
-          {!sourceMatches(value) && <p role="alert" className="field-error">{value.name}：出处的数值与单位须与密度一致；请修正密度出处，单位为 kg/m³。</p>}
+          <Field><FieldLabel>密度出处</FieldLabel><Input aria-label={id + '密度出处'} value={densityReference(value.reference)} maxLength={4000} onChange={e => update(id, { reference: editDensityReference(value.reference, e.target.value) })} /></Field>
+          {value.reference.trim().startsWith('{') && <TraceDisclosure title="追溯"><pre>{value.reference}</pre><Button variant="ghost" size="compact" aria-label={value.name + '改用新出处'} onClick={() => update(id, { reference: '' })}>改用新出处</Button></TraceDisclosure>}
+          {!sourceMatches(value) && <FieldError className="field-error">{value.name}：出处的数值与单位须与密度一致；请修正密度出处，单位为 kg/m³。</FieldError>}
         </section>)}
-        <label className="type-confirm"><Checkbox checked={ack} onCheckedChange={v => setAck(v === true)} />已逐项核对密度、出处与使用条件</label>
-        {kind === 'auto' && Object.values(values).some(v => !sourceKind(v.reference)) && <p role="status">出处尚未声明来源类别；请选择上方的来源类别，或填写带类别声明的来源记录。</p>}
+        <Field orientation="horizontal" className="type-confirm"><Checkbox id="batch-density-ack" checked={ack} onCheckedChange={v => setAck(v === true)} /><FieldLabel htmlFor="batch-density-ack">已逐项核对密度、出处与使用条件</FieldLabel></Field>
+        {kind === 'auto' && Object.values(values).some(v => !sourceKind(v.reference)) && <Alert variant="info"><AlertDescription>出处尚未声明来源类别；请选择上方的来源类别，或填写带类别声明的来源记录。</AlertDescription></Alert>}
       </div>
     </Dialog>
   </>;

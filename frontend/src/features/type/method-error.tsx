@@ -1,5 +1,7 @@
 /** Installation diagnostics are preserved for administrators, outside the work surface. */
 import { displayName, displayText } from '@/lib/display-names';
+import { Disclosure } from '@/components/ui/disclosure';
+import { FieldDescription } from '@/components/ui/field';
 export function methodDiagnostic(error: unknown) { return error instanceof Error ? error.message : '请求失败，请重试读取。'; }
 export function methodErrorText(value: string) {
   if (isStructureSourceError(value))
@@ -29,7 +31,7 @@ export function isStructureSourceError(value: string) {
     && /三芯尺寸、成缆绞距、屏蔽电阻与铠装绕包需可追溯来源/.test(value);
 }
 export function MethodErrorDetail({ value }: { value: string }) {
-  return methodErrorText(value) === value ? null : <details className="type-method-error-detail">
-    <summary>诊断详情</summary><p>{value}</p>
-  </details>;
+  return methodErrorText(value) === value ? null : <Disclosure forceMount className="type-method-error-detail" title="诊断详情">
+    <FieldDescription>{value}</FieldDescription>
+  </Disclosure>;
 }

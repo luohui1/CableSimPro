@@ -1,4 +1,6 @@
 import { Button } from '@/components/ui/button';
+import { Disclosure } from '@/components/ui/disclosure';
+import { FieldDescription } from '@/components/ui/field';
 import { ErrorState } from '@/components/states';
 import { pointer } from '@/lib/domain-fields';
 import { layerNames, targetId } from '@/features/drawing/cable-geometry';
@@ -38,6 +40,6 @@ export function StructureIssue({ cable, diagnostic }: { cable: CableType; diagno
         + '&layer=' + encodeURIComponent(targetId(issue.target!)) + '&field=' + encodeURIComponent(issue.path))}>{issue.action}</Button>}
       {state.canUndo && <Button size="compact" onClick={() => void state.undo()}>撤销上一步修改</Button>}
     </>} />
-    <details><summary>诊断详情</summary><p>{diagnostic}</p></details>
+    <Disclosure title="诊断详情"><FieldDescription>{diagnostic}</FieldDescription></Disclosure>
   </div>;
 }

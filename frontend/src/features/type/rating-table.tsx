@@ -4,11 +4,15 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { message, numeric, optionalRecord, record, text } from '@/api/client';
 import type { components } from '@/api/generated/schema';
 import { EngineeringGrid } from '@/components/engineering-grid';
+import { StageHeader } from '@/components/stage-header';
+import { UnitField } from '@/components/unit-field';
 import { EmptyState, ErrorState, LoadingState, StaleBanner } from '@/components/states';
 import { StatusMark, type StatusKind } from '@/components/status-mark';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
+import { Disclosure } from '@/components/ui/disclosure';
+import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { Icon } from '@/components/icon';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -48,7 +52,7 @@ export function TypeRatingTable({ tab }: { tab: string }) {
   const threeCore = state.document?.cable_types[0]?.construction === 'three_core';
   const unsupported = state.document?.cable_types[0]?.construction === 'multi_core';
   const [studyOpen, setStudyOpen] = useState(false);
-  const layoutOptions = Object.entries(layouts).filter(([value]) => value.startsWith('three_core_') === threeCore).map(([value, label]) => ({ value, label }));
+  const layoutOptions = Object.entries(layouts).filter(([value]) => value.startsWith('three_core_') === threeCore).map(([value, label]) => ({ value, label, group: '敷设排列' }));
   const studies = useQuery({ queryKey: ['type-studies', state.workspace?.id], queryFn: ({ signal }) => typeStudies(state.workspace!.id, signal), enabled: !!state.workspace && !state.readOnly });
   const [selected, setSelected] = useState(''), [running, setRunning] = useState(false), [open, setOpen] = useState(false), [name, setName] = useState(''), [frequency, setFrequency] = useState('50'), [layout, setLayout] = useState<components['schemas']['RatingRow']['layout']>('trefoil'), [adding, setAdding] = useState(false), [error, setError] = useState('');
   let saved = null as NonNullable<typeof evidence.data>[number] | null, savedStudy: components['schemas']['StudyResponse'] | undefined, projectionError = '', studyProjectionError = '';
@@ -67,9 +71,35 @@ export function TypeRatingTable({ tab }: { tab: string }) {
   const current = !!saved && currentEvidence(saved.run, state.workspace?.revision, state.inputDirty || !!state.ratingDraft) && (state.readOnly || savedStudy?.id === saved.study.id && savedStudy?.revision === optionalRecord(saved.run.snapshot).study_revision);
   function draft(): RatingDraft { return state.ratingDraft || { body: structuredClone(body), revision: state.workspace!.revision, study: savedStudy, fields: {} }; }
   function update(id: string, field: string, value: unknown) { const next = draft(); state.setRatingDraft({ ...next, body: { ...next.body, rows: next.body.rows.map(row => row.case_id === id ? { ...row, [field]: value } : row) } }); }
-  function numericInput(row: Row, field: keyof Row, label: string) {
+  function numericField(row: Row, field: keyof Row, label: string, unit: string) {
     const key = row.id + '/' + field, raw = state.ratingDraft?.fields[key] ?? (numeric(row[field]) === null ? '' : String(row[field]));
-    return <Input className="type-rating-number" type="text" inputMode="decimal" aria-label={row.name + ' ' + label} value={raw} readOnly={state.readOnly || state.busy} onChange={event => { const next = draft(); state.setRatingDraft({ ...next, fields: { ...next.fields, [key]: event.target.value } }); }} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); const next = draft(), fields = { ...next.fields }; delete fields[key]; state.setRatingDraft({ ...next, fields }); } if (event.key === 'Enter') { event.preventDefault(); void state.save(); } }} />;
+    return (
+      <UnitField
+        id={`rating-${row.id}-${String(field)}`}
+        label={label}
+        ariaLabel={row.name + ' ' + label}
+        unit={unit}
+        value={raw}
+        readOnly={state.readOnly || state.busy}
+        onChange={nextVal => {
+          const next = draft();
+          state.setRatingDraft({ ...next, fields: { ...next.fields, [key]: nextVal } });
+        }}
+        onKeyDown={event => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            const next = draft(), fields = { ...next.fields };
+            delete fields[key];
+            state.setRatingDraft({ ...next, fields });
+          }
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            void state.save();
+          }
+        }}
+      />
+    );
   }
   async function add() {
     if (!name.trim() || adding || state.readOnly) return; setAdding(true); setError('');
@@ -103,6 +133,13 @@ export function TypeRatingTable({ tab }: { tab: string }) {
   const bodyState = running || !independentParameters && evidence.isPending || !state.readOnly && studies.isPending || saved && tab !== 'parameters' && results.isPending ? 'loading' : bodyError ? 'error' : independentParameters ? 'success' : !saved ? 'empty' : current ? 'success' : 'historical';
   if(unsupported)return <div className="type-page" data-type-page="rating-table-results" data-type-state="inapplicable"><EmptyState title="四芯载流量 · 方法未覆盖" description="四芯及 3+1 的中性线负荷与完整热路尚未接入。10 kV 及以下可在研究中按 GB 50217 校正有出处的同型号单根基准值；须核对温限、埋深、土壤及中性线负荷条件。没有适用基准时不输出电流。" action={<><Button disabled={state.dirty||state.busy||state.readOnly} onClick={()=>setStudyOpen(true)}>新建载流量研究</Button><Button variant="ghost" onClick={()=>navigate(typePath(state.workspace!.id,'structure','table',location.theme))}>继续完善护层与材料</Button></>} /><TypeStudyDialog open={studyOpen} onOpenChange={setStudyOpen} /></div>;
   return <div className="type-page" data-type-page="rating-table-results" data-type-state={bodyState}>
+    <StageHeader
+      className="type-stage-header"
+      step="步骤 6 / 8 · 分析"
+      title="载流量表"
+      description="维护典型敷设排列与环境工况矩阵，批量计算本型号各工况允许电流。"
+      nextStep={{ label: '下一步：方案对比', onClick: () => navigate(typePath(state.workspace!.id, 'comparison', 'matrix', location.theme)) }}
+    />
     <div className="type-result-toolbar"><CommandAction><TypeRunControl channel="rating-table" label="计算所选工况" locateIssue={reason => isStructureSourceError(reason) && state.document?.cable_types[0]
       ? <Button size="compact" onClick={() => navigate(typePath(state.workspace!.id, 'structure', 'table', location.theme)
         + '&field=' + encodeURIComponent(pointer('provenance', pointer('cable_types', state.document!.cable_types[0].id))))}>填写型号结构来源</Button>
@@ -124,7 +161,7 @@ export function TypeRatingTable({ tab }: { tab: string }) {
     </> : <>
       {saved && !current && <StaleBanner description="型号、方法或工况已变化；电流与拒算原因保留原运行数据。" />}
       {!rows.length ? <EmptyState title="尚无载流量工况" description="添加工况，核对尺寸与来源后保存。" /> : <>
-        <div className="type-result-toolbar"><label className="type-check-label"><Checkbox aria-label="选择全部工况" checked={chosenCount===rows.length?true:chosenCount===0?false:'indeterminate'} disabled={state.readOnly||state.busy} onCheckedChange={checked=>{const next=draft();state.setRatingDraft({...next,body:{...next.body,selected_case_ids:checked===true?rows.map(row=>row.id):[]}});}} />全选工况</label><span className="muted">已选 {chosenCount} / {rows.length}</span></div>
+        <div className="type-result-toolbar"><Field orientation="horizontal" className="type-check-label w-auto"><Checkbox id="rating-select-all" aria-label="选择全部工况" checked={chosenCount===rows.length?true:chosenCount===0?false:'indeterminate'} disabled={state.readOnly||state.busy} onCheckedChange={checked=>{const next=draft();state.setRatingDraft({...next,body:{...next.body,selected_case_ids:checked===true?rows.map(row=>row.id):[]}});}} /><FieldLabel htmlFor="rating-select-all">全选工况</FieldLabel></Field><Badge variant="outline">已选 {chosenCount} / {rows.length}</Badge></div>
         <EngineeringGrid<Row> label="载流量表" rowLabel={row => row.name} selectedId={selected} onSelect={select} rows={rows} columns={[
           { id: 'chosen', label: '计算', width: 62, minWidth: 56, sortable: false, filter: false, resizable: false, render: row => <Checkbox aria-label={'计算 ' + row.name} checked={!body.selected_case_ids || body.selected_case_ids.includes(row.id)} disabled={state.readOnly || state.busy} onCheckedChange={checked => { const next = draft(), ids = new Set(next.body.selected_case_ids ?? next.body.rows.map(row => row.case_id)); checked === true ? ids.add(row.id) : ids.delete(row.id); state.setRatingDraft({ ...next, body: { ...next.body, selected_case_ids: [...ids] } }); }} /> },
           { id: 'name', label: '工况', flex: 1.3, minWidth: 136, sortValue: row => row.name, render: row => row.name },
@@ -137,11 +174,55 @@ export function TypeRatingTable({ tab }: { tab: string }) {
             return <span className="type-rating-condition" title={full}>{summary}</span>;
           } },
         ]} />
-        {row && <details className="type-rating-edit"><summary>所选工况条件 · {row.name}</summary><div className="type-rating-fields"><label>工况名称<Input value={row.name} readOnly={state.readOnly || state.busy} onChange={event => update(row.id, 'name', event.target.value)} /></label><Select label="排列" value={row.layout} disabled={state.readOnly || state.busy} options={layoutOptions} onChange={value => update(row.id, 'layout', value)} /><Select label="载流量口径" value={row.rating_basis || 'individual'} disabled={state.readOnly || state.busy} options={[{ value: 'simultaneous', label: '全回路等负荷' }, { value: 'individual', label: '首回路变化，其他回路保持保存负荷' }]} onChange={value => update(row.id, 'rating_basis', value)} /><label>环境 / °C{numericInput(row, 'ambient_temperature_c', '环境温度')}</label>{row.layout !== 'air' && <><label>中心埋深 / m{numericInput(row, 'depth_m', '中心埋深')}</label><label>土壤热阻率 / K·m/W{numericInput(row, 'soil_rho_k_m_w', '土壤热阻率')}</label></>}<label>中心距 / m{numericInput(row, 'spacing_m', '中心距')}</label><Select label="接地" value={row.bonding} disabled={state.readOnly || state.busy} options={[{ value: 'both_ends', label: '两端接地' }, { value: 'single_point', label: '单点接地' }, { value: 'unspecified', label: '待明确' }]} onChange={value => update(row.id, 'bonding', value)} />{(row.layout === 'ducts' || row.layout === 'three_core_ducts_horizontal') && <><label>管内径 / m{numericInput(row, 'duct_inner_m', '管内径')}</label><label>管外径 / m{numericInput(row, 'duct_outer_m', '管外径')}</label><label>管材热阻率 / K·m/W{numericInput(row, 'duct_rho_k_m_w', '管材热阻率')}</label></>}<label className="type-rating-source">条件来源<Input value={row.source || ''} readOnly={state.readOnly || state.busy} onChange={event => update(row.id, 'source', event.target.value)} /></label><Button size="compact" disabled={state.readOnly || state.busy} onClick={() => { const next = draft(); state.setRatingDraft({ ...next, body: { ...next.body, rows: next.body.rows.filter(item => item.case_id !== row.id), selected_case_ids: next.body.selected_case_ids?.filter(id => id !== row.id) ?? null } }); }}>删除工况</Button></div></details>}
+        {row && (
+          <Disclosure className="type-rating-edit" defaultOpen title={`所选工况条件 · ${row.name}`}>
+            <div className="type-rating-fields">
+              <Field>
+                <FieldLabel htmlFor={`rating-name-${row.id}`}>工况名称</FieldLabel>
+                <Input id={`rating-name-${row.id}`} aria-label="工况名称" value={row.name} readOnly={state.readOnly || state.busy} onChange={event => update(row.id, 'name', event.target.value)} />
+              </Field>
+              <Select label="排列" value={row.layout} disabled={state.readOnly || state.busy} options={layoutOptions} onChange={value => update(row.id, 'layout', value)} />
+              <Select label="载流量口径" value={row.rating_basis || 'individual'} disabled={state.readOnly || state.busy} options={[{ value: 'simultaneous', label: '全回路等负荷', group: '负荷口径' }, { value: 'individual', label: '首回路变化，其他回路保持保存负荷', group: '负荷口径' }]} onChange={value => update(row.id, 'rating_basis', value)} />
+              {numericField(row, 'ambient_temperature_c', '环境温度', '°C')}
+              {row.layout !== 'air' && (
+                <>
+                  {numericField(row, 'depth_m', '中心埋深', 'm')}
+                  {numericField(row, 'soil_rho_k_m_w', '土壤热阻率', 'K·m/W')}
+                </>
+              )}
+              {numericField(row, 'spacing_m', '中心距', 'm')}
+              <Select label="接地" value={row.bonding} disabled={state.readOnly || state.busy} options={[{ value: 'both_ends', label: '两端接地', group: '护套接地' }, { value: 'single_point', label: '单点接地', group: '护套接地' }, { value: 'unspecified', label: '待明确', group: '护套接地' }]} onChange={value => update(row.id, 'bonding', value)} />
+              {(row.layout === 'ducts' || row.layout === 'three_core_ducts_horizontal') && (
+                <>
+                  {numericField(row, 'duct_inner_m', '管内径', 'm')}
+                  {numericField(row, 'duct_outer_m', '管外径', 'm')}
+                  {numericField(row, 'duct_rho_k_m_w', '管材热阻率', 'K·m/W')}
+                </>
+              )}
+              <Field className="type-rating-source">
+                <FieldLabel htmlFor={`rating-source-${row.id}`}>条件来源</FieldLabel>
+                <Input id={`rating-source-${row.id}`} aria-label="条件来源" value={row.source || ''} readOnly={state.readOnly || state.busy} onChange={event => update(row.id, 'source', event.target.value)} />
+              </Field>
+              <div>
+                <Button size="compact" variant="outline" disabled={state.readOnly || state.busy} onClick={() => { const next = draft(); state.setRatingDraft({ ...next, body: { ...next.body, rows: next.body.rows.filter(item => item.case_id !== row.id), selected_case_ids: next.body.selected_case_ids?.filter(id => id !== row.id) ?? null } }); }}>删除工况</Button>
+              </div>
+            </div>
+          </Disclosure>
+        )}
       </>}
     </>}
     {independentParameters&&resultError&&<ErrorState title="保存结果不可用" description={resultError} action={<Button onClick={()=>void evidence.refetch()}>重新读取结果</Button>} />}
     {location.run && history.error && <ErrorState title="保存运行目录不可用" description={message(history.error)} action={<Button onClick={() => void history.refetch()}>重新读取运行目录</Button>} />}
-    <Dialog open={open} onOpenChange={value => { if (!adding) setOpen(value); }} title="添加工况" description="选择排列后核对工况模板的尺寸、温度和来源。" actions={<Button variant="primary" loading={adding} disabled={!name.trim()} onClick={() => void add()}>添加到工况表</Button>}><div className="type-create-fields"><label className="type-form-label">工况名称<Input aria-label="工况名称" value={name} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === 'Enter'&&name.trim()) { event.preventDefault(); void add(); } }} /></label><Select label="工况排列" value={layout} options={layoutOptions} onChange={value => setLayout(value as typeof layout)} /><label className="type-form-label">交流频率 / Hz<Input aria-label="交流频率 / Hz" inputMode="decimal" value={frequency} onChange={event=>setFrequency(event.target.value)} /></label>{error && <p role="alert" className="field-error">{error}</p>}</div></Dialog>
+    <Dialog open={open} onOpenChange={value => { if (!adding) setOpen(value); }} title="添加工况" description="选择排列后核对工况模板的尺寸、温度和来源。" actions={<Button variant="primary" loading={adding} disabled={!name.trim()} onClick={() => void add()}>添加到工况表</Button>}>
+      <div className="type-create-fields">
+        <Field>
+          <FieldLabel htmlFor="rating-new-name">工况名称</FieldLabel>
+          <Input id="rating-new-name" aria-label="工况名称" value={name} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === 'Enter'&&name.trim()) { event.preventDefault(); void add(); } }} />
+        </Field>
+        <Select label="工况排列" value={layout} options={layoutOptions} onChange={value => setLayout(value as typeof layout)} />
+        <UnitField id="rating-new-freq" label="交流频率" ariaLabel="交流频率 / Hz" unit="Hz" value={frequency} onChange={setFrequency} />
+        {error && <FieldError className="field-error">{error}</FieldError>}
+      </div>
+    </Dialog>
   </div>;
 }

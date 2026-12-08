@@ -21,6 +21,7 @@ import { StructureActions } from './structure-actions';
 import { MaterialResourceCell } from './resource-bindings';
 import { MaterialBatchBindings, MaterialBatchDensity } from './material-batch';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Field, FieldLabel } from '@/components/ui/field';
 import { StructureIssue } from './structure-issue';
 
 export function TypeNumericField({ row }: { row: LayerRow }) {
@@ -46,7 +47,7 @@ export const LayerTable = memo(function LayerTable({ rows, selected, onSelect, c
       { id: 'dimension', label: '尺寸', unit: 'mm', numeric: true, render: row => <div className="type-layer-input" onClick={event => { event.stopPropagation(); onSelect(row.target); }} onFocusCapture={() => onSelect(row.target)}><TypeNumericField row={row} /></div> },
       ...(!compact ? [{ id: 'outer', label: '绘图外径', unit: 'mm', numeric: true, render: (row: LayerRow) => <span className="type-readonly-value">{formatNumber(row.outerM === null ? null : row.outerM * 2000, 2)}{row.outerM !== null && <SourceBadge kind="derived" detail="当前结构尺寸逐层累加的截面绘图尺寸；原始实体与用料见保存的结构推导。" />}</span> }] : []),
       { id: 'source', label: '来源', render: row => { const source = fieldSource(state.document!, row.path), kind = sourceKind(source) || (source.kind === 'demo' ? 'demo' : undefined); return kind ? <span className="type-layer-source"><SourceBadge kind={kind} detail={dimensionBasis(source.reference)} /></span> : <span className="muted">未提供</span>; } },
-    ]} />{!compact && !state.readOnly && <label className="type-confirm type-material-select-all"><Checkbox checked={selectedMaterials.length === materialIds.length ? true : selectedMaterials.length ? 'indeterminate' : false} onCheckedChange={checked => setSelectedMaterials(checked ? materialIds : [])} />选择全部设计材料{selectedMaterials.length > 0 && ` · ${rows.filter(r => selectedMaterials.includes(r.material.id)).length} 层已选`}</label>}</>;
+    ]} />{!compact && !state.readOnly && <Field orientation="horizontal" className="type-confirm type-material-select-all"><Checkbox id="type-select-all-materials" checked={selectedMaterials.length === materialIds.length ? true : selectedMaterials.length ? 'indeterminate' : false} onCheckedChange={checked => setSelectedMaterials(checked ? materialIds : [])} /><FieldLabel htmlFor="type-select-all-materials">选择全部设计材料{selectedMaterials.length > 0 && ` · ${rows.filter(r => selectedMaterials.includes(r.material.id)).length} 层已选`}</FieldLabel></Field>}</>;
 });
 export function TypeStructure({ tab, cable, selected, onSelect }: { tab: string; cable: CableType | null; selected: LayerTarget | null; onSelect: (target: LayerTarget | null) => void }) {
   const state = useTypeWorkspace();

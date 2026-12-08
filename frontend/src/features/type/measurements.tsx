@@ -6,6 +6,8 @@ import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { NumberField } from '@/components/ui/number-field';
 import { Select } from '@/components/ui/select';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { useTypeWorkspace } from './provider';
 import { formatNumber } from '@/lib/format';
 
@@ -86,21 +88,21 @@ export function MeasurementEntry({ checks }: { checks: Record<string, unknown>[]
     <Dialog open={open} onOpenChange={value => { if (!pending.current) setOpen(value); }} title="录入实测值" description="实测值独立保存，不替换设计尺寸；留空项保持缺项。" actions={<Button variant="primary" loading={state.busy} disabled={disabled || !ack || !provided.length || !sample.trim() || !method.trim() || !reference.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(date) || Object.values(drafts).some(v => v !== undefined)} onClick={() => void save()}>保存实测记录</Button>}>
       <div className="type-measurements">
         <div className="type-measurement-sample">
-          <Select label="实测来源" value={origin} onChange={setOrigin} options={[{ value: 'manufacturer', label: '厂家实测' }, { value: 'teaching', label: '教学示例实测' }]} />
-          <label>样品编号<Input aria-label="样品编号" value={sample} maxLength={120} onChange={e => setSample(e.target.value)} /></label>
-          <label>测量日期<Input aria-label="测量日期" aria-invalid={!!fieldErrors.date} aria-describedby={fieldErrors.date ? 'type-measured-date-error' : undefined} placeholder="年-月-日，如 2026-10-12" value={date} maxLength={10} onChange={e => { setDate(e.target.value); setFieldErrors({}); }} />{fieldErrors.date && <span id="type-measured-date-error" className="field-error" role="alert">{fieldErrors.date}</span>}</label>
-          <label>测量方法<Input aria-label="测量方法" value={method} maxLength={500} onChange={e => setMethod(e.target.value)} /></label>
-          <label>测量记录出处<Input aria-label="测量记录出处" value={reference} maxLength={1000} onChange={e => setReference(e.target.value)} /></label>
+          <Select label="实测来源" value={origin} onChange={setOrigin} options={[{ value: 'manufacturer', label: '厂家实测', group: '实测来源' }, { value: 'teaching', label: '教学示例实测', group: '实测来源' }]} />
+          <Field><FieldLabel htmlFor="measured-sample-id">样品编号</FieldLabel><Input id="measured-sample-id" aria-label="样品编号" value={sample} maxLength={120} onChange={e => setSample(e.target.value)} /></Field>
+          <Field><FieldLabel htmlFor="measured-date">测量日期</FieldLabel><Input id="measured-date" aria-label="测量日期" aria-invalid={!!fieldErrors.date} aria-describedby={fieldErrors.date ? 'type-measured-date-error' : undefined} placeholder="年-月-日，如 2026-10-12" value={date} maxLength={10} onChange={e => { setDate(e.target.value); setFieldErrors({}); }} />{fieldErrors.date && <FieldError id="type-measured-date-error" className="field-error">{fieldErrors.date}</FieldError>}</Field>
+          <Field><FieldLabel htmlFor="measured-method">测量方法</FieldLabel><Input id="measured-method" aria-label="测量方法" value={method} maxLength={500} onChange={e => setMethod(e.target.value)} /></Field>
+          <Field><FieldLabel htmlFor="measured-reference">测量记录出处</FieldLabel><Input id="measured-reference" aria-label="测量记录出处" value={reference} maxLength={1000} onChange={e => setReference(e.target.value)} /></Field>
         </div>
-        {origin === 'teaching' && <p className="type-notice" data-typography="note">教学示例实测，仅供演示，不能作为厂家检验或客户交付依据。</p>}
+        {origin === 'teaching' && <Alert variant="warning" className="type-notice"><AlertDescription>教学示例实测，仅供演示，不能作为厂家检验或客户交付依据。</AlertDescription></Alert>}
         <Button size="compact" variant="outline" onClick={() => fileInput.current?.click()}>{report ? '报告：' + report.filename : '附测量报告（可选）'}</Button>
         <input ref={fileInput} type="file" hidden accept=".pdf,.png,.jpg,.jpeg" aria-label="测量报告文件" onChange={async e => { const file = e.target.files?.[0]; if (!file) return; if (file.size > 8 * 1024 * 1024) { setError('报告不能超过 8 MB，请选择 PDF 或图片。'); return; } try { const bytes = new Uint8Array(await file.arrayBuffer()); let binary = ''; for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768)); setReport({ filename: file.name, content_base64: btoa(binary) }); setError(''); } catch { setError('报告文件未能读取，请重新选择。'); } }} />
         <div className="type-measured-values" aria-label="实测字段">{entries.map(entry => <div key={entry.key} data-measured-quantity={entry.quantity} data-measured-key={entry.key}>
           <NumberField label={entry.title} error={fieldErrors[entry.key]} value={values[entry.key] ?? null} unit={unitLabel[entry.unit]} precision={entry.quantity === 'r20' ? 4 : 3} min={0} minExclusive={entry.quantity !== 'minimum_overlap'} max={entry.unit === '%' ? 100 : entry.unit === 'mm2' ? 10000 : entry.unit === 'ohm/km' ? 1000 : 500} draftText={drafts[entry.key]} onDraftChange={v => {setDrafts(old => ({ ...old, [entry.key]: v }));setFieldErrors({});}} onCommit={v => setValues(old => ({ ...old, [entry.key]: v }))} />
-          <span title="此处仅展示判据，不能作为实测值">判据：{entry.criterion}</span>
+          <FieldDescription title="此处仅展示判据，不能作为实测值">判据：{entry.criterion}</FieldDescription>
         </div>)}</div>
-        <label className="type-confirm"><Checkbox checked={ack} disabled={state.busy} onCheckedChange={v => setAck(v === true)} />数值来自所述测量记录，已核对单位、试样与方法；没有使用标准限值代填</label>
-        {error && <p role="alert" className="field-error">{error}</p>}
+        <Field orientation="horizontal" className="type-confirm"><Checkbox id="measured-entry-ack" checked={ack} disabled={state.busy} onCheckedChange={v => setAck(v === true)} /><FieldLabel htmlFor="measured-entry-ack">数值来自所述测量记录，已核对单位、试样与方法；没有使用标准限值代填</FieldLabel></Field>
+        {error && <FieldError className="field-error">{error}</FieldError>}
       </div>
     </Dialog>
   </>;

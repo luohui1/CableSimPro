@@ -7,6 +7,7 @@ import { StatusMark } from '@/components/status-mark';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { Dialog } from '@/components/ui/dialog';
+import { FieldDescription, FieldError } from '@/components/ui/field';
 import { InlineEmpty, LoadingState, ErrorState } from '@/components/states';
 import { standardVersionLabel } from './design-summary';
 import { useTypeWorkspace } from './provider';
@@ -106,25 +107,25 @@ export function ResourceBindings({ materialId, role = 'material' }: { materialId
     {!materialId && <Button variant="ghost" size="compact" disabled={disabled} loading={mutation.isPending} onClick={() => mutation.mutate(true)} title="只写入明确身份的唯一匹配；保留已有选择，不按名称猜测">核对唯一匹配</Button>}
     {query.isPending && <StatusMark kind="running" label="正在读取资源绑定" />}
     {!query.isPending && !query.error && unbound > 0 && <StatusMark kind="unknown" label={`${unbound} 项未绑定资源`} />}
-    {query.error && <span role="alert" className="field-error">{message(query.error)} <Button variant="ghost" size="compact" onClick={() => void query.refetch()}>重试</Button></span>}
-    {!open && mutation.error && <span role="alert" className="field-error">{message(mutation.error)}</span>}
+    {query.error && <FieldError className="field-error">{message(query.error)} <Button variant="ghost" size="compact" onClick={() => void query.refetch()}>重试</Button></FieldError>}
+    {!open && mutation.error && <FieldError className="field-error">{message(mutation.error)}</FieldError>}
     {notice && <span role="status">{notice}</span>}
     <Dialog open={open} onOpenChange={value => { if (!mutation.isPending) setOpen(value); }} title={role === 'material' ? '绑定材料资源版本' : '绑定执行标准版本'}
       actions={<Button variant="primary" disabled={disabled || !target || selectionUnavailable} loading={mutation.isPending} title={selectionUnavailable ? '当前固定版本已不可新选；请明确选择已发布版本，或关闭以保留原引用。' : undefined} onClick={() => mutation.mutate(false)}>确认绑定</Button>}>
       {query.isPending ? <LoadingState title="正在读取资源版本" /> : query.error ? <ErrorState title="资源不可用" description={message(query.error)} /> : !targets.length ? <InlineEmpty title="尚无已核对的执行版本或已批准要求；在要求清单里核对来源。" /> : <div className="type-create-fields">
-        <Select label={role === 'material' ? '设计材料' : '执行标准'} value={target?.id || ''} options={targets.map(t => ({ value: t.id, label: t.name }))} onChange={id => { setChosen(id); setResourceId(targets.find(t => t.id === id)?.binding?.resource_id || ''); }} />
+        <Select label={role === 'material' ? '设计材料' : '执行标准'} value={target?.id || ''} options={targets.map(t => ({ value: t.id, label: t.name, group: role === 'material' ? '设计材料' : '执行标准' }))} onChange={id => { setChosen(id); setResourceId(targets.find(t => t.id === id)?.binding?.resource_id || ''); }} />
         {fixed && <div aria-label="当前固定版本">
           <p>当前固定版本：{versionLabel(fixed)}</p>
-          {fixedUnavailable && <p className="muted">{target?.reason} 当前版本已不可新选，原引用仍保留。重新绑定请选择已发布版本；关闭弹窗会保留原引用。</p>}
+          {fixedUnavailable && <FieldDescription>{target?.reason} 当前版本已不可新选，原引用仍保留。重新绑定请选择已发布版本；关闭弹窗会保留原引用。</FieldDescription>}
         </div>}
-        <Select label="资源版本" value={resourceId} options={[{ value: '', label: '未绑定资源' },
-          ...(fixed && fixedUnavailable ? [{ value: fixedId, label: versionLabel(fixed) + '（当前固定，不能新选）', disabled: true }] : []),
-          ...resources.map(resource => ({ value: resource.id, label: versionLabel(resource) }))]} onChange={setResourceId} />
-        {fixed && !resourceId && <p className="muted">确认后将解除当前固定引用；设计材料参数保持当前保存值。</p>}
+        <Select label="资源版本" value={resourceId} options={[{ value: '', label: '未绑定资源', group: '操作' },
+          ...(fixed && fixedUnavailable ? [{ value: fixedId, label: versionLabel(fixed) + '（当前固定，不能新选）', disabled: true, group: '当前固定' }] : []),
+          ...resources.map(resource => ({ value: resource.id, label: versionLabel(resource), group: '已发布版本' }))]} onChange={setResourceId} />
+        {fixed && !resourceId && <FieldDescription>确认后将解除当前固定引用；设计材料参数保持当前保存值。</FieldDescription>}
         {!resources.length && <InlineEmpty title="资源库尚无对应类别的已发布版本" />}
-        <span className="muted">{target?.match_reason}</span>
-        <span className="muted">固定来源引用；设计材料参数保持当前保存值。</span>
-        {mutation.error && <p role="alert" className="field-error">{message(mutation.error)}</p>}
+        {target?.match_reason && <FieldDescription>{target.match_reason}</FieldDescription>}
+        <FieldDescription>固定来源引用；设计材料参数保持当前保存值。</FieldDescription>
+        {mutation.error && <FieldError className="field-error">{message(mutation.error)}</FieldError>}
       </div>}
     </Dialog>
   </div>;

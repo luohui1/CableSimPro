@@ -7,10 +7,11 @@ type DisclosureProps = Omit<ComponentProps<typeof Collapsible>, "children" | "de
   title: ReactNode;
   meta?: ReactNode;
   defaultOpen?: boolean;
+  forceMount?: boolean;
   children: ReactNode;
 };
 
-function Disclosure({ title, meta, defaultOpen = false, children, className, ...props }: DisclosureProps) {
+function Disclosure({ title, meta, defaultOpen = false, forceMount = false, children, className, ...props }: DisclosureProps) {
   return (
     <Collapsible
       data-slot="disclosure"
@@ -25,7 +26,7 @@ function Disclosure({ title, meta, defaultOpen = false, children, className, ...
         {meta && <span className="shrink-0 text-muted-foreground">{meta}</span>}
         <Icon name="action/chevron-down" className="shrink-0 text-muted-foreground transition-transform group-data-[state=open]/disclosure:rotate-180" />
       </CollapsibleTrigger>
-      <CollapsibleContent className="overflow-hidden data-[state=closed]:hidden">
+      <CollapsibleContent forceMount={forceMount ? true : undefined} className="overflow-hidden data-[state=closed]:hidden">
         <div className="border-t border-border p-3">{children}</div>
       </CollapsibleContent>
     </Collapsible>

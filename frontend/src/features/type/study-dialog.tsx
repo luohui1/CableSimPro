@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { LoadingState, ErrorState } from '@/components/states';
 import { formatNumber } from '@/lib/format';
 import { compileRating, typeStudies } from './rating-api';
@@ -55,11 +56,11 @@ export function TypeStudyDialog({ open, onOpenChange }: { open: boolean; onOpenC
   }
   function locationNavigate(id:string) { navigate(`/studies/${encodeURIComponent(id)}/ampacity/results?workspace=${encodeURIComponent(state.workspace!.id)}&theme=${location.theme}&inspector=method`); }
   return <Dialog open={open} onOpenChange={value=>{if(!busy){onOpenChange(value);setError('');setAck(false);}}} title="新建研究" description="型号结构保持原样；直埋条件另存为研究输入，运行固定来源修订。" actions={<Button variant="primary" loading={busy} disabled={!configuration||!name.trim()||!ack||state.dirty||state.readOnly||!!problem} onClick={()=>void create()}>建立研究</Button>}>
-    {prepared.isPending || studies.isPending ? <LoadingState title="正在读取型号与直埋模板" /> : problem ? <ErrorState description={problem} action={<Button onClick={()=>{setError('');void prepared.refetch();void studies.refetch();}}>重新读取</Button>} /> : <>
-      <label className="type-form-label">研究名称<Input aria-label="研究名称" value={name} maxLength={120} onChange={event=>setName(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();void create();}}} /></label>
-      <p>直埋单回 · 交流 {formatNumber(Number(condition.frequency_hz),0)} Hz · {formatNumber(Number(condition.ambient_temperature_c),1)} °C · 中心埋深 {formatNumber(Number(condition.depth_m),2)} m · 土壤热阻率 {formatNumber(Number(condition.soil_rho_k_m_w),2)} K·m/W</p>
-      <Select label="方法参数来源" value={parameterSource} onChange={setParameterSource} options={[{value:'defaults',label:'新填方法参数'},...(recent?[{value:'recent',label:`沿用最近研究 · ${recent.definition.title}`}]:[])]} />
-      <label className="type-check-label"><Checkbox aria-label="已核对直埋模板条件" checked={ack} onCheckedChange={checked=>setAck(checked===true)} />已核对直埋模板条件；进入研究后可修改</label>
-    </>}
+    {prepared.isPending || studies.isPending ? <LoadingState title="正在读取型号与直埋模板" /> : problem ? <ErrorState description={problem} action={<Button onClick={()=>{setError('');void prepared.refetch();void studies.refetch();}}>重新读取</Button>} /> : <div className="type-create-fields">
+      <Field><FieldLabel htmlFor="type-study-name">研究名称</FieldLabel><Input id="type-study-name" aria-label="研究名称" value={name} maxLength={120} onChange={event=>setName(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();void create();}}} /></Field>
+      <FieldDescription>直埋单回 · 交流 {formatNumber(Number(condition.frequency_hz),0)} Hz · {formatNumber(Number(condition.ambient_temperature_c),1)} °C · 中心埋深 {formatNumber(Number(condition.depth_m),2)} m · 土壤热阻率 {formatNumber(Number(condition.soil_rho_k_m_w),2)} K·m/W</FieldDescription>
+      <Select label="方法参数来源" value={parameterSource} onChange={setParameterSource} options={[{value:'defaults',label:'新填方法参数',group:'参数来源'},...(recent?[{value:'recent',label:`沿用最近研究 · ${recent.definition.title}`,group:'参数来源'}]:[])]} />
+      <Field orientation="horizontal" className="type-check-label"><Checkbox id="type-study-buried-ack" aria-label="已核对直埋模板条件" checked={ack} onCheckedChange={checked=>setAck(checked===true)} /><FieldLabel htmlFor="type-study-buried-ack">已核对直埋模板条件；进入研究后可修改</FieldLabel></Field>
+    </div>}
   </Dialog>;
 }

@@ -45,7 +45,7 @@ export function ShortCircuitCurve({ artifact, rows, onSelect, onConfigure }: { a
   const maximum = Math.max(...values);
   const active = point === '' ? -1 : Number(point);
   return <section className="type-curve" aria-label="短路电流持续时间曲线">
-    <div className="type-result-toolbar"><Select label="曲线组件" value={selected} options={components.map(value => ({ value, label: componentLabel(value) }))} onChange={value => { setChosen(value); setPoint(''); }} /><Select label="采样时间" value={point || undefined} placeholder="选择采样点" options={times.map((time, index) => ({ value: String(index), label: significantNumber(time,3) + ' s' }))} onChange={setPoint} /></div>
+    <div className="type-result-toolbar"><Select label="曲线组件" value={selected} options={components.map(value => ({ value, label: componentLabel(value), group: '曲线组件' }))} onChange={value => { setChosen(value); setPoint(''); }} /><Select label="采样时间" value={point || undefined} placeholder="选择采样点" options={times.map((time, index) => ({ value: String(index), label: significantNumber(time,3) + ' s', group: '采样时间' }))} onChange={setPoint} /></div>
     <CurveDiagram times={times} maximum={maximum} series={displayed} active={active} />
     <div className="type-curve-readout">{displayed.map(item => { const row = rows.find(row => row.id === item.row_id)!; return <Button variant="secondary" size="compact" key={row.id} onClick={() => onSelect(row)}>{item.model === 'adiabatic' ? '绝热' : '非绝热'}{active >= 0 ? ' · ' + analysisValue({ value: array(item.values_a, '曲线电流')[active], unit: 'A' }) : ''}</Button>; })}<span>全部采样点来自保存的插件工件</span></div>
   </section>;

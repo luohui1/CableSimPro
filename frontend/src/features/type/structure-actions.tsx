@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { NumberField } from '@/components/ui/number-field';
 import { Select } from '@/components/ui/select';
+import { FieldError } from '@/components/ui/field';
 import { Tooltip } from '@/components/ui/tooltip';
 import { cableShape, layerNames } from '@/features/drawing/cable-geometry';
 import type { CableType, LayerTarget } from '@/features/drawing/types';
@@ -97,19 +98,19 @@ export function StructureActions({ cable, selected, onSelect }: { cable: CableTy
     title={mode === 'core' ? '添加线芯' : '添加结构层'} description={mode === 'core' ? '复制所选芯的设计构造；实测值不复制。填写新芯的圆心坐标。' : '新层插入所选层之前；未选层时插入外护套之前。构造参数可在属性栏补齐。'}
     actions={<Button variant="primary" onClick={commit} disabled={disabled}>添加到草稿</Button>}>
     <div className="type-create-fields">{mode === 'core' ? <>
-      <Select label="模板线芯" value={source} options={cable.cores.map((core, index) => ({ value: core.id, label: `芯 ${index + 1}` }))} onChange={setSource} />
+      <Select label="模板线芯" value={source} options={cable.cores.map((core, index) => ({ value: core.id, label: `芯 ${index + 1}`, group: '现有线芯' }))} onChange={setSource} />
       <NumberField label="新芯位置 x" value={x} unit="mm" precision={3} required onCommit={setX} />
       <NumberField label="新芯位置 z" value={z} unit="mm" precision={3} required onCommit={setZ} />
     </> : <>
-      <Select label="所属位置" value={scope} options={[{ value: 'common', label: '共同层' }, ...cable.cores.map((core, index) => ({ value: core.id, label: `芯 ${index + 1}` }))]} onChange={value => { setScope(value); setRole(''); }} />
+      <Select label="所属位置" value={scope} options={[{ value: 'common', label: '共同层', group: '所属位置' }, ...cable.cores.map((core, index) => ({ value: core.id, label: `芯 ${index + 1}`, group: '所属位置' }))]} onChange={value => { setScope(value); setRole(''); }} />
       <Select label="结构层" value={role} options={(scope === 'common' ? [...(cable.cores.length === 1 ? coreRoles : []), ...commonRoles] : coreRoles)
-        .filter((value, index, array) => array.indexOf(value) === index).map(value => ({ value, label: layerNames[value], disabled: layers.some(layer => layer.role === value) }))} onChange={setRole} />
-      <Select label="新层材料" value={material} options={state.document!.materials.filter(value => !['soil', 'backfill', 'duct', 'concrete', 'fluid'].includes(value.category)).map(value => ({ value: value.id, label: materialLabel(value.label) }))} onChange={setMaterial} />
+        .filter((value, index, array) => array.indexOf(value) === index).map(value => ({ value, label: layerNames[value], disabled: layers.some(layer => layer.role === value), group: '结构层角色' }))} onChange={setRole} />
+      <Select label="新层材料" value={material} options={state.document!.materials.filter(value => !['soil', 'backfill', 'duct', 'concrete', 'fluid'].includes(value.category)).map(value => ({ value: value.id, label: materialLabel(value.label), group: '设计材料' }))} onChange={setMaterial} />
       <NumberField label="新层厚度" value={thickness} unit="mm" precision={3} required min={0} minExclusive onCommit={setThickness} />
-      <Select label="新层构造" value={form} options={[['unspecified', '未给定'], ['smooth', '挤包或连续层'], ['tape', '带层'], ['wires', '丝层']].map(([value, label]) => ({ value, label }))} onChange={setForm} />
-    </>}{error && <p role="alert" className="type-error">{error}</p>}</div>
+      <Select label="新层构造" value={form} options={[['unspecified', '未给定'], ['smooth', '挤包或连续层'], ['tape', '带层'], ['wires', '丝层']].map(([value, label]) => ({ value, label, group: '层构造' }))} onChange={setForm} />
+    </>}{error && <FieldError className="type-error">{error}</FieldError>}</div>
   </Dialog><Dialog open={removing} onOpenChange={setRemoving} title="删除结构层" description={`删除 ${selectedName}。本次修改可撤销；保存后需重新计算受影响的结果。`}
     actions={<Button variant="primary" disabled={!!deleteReason} onClick={remove}>删除</Button>}>
-    {error && <p role="alert" className="type-error">{error}</p>}
+    {error && <FieldError className="type-error">{error}</FieldError>}
   </Dialog></>;
 }

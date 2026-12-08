@@ -3,6 +3,8 @@ import { NumberField } from '@/components/ui/number-field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select } from '@/components/ui/select';
+import { Disclosure } from '@/components/ui/disclosure';
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { at, displayed, fieldSource, pointer, type NumericInput } from '@/lib/domain-fields';
 import { sourceKind } from '@/lib/selection-view';
 import type { LayerRow } from './layers';
@@ -25,27 +27,29 @@ export function StructureSourceInput({ cableId }: { cableId: string }) {
   if (!cable) return null;
   const root = pointer('cable_types', cable.id), source = fieldSource(state.document!, root);
   const locked = state.locked(root), disabled = state.busy || locked;
-  return <details className="type-structure-source type-property-detail">
-    <summary>型号结构来源</summary>
+  const fieldPath = pointer('provenance', root);
+  return <Disclosure forceMount className="type-structure-source type-property-detail" title="型号结构来源">
     <div className="type-property-fields">
-      <label data-field-path={pointer('provenance', root)}>结构依据与出处
-        <Textarea aria-label="型号结构来源" value={text(source.reference)} disabled={disabled} rows={5}
+      <Field data-field-path={fieldPath}>
+        <FieldLabel htmlFor={`structure-source-${cable.id}`}>结构依据与出处</FieldLabel>
+        <Textarea id={`structure-source-${cable.id}`} aria-label="型号结构来源" value={text(source.reference)} disabled={disabled} rows={5}
           onChange={event => state.edit(root, cable, { ...source, kind: 'user', reference: event.target.value, reviewed: false })} />
-      </label>
-      <p className="muted">填写真实结构图、设计或试验资料的文件名、版本和页码，说明尺寸、成缆绞距、屏蔽电阻与铠装绕包的依据。没有资料时保留空白。</p>
-      <p className="muted">此项是型号整体依据；各字段已有来源分别保留。录入后仍待人工核对。</p>
-      {disabled && <p className="muted">{state.busy ? '正在保存或恢复修改，请完成后编辑来源。' : '此型号或结构已锁定，请在可编辑的独立方案中维护来源。'}</p>}
+        <FieldDescription>填写真实结构图、设计或试验资料的文件名、版本和页码，说明尺寸、成缆绞距、屏蔽电阻与铠装绕包的依据。没有资料时保留空白。</FieldDescription>
+        <FieldDescription>此项是型号整体依据；各字段已有来源分别保留。录入后仍待人工核对。</FieldDescription>
+        {disabled && <FieldDescription>{state.busy ? '正在保存或恢复修改，请完成后编辑来源。' : '此型号或结构已锁定，请在可编辑的独立方案中维护来源。'}</FieldDescription>}
+      </Field>
     </div>
-  </details>;
+  </Disclosure>;
 }
 export function StructurePropertyInputs({ row }: { row: LayerRow }) {
   const state = useTypeWorkspace(), root = row.path.slice(0, row.path.lastIndexOf('/'));
   const conductor = row.target.role === 'conductor', form = text(at(state.document, root + '/form'));
   const field = (key: string, label: string, unit: string, scale = 1, precision = 3, required = false, min = 0): NumericInput => ({ path: root + '/' + key, label, unit, scale, precision, required, min, minExclusive: min === 0 });
+  const formGroupLabel = conductor ? '导体构造' : '层构造';
   return <>
-    <details className="type-property-detail"><summary>构造与用料</summary><div className="type-property-fields">
-      <Select label={conductor ? '导体构造' : '层构造'} value={form || 'unspecified'} disabled={state.busy || state.locked(root + '/form')}
-        options={(conductor ? [['unspecified', '未给定'], ['solid_round', '实心圆形'], ['stranded_round', '圆绞合'], ['stranded_round_compacted', '紧压圆形'], ['segmental', '分割导体'], ['sectoral', '扇形'], ['hollow', '中空圆形']] : [['unspecified', '未给定'], ['smooth', '平滑层'], ['wires', '丝层'], ['tape', '带层'], ['corrugated', '波纹层']]).map(([value, label]) => ({ value, label }))}
+    <Disclosure forceMount className="type-property-detail" title="构造与用料"><div className="type-property-fields">
+      <Select label={formGroupLabel} value={form || 'unspecified'} disabled={state.busy || state.locked(root + '/form')}
+        options={(conductor ? [['unspecified', '未给定'], ['solid_round', '实心圆形'], ['stranded_round', '圆绞合'], ['stranded_round_compacted', '紧压圆形'], ['segmental', '分割导体'], ['sectoral', '扇形'], ['hollow', '中空圆形']] : [['unspecified', '未给定'], ['smooth', '平滑层'], ['wires', '丝层'], ['tape', '带层'], ['corrugated', '波纹层']]).map(([value, label]) => ({ value, label, group: formGroupLabel }))}
         onChange={value => { state.edit(root + '/form', value); if (conductor && value !== 'sectoral') { state.edit(root + '/sector_angle_deg', null); state.edit(root + '/sector_rotation_deg', null); } if (!conductor && value !== 'tape') state.edit(root + '/padding_thickness', null); }} />
       {conductor && <><Numeric spec={field('nominal_area', '标称截面', 'mm²', 1e6, 1, true)} /><Numeric spec={field('r20', '20 °C 导体电阻', 'Ω/km', 1000, 5)} /></>}
       {['stranded_round', 'wires'].includes(form) && <><Numeric integer spec={field('wire_count', '单丝根数', '根', 1, 0, true, 1)} /><Numeric spec={field('wire_diameter', '单丝直径', 'mm', 1000, 3, true)} /><Numeric spec={field('lay_length', '绞距', 'mm', 1000, 2, true)} /></>}
@@ -53,7 +57,7 @@ export function StructurePropertyInputs({ row }: { row: LayerRow }) {
       {conductor && form === 'sectoral' && <><Numeric spec={{ ...field('sector_angle_deg', '扇形夹角', '°', 1, 1, true), max: 180 }} />
         <Numeric spec={{ ...field('sector_rotation_deg', '扇形朝向', '°', 1, 1, true, -360), max: 360 }} /></>}
       {!conductor && form === 'tape' && <><Select path={root + '/tape_application'} label="绕包方式" value={text(at(state.document, root + '/tape_application')) || 'unspecified'}
-        disabled={state.busy || state.locked(root + '/tape_application')} options={[{ value: 'unspecified', label: '未给定' }, { value: 'helical_overlap', label: '单带搭盖绕包' }, { value: 'two_tape_gap', label: '双带间隙绕包' }, { value: 'longitudinal', label: '纵包' }]}
+        disabled={state.busy || state.locked(root + '/tape_application')} options={[{ value: 'unspecified', label: '未给定', group: '绕包方式' }, { value: 'helical_overlap', label: '单带搭盖绕包', group: '绕包方式' }, { value: 'two_tape_gap', label: '双带间隙绕包', group: '绕包方式' }, { value: 'longitudinal', label: '纵包', group: '绕包方式' }]}
         onChange={value => state.edit(root + '/tape_application', value === 'unspecified' ? null : value)} />
         <Numeric spec={field('nominal_tape_thickness', '单带标称厚度', 'mm', 1000, 3, ['armour', 'metallic_screen'].includes(row.target.role))} />
         <Numeric integer spec={field('tape_count', '带材层数', '层', 1, 0, true, 1)} /><Numeric spec={field('tape_width', '带宽', 'mm', 1000, 2, true)} />
@@ -68,15 +72,18 @@ export function StructurePropertyInputs({ row }: { row: LayerRow }) {
       {conductor && row.target.scope === 'core' && <>{['x', 'z'].map(axis => <Numeric key={axis} spec={{
         path: root.slice(0, root.lastIndexOf('/')) + '/' + axis,
         label: `芯位置 ${axis}`, unit: 'mm', scale: 1000, precision: 3, required: true }} />)}</>}
-    </div></details>
-    <details className="type-property-detail"><summary>材料参数</summary><div className="type-property-fields">
-      <label>材料名称<Input aria-label="材料名称" value={row.material.label} disabled={state.readOnly || state.busy || state.locked(pointer('materials', row.material.id, 'label'))}
-        onChange={event => { if (event.target.value.trim()) state.edit(pointer('materials', row.material.id, 'label'), event.target.value); }} /></label>
-      <Select label="材料标准类别" value={text(at(state.document, pointer('materials', row.material.id, 'standard_kind'))) || 'unspecified'}
+    </div></Disclosure>
+    <Disclosure forceMount className="type-property-detail" title="材料参数"><div className="type-property-fields">
+      <Field data-field-path={pointer('materials', row.material.id, 'label')}>
+        <FieldLabel htmlFor={`material-label-${row.material.id}`}>材料名称</FieldLabel>
+        <Input id={`material-label-${row.material.id}`} aria-label="材料名称" value={row.material.label} disabled={state.readOnly || state.busy || state.locked(pointer('materials', row.material.id, 'label'))}
+          onChange={event => { if (event.target.value.trim()) state.edit(pointer('materials', row.material.id, 'label'), event.target.value); }} />
+      </Field>
+      <Select path={pointer('materials', row.material.id, 'standard_kind')} label="材料标准类别" value={text(at(state.document, pointer('materials', row.material.id, 'standard_kind'))) || 'unspecified'}
         disabled={state.busy || state.locked(pointer('materials', row.material.id, 'standard_kind'))}
-        options={[['unspecified', '未给定'], ['copper_bare', '裸铜'], ['copper_coated', '镀层铜'], ['aluminium', '铝'], ['aluminium_alloy', '铝合金'], ['steel_galvanized', '镀锌钢'], ['steel_stainless_nonmagnetic', '非磁性不锈钢'], ['lead', '铅'], ['XLPE', '交联聚乙烯'], ['PVC', '聚氯乙烯'], ['EPR', '乙丙橡胶'], ['HEPR', '硬乙丙橡胶'], ['other', '其他']].map(([value, label]) => ({ value, label }))}
+        options={[['unspecified', '未给定'], ['copper_bare', '裸铜'], ['copper_coated', '镀层铜'], ['aluminium', '铝'], ['aluminium_alloy', '铝合金'], ['steel_galvanized', '镀锌钢'], ['steel_stainless_nonmagnetic', '非磁性不锈钢'], ['lead', '铅'], ['XLPE', '交联聚乙烯'], ['PVC', '聚氯乙烯'], ['EPR', '乙丙橡胶'], ['HEPR', '硬乙丙橡胶'], ['other', '其他']].map(([value, label]) => ({ value, label, group: '标准材料类别' }))}
         onChange={value => state.edit(pointer('materials', row.material.id, 'standard_kind'), value === 'unspecified' ? null : value)} />
       <DensityInput materialId={row.material.id} />
-    </div></details>
+    </div></Disclosure>
   </>;
 }

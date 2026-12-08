@@ -4,9 +4,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, array, message, numeric, optionalRecord, record, responseData, text } from '@/api/client';
 import type { components } from '@/api/generated/schema';
 import { DataTable } from '@/components/data-table';
+import { StageHeader } from '@/components/stage-header';
 import { InlineEmpty, ErrorState, LoadingState, StaleBanner } from '@/components/states';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Disclosure } from '@/components/ui/disclosure';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Dialog } from '@/components/ui/dialog';
 import { Select } from '@/components/ui/select';
@@ -70,16 +74,23 @@ export function TypeRequirements({ tab }: { tab: string }) {
   const loadingTitle = approve.isPending ? '正在保存批准记录' : running ? '正在查询依据并更新要求目录' : evidence.isPending ? '读取保存运行 · 1/2' : '读取要求目录 · 2/2';
   const definition = () => standardDefinition(state.workspace!.id, state.document!.name, state.document!.cable_types[0].id, current ? runId : undefined);
   return <div className="type-page" data-type-page="requirements-results" data-type-state={bodyState}>
+    <StageHeader
+      className="type-stage-header"
+      step="步骤 2 / 8 · 要求"
+      title="要求与标准"
+      description="声明执行标准固定版本，核对产品条款出处并由人工逐条批准适用要求。"
+      nextStep={{ label: '下一步：标准核对', onClick: () => navigation.navigate(typePath(state.workspace!.id, 'standard-check', 'results', navigation.location.theme)) }}
+    />
     <div className="type-result-toolbar">{saved && <Button size="compact" disabled={!current || !selected.size || !!parseError || !!ledger.error || ledger.isPending || running} loading={approve.isPending} onClick={() => { setReviewer(''); setAck(false); request.current = null; approve.reset(); setOpen(true); }}>批准所选要求</Button>}
       <BasisInputRepair onResolved={setCurrentBasis} />
       {saved&&<EngineeringInputEntry checks={array(saved.artifact.rows).map(result=>({result}))}/>}
       <CommandAction><TypeRunControl channel="standard-check" label={saved ? '更新要求目录' : '生成要求目录'} primary={!saved} definition={definition} onBusy={setRunning} /></CommandAction>
-      {saved && tab === 'list' && <Select label="批准状态" value={filter} onChange={setFilter} options={[{ value: 'all', label: '全部要求' }, ...Object.entries(states).map(([value, item]) => ({ value, label: item.label }))]} />}
+      {saved && tab === 'list' && <Select label="批准状态" value={filter} onChange={setFilter} options={[{ value: 'all', label: '全部要求', group: '批准状态' }, ...Object.entries(states).map(([value, item]) => ({ value, label: item.label, group: '批准状态' }))]} />}
     </div>
     {tab === 'standards' && <><ResourceBindings role="standard" /><DeclaredStandardReferences /></>}
     {bodyState === 'loading' ? <LoadingState title={loadingTitle} /> : bodyState === 'error' ? <ErrorState title="要求目录不可用" description={parseError || message(evidence.error || ledger.error)} action={<Button onClick={() => void Promise.all([evidence.refetch(), runId ? ledger.refetch() : Promise.resolve()])}>重新读取</Button>} /> : !saved ? <InlineEmpty title={tab==='standards'?'尚无标准核对记录；请先核对已声明标准。':'尚无要求目录；使用命令栏生成要求，再核对来源。'} action={tab==='standards' && <Button variant="ghost" size="compact" onClick={() => navigation.navigate(typePath(state.workspace!.id, 'standard-check', 'results', navigation.location.theme))}>去标准核对</Button>} /> : <>
       {!current && <StaleBanner description="当前显示历史要求；重新核对后才能批准。" />}
-      {currentBasis?.workspace_revision===state.workspace?.revision&&!current&&<p role="status">当前输入依据已重新查询 · 使用“更新要求目录”保存新判定，审批仍需人工确认。</p>}
+      {currentBasis?.workspace_revision===state.workspace?.revision&&!current&&<Alert role="status" className="type-notice-alert"><AlertDescription>当前输入依据已重新查询 · 使用“更新要求目录”保存新判定，审批仍需人工确认。</AlertDescription></Alert>}
       <div className="type-result-summary"><strong>{rows.length} 项要求</strong><span>{numeric(ledger.data?.approved_count) || 0} 项已批准</span><span>{selected.size} 项已选</span></div>
       {tab === 'standards' ? <DataTable label="执行标准" showGroups={false} rowLabel={row => text(row.name)} groups={[{ id: 'standards', label: '标准', rows: standards }]} columns={[{ id: 'name', label: '标准及版本', render: row => text(row.name) }, { id: 'clauses', label: '覆盖条款', wrap: true, render: row => [...row.clauses as Set<string>].join('；') }, { id: 'source', label: '依据', render: row => row.verified ? '依据已核验' : (row.missingFields as Set<string>).size ? '缺字段：'+[...row.missingFields as Set<string>].join('、') : optionalRecord(state.document?.provenance?.['/execution_standards']).reviewed!==true ? '缺字段：执行标准版本' : '部分条目本库暂未收录' }, { id: 'resource', label: '资源版本', render: row => <StandardResourceCell reference={row.resource_reference} /> }]} /> : !visible.length?<InlineEmpty title={tab==='pending'?'没有待批准的要求。':'没有匹配的要求；请调整筛选。'} />:<DataTable label="要求清单" selectedId={picked} onSelect={choose} rowLabel={row => text(optionalRecord(row.definition).title)} showGroups={false} groups={[{ id: 'requirements', label: '要求', rows: visible }]} columns={[
         { id: 'select', label: '选择', render: row => <Checkbox aria-label={'选择' + text(optionalRecord(row.definition).title)} checked={selected.has(text(row.row_id))} disabled={!eligible(row) || approve.isPending} onCheckedChange={checked => { setSelected(previous => { const next = new Set(previous); if (checked===true) next.add(text(row.row_id)); else next.delete(text(row.row_id)); return next; }); request.current = null; }} /> },
@@ -87,10 +98,10 @@ export function TypeRequirements({ tab }: { tab: string }) {
         { id: 'limit', label: '要求值', numeric: true, render: row => { const definition = optionalRecord(row.definition), value = numeric(definition.limit),unit=text(definition.unit); if(value===null)return text(definition.rule_requirement)||'未定义';const shown=formatNumber(value,unit==='Ω/km'?4:unit==='mm'?2:3);return (unit==='mm'?shown.replace(/(\.\d*?[1-9])0+$|\.0+$/g,'$1'):shown)+(unit==='1'?'':' '+unit); } },
         { id: 'state', label: '批准状态', render: row => <StatusMark {...states[text(row.state)]} label={Array.isArray(row.basis_missing_fields)&&row.basis_missing_fields.length?'待补数据':states[text(row.state)].label} /> },
       ]} />}
-      {Array.isArray(saved.artifact.not_applicable) && saved.artifact.not_applicable.length > 0 && <details><summary>不适用条款</summary>{array(saved.artifact.not_applicable).map((value, index) => { const row = optionalRecord(value); return <p key={index}>{text(row.title)}：{text(row.reason)}</p>; })}</details>}
+      {Array.isArray(saved.artifact.not_applicable) && saved.artifact.not_applicable.length > 0 && <Disclosure title="不适用条款">{array(saved.artifact.not_applicable).map((value, index) => { const row = optionalRecord(value); return <FieldDescription key={index}>{text(row.title)}：{text(row.reason)}</FieldDescription>; })}</Disclosure>}
     </>}
     <Dialog open={open} onOpenChange={value => { if (!approve.isPending) setOpen(value); }} title="批准所选要求" description="确认来源与判定绑定；此操作不批准计算结果或发布型号。" initialFocus="form" actions={<Button variant="primary" disabled={!current || !ack || !reviewer.trim() || !selected.size} loading={approve.isPending} onClick={() => approve.mutate()}>批准所选要求</Button>}>
-      <div className="type-create-fields"><label className="type-form-label">审批人<Input className="type-name-input" value={reviewer} disabled={approve.isPending} maxLength={120} onChange={event => { setReviewer(event.target.value); request.current = null; }} /></label><label className="type-check-label"><Checkbox aria-label="本人已核对所选要求的来源和判定绑定" checked={ack} disabled={!current || approve.isPending} onCheckedChange={checked => setAck(checked===true)} /> 本人已核对所选要求的来源和判定绑定</label></div>{approve.error && <p className="field-error" role="alert">{message(approve.error)}</p>}
+      <div className="type-create-fields"><Field><FieldLabel htmlFor="req-reviewer-input">审批人</FieldLabel><Input id="req-reviewer-input" aria-label="审批人" className="type-name-input" value={reviewer} disabled={approve.isPending} maxLength={120} onChange={event => { setReviewer(event.target.value); request.current = null; }} /></Field><Field orientation="horizontal" className="type-check-label"><Checkbox id="req-approve-ack" aria-label="本人已核对所选要求的来源和判定绑定" checked={ack} disabled={!current || approve.isPending} onCheckedChange={checked => setAck(checked===true)} /><FieldLabel htmlFor="req-approve-ack">本人已核对所选要求的来源和判定绑定</FieldLabel></Field></div>{approve.error && <FieldError className="field-error">{message(approve.error)}</FieldError>}
     </Dialog>
   </div>;
 }

@@ -196,8 +196,8 @@ export function CreateTypeDialog({ open, onClose, initialModelId }: { open: bool
                 onChange={value => { setVoltage(value); changed(); }}
                 options={(optionalRecord(schema.voltage).enum as string[] || []).map(value => {
                   const upperV = Number(value.split('/')[1] || 0);
-                  const group = upperV <= 3000 ? '低压（≤ 3 kV）' : upperV <= 35000 ? '中压（6–35 kV）' : '高压（≥ 66 kV）';
-                  return { value, group, label: value.split('/').map(v => nominalNumber(Number(v) / 1000)).join('/') + ' kV' };
+                  const voltageGroup = upperV <= 3000 ? '低压（≤ 3 kV）' : upperV <= 35000 ? '中压（6–35 kV）' : '高压（≥ 66 kV）';
+                  return { value, group: voltageGroup, label: value.split('/').map(v => nominalNumber(Number(v) / 1000)).join('/') + ' kV' };
                 })}
               />
               <Select label="导体材料" value={material} disabled={busy} onChange={value => { setMaterial(value); changed(); }} options={[{ value: 'copper_bare', label: '铜', group: '标准导体金属' }, { value: 'aluminium', label: '铝', group: '标准导体金属' }]} />

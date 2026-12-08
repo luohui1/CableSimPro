@@ -7,6 +7,8 @@ import { StatusMark } from '@/components/status-mark';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Select } from '@/components/ui/select';
+import { Disclosure } from '@/components/ui/disclosure';
+import { FieldError } from '@/components/ui/field';
 import { InlineEmpty, LoadingState, ErrorState, StaleBanner } from '@/components/states';
 import { formatNumber } from '@/lib/format';
 import { useTypeWorkspace } from './provider';
@@ -69,7 +71,7 @@ export function MaterialComparison() {
   if (!material) return <InlineEmpty title="尚无已绑定材料；先选择已发布的材料版本。" action={<ResourceBindings />} />;
   return <div className="type-material-comparison" data-material-state={query.data?.historical ? 'historical' : 'success'}>
     {query.data?.historical && <StaleBanner description="历史型号物性与固定资源版本；保持只读。" />}
-    <div className="type-result-toolbar"><Select label="核对材料" value={material.id} options={query.data!.materials.map(m => ({ value: m.id, label: m.name }))} disabled={mutation.isPending} onChange={id => { setSelected(id); setChosen(null); mutation.reset(); }} />
+    <div className="type-result-toolbar"><Select label="核对材料" value={material.id} options={query.data!.materials.map(m => ({ value: m.id, label: m.name, group: '设计材料' }))} disabled={mutation.isPending} onChange={id => { setSelected(id); setChosen(null); mutation.reset(); }} />
       <ObjectLink card={{ kind: 'asset', id: material.resource.resource_id, name: material.resource.name, version: material.resource.version, subtype: 'material', status: { code: 'published', label: '已发布' } }}>{material.resource.name} · {material.resource.version}</ObjectLink>
     </div>
     {material.reason ? <InlineEmpty title={material.reason} action={<ResourceBindings materialId={material.id} />} /> : <DataTable label="材料物性核对" rowLabel={row => row.label} showGroups={false} groups={[{ id: 'properties', label: '物性', rows: material.rows }]} columns={[
@@ -77,7 +79,7 @@ export function MaterialComparison() {
       { id: 'actual', label: '型号值', numeric: true, render: row => <>{displayValue(row.actual, row.unit)}<Button variant="ghost" size="compact" onClick={() => setSources({ title: row.label + ' · 型号出处', notes: [sourceNote(row.design_source)] })}>出处</Button></> },
       { id: 'reference', label: '参考值', numeric: true, render: row => <>{displayValue(row.reference?.value, row.unit)}{(row.reference || row.reference_candidates.length > 0) && <Button variant="ghost" size="compact" aria-label="出处与条件" onClick={() => setSources({ title: row.label + ' · 资源出处与条件', notes: (row.reference ? [row.reference] : row.reference_candidates).map(r => value(r.value, r.unit) + ' · ' + citation(r)) })}>出处</Button>}</> },
       { id: 'difference', label: '差值 / %', numeric: true, render: row => <span title="百分比以资源参考值为分母">{row.delta === null ? '—' : <>{displayValue(row.delta, row.unit, true)}<br />{row.percent === null ? '百分比不适用' : (row.percent > 0 ? '+' : '') + percentage(row.percent)}</>}</span> },
-      { id: 'status', label: '核对', render: row => <span title={row.reason || '型号与资源在相同物性、单位及适用条件下核对。'}><StatusMark kind={row.status === 'same' ? 'current' : row.status === 'different' ? 'draft' : 'unknown'} label={names[row.status] || '未覆盖'} />{row.reason && <details><summary>原因</summary><span>{row.reason}</span></details>}</span> },
+      { id: 'status', label: '核对', render: row => <span title={row.reason || '型号与资源在相同物性、单位及适用条件下核对。'}><StatusMark kind={row.status === 'same' ? 'current' : row.status === 'different' ? 'draft' : 'unknown'} label={names[row.status] || '未覆盖'} />{row.reason && <Disclosure title="原因"><span>{row.reason}</span></Disclosure>}</span> },
       { id: 'adopt', label: '操作', render: row => row.adoptable && !state.readOnly ? <Button variant="ghost" size="compact" disabled={state.dirty || state.busy || state.locked(row.path)} onClick={() => { mutation.reset(); setChosen(row); }}>采用资源值</Button> : '—' },
     ]} />}
     <Dialog open={!!sources} onOpenChange={open => { if (!open) setSources(null); }} title={sources?.title || '物性出处'} description={material.name + ' · 固定资源 ' + material.resource.version}>
@@ -86,7 +88,7 @@ export function MaterialComparison() {
     <Dialog open={!!chosen} onOpenChange={open => { if (!open && !mutation.isPending) setChosen(null); }} title="采用固定资源参考值" description="生成新的型号输入修订，保存资源出处；原修订保留，受影响的结果需重算。"
       actions={<Button variant="primary" loading={mutation.isPending} disabled={!chosen || state.dirty || mutation.isPending} onClick={() => chosen && mutation.mutate(chosen)}>确认采用</Button>}>
       {chosen && <div className="type-create-fields"><span>{material.name} · {chosen.label}：{value(chosen.actual, chosen.unit)} → {value(chosen.reference?.value, chosen.unit)}</span><span>{chosen.reference && citation(chosen.reference)}</span></div>}
-      {mutation.error && <p className="field-error" role="alert">{message(mutation.error)}</p>}
+      {mutation.error && <FieldError className="field-error">{message(mutation.error)}</FieldError>}
     </Dialog>
   </div>;
 }

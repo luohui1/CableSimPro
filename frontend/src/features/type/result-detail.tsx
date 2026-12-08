@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { numeric, text } from '@/api/client';
 import { engineeringQuantity, formatNumber, significantNumber } from '@/lib/format';
 import { displayName } from '@/lib/display-names';
+import { TraceDisclosure } from '@/components/trace-disclosure';
 
 /** Display only saved evidence. This does not evaluate or change a formula. */
 export function resultCitation(row: Record<string, unknown>) {
@@ -30,5 +31,5 @@ export function formulaInput(key: string, value: unknown) {
 }
 
 export function ResultTrace({ items }: { items: { label: string; value: ReactNode }[] }) {
-  return <details className="type-result-trace"><summary>追溯</summary><dl>{items.map(item => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl></details>;
+  return <TraceDisclosure className="type-result-trace" title="追溯" rows={items} />;
 }

@@ -14,6 +14,7 @@ import { KeyedMapEditor, NumberListEditor, ParameterSource, RowsEditor, TupleLis
 import { RangeField, isRangeField } from './ui/range-field';
 import { Select } from './ui/select';
 import { Disclosure } from './ui/disclosure';
+import { FieldError } from './ui/field';
 import {
   clearParameterDrafts,
   declaredParameterDefaults,
@@ -210,14 +211,14 @@ export function BuzzformContractFields(props: Props) {
     };
     return <div key={entry.name} className="parameter-structured" data-field-path={entry.path}>
       <span className="parameter-structured-label" title={text(entry.source.description) || undefined}>{entry.ownLabel}</span>
-      {entry.structure === 'object' ? <><Select label={`${entry.ownLabel} · 配置`} value={props.value===null ? 'none' : props.value===undefined ? 'unset' : 'set'} disabled={readOnly} error={fieldErrors[entry.path]} options={[{value:'unset',label:entry.required ? '请选择' : '未单独设置'},...(nullableParameter(entry.source) ? [{value:'none',label:'明确不指定'}] : []),{value:'set',label:'逐项配置'}]} onChange={value=>replaceObject(value==='set' ? declaredParameterDefaults(entry.source,root) : value==='none' ? null : undefined)} />{props.value && typeof props.value==='object' ? renderObject(entry.source,optionalRecord(props.value),entry.path) : null}</>
+      {entry.structure === 'object' ? <><Select label={`${entry.ownLabel} · 配置`} value={props.value===null ? 'none' : props.value===undefined ? 'unset' : 'set'} disabled={readOnly} error={fieldErrors[entry.path]} options={[{value:'unset',label:entry.required ? '请选择' : '未单独设置',group:entry.ownLabel},...(nullableParameter(entry.source) ? [{value:'none',label:'明确不指定',group:entry.ownLabel}] : []),{value:'set',label:'逐项配置',group:entry.ownLabel}]} onChange={value=>replaceObject(value==='set' ? declaredParameterDefaults(entry.source,root) : value==='none' ? null : undefined)} />{props.value && typeof props.value==='object' ? renderObject(entry.source,optionalRecord(props.value),entry.path) : null}</>
         : entry.structure==='source' ? <ParameterSource {...props} error={fieldErrors[entry.path]} onChange={value=>onChange(entry.path,value)} />
         : entry.structure === 'range' ? <RangeField {...props} module={module} path={entry.path} draftFields={draftFields} onDraftChange={onDraftChange} onChange={value => onChange(entry.path, value)} />
         : entry.structure === 'list' ? <NumberListEditor {...props} path={entry.path} onChange={value => onChange(entry.path, value)} />
           : entry.structure === 'rows' ? <RowsEditor {...props} path={entry.path} renderObject={renderObject} onChange={changeRows} />
             : entry.structure==='tuples' ? <TupleListEditor {...props} path={entry.path} onChange={value=>onChange(entry.path,value)} />
             : <KeyedMapEditor {...props} path={entry.path} keys={entry.keys || []} renderObject={renderObject} onChange={changeMap} />}
-      {fieldErrors[entry.path] && entry.structure!=='source' && entry.structure!=='object' && <p className="field-error" role="alert">{fieldErrors[entry.path]}</p>}
+      {fieldErrors[entry.path] && entry.structure!=='source' && entry.structure!=='object' && <FieldError className="field-error">{fieldErrors[entry.path]}</FieldError>}
     </div>;
   };
   const groupBody = ({ entries: items, extras }: { group: string; entries: Entry[]; extras: ExtraParameterControl[] }) => {
@@ -262,11 +263,16 @@ export function BuzzformContractFields(props: Props) {
   // 按参数所属类别折叠分组（无类别则按必填参数 / 可选参数分组）
   return <div className="buzzform-contract" data-contract-form={module}>
     {renderAccordionGroups(groups, 'basic')}
-    {advanced.length > 0 && (advancedDisclosure
-      ? <Disclosure className="parameter-advanced-disclosure" title="高级参数" meta={advanced.length}>{renderAccordionGroups(advancedGroups, 'advanced')}</Disclosure>
-      : <details className="parameter-advanced">
-        <summary>高级参数 <span>{advanced.length}</span></summary>
+    {advanced.length > 0 && (
+      <Disclosure
+        forceMount
+        defaultOpen={advanced.some(entry => Boolean(fieldErrors[entry.path]))}
+        className={advancedDisclosure ? "parameter-advanced-disclosure" : "parameter-advanced"}
+        title="高级参数"
+        meta={advanced.length}
+      >
         {renderAccordionGroups(advancedGroups, 'advanced')}
-      </details>)}
+      </Disclosure>
+    )}
   </div>;
 }

@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { NumberField } from '@/components/ui/number-field';
 import { Select } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Field, FieldLabel } from '@/components/ui/field';
 import { useTypeWorkspace } from './provider';
 
 /** Density is an explicit design fact. Reference drafts never approve themselves. */
@@ -27,9 +28,15 @@ export function DensityInput({ materialId }: { materialId: string }) {
       }}>写入草稿</Button>}>
       <div className="type-create-fields">
         <NumberField label="材料密度" value={amount} draftText={draftText} onDraftChange={setDraftText} unit="kg/m³" precision={1} min={0} minExclusive max={1000000} required onCommit={setAmount} />
-        <Select label="密度来源类别" value={kind} onChange={setKind} options={[{ value: 'standard', label: '标准参考值' }, { value: 'manufacturer', label: '厂家值' }, { value: 'measurement', label: '实测值' }, { value: 'demo', label: '教学值' }, { value: 'user', label: '工程输入' }]} />
-        <label>密度出处<Input aria-label="密度出处" value={reference} maxLength={4000} onChange={e => setReference(e.target.value)} placeholder="标准版本、条款与页码，或资料版本、页码及适用条件" /></label>
-        <label className="type-confirm"><Checkbox checked={ack} onCheckedChange={v => setAck(v === true)} />已核对密度单位、材料配方与使用条件</label>
+        <Select label="密度来源类别" value={kind} onChange={setKind} options={[{ value: 'standard', label: '标准参考值', group: '来源类别' }, { value: 'manufacturer', label: '厂家值', group: '来源类别' }, { value: 'measurement', label: '实测值', group: '来源类别' }, { value: 'demo', label: '教学值', group: '来源类别' }, { value: 'user', label: '工程输入', group: '来源类别' }]} />
+        <Field>
+          <FieldLabel htmlFor={`density-ref-${materialId}`}>密度出处</FieldLabel>
+          <Input id={`density-ref-${materialId}`} aria-label="密度出处" value={reference} maxLength={4000} onChange={e => setReference(e.target.value)} placeholder="标准版本、条款与页码，或资料版本、页码及适用条件" />
+        </Field>
+        <Field orientation="horizontal" className="type-confirm">
+          <Checkbox id={`density-ack-${materialId}`} checked={ack} onCheckedChange={v => setAck(v === true)} />
+          <FieldLabel htmlFor={`density-ack-${materialId}`}>已核对密度单位、材料配方与使用条件</FieldLabel>
+        </Field>
       </div>
     </Dialog>
   </>;

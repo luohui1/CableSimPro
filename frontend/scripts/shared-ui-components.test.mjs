@@ -22,6 +22,7 @@ const { FilterPillGroup } = await server.ssrLoadModule("/src/components/filter-p
 const { TraceDisclosure } = await server.ssrLoadModule("/src/components/trace-disclosure.tsx");
 const { IecPipelineCard } = await server.ssrLoadModule("/src/components/iec-pipeline-card.tsx");
 const { extractResultBreakdowns } = await server.ssrLoadModule("/src/lib/result-breakdowns.ts");
+const { extractStandardMissingField } = await server.ssrLoadModule("/src/features/type/standard-check.tsx");
 
 test("StageHeader 统一呈现步骤标签、标题、职责说明与下一步出口", () => {
   const html = renderToStaticMarkup(
@@ -161,4 +162,48 @@ test("IecPipelineCard 严格只展示已保存字段：λ1/λ2 无量纲不拼 '
   assert.match(html, /thermal-stack-svg/);
   assert.match(html, /I = 615\.4 A/);
   assert.match(html, /IEC 60287 允许电流公式/);
+});
+
+test("extractStandardMissingField 严格从标准核对工件已保存缺项声明读取“缺：字段名”，已满足或未覆盖项不捏造缺项", () => {
+  assert.equal(
+    extractStandardMissingField({ verdict: "passed", actual: 4.6, limit: 4.5 }, "cable"),
+    null,
+  );
+  assert.equal(
+    extractStandardMissingField({ verdict: "uncovered", reason: "标准未覆盖该结构" }, "cable"),
+    null,
+  );
+
+  const fromBasis = extractStandardMissingField(
+    {
+      verdict: "uncovered",
+      source_status: "input-missing",
+      basis_missing_fields: [{ field: "/armour_material", label: "铠装材料" }],
+    },
+    "cable",
+  );
+  assert.deepEqual(fromBasis, {
+    shortText: "缺：铠装材料",
+    detailText: "待补齐标准依据字段：铠装材料",
+  });
+
+  const fromEngineering = extractStandardMissingField(
+    {
+      verdict: "missing",
+      engineering_inputs: [{ field: "screen_short_circuit_ka", label: "金属屏蔽短路电流" }],
+      reason: "待录入金属屏蔽短路容量与工程依据",
+    },
+    "cable",
+  );
+  assert.equal(fromEngineering?.shortText, "缺：金属屏蔽短路电流");
+  assert.match(fromEngineering?.detailText || "", /金属屏蔽短路容量/);
+
+  const fromMissingInputs = extractStandardMissingField(
+    {
+      verdict: "missing",
+      missing_input_fields: ["/cable_types/cable/cores/core/conductor/r20"],
+    },
+    "cable",
+  );
+  assert.match(fromMissingInputs?.shortText || "", /^缺：/);
 });

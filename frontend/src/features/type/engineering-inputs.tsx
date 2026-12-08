@@ -6,14 +6,15 @@ import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { NumberField } from '@/components/ui/number-field';
 import { Select } from '@/components/ui/select';
+import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { change } from '@/lib/domain-fields';
 import { saveType } from './api';
 import { useTypeWorkspace } from './provider';
 
-type Field = { field: string; label: string; unit: string; type: string; storage: string; scale: number; display_unit: string; min?: number; max?: number; context: string };
-const materialOptions = [{value:'steel_galvanized',label:'镀锌钢'},{value:'steel_stainless_nonmagnetic',label:'非磁性不锈钢'},{value:'aluminium',label:'铝'},{value:'aluminium_alloy',label:'铝合金'},{value:'other',label:'其他（保留缺项）'}];
+type EngineeringFieldSpec = { field: string; label: string; unit: string; type: string; storage: string; scale: number; display_unit: string; min?: number; max?: number; context: string };
+const materialOptions = [{value:'steel_galvanized',label:'镀锌钢',group:'材料类别'},{value:'steel_stainless_nonmagnetic',label:'非磁性不锈钢',group:'材料类别'},{value:'aluminium',label:'铝',group:'材料类别'},{value:'aluminium_alloy',label:'铝合金',group:'材料类别'},{value:'other',label:'其他（保留缺项）',group:'材料类别'}];
 export function EngineeringInputEntry({ checks, label='录入工程输入' }: { checks: Record<string,unknown>[]; label?: string }) {
-  const state=useTypeWorkspace(), fields=new Map<string,Field>();
+  const state=useTypeWorkspace(), fields=new Map<string,EngineeringFieldSpec>();
   for(const check of checks){
     const row=optionalRecord(check.result),target=optionalRecord(row.target),index=state.document?.cable_types[0].cores.findIndex(core=>core.id===target.core_id) ?? -1;
     for(const value of Array.isArray(row.engineering_inputs)?row.engineering_inputs:[]){
@@ -46,11 +47,11 @@ export function EngineeringInputEntry({ checks, label='录入工程输入' }: { 
   return <><Button size="compact" variant="outline" disabled={disabled} onClick={event=>{event.stopPropagation();setValues({});setDrafts({});setReference('');setAck(false);setError('');setOpen(true);}}>{label}</Button>
     <Dialog open={open} onOpenChange={value=>{if(!pending.current)setOpen(value);}} title="录入工程输入" description="仅保存明确声明的输入；屏蔽截面仍需独立短路容量校核，不自动批准。留空项保持缺项。" actions={<Button variant="primary" loading={state.busy} disabled={disabled||!provided.length||!reference.trim()||!ack||Object.values(drafts).some(v=>v!==undefined)} onClick={()=>void save()}>保存工程输入</Button>}>
       <div className="type-measurements">
-        <div className="type-measured-values type-engineering-values">{[...fields.values()].map(field=>{const label=field.context+' · '+field.label;return <div key={field.field} data-engineering-field={field.label}>
-          {field.type==='number'?<NumberField label={label} value={typeof values[field.field]==='number'?values[field.field] as number:null} precision={3} unit={field.display_unit} min={(field.min??0)*field.scale} max={field.max==null?undefined:field.max*field.scale} minExclusive={(field.min??0)>0} draftText={drafts[field.field]} onDraftChange={value=>setDrafts(previous=>({...previous,[field.field]:value}))} onCommit={value=>setValues(previous=>({...previous,[field.field]:value}))}/>:field.type==='text'?<label>{label}<Input aria-label={label} value={text(values[field.field])} maxLength={1000} onChange={event=>setValues(previous=>({...previous,[field.field]:event.target.value}))}/></label>:<Select label={label} value={values[field.field]==null?'':String(values[field.field])} options={[{value:'',label:'尚未声明'},...(field.type==='material'?materialOptions:[{value:'true',label:'是'},{value:'false',label:'否'}])]} onChange={value=>setValues(previous=>({...previous,[field.field]:value===''?null:field.type==='boolean'?value==='true':value}))}/>}</div>;})}</div>
-        <label>工程输入出处<Input aria-label="工程输入出处" value={reference} maxLength={1000} onChange={event=>setReference(event.target.value)}/></label>
-        <label className="type-confirm"><Checkbox checked={ack} onCheckedChange={value=>setAck(value===true)}/>已逐项核对输入、单位与出处；这是工程声明，不代替实测或要求批准</label>
-        {error&&<p className="field-error" role="alert">{error}</p>}
+        <div className="type-measured-values type-engineering-values">{[...fields.values()].map(field=>{const itemLabel=field.context+' · '+field.label;const groupName=field.type==='material'?'材料类别':'选项';return <div key={field.field} data-engineering-field={field.label}>
+          {field.type==='number'?<NumberField label={itemLabel} value={typeof values[field.field]==='number'?values[field.field] as number:null} precision={3} unit={field.display_unit} min={(field.min??0)*field.scale} max={field.max==null?undefined:field.max*field.scale} minExclusive={(field.min??0)>0} draftText={drafts[field.field]} onDraftChange={value=>setDrafts(previous=>({...previous,[field.field]:value}))} onCommit={value=>setValues(previous=>({...previous,[field.field]:value}))}/>:field.type==='text'?<Field><FieldLabel>{itemLabel}</FieldLabel><Input aria-label={itemLabel} value={text(values[field.field])} maxLength={1000} onChange={event=>setValues(previous=>({...previous,[field.field]:event.target.value}))}/></Field>:<Select label={itemLabel} value={values[field.field]==null?'':String(values[field.field])} options={[{value:'',label:'尚未声明',group:groupName},...(field.type==='material'?materialOptions:[{value:'true',label:'是',group:groupName},{value:'false',label:'否',group:groupName}])]} onChange={value=>setValues(previous=>({...previous,[field.field]:value===''?null:field.type==='boolean'?value==='true':value}))}/>}</div>;})}</div>
+        <Field><FieldLabel htmlFor="engineering-input-reference">工程输入出处</FieldLabel><Input id="engineering-input-reference" aria-label="工程输入出处" value={reference} maxLength={1000} onChange={event=>setReference(event.target.value)}/></Field>
+        <Field orientation="horizontal" className="type-confirm"><Checkbox id="engineering-input-ack" checked={ack} onCheckedChange={value=>setAck(value===true)}/><FieldLabel htmlFor="engineering-input-ack">已逐项核对输入、单位与出处；这是工程声明，不代替实测或要求批准</FieldLabel></Field>
+        {error&&<FieldError className="field-error">{error}</FieldError>}
       </div>
     </Dialog></>;
 }
