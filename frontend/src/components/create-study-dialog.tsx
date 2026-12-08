@@ -25,6 +25,7 @@ import { modelArtifacts } from "@/api/model-artifacts";
 import { capabilityInputContracts, inputContractQuery, exactContract } from "@/api/input-contracts";
 import { CreateInquiryDialog } from "./create-inquiry-dialog";
 import { AddStudyDialog } from './add-study-dialog';
+import { CreateStudySection } from './create-study-section';
 import { MethodParameterFields } from './method-parameter-fields';
 import { SolverLocation } from './solver-location';
 import type { SolverCapability } from '@/lib/solver-location';
@@ -46,7 +47,10 @@ export function CreateStudyDialog(props: {
   const workspaces=useQuery({queryKey:['workspaces'],queryFn:async()=>responseData(api.GET('/api/workspaces')),enabled:props.open});
   const projects=(Array.isArray(workspaces.data)?workspaces.data:[]).map(optionalRecord);
   const selected=projects.find(item=>text(item.id)===workspaceId);
-  const picker=<Select label="所属工程" value={workspaceId || 'new-project'} onChange={value=>setWorkspaceId(value==='new-project'?'':value)} options={[{value:'new-project',label:'新建工程'},...projects.map(item=>({value:text(item.id),label:text(item.name)||text(item.title)||text(optionalRecord(item.design).title)||'工程'}))]} />;
+  const picker=<Select label="所属工程" value={workspaceId || 'new-project'} onChange={value=>setWorkspaceId(value==='new-project'?'':value)} searchable side="bottom" avoidCollisions collisionPadding={12} options={[
+    {value:'new-project',label:'新建工程',group:'新建'},
+    ...projects.map(item=>({value:text(item.id),label:text(item.name)||text(item.title)||text(optionalRecord(item.design).title)||'工程',group:'已有工程'})),
+  ]} />;
   if(selected && !props.initialModelId)return <AddStudyDialog {...props} key={workspaceId} workspaceId={workspaceId} projectName={text(selected.name)||text(selected.title)||text(optionalRecord(selected.design).title)||'工程'} workspacePicker={picker} />;
   return task === "selection" ? (
     <CreateInquiryDialog
@@ -94,6 +98,7 @@ function GenericCreateStudyDialog({
   const [modelId, setModelId] = useState(initialModelId || '');
   useEffect(()=>{if(open && initialModelId)setModelId(initialModelId);},[open,initialModelId]);
   const [methodId, setMethodId] = useState("");
+  const [methodSelectOpen, setMethodSelectOpen] = useState(false);
   const [trainedModelId, setTrainedModelId] = useState("");
   const trainedModels = useQuery({
     queryKey: ["model-artifacts"],
@@ -170,7 +175,7 @@ function GenericCreateStudyDialog({
               {
                 id: `${text(pin.plugin_id)}:${text(capability.id)}`,
                 label: `${text(item.name)} · ${text(capability.title)} · ${text(pin.version)}`,
-                description: text(capability.scope) || text(capability.description) || text(capability.title),
+                description: text(capability.scope) || text(capability.description) || undefined,
                 method: {
                   ...pin,
                   capability: text(capability.id),
@@ -183,6 +188,15 @@ function GenericCreateStudyDialog({
     );
   });
   const chosen = choices.find((item) => item.id === methodId);
+  const selectedTaskLabel = task === "hybrid"
+    ? "混合载流量参考研究"
+    : text(nativeTask?.label) || ({ rating: "额定载流量", operating: "运行温度", "transient-temperature": "暂态温升", "sheath-losses": "护套损耗", "electrothermal-steady": "电热耦合" } as Record<string, string>)[task] || task;
+  const selectedModelLabel = task === "hybrid"
+    ? trainedModel ? `${trainedModel.name} · ${trainedModel.version}` : ""
+    : model ? `${text(model.name)} · ${text(model.version)}` : "";
+  const selectionSummary = chosen && selectedModelLabel
+    ? `将用 ${chosen.label} 计算 ${selectedModelLabel} 的 ${selectedTaskLabel}`
+    : undefined;
   const contracts = useQuery({
     ...inputContractQuery(chosen?.method || optionalRecord(nativeTask?.method) as components['schemas']['Method']),
     enabled: open && nativeRequested && !!chosen,
@@ -458,23 +472,27 @@ function GenericCreateStudyDialog({
       }}
       title="新建研究"
       description="选择任务、型号版本和计算方法。"
+      className="create-study-dialog"
       initialFocus="form"
       actions={
-        <Button
-          variant="primary"
-          loading={mutation.isPending || allocateNative.isPending}
-          disabled={
-            task === "hybrid"
-              ? trainedModels.isPending || !trainedModel
-              : loading ||
-                !!catalogError ||
-                !models.data?.length ||
-                !choices.length || nativeRequested && (contracts.isPending || !!contracts.error)
-          }
-          onClick={submit}
-        >
-          {nativeRequested && !nativeWorkspace ? '建立工程并配置仿真' : '建立研究'}
-        </Button>
+        <>
+          {selectionSummary && <p className="create-study-summary">{selectionSummary}</p>}
+          <Button
+            variant="primary"
+            loading={mutation.isPending || allocateNative.isPending}
+            disabled={
+              task === "hybrid"
+                ? trainedModels.isPending || !trainedModel
+                : loading ||
+                  !!catalogError ||
+                  !models.data?.length ||
+                  !choices.length || nativeRequested && (contracts.isPending || !!contracts.error)
+            }
+            onClick={submit}
+          >
+            {nativeRequested && !nativeWorkspace ? '建立工程并配置仿真' : '建立研究'}
+          </Button>
+        </>
       }
     >
       {loading ? (
@@ -501,20 +519,23 @@ function GenericCreateStudyDialog({
       ) : (
         <form
           ref={form}
-          className="create-study-form"
+          className={`create-study-form${methodSelectOpen ? " create-study-method-open" : ""}`}
           onSubmit={(event) => {
             event.preventDefault();
             submit();
           }}
         >
-          {workspacePicker}
-          {!!allocated.current && <p className="muted">工程已建立，工程名称、型号与任务已固定{nativeWorkspace ? '，计算方法也已固定' : ''}；重试会在同一工程继续创建研究。</p>}
-          {task !== 'hybrid' && <label className="text-field">
-            工程名称
-            <input value={projectName} maxLength={120} required disabled={!!allocated.current}
-              aria-invalid={!!error && !projectName.trim()}
-              onChange={event => { setProjectName(event.target.value); setError(''); }} />
-          </label>}
+          <CreateStudySection number="①" title="工程" description="选择所属工程；没有工程时填写名称。">
+            {workspacePicker}
+            {!!allocated.current && <p className="muted">工程已建立，工程名称、型号与任务已固定{nativeWorkspace ? '，计算方法也已固定' : ''}；重试会在同一工程继续创建研究。</p>}
+            {task !== 'hybrid' && <label className="text-field">
+              工程名称
+              <input value={projectName} maxLength={120} required disabled={!!allocated.current}
+                aria-invalid={!!error && !projectName.trim()}
+                onChange={event => { setProjectName(event.target.value); setError(''); }} />
+            </label>}
+          </CreateStudySection>
+          <CreateStudySection number="②" title="任务与型号" description="确定研究问题及引用的型号版本。">
           <Select
             label="研究任务"
             value={task || undefined}
@@ -593,6 +614,7 @@ function GenericCreateStudyDialog({
                   value={trainedModelId || undefined}
                   onChange={setTrainedModelId}
                   disabled={!!allocated.current}
+                  searchable
                   options={trainedModels.data
                     .filter((item) => item.availability === "available")
                     .map((item) => ({
@@ -600,9 +622,9 @@ function GenericCreateStudyDialog({
                       label: `${item.name} · ${item.version}`,
                     }))}
                 />
-                <span className="muted">
+                <p className="muted">
                   研究结构与训练适用域绑定，仅用于参考。
-                </span>
+                </p>
               </>
             )
           ) : (
@@ -615,39 +637,50 @@ function GenericCreateStudyDialog({
                   setError("");
                 }}
                 disabled={!!allocated.current || !!initialModelId}
+                searchable
+                side="bottom"
+                avoidCollisions
+                collisionPadding={12}
+                trailingAction={<Button type="button" size="compact" variant="outline" disabled={!!allocated.current || !!initialModelId} title={initialModelId ? '本入口已明确引用固定型号版本；关闭后可从型号库新建型号' : allocated.current ? '工程已建立，正在使用已选型号继续创建研究' : undefined} onClick={() => {
+                  onOpenChange(false);
+                  void navigate({to:'/types',search:{theme,create:true}});
+                }}>新建型号</Button>}
                 options={(models.data || []).map((item) => ({
                   value: text(item.id),
                   label: `${text(item.name)} · ${text(item.version)}${item.state === "incomplete" ? " · 工程参数缺项" : ""}`,
+                  tooltip: `${text(item.name)} · ${text(item.version)}${item.state === "incomplete" ? " · 工程参数缺项" : ""}`,
                 }))}
-                description={model && <>
-                  {sourceKind(optionalRecord(optionalRecord(model.payload).sources).factory) && <SourceBadge
+                description={<>
+                  {model && sourceKind(optionalRecord(optionalRecord(model.payload).sources).factory) && <SourceBadge
                     kind={sourceKind(optionalRecord(optionalRecord(model.payload).sources).factory)!}
                     detail={text(model.source)}
                   />}
-                  <span className="muted">{model.state === "demo" ? "结构模板，尚未形成厂家工程型号" : model.state === "incomplete" ? "型号规格已引用，工程参数尚未补齐" : "固定型号版本"}</span>
+                  {model && <span className="muted">{model.state === "demo" ? "结构模板，尚未形成厂家工程型号。" : model.state === "incomplete" ? "型号规格已引用，工程参数尚未补齐。" : "固定型号版本。"}</span>}
+                  <span className="muted">保存型号后，可在型号工作区“建立研究”。</span>
                 </>}
-              />
-              <div className="source-line">
-                <Button type="button" size="compact" disabled={!!allocated.current || !!initialModelId} title={initialModelId ? '本入口已明确引用固定型号版本；关闭后可从型号库新建型号' : allocated.current ? '工程已建立，正在使用已选型号继续创建研究' : undefined} onClick={() => {
-                  onOpenChange(false);
-                  void navigate({to:'/types',search:{theme,create:true}});
-                }}>新建型号</Button>
-                <span className="muted">保存型号后，可在型号工作区“建立研究”。</span>
-              </div>
-              <Select
-                label="计算方法"
-                value={methodId || undefined}
-                onChange={setMethodId}
-                disabled={!!nativeWorkspace}
-                contentClassName="w-[var(--radix-select-trigger-width)]"
-                options={choices.map((item) => ({
-                  value: item.id,
-                  label: item.label,
-                  description: item.description,
-                }))}
               />
             </>
           )}
+          </CreateStudySection>
+          <CreateStudySection number="③" title="计算方法" description="选择方法声明的版本与适用能力。">
+            {task !== "hybrid" && <Select
+              label="计算方法"
+              value={methodId || undefined}
+              onChange={setMethodId}
+              disabled={!!nativeWorkspace}
+              searchable
+              side="bottom"
+              avoidCollisions
+              collisionPadding={12}
+              onOpenChange={setMethodSelectOpen}
+              contentClassName="create-study-method-options w-[var(--radix-select-trigger-width)]"
+              options={choices.map((item) => ({
+                value: item.id,
+                label: item.label,
+                description: item.description,
+                tooltip: item.label,
+              }))}
+            />}
           {task === "selection" && (
             <NumberField
               label="目标电流"
@@ -682,6 +715,7 @@ function GenericCreateStudyDialog({
               {error}
             </p>
           )}
+          </CreateStudySection>
           <button
             type="submit"
             className="visually-hidden"

@@ -16,6 +16,20 @@ function groupOf(updated: string, now: Date): Group {
   return days <= 0 ? '今天' : days === 1 ? '昨天' : days < 7 ? '近 7 天' : '更早';
 }
 
+function updatedLabel(updated: string, now: Date): string {
+  const date = new Date(updated);
+  if (!Number.isFinite(date.getTime())) return '';
+  const minutes = Math.floor((now.getTime() - date.getTime()) / 60_000);
+  if (minutes < 1) return '刚刚';
+  const relative = new Intl.RelativeTimeFormat('zh-CN', { numeric: 'auto' });
+  if (minutes < 60) return relative.format(-minutes, 'minute');
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return relative.format(-hours, 'hour');
+  const days = Math.floor(hours / 24);
+  if (days < 7) return relative.format(-days, 'day');
+  return `${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}`;
+}
+
 export function ConversationList() {
   const chats = useChats();
   const [search, setSearch] = useState('');
@@ -45,9 +59,12 @@ export function ConversationList() {
 
 function Conversation() {
   const aui = useAui();
+  const chats = useChats();
+  const id = useAuiState(state => state.threadListItem.id);
   const title = useAuiState(state => state.threadListItem.title) || '新对话';
   const running = useAuiState(state => state.threadListItem.isRunning);
   const active = useAuiState(state => state.threadListItem.id === state.threads.mainThreadId);
+  const updated = chats.data?.find(item => item.id === id)?.updated;
   // The kit's item draws its own content, which a primitive's render would replace with nothing; the switch is the thread list's own.
-  return <ChatItem title={title} active={active} running={running} onClick={() => aui.threadListItem.switchTo()} />;
+  return <ChatItem title={title} updatedLabel={updated ? updatedLabel(updated, new Date()) : ''} active={active} running={running} onClick={() => aui.threadListItem.switchTo()} />;
 }

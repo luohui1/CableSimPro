@@ -7,10 +7,12 @@ import "./study-flow-bar.css";
 
 export function StudyFlowBar({
   steps,
+  mode = "result",
   onSelectStep,
   onFocusMissing,
 }: {
   steps: readonly StudyFlowStep[];
+  mode?: "input" | "result";
   onSelectStep: (step: StudyFlowStep) => void;
   onFocusMissing?: (path: string, calculationModule?: string) => void;
 }) {
@@ -24,7 +26,8 @@ export function StudyFlowBar({
   const firstMissingModule = firstMissingStep?.firstMissingModule;
 
   return (
-    <nav className="study-flow-bar" aria-label="研究流程步骤">
+    <nav className="study-flow-bar" aria-label="研究流程步骤" data-mode={mode}>
+      <span className="study-flow-mode" aria-live="polite">{mode === "input" ? "输入" : "结果"}</span>
       <ol className="study-flow-list">
         {steps.map((step, index) => {
           const detail =

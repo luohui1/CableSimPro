@@ -6,6 +6,27 @@ import { NumberField } from './ui/number-field';
 import { Button } from './ui/button';
 import { Tooltip } from './ui/tooltip';
 import { methodCardsQuery } from '@/lib/study-queries';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './ui/accordion';
+
+function changedLeafCount(saved: unknown, current: unknown): number {
+  if (Object.is(saved, current)) return 0;
+  if (saved === undefined || current === undefined || saved === null || current === null) return 1;
+  if (Array.isArray(saved) || Array.isArray(current)) {
+    const before = Array.isArray(saved) ? saved : [];
+    const after = Array.isArray(current) ? current : [];
+    return Array.from({ length: Math.max(before.length, after.length) }, (_, index) =>
+      changedLeafCount(before[index], after[index]),
+    ).reduce((total, count) => total + count, 0);
+  }
+  if (typeof saved === 'object' && typeof current === 'object') {
+    const before = optionalRecord(saved);
+    const after = optionalRecord(current);
+    return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+      .map(key => changedLeafCount(before[key], after[key]))
+      .reduce((total, count) => total + count, 0);
+  }
+  return 1;
+}
 
 /** Crossings are method inputs, not a second domain object schema. Labels,
  * units and bounds come from the selected sealed plugin contract. */
@@ -22,6 +43,10 @@ export function StudyCrossingInputs({historical, placement='all'}: {historical:b
   // their exact historical contract even if the installed capability removed it.
   const supportsCrossings=Array.isArray(capability?.parameter_fields) && capability.parameter_fields.includes('crossing_heat_sources');
   const hasSavedCrossings=Array.isArray(parameters.crossing_heat_sources) && parameters.crossing_heat_sources.length>0;
+  const savedCrossings=Array.isArray(optionalRecord(context.study.definition.parameters).crossing_heat_sources)
+    ? optionalRecord(context.study.definition.parameters).crossing_heat_sources
+    : [];
+  const modifiedCount=historical ? 0 : changedLeafCount(savedCrossings,parameters.crossing_heat_sources || []);
   const contracts=useQuery({...inputContractQuery(method as typeof context.study.definition.method), enabled:supportsCrossings || hasSavedCrossings});
   let field:Record<string,unknown>={};
   try {if(contracts.data)field=optionalRecord(optionalRecord(contracts.data.parameter_schema).properties).crossing_heat_sources as Record<string,unknown> || {};} catch { /* Contract failure is already shown by the method inspector. */ }
@@ -36,12 +61,20 @@ export function StudyCrossingInputs({historical, placement='all'}: {historical:b
       '/parameters/crossing_heat_sources':{kind:'user',reference:'工程师填写交叉热源；逐条具体出处见 source。',reviewed:false}}});
   }
   if(placement==='active' && !rows.length || placement==='optional' && rows.length)return null;
-  if(!rows.length)return <section className="study-crossing-empty" aria-label="附加热源">
-    <Tooltip content={text(field.description)}><span tabIndex={0}>附加热源</span></Tooltip><span className="muted">未设置</span>
-    {!historical && <Button size="compact" variant="ghost" disabled={context.saving} onClick={()=>write([{}])}>添加</Button>}
-  </section>;
-  return <section className="input-section study-crossing-inputs" aria-label={text(field.title)}>
-    <h3>{text(field.title)}</h3>
+  if(!rows.length && placement==='active')return null;
+  if(rows.length && placement==='optional')return null;
+  return <Accordion className="study-crossing-accordion" type="single" collapsible defaultValue={rows.length ? "crossings" : undefined}>
+    <AccordionItem value="crossings">
+      <AccordionTrigger>
+        <span>附加热源</span>
+        {modifiedCount > 0 && <span className="input-section-modified">已修改 {modifiedCount}</span>}
+      </AccordionTrigger>
+      <AccordionContent>
+        {!rows.length ? <section className="study-crossing-empty" aria-label="附加热源">
+          <Tooltip content={text(field.description)}><span tabIndex={0}>范围与依据</span></Tooltip>
+          <span className="muted">未设置</span>
+          {!historical && <Button size="compact" variant="ghost" disabled={context.saving} onClick={()=>write([{}])}>添加</Button>}
+        </section> : <section className="study-crossing-inputs" aria-label={text(field.title)}>
     {rows.map((row,index)=><fieldset key={index} className="input-form-grid"><legend>{text(row.label) || `热源 ${index+1}`}</legend>
       {Object.entries(properties).map(([key,raw])=>{
         const spec=optionalRecord(raw),label=text(spec.title),unit=text(optionalRecord(spec['x-unit']).si) || text(spec['x-unit']);
@@ -58,5 +91,8 @@ export function StudyCrossingInputs({historical, placement='all'}: {historical:b
     </fieldset>)}
     {!historical && <Button disabled={context.saving || rows.length>=Number(field.maxItems)} onClick={()=>write([...rows,{}])}>添加交叉热源</Button>}
     <Tooltip content={text(field.description)}><span tabIndex={0} className="muted">范围与依据</span></Tooltip>
-  </section>;
+        </section>}
+      </AccordionContent>
+    </AccordionItem>
+  </Accordion>;
 }

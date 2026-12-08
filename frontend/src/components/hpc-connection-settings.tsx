@@ -8,6 +8,7 @@ import { Select } from '@/components/ui/select';
 import { Field, FieldLabel, FieldDescription, FieldError } from '@/components/ui/field';
 import { ErrorState, LoadingState } from '@/components/states';
 import { StatusMark } from '@/components/status-mark';
+import { Disclosure } from '@/components/ui/disclosure';
 
 type Form = { ssh_alias: string; partition: string; remote_workdir: string; kind: 'python' | 'conda'; path: string; budget_core_hours: string; total_budget_core_hours: string };
 const fields = (data: HpcConnection | null): Form => ({ ssh_alias: data?.ssh_alias || '', partition: data?.partition || '', remote_workdir: data?.remote_workdir || '', kind: data?.environment?.kind || 'python', path: data?.environment?.path || '', budget_core_hours: data?.budget_core_hours == null ? '' : String(data.budget_core_hours), total_budget_core_hours: data?.total_budget_core_hours == null ? '' : String(data.total_budget_core_hours) });
@@ -98,8 +99,7 @@ export function HpcConnectionSettings() {
       {data.status === 'invalid' && <p className="field-error" role="alert">已有超算配置无效，请修正后保存。</p>}
       <fieldset className="settings-fields" disabled={!ready}>
         <div className="settings-form-pair">
-          <div data-hpc-field="ssh_alias"><Select label="SSH 别名" value={form.ssh_alias} disabled={!ready} onChange={update('ssh_alias')} options={[...data.ssh_aliases.map(alias => ({ value: alias, label: alias })), ...(form.ssh_alias && !data.ssh_aliases.includes(form.ssh_alias) ? [{ value: form.ssh_alias, label: form.ssh_alias + '（已不在本机配置中）', disabled: true }] : [])]} error={issues.ssh_alias} placeholder="选择已有主机别名" />
-            {!data.ssh_aliases.length && <FieldDescription>本机没有可用别名，请管理员先配置 SSH，再重新读取。</FieldDescription>}
+          <div data-hpc-field="ssh_alias"><Select label="SSH 别名" value={form.ssh_alias} disabled={!ready || !data.ssh_aliases.length} side="top" onChange={update('ssh_alias')} options={[...data.ssh_aliases.map(alias => ({ value: alias, label: alias })), ...(form.ssh_alias && !data.ssh_aliases.includes(form.ssh_alias) ? [{ value: form.ssh_alias, label: form.ssh_alias + '（已不在本机配置中）', disabled: true }] : [])]} error={issues.ssh_alias} description={!data.ssh_aliases.length ? '未在本机 SSH 配置中找到主机别名；先在 ~/.ssh/config 添加后刷新' : undefined} placeholder="选择已有主机别名" />
           </div>
           <Field data-hpc-field="partition"><FieldLabel htmlFor="hpc-partition">分区</FieldLabel><Input id="hpc-partition" value={form.partition} onChange={event => update('partition')(event.target.value)} aria-invalid={!!issues.partition} aria-describedby={issues.partition ? 'hpc-partition-error' : undefined} autoComplete="off" spellCheck={false} />{issues.partition && <FieldError id="hpc-partition-error">{issues.partition}</FieldError>}</Field>
         </div>
@@ -121,7 +121,7 @@ export function HpcConnectionSettings() {
       {test.isPending && <p role="status">正在检查连接、分区、目录和环境…</p>}
       {test.error && <p className="field-error" role="alert">{message(test.error)}</p>}
       {result && <div className="hpc-check-result" aria-label="连接检查结果"><ul>{checkItems.map(item => <li key={item.key}><span>{item.name}</span><StatusMark kind={result[item.key] === true ? 'current' : result[item.key] === false ? 'error' : 'draft'} label={result[item.key] === true ? '通过' : result[item.key] === false ? item.fail : '未检查'} /></li>)}</ul><p className={result.status === 'ready' ? 'muted' : 'field-error'} role={result.status === 'ready' ? 'status' : 'alert'}>{result.message}</p></div>}
-      {data.configuration_file && <details className="settings-help muted"><summary>配置文件位置</summary><code>{data.configuration_file}</code></details>}
+      {data.configuration_file && <Disclosure className="settings-help muted" title="配置文件位置"><code>{data.configuration_file}</code></Disclosure>}
     </form>}
   </section>;
 }

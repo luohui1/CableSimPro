@@ -1,0 +1,51 @@
+import type { ComponentProps, ReactNode } from "react";
+import { cn } from "@/lib/cn";
+
+const variants = {
+  info: "border-line bg-fill",
+  warning: "border-attention/40 bg-attention/10",
+  destructive: "border-destructive/40 bg-destructive/10",
+} as const;
+
+function Alert({
+  variant = "info",
+  icon,
+  className,
+  children,
+  ...props
+}: ComponentProps<"div"> & { variant?: keyof typeof variants; icon?: ReactNode }) {
+  return (
+    <div
+      role="note"
+      data-slot="alert"
+      data-variant={variant}
+      className={cn("flex items-start gap-3 rounded-ui-item border p-3 text-ui-note text-foreground", variants[variant], className)}
+      {...props}
+    >
+      {icon && <span data-slot="alert-icon" className="mt-0.5 shrink-0">{icon}</span>}
+      <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  );
+}
+
+function AlertTitle({ className, ...props }: ComponentProps<"h5">) {
+  return (
+    <h5
+      data-slot="alert-title"
+      className={cn("mb-1 font-medium leading-none", className)}
+      {...props}
+    />
+  );
+}
+
+function AlertDescription({ className, ...props }: ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="alert-description"
+      className={cn("text-ui-note text-muted-foreground [&_p]:leading-relaxed", className)}
+      {...props}
+    />
+  );
+}
+
+export { Alert, AlertTitle, AlertDescription };

@@ -5,7 +5,7 @@ import {
   ActionBarPrimitive, AttachmentPrimitive, AuiIf, ComposerPrimitive, MessagePrimitive, SuggestionPrimitive, ThreadPrimitive,
   groupPartByType, useAui, useAuiState, type AssistantState,
 } from '@assistant-ui/react';
-import { Children, useEffect, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { AgentEmpty, ChatNotice, TaskStarter } from '@/kit/chat/empty';
@@ -15,6 +15,7 @@ import { Icon } from '@/kit/icon';
 import { MarkdownText } from '../agent/markdown';
 import { ALL_STARTERS, STARTERS } from './starters';
 import { StepGroup } from './steps';
+import { hostContextStore } from './open';
 
 // A thread with nothing in it yet shows the welcome and the starting tasks; a thread that is still fetching its history shows neither.
 const isNewChatView = (state: AssistantState) => state.thread.messages.length === 0 && (!state.thread.isLoading || state.threads.isLoading);
@@ -22,12 +23,13 @@ const isHistoryLoadingView = (state: AssistantState) => state.thread.messages.le
 
 export function Thread({ notice, compact = false }: { notice?: ReactNode; compact?: boolean }) {
   const empty = useAuiState(isNewChatView);
+  const context = useSyncExternalStore(hostContextStore.subscribe, hostContextStore.getState, hostContextStore.getState);
   return <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
     {empty
       ? <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-8">
-        <AgentEmpty compact={compact} title={compact ? '当前对象交给 Agent' : '今天要完成哪项工作？'} lead="读取研究与型号，提出改动、运行并交付。每一步写操作先由你接受，结果来自工作台同一份记录。" notice={notice}
+        <AgentEmpty compact={compact} context={context ?? {}} notice={notice}
           composer={<Composer />}
-          groups={compact ? [] : STARTERS.map(group => ({ label: group.label, icon: group.icon,
+          groups={STARTERS.map(group => ({ label: group.label, icon: group.icon,
             tasks: <Starters first={ALL_STARTERS.indexOf(group.tasks[0])} count={group.tasks.length} /> }))} />
       </div>
       : <>
@@ -79,11 +81,8 @@ function Starter() {
 }
 
 function ComposerDropzone({ dragging, children, ...props }: ComponentProps<'div'> & { dragging?: boolean }) {
-  const content = Children.toArray(children);
-  const hint = content.pop();
   return <div {...props} className="flex w-full flex-col gap-2">
-    <ComposerFrame dragging={dragging}>{content}</ComposerFrame>
-    {hint}
+    <ComposerFrame dragging={dragging}>{children}</ComposerFrame>
   </div>;
 }
 
@@ -95,12 +94,11 @@ function Composer({ placeholder = '问研究结论，或描述要完成的任务
       </div>
       <ComposerPrimitive.Input className={composerInputClass} placeholder={placeholder} rows={1} autoFocus enterKeyHint="send" aria-label="给 Agent 的消息" />
       <ComposerBar
-        start={<ComposerPrimitive.AddAttachment render={<ComposerAttach title="附上 CSV/XLSX 结构表；每条消息合计不超过 1 MiB" />} />}
+        start={<><ComposerPrimitive.AddAttachment render={<ComposerAttach title="附上 CSV/XLSX 结构表；每条消息合计不超过 1 MiB" />} /><span className="text-xs text-ink-3">CSV / XLSX · 合计 1 MiB</span></>}
         end={<>
           <AuiIf condition={state => state.thread.isRunning && state.thread.capabilities.cancel}><ComposerPrimitive.Cancel render={<ComposerStop />} /></AuiIf>
           <ComposerPrimitive.Send render={<ComposerSend title="发送；任务进行中发送会在当前一步做完后插话" />} />
         </>} />
-      <p className="m-0 px-3 text-xs text-ink-3">CSV / XLSX · 合计 1 MiB</p>
     </ComposerPrimitive.AttachmentDropzone>
   </ComposerPrimitive.Root>;
 }

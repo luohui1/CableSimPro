@@ -1,6 +1,7 @@
 import { numeric, optionalRecord, text } from '@/api/client';
 import { Select } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/icon';
 import { containsArtifact, useTypeEvidence } from './evidence';
 import { typePath, useTypeNavigation } from './navigation';
 
@@ -14,5 +15,5 @@ export function SavedRunPicker({ schema }: { schema: string }) {
       const time = new Date(text(run.created));
       return { value: text(run.id), label: `${text(optionalRecord(study.definition).title) || '型号计算'} · 运行 ${numeric(run.sequence) ?? '—'} · ${Number.isFinite(time.getTime()) ? time.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '时间未提供'}` };
     }),
-  ]} />{!evidence.historyComplete&&<Button variant="ghost" size="compact" loading={evidence.isFetching} onClick={()=>evidence.readHistory()}>全部保存运行</Button>}</>;
+  ]} />{!evidence.historyComplete&&<Button variant="ghost" size="compact" loading={evidence.isFetching} onClick={()=>evidence.readHistory()}><Icon name="action/history" />全部保存运行</Button>}</>;
 }

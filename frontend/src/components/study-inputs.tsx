@@ -15,6 +15,7 @@ import {
 import { sourceKind } from "@/lib/selection-view";
 import { useStudy } from "./study-provider";
 import { NumberField } from "./ui/number-field";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "./ui/accordion";
 import { Tooltip } from "./ui/tooltip";
 import { Toolbar } from "./toolbar";
 import { DataTable, type Column } from "./data-table";
@@ -53,11 +54,15 @@ export function DomainNumber({
   document,
   scope,
   readOnly,
+  help,
+  description,
 }: {
   spec: NumericInput;
   document: DomainDocument;
   scope: string;
   readOnly: boolean;
+  help?: ReactNode;
+  description?: ReactNode;
 }) {
   const context = useStudy();
   const field = readOnly ? undefined : context.domainDraft?.fields[spec.path];
@@ -85,6 +90,8 @@ export function DomainNumber({
       disabled={context.saving}
       source={field ? "user" : sourceKind(source)}
       sourceDetail={text(source.reference)}
+      help={help}
+      description={description}
       dirty={!!field}
       draftText={field?.value}
       preserveDraftOnCommit
@@ -197,15 +204,28 @@ function InputTable({
 function InputSection({
   title,
   children,
+  paths = [],
+  defaultOpen = true,
 }: {
   title: string;
   children: ReactNode;
+  paths?: string[];
+  defaultOpen?: boolean;
 }) {
+  const context = useStudy();
+  const modifiedCount = Object.keys(context.domainDraft?.fields || {}).filter(path =>
+    paths.some(prefix => path.startsWith(prefix)),
+  ).length;
   return (
-    <section className="input-section">
-      <h2>{title}</h2>
-      {children}
-    </section>
+    <Accordion className="input-section" type="single" collapsible defaultValue={defaultOpen ? "inputs" : undefined}>
+      <AccordionItem value="inputs">
+        <AccordionTrigger>
+          <span>{title}</span>
+          {modifiedCount > 0 && <span className="input-section-modified">已修改 {modifiedCount}</span>}
+        </AccordionTrigger>
+        <AccordionContent><div className="input-section-content">{children}</div></AccordionContent>
+      </AccordionItem>
+    </Accordion>
   );
 }
 export function CableInputs({
@@ -311,7 +331,7 @@ export function CableInputs({
             kind="cable"
             onSelect={onSelect}
           />
-          <InputSection title="额定参数">
+          <InputSection title="额定参数" paths={document.cable_types.map(cable => pointer("cable_types", cable.id, "rating"))}>
             <div className="input-form-grid">
               {document.cable_types.flatMap((cable) => [
                 <DomainNumber
@@ -399,7 +419,7 @@ export function ConditionsInputs({ document, historical }: InputProps) {
       {historical && <StaleBanner description="历史运行工况 · 只读" />}
       <StudyCrossingInputs historical={historical} placement="active" />
       {document.load_cases.map((load) => (
-        <InputSection key={load.id} title={entityLabel(document, load.id)}>
+        <InputSection key={load.id} title={"工况 · " + entityLabel(document, load.id)} paths={[pointer("load_cases", load.id)]} defaultOpen={document.load_cases[0]?.id === load.id}>
           <div className="input-form-grid">
             {Object.keys(load.currents || {}).map((entity) => (
               <DomainNumber
@@ -493,20 +513,20 @@ export function ConditionsInputs({ document, historical }: InputProps) {
           )}
         </InputSection>
       ))}
-      <InputSection title="供电系统">
+      <InputSection title="供电系统" paths={document.circuits.map(circuit => pointer("circuits", circuit.id, "system"))}>
         <div className="input-form-grid">
           {document.circuits.map(circuit => <div key={circuit.id}>
             <DomainNumber
               document={document} scope="conditions" readOnly={historical}
-              spec={{path:pointer('circuits',circuit.id,'system','voltage'),
+                help={!historical && pluginId === 'cablesim.iec60287' ? 'IEC 载流量的介质损耗采用电缆额定相电压；本项记录供电线电压。' : '记录供电条件，供所选计算方法读取。'}
+                spec={{path:pointer('circuits',circuit.id,'system','voltage'),
                 label:entityLabel(document,circuit.id)+' · 系统线电压（可选）',
                 unit:'kV',scale:0.001,precision:1,min:0,minExclusive:true}} />
           </div>)}
         </div>
-        <p className="study-input-explanation" data-typography="body">{!historical && pluginId === 'cablesim.iec60287' ? '记录供电条件；IEC 载流量的介质损耗采用电缆额定相电压。' : '记录供电条件，供所选计算方法读取。'}</p>
       </InputSection>
       {document.sections.map((section) => (
-        <InputSection key={section.id} title={section.label + " · 环境"}>
+        <InputSection key={section.id} title={section.kind === "ground" ? "直埋单回 · 环境" : section.label + " · 环境"} paths={[pointer("sections", section.id), ...(section.medium.material ? [pointer("materials", section.medium.material)] : [])]} defaultOpen={document.sections[0]?.id === section.id}>
           <div className="input-form-grid">
             {section.kind === "ground" &&
               (section.medium.surface_temperature == null ||
@@ -615,7 +635,7 @@ export function ConditionsInputs({ document, historical }: InputProps) {
         </InputSection>
       ))}
       {numeric(document.criteria?.max_conductor_temperature) !== null && (
-        <InputSection title="设计准则">
+        <InputSection title="设计准则" paths={[pointer("criteria", "max_conductor_temperature")]}>
           <div className="input-form-grid">
             <DomainNumber
               document={document}

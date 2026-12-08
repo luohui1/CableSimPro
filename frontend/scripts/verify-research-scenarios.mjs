@@ -12,6 +12,7 @@ const out = path.join(outputRoot, 'research-scenarios', process.env.SCENARIO_PHA
 await fs.mkdir(out,{recursive:true});
 const session = await openHeadlessBrowser(), {page} = session;
 page.setDefaultTimeout(15000);
+const field = label => page.getByLabel(label,{exact:true}).filter({visible:true}).first();
 const report = {steps:[],errors:[],writes:[],actions:[],layouts:[],threeSecondTests:[],transport:[]};
 let measuring=true;
 await page.exposeBinding('__scenarioAction',(_,{kind,name})=>{if(measuring)report.actions.push({kind,name,time:performance.now()});});
@@ -71,10 +72,10 @@ try {
     await dialog.getByLabel('中心埋深',{exact:true}).fill('0.9');
     await dialog.getByRole('button',{name:'应用模板',exact:true}).click();
     await expect(dialog).toHaveCount(0);
-    await page.getByLabel('介质热阻率',{exact:true}).fill('0.8');
-    await page.getByLabel('介质热阻率',{exact:true}).press('Enter');
-    await page.getByLabel('回路 1 · 电流',{exact:true}).fill('500');
-    await page.getByLabel('回路 1 · 电流',{exact:true}).press('Enter');
+    await field('介质热阻率').fill('0.8');
+    await field('介质热阻率').press('Enter');
+    await field('回路 1 · 电流').fill('500');
+    await field('回路 1 · 电流').press('Enter');
     await page.getByRole('toolbar',{name:'工程命令'}).getByRole('button',{name:'保存修改',exact:true}).click();
     await expect(page.getByRole('toolbar',{name:'工程命令'}).getByRole('button',{name:'已保存',exact:true})).toBeVisible();
   });
@@ -192,13 +193,13 @@ try {
   await expect(modal).toContainText('请输入大于 0');assert.equal(report.writes.length,writesBefore,'非法埋深不能写入');
   await variants('模板字段错误');measuring=false;
   await page.keyboard.press('Escape');await expect(modal).toHaveCount(0);
-  await page.getByLabel('介质热阻率',{exact:true}).fill('1.1');await page.getByLabel('介质热阻率',{exact:true}).press('Enter');
+  await field('介质热阻率').fill('1.1');await field('介质热阻率').press('Enter');
   // Text fields keep native text undo; research undo applies after leaving the editor.
   await expect(page.getByRole('button',{name:'撤销',exact:true})).toBeEnabled();
   await page.getByRole('button',{name:'敷设模板',exact:true}).focus();
   await page.keyboard.press('Control+z');
-  await expect.poll(async()=>Number(await page.getByLabel('介质热阻率',{exact:true}).inputValue())).toBe(0.8);
-  await page.getByLabel('介质热阻率',{exact:true}).fill('1.1');await page.getByLabel('介质热阻率',{exact:true}).press('Enter');
+  await expect.poll(async()=>Number(await field('介质热阻率').inputValue())).toBe(0.8);
+  await field('介质热阻率').fill('1.1');await field('介质热阻率').press('Enter');
   await page.keyboard.press('Control+s');
   await expect(page.getByRole('toolbar',{name:'工程命令'}).getByRole('button',{name:'已保存',exact:true})).toBeVisible();
   await expect(page.locator('.study-history-line')).toContainText('历史');

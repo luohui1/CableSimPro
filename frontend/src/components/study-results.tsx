@@ -25,8 +25,114 @@ import { ConclusionStrip } from "./conclusion-strip";
 import { EngineeringValue } from "./engineering-value";
 import { Button } from "./ui/button";
 import { Icon } from "./icon";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
+import { Disclosure } from "./ui/disclosure";
+import { IecAmpacityFormula } from "./iec-ampacity-formula";
+import { extractIec60287CalculationSteps } from "@/lib/iec-formula";
 import type { InputSelection } from "./study-inputs";
 import "./study-results.css";
+
+function Iec60287CalculationProcess({
+  caseRow,
+  snapshot,
+  expectedCurrent,
+}: {
+  caseRow: Record<string, unknown>;
+  snapshot: Record<string, unknown>;
+  expectedCurrent: number | null;
+}) {
+  const values = extractIec60287CalculationSteps(caseRow, snapshot);
+  if (!values) return null;
+  if (
+    expectedCurrent !== null &&
+    values.ampacityA !== null &&
+    Math.abs(values.ampacityA - expectedCurrent) >
+      Math.max(0.15, 1e-3 * Math.abs(expectedCurrent))
+  ) return null;
+
+  const format = (value: number | null, precision: number, unit: string) =>
+    value === null ? "—" : `${formatNumber(value, precision)} ${unit}`;
+  const steps: {
+    title: string;
+    equation: string;
+    missing: boolean;
+    terms: [string, string][];
+    source?: string;
+    note?: string;
+  }[] = [
+    {
+      title: "温差",
+      equation: "Δθ = θmax − θamb",
+      missing: values.temperatureHeadroomK === null,
+      source: values.ambientTemperatureSource || undefined,
+      terms: [
+        ["θmax", format(values.maxTemperatureC, 1, "°C")],
+        ["θamb", format(values.ambientTemperatureC, 1, "°C")],
+        ["Δθ", format(values.temperatureHeadroomK, 2, "K")],
+      ],
+    },
+    {
+      title: "损耗项",
+      equation: "R(θ), Wd, λ1, λ2",
+      missing: [values.resistanceOhmM, values.dielectricLossWm, values.lambda1, values.lambda2].every(value => value === null),
+      terms: [
+        ["R(θ)", format(values.resistanceOhmM, 6, "Ω/m")],
+        ["Wd", format(values.dielectricLossWm, 3, "W/m")],
+        ["λ1", format(values.lambda1, 4, "1")],
+        ["λ2", format(values.lambda2, 4, "1")],
+      ],
+    },
+    {
+      title: "热阻",
+      equation: "T1、T2、T3、T4",
+      missing: [values.t1, values.t2, values.t3, values.t4].every(value => value === null),
+      terms: [
+        ["T1", format(values.t1, 3, "K·m/W")],
+        ["T2", format(values.t2, 3, "K·m/W")],
+        ["T3", format(values.t3, 3, "K·m/W")],
+        ["T4", format(values.t4, 3, "K·m/W")],
+      ],
+    },
+    {
+      title: "允许电流",
+      equation: values.ampacityA === null
+        ? "I = — A"
+        : `I = ${formatNumber(values.ampacityA, 1)} A`,
+      missing: values.ampacityA === null,
+      terms: [],
+      note: "代入下方公式得到",
+    },
+  ];
+
+  return (
+    <Card className="iec-calculation-process" aria-label="IEC 60287 计算过程">
+      <CardHeader>
+        <CardTitle>计算过程</CardTitle>
+        <CardDescription>分项来自当前所选保存工况；θamb 仅取保存输入快照，不从温差反推。</CardDescription>
+      </CardHeader>
+      <CardContent className="iec-calculation-process-content">
+        <ol className="iec-calculation-steps">
+          {steps.map((step, index) => (
+            <li key={step.title} className="iec-calculation-step">
+              <div className="iec-calculation-step-heading">
+                <span className="iec-calculation-step-number">{index + 1}</span>
+                <strong>{step.title}</strong>
+              </div>
+              <div className="iec-calculation-step-equation">{step.equation}</div>
+              <dl>{step.terms.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+              {step.source && <span className="iec-calculation-step-source">{step.source}</span>}
+              {step.note && <span className="iec-calculation-step-note">{step.note}</span>}
+              {step.missing && <span className="iec-calculation-step-status">未输出</span>}
+            </li>
+          ))}
+        </ol>
+        <Disclosure title="公式与代入" defaultOpen>
+          <IecAmpacityFormula caseRow={caseRow} />
+        </Disclosure>
+      </CardContent>
+    </Card>
+  );
+}
 
 function ResultBreakdownsView({
   selectedCase,
@@ -239,6 +345,7 @@ export type StudyMetricExplainInput = {
 
 export function StudyResults({
   run,
+  module = "",
   caseId,
   onCaseChange,
   onSelect,
@@ -249,6 +356,7 @@ export function StudyResults({
   onCircuitChange,
 }: {
   run?: Record<string, unknown>;
+  module?: string;
   caseId?: string;
   onCaseChange?: (caseId: string) => void;
   onSelect: (selection: InputSelection) => void;
@@ -352,6 +460,7 @@ export function StudyResults({
     resolveEntityLabel: (entityId) => savedEntityLabel(run, selectedCaseId, entityId),
   });
   const { rows, ratings, rating, hottest, focusEntity, kpiCards, breakdowns } = derived;
+  const hasIec60287Trace = module === "ampacity" && Object.hasOwn(optionalRecord(selected.artifacts), "x-cablesim.iec60287-trace");
   const operatingTask = optionalRecord(snapshot.definition).task === "operating";
 
   const isHistorical = run.freshness === "historical" || isVersionStale(run);
@@ -470,6 +579,7 @@ export function StudyResults({
   return withToolbar(
     <>
       {part === "all" && conclusion}
+      {hasIec60287Trace && <Iec60287CalculationProcess caseRow={selected} snapshot={snapshot} expectedCurrent={rating?.value ?? null} />}
       <ResultBreakdownsView
         selectedCase={selected}
         run={run}

@@ -812,8 +812,12 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     await input.press('Tab');
   }
   async function advanced(scope = page) {
-    for (const section of await scope.locator('details.parameter-advanced').all()) {
-      if (await section.getAttribute('open') === null) await section.locator(':scope > summary').click();
+    for (const section of await scope.locator('details.parameter-advanced, [data-slot="disclosure"].parameter-advanced-disclosure').all()) {
+      const details = await section.evaluate(node => node.tagName === 'DETAILS');
+      const expanded = details
+        ? await section.evaluate(node => node.open)
+        : await section.getAttribute('data-state') === 'open';
+      if (!expanded) await section.locator(details ? ':scope > summary' : '[data-slot="collapsible-trigger"]').click();
     }
   }
   async function fillRatingParameters(parameters, source) {

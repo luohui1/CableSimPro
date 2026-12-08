@@ -8,7 +8,12 @@ import { niceAxis, tickPrecision } from "../src/lib/chart-axis.ts";
 import { sweepSummary } from "../src/lib/sweep-summary.ts";
 import { extractResultBreakdowns } from "../src/lib/result-breakdowns.ts";
 import { deriveStudyConclusion } from "../src/lib/study-conclusion.ts";
-import { buildIec60287Formula } from "../src/lib/iec-formula.ts";
+import {
+  buildIec60287Formula,
+  extractIec60287CalculationSteps,
+} from "../src/lib/iec-formula.ts";
+import { filterStudyPreviewHeadlines } from "../src/lib/study-preview-headlines.ts";
+import { stripScopePrefix } from "../src/lib/standard-check-scope.ts";
 import { prepareUplotSeries } from "../src/lib/uplot-series.ts";
 import { describeThermalReference } from "../src/lib/thermal-reference.ts";
 import {
@@ -668,6 +673,95 @@ test("阻断 3：按轨迹类型解释 T4，标量品字形不谎报单根外部
 });
 
 // Blocking #4: KaTeX scalar corrugated sheath substitutes saved dielectric_rise_k directly
+test("IEC 60287 计算过程只读取保存分项，缺项返回 null", () => {
+  const steps = extractIec60287CalculationSteps({
+    artifacts: {
+      "x-cablesim.iec60287-trace": {
+        rating_components: {
+          ampacity_a: 801.1,
+          temperature_headroom_k: 65,
+          ac_resistance_ohm_m: 0.00007,
+          dielectric_loss_w_m: 0.14,
+          lambda1: 0.08,
+          t1_k_m_w: 0.4,
+        },
+      },
+    },
+  });
+  assert.ok(steps);
+  assert.equal(steps.ampacityA, 801.1);
+  assert.equal(steps.temperatureHeadroomK, 65);
+  assert.equal(steps.lambda2, null);
+  assert.equal(steps.t2, null);
+  assert.equal(extractIec60287CalculationSteps({ artifacts: {} }), null);
+  assert.equal(
+    extractIec60287CalculationSteps({
+      artifacts: { "x-cablesim.iec60287-trace": {} },
+    })?.ampacityA,
+    null,
+  );
+});
+
+test("IEC 60287 θamb 读取保存输入快照并保留来源，不从温差反推", () => {
+  const caseRow = {
+    case_id: "case-0",
+    artifacts: {
+      "x-cablesim.iec60287-trace": {
+        rating_components: {
+          temperature_c: 90,
+          temperature_headroom_k: 65,
+        },
+      },
+    },
+  };
+  const steps = extractIec60287CalculationSteps(caseRow, {
+    cases: [
+      {
+        case_id: "case-0",
+        input: { sections: [{ medium: { surface_temperature: 298.15 } }] },
+      },
+    ],
+  });
+  assert.equal(steps?.ambientTemperatureC, 25);
+  assert.equal(
+    steps?.ambientTemperatureSource,
+    "保存工况输入快照：地表温度",
+  );
+  assert.equal(steps?.temperatureHeadroomK, 65);
+  assert.equal(
+    extractIec60287CalculationSteps(caseRow)?.ambientTemperatureC,
+    null,
+  );
+});
+
+test("实时预览保留 preview case 的 headline，保存运行仍按实际 case id 筛选", () => {
+  const headlines = [
+    { key: "ampacity", display_value: 779.36, case_id: "preview" },
+    { key: "conductor_temperature", display_value: 37.63, case_id: "preview" },
+    { key: "ampacity", display_value: 801.1, case_id: "case-0" },
+  ];
+  assert.deepEqual(
+    filterStudyPreviewHeadlines(headlines, ["preview"]).map((row) => row.case_id),
+    ["preview", "preview"],
+  );
+  assert.deepEqual(
+    filterStudyPreviewHeadlines(headlines, ["case-0"]).map((row) => row.case_id),
+    ["case-0"],
+  );
+});
+
+test("标准核对行标题不会重复显示分组作用域", () => {
+  assert.equal(
+    stripScopePrefix("芯 1 · 绝缘标称厚度", "芯 1"),
+    "绝缘标称厚度",
+  );
+  assert.equal(
+    stripScopePrefix("芯 1 · 芯 1 · 绝缘标称厚度", "芯 1"),
+    "绝缘标称厚度",
+  );
+  assert.equal(stripScopePrefix("绝缘标称厚度", "芯 1"), "绝缘标称厚度");
+});
+
 test("阻断 4：KaTeX 直接代入已保存 dielectric_rise_k，不在皱纹护套标量路径展开不成立的 0.5·T1 等式", () => {
   // 4a. Confirmed basic path: dielectric_rise_k matches Wd * (0.5 * T1 + T2 + T3 + T4)
   const basicRise = 0.81 * (0.5 * 0.412 + 0 + 0.089 + 1.245);

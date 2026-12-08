@@ -14,6 +14,7 @@ import { ErrorState, LoadingState } from "./states";
 import { Button } from "./ui/button";
 import { Dialog } from "./ui/dialog";
 import { Select } from "./ui/select";
+import { CreateStudySection } from "./create-study-section";
 import { hostTasks } from './study-workbench-config';
 import { MethodParameterFields } from './method-parameter-fields';
 import { SolverLocation } from './solver-location';
@@ -23,7 +24,7 @@ import { entityLabel, type DomainDocument } from '@/lib/domain-fields';
 
 type Method = components["schemas"]["Method"];
 type Task = NonNullable<components["schemas"]["CreateStudy"]["task"]>;
-type Choice = { id: string; task: Task; taskKey?: string; taskTitle?: string; method: Method; label: string; capability?: SolverCapability; limitations?: string[] };
+type Choice = { id: string; task: Task; taskKey?: string; taskTitle?: string; method: Method; label: string; description?: string; capability?: SolverCapability; limitations?: string[] };
 
 /** 载流量类任务按插件声明的输出判断；仿真任务由宿主的任务清单给出方法。 */
 const AMPACITY_TASKS: [Task, string, string, string][] = hostTasks.map(row => [row.task, row.label, row.icon, row.output]);
@@ -80,13 +81,19 @@ export function AddStudyDialog({ open, onOpenChange, theme, workspaceId, project
           limitations: cap.analysis === 'ampacity_correction' && Array.isArray(cap.limitations) ? cap.limitations.map(text) : undefined,
           method: { ...pin, capability: text(cap.id) } as Method,
           label: `${text(item.name)} · ${text(cap.title).replace(/\s*[（(][^（）()]*[）)]\s*$/, "")} ${text(pin.version)}`,
+          description: text(cap.scope) || text(cap.description) || undefined,
           capability: cap as SolverCapability,
         }));
     })),
     ...(simulation.data || []).map((item) => {
       const pin = optionalRecord(item.method);
+      const capability = capabilityOf(pin as Method);
+      const metadata = optionalRecord(capability);
       return { id: `${text(item.task)}:${text(pin.plugin_id)}:${text(pin.capability)}`, task: text(item.task) as Task, method: pin as Method,
-        label: `${text(catalog.find((entry) => text(optionalRecord(entry.method).plugin_id) === text(pin.plugin_id))?.name) || text(pin.plugin_id)} ${text(pin.version)}`, capability: capabilityOf(pin as Method), limitations:Array.isArray(item.limitations)?item.limitations.map(text):undefined };
+        label: `${text(catalog.find((entry) => text(optionalRecord(entry.method).plugin_id) === text(pin.plugin_id))?.name) || text(pin.plugin_id)} ${text(pin.version)}`,
+        description: text(metadata.scope) || text(metadata.description) || undefined,
+        capability,
+        limitations: Array.isArray(item.limitations) ? item.limitations.map(text) : undefined };
     }),
   ];
   const tasks: [string, string, string][] = [
@@ -119,6 +126,12 @@ export function AddStudyDialog({ open, onOpenChange, theme, workspaceId, project
     setParameters(initial);setDraftFields({});setEditedPaths([]);setFieldErrors({});setError('');
   },[open,chosenKey,contract.data,parameterSource,same?.revision,iecSource?.revision]);
   const domain=workspace.data?.domain as DomainDocument | undefined;
+  const reference=optionalRecord(workspace.data?.study_cable_reference);
+  const boundCable=domain?.cable_types.find(item=>item.id===text(reference.bound_cable_type_id)) || domain?.cable_types[0];
+  const referenceLabel=[text(reference.name)|| (domain && boundCable ? entityLabel(domain,boundCable.id) : "当前工程模型"),text(reference.version)].filter(Boolean).join(" · ");
+  const referenceValue=text(reference.id)||"workspace-model";
+  const taskLabel=tasks.find(([value])=>value===task)?.[1]||task;
+  const selectionSummary=chosen?`将用 ${chosen.label} 计算 ${referenceLabel} 的 ${taskLabel}`:undefined;
   const references=useMemo(()=>domain ? parameterReferences(domain,id=>entityLabel(domain,id)) : {},[domain]);
 
   const create = useMutation({
@@ -168,21 +181,24 @@ export function AddStudyDialog({ open, onOpenChange, theme, workspaceId, project
   const loading = workspace.isPending || methods.isPending || studies.isPending;
   const failure = workspace.error || methods.error || studies.error;
   return <Dialog open={open} onOpenChange={(value) => { if (!create.isPending) { onOpenChange(value); setError(""); } }}
-    title="新建研究" description={`在「${projectName}」中提出一个新问题；工程模型自动带入。`} initialFocus="form"
-    actions={<Button variant="primary" loading={create.isPending} disabled={loading || !!failure || !chosen || contract.isPending || !!contract.error} title={contract.isPending ? '正在读取所选方法的输入契约' : contract.error ? '输入契约读取失败，请重新读取' : undefined} onClick={() => { setError(""); firstError.current=undefined; create.mutate(); }}>建立研究</Button>}>
+    title="新建研究" description={`在「${projectName}」中提出一个新问题；工程模型自动带入。`} className="create-study-dialog" initialFocus="form"
+    actions={<>{selectionSummary&&<p className="create-study-summary">{selectionSummary}</p>}<Button variant="primary" loading={create.isPending} disabled={loading || !!failure || !chosen || contract.isPending || !!contract.error} title={contract.isPending ? '正在读取所选方法的输入契约' : contract.error ? '输入契约读取失败，请重新读取' : undefined} onClick={() => { setError(""); firstError.current=undefined; create.mutate(); }}>建立研究</Button></>}>
     {loading ? <LoadingState title="正在读取工程与方法" />
       : failure ? <ErrorState description={message(failure)} />
         : <form ref={form} className="create-study-form add-study-form" onSubmit={(event) => { event.preventDefault(); setError(""); firstError.current=undefined; create.mutate(); }}>
-          {workspacePicker}
-          <label className="text-field">研究名称<input value={title} maxLength={120} aria-invalid={!!error && !title.trim()} placeholder="如：排管段 · 夏季高温工况" onChange={(event) => setTitle(event.target.value)} /></label>
-          <fieldset className="task-choices">
-            <legend>要回答的问题</legend>
+          <CreateStudySection number="①" title="工程" description="沿用当前工程及其模型修订。">
+            {workspacePicker||<p className="muted">所属工程：{projectName}</p>}
+          </CreateStudySection>
+          <CreateStudySection number="②" title="任务与型号" description="确定研究问题、名称和引用型号版本。" className="task-choices">
             {tasks.map(([value, label, icon]) => <button key={value} type="button" aria-pressed={task === value} onClick={() => { setTask(value); setMethodId(""); setParameterSource('defaults'); setError(""); }}>
               <Icon name={icon} /><span>{label}</span>
             </button>)}
             {simulation.isError && <p className="muted">仿真任务清单读取失败：{message(simulation.error)}</p>}
-          </fieldset>
-          {options.length > 1 && <Select label="计算方法" value={chosen?.id} onChange={value=>{setMethodId(value);setParameterSource('defaults');}} options={options.map((choice) => ({ value: choice.id, label: choice.label }))} />}
+            <label className="text-field">研究名称<input value={title} maxLength={120} aria-invalid={!!error && !title.trim()} placeholder="如：排管段 · 夏季高温工况" onChange={(event) => setTitle(event.target.value)} /></label>
+            <Select label="引用型号版本" value={referenceValue} disabled options={[{value:referenceValue,label:referenceLabel,tooltip:referenceLabel}]} trailingAction={<Button type="button" size="compact" variant="outline" onClick={()=>{onOpenChange(false);void navigate({to:'/types',search:{theme,create:true}});}}>新建型号</Button>} description="保存型号后，可在型号工作区“建立研究”。" />
+          </CreateStudySection>
+          <CreateStudySection number="③" title="计算方法" description="选择方法声明的版本与适用能力。">
+          {options.length > 1 && <Select label="计算方法" value={chosen?.id} onChange={value=>{setMethodId(value);setParameterSource('defaults');}} side="bottom" avoidCollisions collisionPadding={12} options={options.map((choice) => ({ value: choice.id, label: choice.label, tooltip: choice.label, description: choice.description }))} />}
           {chosen && <div className="add-study-method"><span className="muted">计算方法</span><span>{chosen.label}</span><SolverLocation pluginId={chosen.method.plugin_id} capability={chosen.capability} /></div>}
           {chosen && <><Select label="方法参数来源" value={parameterSource} onChange={setParameterSource}
             options={[{value:'defaults',label:'插件声明的默认值（缺项需填写）'},...(same ? [{value:'recent',label:`沿用最近同版本研究 · ${same.title}`}] : []),...(chosen.method.capability==='iec-fem-comparison' ? iecSources.map(row=>({value:'iec:'+row.id,label:`沿用已保存 IEC 参数 · ${row.title}`})) : [])]} />
@@ -194,6 +210,7 @@ export function AddStudyDialog({ open, onOpenChange, theme, workspaceId, project
             onDraftChange={(field,key)=>setDraftFields(current=>{const next={...current};if(field)next[key]=field;else delete next[key];return next;})}
             onChange={(path,value)=>{setParameters(current=>setParameterValue(current,path,value));setEditedPaths(current=>current.includes(path)?current:[...current,path]);setFieldErrors(current=>Object.fromEntries(Object.entries(current).filter(([key])=>key!==path && !key.startsWith(path+'/'))));setError('');}} />}
           {error && <p className="field-error" role="alert">{error}</p>}
+          </CreateStudySection>
           <button type="submit" className="visually-hidden" tabIndex={-1} aria-hidden="true">建立研究</button>
         </form>}
   </Dialog>;

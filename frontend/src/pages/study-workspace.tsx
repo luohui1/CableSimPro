@@ -55,6 +55,7 @@ import {
 import { StudyReport } from "@/components/study-report";
 import { Icon } from "@/components/icon";
 import { message, numeric, optionalRecord, text } from "@/api/client";
+import { formatNumber } from "@/lib/format";
 import { selectionView, type SelectionRow } from "@/lib/selection-view";
 import { Select } from '@/components/ui/select';
 import { StudyHeatDetail } from "@/components/study-heat-detail";
@@ -72,6 +73,7 @@ import {
 } from "@/components/study-inputs";
 import { StudyMethodForm } from "@/components/study-method-form";
 import { StudyResults } from "@/components/study-results";
+import { filterStudyPreviewHeadlines } from "@/lib/study-preview-headlines";
 import { SimulationSetup } from "@/components/simulation-setup";
 import { StudyRunControl } from "@/components/study-run-control";
 import { StudyPhysicsComparison } from "@/components/study-physics-comparison";
@@ -151,6 +153,52 @@ function fieldLoadLabel(savedCase: Record<string, unknown>) {
     .map(state => numeric(optionalRecord(state).current_a)).filter((value): value is number => value !== null))];
   return currents.length === 1 ? `保存负荷 ${Number(currents[0].toFixed(1))} A` : currents.length ? `保存负荷 ${currents.map(value => Number(value.toFixed(1)) + ' A').join(' / ')}` : '保存负荷（详见本次运行输入）';
 }
+
+function StudyCanvasPreview({
+  preview,
+  saved,
+  caseId,
+  dirty,
+  currentSaved,
+  onViewResults,
+  onPreflight,
+}: {
+  preview: ReturnType<typeof useStudyPreview>;
+  saved?: unknown;
+  caseId: string;
+  dirty: boolean;
+  currentSaved: boolean;
+  onViewResults: () => void;
+  onPreflight: () => void;
+}) {
+  const source = preview.result ? preview.result.headlines : saved;
+  const previewCaseIds = preview.result
+    ? preview.result.cases.map(row => text(optionalRecord(row).case_id)).filter(Boolean)
+    : caseId ? [caseId] : [];
+  const rows = filterStudyPreviewHeadlines(source, previewCaseIds);
+  const caseRows = rows;
+  const ampacity = caseRows.find(row => text(row.key) === "ampacity" || /允许电流/.test(text(row.title)));
+  const temperature = caseRows.find(row =>
+    text(row.key) === "conductor_temperature" ||
+    /最高.*导体.*温度|导体.*最高.*温度/.test(text(row.title)),
+  );
+  const status = preview.result
+    ? dirty ? "试算 · 未保存" : "试算"
+    : currentSaved ? "已保存" : "已修改未计算";
+  if (!preview.result && !preview.error && !currentSaved && !dirty) return null;
+  return <div className="study-canvas-preview-chip" role="status" aria-label="研究输入预览">
+    <span className="study-canvas-preview-status">{status}</span>
+    {(preview.result || currentSaved) && <>
+      <strong>允许电流 {ampacity ? formatNumber(Number(ampacity.display_value), 1) : "—"} {ampacity ? text(ampacity.display_unit) || text(ampacity.unit) || "A" : "A"}</strong>
+      <strong>最高导体温度 {temperature ? formatNumber(Number(temperature.display_value), 1) : "—"} {temperature ? text(temperature.display_unit) || text(temperature.unit) || "°C" : "°C"}</strong>
+    </>}
+    {preview.result && !ampacity && !temperature && <span className="muted">{preview.result.status === "failed" ? "插件未得出结果，见运行明细。" : "实时试算未返回允许电流或最高导体温度；请预检并运行。"}</span>}
+    {preview.error && <span className="muted" title={preview.error}>试算未完成</span>}
+    {dirty && !preview.result && <Button size="compact" variant="outline" onClick={onPreflight}>预检并运行</Button>}
+    {(preview.result || currentSaved) && <Button size="compact" variant="ghost" onClick={onViewResults}>查看结果</Button>}
+  </div>;
+}
+
 export function StudyWorkspace(): ReactElement {
   const { sid, module, tab } = studyModuleRoute.useParams();
   const search = studyModuleRoute.useSearch();
@@ -309,6 +357,12 @@ export function StudyWorkspace(): ReactElement {
     queryFn: ({ signal }) => deliveries(study.workspace, signal),
   });
   const inputModule = moduleBehavior.input.has(module);
+  const studyMode = inputModule ? "input" : "result";
+  useEffect(() => {
+    if (inputModule && search.inspector !== "input") {
+      void navigate({ search: { ...search, inspector: "input" }, replace: true });
+    }
+  }, [sid, module]);
   const sectionTable = isSectionInputTable(module, tab);
   const snapshotInput = inputModule && !!search.run;
   const viewingOldInput = activeRun.viewingHistorical || snapshotInput;
@@ -400,10 +454,11 @@ export function StudyWorkspace(): ReactElement {
     } catch (problem) {
       selectionError = problem;
     }
-  const trialPin=optionalRecord(moduleConfiguration(draft?.definition || study.definition,module)?.method || study.definition.method);
+  const previewModule = inputModule || module === "report" ? calculatedModule : module;
+  const trialPin=optionalRecord(moduleConfiguration(draft?.definition || study.definition,previewModule)?.method || study.definition.method);
   const trialPlugin=(catalog.data || []).find(row=>optionalRecord(row.method).plugin_id===trialPin.plugin_id);
   const trialCapability=(Array.isArray(trialPlugin?.capabilities)?trialPlugin.capabilities:[]).map(optionalRecord).find(cap=>cap.id===trialPin.capability);
-  const preview = useStudyPreview({module,available:trialCapability?.preview===true && text(optionalRecord(trialPlugin?.execution_policy).backend)!=='slurm' &&
+  const preview = useStudyPreview({module: previewModule,available:trialCapability?.preview===true && text(optionalRecord(trialPlugin?.execution_policy).backend)!=='slurm' &&
     !activeRun.viewingHistorical && !(search.run && (run?.freshness==='historical' || isVersionStale(run))) && singleAnswer(study) && module!=='report'});
   const shownRun = module === 'ampacity' ? run : preview.result?.view || run;
   const resultScopeKey = `${sid}:${text(run?.id)}`;
@@ -458,11 +513,11 @@ export function StudyWorkspace(): ReactElement {
   const [inspectorCollapsed, setInspectorCollapsed] = useState(() => panelLayout.defaultLayout?.inspector === 0);
   useEffect(() => {
     const panel = inspectorRef.current;
-    if (hasInspector && (search.inspector === "method" || search.inspector === "agent" || inspectorSelection) && panel?.isCollapsed()) {
+    if (hasInspector && (inputModule || search.inspector === "method" || search.inspector === "agent" || inspectorSelection) && panel?.isCollapsed()) {
       panel.expand();
       setInspectorCollapsed(panel.isCollapsed());
     }
-  }, [hasInspector, search.inspector, inspectorSelection, inspectorRef]);
+  }, [hasInspector, inputModule, search.inspector, inspectorSelection, inspectorRef]);
   useEffect(() => {
     if (!pendingInspectorFocus) return;
     if (
@@ -570,11 +625,11 @@ export function StudyWorkspace(): ReactElement {
     useSavedCanvasInput &&
     (savedCaseResolution.status === "loading" ||
       savedCaseResolution.status === "unavailable");
-  const showCanvas = module !== "report" && !workspaceMethod && (!!canvasDocument || historicalModelWaiting) && canvasExpanded && !selectionError;
+  const showCanvas = module !== "report" && !workspaceMethod && (!!canvasDocument || historicalModelWaiting) && (canvasExpanded || studyMode === "input") && !selectionError;
   // A maximized result starts without a hidden lazy canvas. Once the engineer
   // opens it, keep the existing canvas mounted across maximize/restore so its
   // local drawing state and the provider's unsaved inputs remain intact.
-  const mountCanvas=showCanvas && (!dockMax || canvasMounted);
+  const mountCanvas=showCanvas && (studyMode === "input" || !dockMax || canvasMounted);
   useEffect(()=>{if(showCanvas && !dockMax)setCanvasMounted(true);},[showCanvas,dockMax]);
   const independentInput = study.definition.input_source === 'study';
   const canvasReadOnly = useSavedCanvasInput || savedCandidateDrawing;
@@ -583,7 +638,10 @@ export function StudyWorkspace(): ReactElement {
   const hasSavedAmpacityField = module === 'ampacity' && savedFieldCases.some(
     (item) => optionalRecord(item.artifacts)['x-cablesim.temperature-field'],
   );
-  const requestedCanvasView = search.view || (fieldView || needsFieldProjection || hasSavedAmpacityField ? "field" : "section");
+  const defaultCanvasView = studyMode === "result" && (fieldView || needsFieldProjection || hasSavedAmpacityField)
+    ? "field"
+    : "section";
+  const requestedCanvasView = search.view || defaultCanvasView;
   // A saved URL may request a field absent from this candidate/run. Keep its
   // saved geometry visible; never replace the complete canvas with a notice.
   const missingTemperatureField = !fieldView && !needsFieldProjection;
@@ -675,17 +733,6 @@ export function StudyWorkspace(): ReactElement {
   const savedEntry = legacyRunEntry ? savedRunEntry(context, search,
     () => void navigate({search:{...currentSearch(),theme:theme === 'light' ? 'dark' : 'light'},replace:true})) : null;
   if (savedEntry) return savedEntry;
-  // Keep the coordinate/media tables in this workbench. The drawing aliases
-  // open the matching view of the calculation without losing a fixed run.
-  if (inputModule && !sectionTable)
-    return (
-      <Redirect
-        to="/studies/$sid/$module/$tab"
-        params={{ sid, module: calculatedModule, tab: studyEntryTab(calculatedModule) }}
-        search={{ ...search, workspace: study.workspace, view: module === "cable" ? "cable" : tab === 'three-dimensional' ? 'three' : "section" }}
-        replace
-      />
-    );
   // 方法类页签（方法参数、问询条件、扫描设置）属于“改输入”，放在右侧属性区；底部只留结果类页签
   const methodTab = definition.tabs.find((item) => item.id === "parameters" || item.id === "settings")?.id;
   const dockTabs = definition.tabs.filter((item) => item.id !== methodTab);
@@ -780,6 +827,14 @@ export function StudyWorkspace(): ReactElement {
         },
       )
     : null;
+  const runInputSummary = studyMode === "result" && run
+    ? extractRunSnapshotSummary(run, activeRun.sequence, effectiveCaseId, (catalog.data || []).map(optionalRecord), {
+        hydratedRun: historicalCaseInput.data,
+        inputLoading: historicalCaseInputEnabled && historicalCaseInput.isPending,
+        inputError: Boolean(historicalCaseInput.error),
+        caseLabel: effectiveCaseLabel || undefined,
+      })
+    : undefined;
   const activeModuleLabel =
     analyses.find((item) => item.value === currentAnalysis)?.label ||
     definition?.label ||
@@ -795,7 +850,13 @@ export function StudyWorkspace(): ReactElement {
     },
     caseLabel: effectiveCaseLabel,
   });
+  const studyReference = optionalRecord(workspace.study_cable_reference);
+  const firstCable = context.domain?.cable_types?.[0];
+  const agentModelLabel = text(studyReference.name) ||
+    (context.domain && firstCable ? entityLabel(context.domain, firstCable.id) : "—");
   const agentActiveMeta = {
+    studyTitle: title,
+    modelLabel: agentModelLabel,
     module: activeRun.module,
     moduleLabel: activeModuleLabel,
     runId: activeRun.runId,
@@ -904,6 +965,30 @@ export function StudyWorkspace(): ReactElement {
     });
   }
   function handleSelectFlowStep(step: StudyFlowStep) {
+    if (step.firstMissingPath && ["cable", "section", "conditions"].includes(step.id)) {
+      setCanvasExpanded(true);
+      setDockMax(false);
+      const targetModule = step.id as "cable" | "section" | "conditions";
+      const targetTab = targetModule === "conditions" ? "inputs" : targetModule === "section" ? "coordinates" : "section";
+      setPendingInspectorFocus({
+        field: step.firstMissingPath,
+        expand: true,
+        targetModule,
+        targetTab,
+      });
+      void navigate({
+        params: { sid, module: targetModule, tab: targetTab },
+        search: {
+          ...currentSearch(),
+          run: "",
+          case: undefined,
+          delivery: "",
+          view: targetModule === "cable" ? "cable" : "section",
+          inspector: "input",
+        },
+      });
+      return;
+    }
     if (step.firstMissingPath) {
       handleMissingField(step.firstMissingPath, step.firstMissingModule);
       return;
@@ -912,16 +997,15 @@ export function StudyWorkspace(): ReactElement {
       setCanvasExpanded(true);
       setDockMax(false);
       const firstCable = context.domain?.cable_types?.[0]?.id;
-      const targetTab = studyEntryTab(currentAnalysis);
       setPendingInspectorFocus({
         field: firstCable ? `/cable_types/${firstCable}/rating/u0` : "",
         expand: true,
-        targetModule: currentAnalysis,
-        targetTab,
+        targetModule: "cable",
+        targetTab: "section",
       });
       void navigate({
-        params: { sid, module: currentAnalysis, tab: targetTab },
-        search: { ...currentSearch(), view: "cable", inspector: "input" },
+        params: { sid, module: "cable", tab: "section" },
+        search: { ...currentSearch(), run: "", case: undefined, delivery: "", view: "cable", inspector: "input" },
       });
       return;
     }
@@ -930,14 +1014,13 @@ export function StudyWorkspace(): ReactElement {
       setDockMax(false);
       void navigate({
         params: { sid, module: "section", tab: "coordinates" },
-        search: { ...currentSearch(), view: "section" },
+        search: { ...currentSearch(), run: "", case: undefined, delivery: "", view: "section", inspector: "input" },
       });
       return;
     }
     if (step.id === "conditions") {
       const firstLoad = context.domain?.load_cases?.[0];
       const firstCircuit = firstLoad ? Object.keys(firstLoad.currents || {})[0] : "";
-      const targetTab = studyEntryTab(currentAnalysis);
       setPendingInspectorFocus({
         field:
           firstLoad && firstCircuit
@@ -946,12 +1029,12 @@ export function StudyWorkspace(): ReactElement {
         scrollId:
           firstLoad && firstCircuit ? undefined : "inspector-conditions",
         expand: true,
-        targetModule: currentAnalysis,
-        targetTab,
+        targetModule: "conditions",
+        targetTab: "inputs",
       });
       void navigate({
-        params: { sid, module: currentAnalysis, tab: targetTab },
-        search: { ...currentSearch(), inspector: "input" },
+        params: { sid, module: "conditions", tab: "inputs" },
+        search: { ...currentSearch(), run: "", case: undefined, delivery: "", inspector: "input" },
       });
       return;
     }
@@ -1053,7 +1136,16 @@ export function StudyWorkspace(): ReactElement {
       }
       onView={(value) => navigate({ search: { ...currentSearch(), inspector: value }, replace: true })}
       methodPanel={methodPanel}
-      document={canvasDocument}
+      document={inputModule ? inputDocument : canvasDocument}
+      inputWorkspace={inputModule ? { module, tab } : undefined}
+      runInputSummary={studyMode === "result" ? runInputSummary ?? null : undefined}
+      onModifyInputs={() => {
+        expandInspector();
+        void navigate({
+          params: { sid, module: "conditions", tab: "inputs" },
+          search: { ...currentSearch(), run: "", case: undefined, delivery: "", inspector: "input" },
+        });
+      }}
       historical={viewingOldInput}
       inputStatus={viewingOldInput ? savedCaseResolution.status : "ready"}
       onRetryInput={
@@ -1212,6 +1304,7 @@ export function StudyWorkspace(): ReactElement {
               {commandBar}
               <StudyFlowBar
                 steps={flowSteps}
+                mode={studyMode}
                 onSelectStep={handleSelectFlowStep}
                 onFocusMissing={handleMissingField}
               />
@@ -1280,8 +1373,8 @@ export function StudyWorkspace(): ReactElement {
                 minSize={720}
               >
                 <main className="main-content">
-          <div className={`workbench study-workbench ${showCanvas ? "" : "workbench-no-canvas"} ${answer || preview.result || preview.error ? "has-answer" : ""}`} data-analysis={module} data-dock={dockMax ? "max" : undefined} data-canvas={showCanvas && canvasMax ? 'max' : undefined}>
-          {(answer || preview.result || preview.error) && <section className="answer-bar" aria-label="结论">{answer}<PreviewStrip preview={preview} saved={run?.headlines || (overallRun.id === run?.id ? overallRun.headlines : undefined)} /></section>}
+          <div className={`workbench study-workbench ${showCanvas ? "" : "workbench-no-canvas"} ${answer || preview.result || preview.error ? "has-answer" : ""}`} data-analysis={module} data-mode={studyMode} data-dock={studyMode === "result" && dockMax ? "max" : undefined} data-canvas={showCanvas && canvasMax ? 'max' : undefined}>
+          {studyMode === "result" && (answer || preview.result || preview.error) && <section className="answer-bar" aria-label="结论">{answer}<PreviewStrip preview={preview} saved={run?.headlines || (overallRun.id === run?.id ? overallRun.headlines : undefined)} /></section>}
           {mountCanvas && (
             <section className="workbench-canvas" aria-label="模型">
               <div className="workbench-views study-canvas-toolbar" role="toolbar" aria-label="视图与绘图工具">
@@ -1296,6 +1389,15 @@ export function StudyWorkspace(): ReactElement {
                 <div data-drawing-toolbar-slot />
                 {canvasView==='field' && fieldView?.kind==='fem' && <Button size="compact" variant="ghost" onClick={()=>setFullFieldDomain(value=>!value)}>{fullFieldDomain ? '对准电缆区域' : '适配全域'}</Button>}
               </div>
+              {studyMode === "input" && <div className="study-canvas-preview-overlay"><StudyCanvasPreview
+                preview={preview}
+                saved={run?.headlines || (overallRun.id === run?.id ? overallRun.headlines : undefined)}
+                caseId={activeRun.caseId}
+                dirty={context.dirty}
+                currentSaved={!!run && ["succeeded", "partial"].includes(text(run.status)) && !context.dirty && !activeRun.isHistorical && !activeRun.isStaleRun && run.integrity === "verified"}
+                onViewResults={() => void navigate({ params: { sid, module: calculatedModule, tab: studyEntryTab(calculatedModule) }, search: { ...currentSearch(), run: preview.result ? "" : activeRun.runId, case: undefined, delivery: "" } })}
+                onPreflight={() => void navigate({ params: { sid, module: calculatedModule, tab: studyEntryTab(calculatedModule) }, search: { ...currentSearch(), run: "", case: undefined, delivery: "", preflight: true } })}
+              /></div>}
               {canvasView === 'three' && !!run?.id && !!reportImage?.runId && reportImage.runId === run.id && <div className="study-report-image-status"><StatusMark kind="saved" label="三维图已选入计算书" /></div>}
               {canvasView === "field" && fieldView ? (
                 <div className="study-field-slot" data-run-id={text((needsFieldProjection ? fieldRun : shownRun)?.id)} data-case-id={text(fieldView.case.case_id)} data-field-digest={text(optionalRecord(fieldView.case.artifact_digests)['x-cablesim.temperature-field'])}><FieldView
@@ -1495,6 +1597,7 @@ export function StudyWorkspace(): ReactElement {
             ].includes(module) ? (
             <StudyResults
               run={run}
+              module={module}
               caseId={activeRun.caseId}
               onCaseChange={selectCase}
               chosenCircuit={activeResultCircuit}

@@ -1346,10 +1346,13 @@ test("阻断 4 + 渲染意见 2 + 非阻断 1：方法不适用不计缺项、�
     const scopeBarHtml = renderToStaticMarkup(
       React.createElement(StudyFlowBar, {
         steps: scopeSteps,
+        mode: "input",
         onSelectStep: () => {},
         onFocusMissing: () => {},
       }),
     );
+    assert.match(scopeBarHtml, /data-mode="input"/);
+    assert.match(scopeBarHtml, />输入<\/span>/);
     assert.doesNotMatch(scopeBarHtml, /前往填写/);
     assert.doesNotMatch(scopeBarHtml, /缺\s*\d+\s*项/);
 

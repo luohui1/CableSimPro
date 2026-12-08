@@ -107,7 +107,7 @@ let readinessInstalled = false;
 await walkthrough('research', async ({ page, context, expect, base, api, choose, step, check, capture, out, size, tag, report }) => {
   if (!readinessInstalled) { await installReadinessObserver(page); readinessInstalled = true; }
   const command = () => page.getByRole('toolbar', { name: '工程命令', exact: true });
-  const field = label => page.getByLabel(label, { exact: true });
+  const field = label => page.getByLabel(label, { exact: true }).filter({ visible: true }).first();
   async function clickCommand(label) {
     const button = command().getByRole('button', { name: label, exact: true });
     if (await button.isVisible()) return button.click();

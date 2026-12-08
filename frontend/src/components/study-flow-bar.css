@@ -10,6 +10,22 @@
   overflow-x: auto;
 }
 
+.study-flow-mode {
+  flex: none;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: var(--text-note);
+  font-weight: var(--weight-strong);
+  line-height: var(--control-compact);
+}
+
+.study-flow-bar[data-mode="input"] .study-flow-mode {
+  border-color: var(--text);
+  color: var(--text);
+}
+
 .study-flow-list {
   display: flex;
   align-items: center;

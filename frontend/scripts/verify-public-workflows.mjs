@@ -79,7 +79,7 @@ try {
   const fixtureId = '44444444-4444-4444-8444-444444444444';
   const python = process.env.PYTHON || path.join(repositoryRoot, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
   await promisify(execFile)(python, ['-c', "import sqlite3,sys;from pathlib import Path;p=Path(sys.argv[1]).resolve();assert 'frontend-e2e' in p.parts and '.tmp' in p.parts;db=sqlite3.connect(p);db.execute('INSERT INTO agent_memories(id,workspace_id,study_id,workspace_revision,study_revision,kind,topic,content,sources,methods,revision,status,created,updated) VALUES(?,?,NULL,NULL,NULL,?,?,?,?,?,1,?,?,?)',(sys.argv[2],sys.argv[3],'preference','浏览器验收偏好','先给结论，再列来源。','[]','[]','active',sys.argv[4],sys.argv[4]));db.commit();db.close()", process.env.CABLESIM_DB, fixtureId, workspaces[0].id, stamp], { windowsHide: true });
-  await page.setViewportSize(sizes[0]); await go('/settings?section=ai&theme=light'); await page.locator('.memory-management > summary').click();
+  await page.setViewportSize(sizes[0]); await go('/settings?section=ai&theme=light'); await page.locator('.memory-management > button').click();
   const realMemory = page.locator('.memory-item').filter({ hasText: '浏览器验收偏好' }); await expect(realMemory).toBeVisible();
   await realMemory.getByRole('button', { name: '纠正', exact: true }).click(); await realMemory.getByRole('textbox', { name: '纠正内容' }).fill('先给结论，并核对原始来源。'); await realMemory.getByRole('button', { name: '保存纠正', exact: true }).click();
   await expect(realMemory.locator('.memory-editor')).toHaveCount(0); await expect(realMemory.locator('p').filter({ hasText: '先给结论，并核对原始来源。' }).first()).toBeVisible();
@@ -112,7 +112,7 @@ try {
       if (state === 'loading') await expect(page.getByText('正在读取记忆设置', { exact: true })).toBeVisible();
       else if (state === 'error') await expect(page.getByText('记忆设置读取失败', { exact: true })).toBeVisible();
       else await expect(page.getByRole('switch', { name: '启用长期记忆' })).toBeVisible();
-      await page.locator('.memory-management > summary').click();
+      await page.locator('.memory-management > button').click();
       if (state === 'loading') await expect(page.getByText('正在读取记忆', { exact: true })).toBeVisible();
       else if (state === 'error') await expect(page.getByText('记忆读取失败', { exact: true })).toBeVisible();
       else if (state === 'empty') await expect(page.getByText('此范围还没有记忆。', { exact: true })).toBeVisible();
@@ -124,7 +124,7 @@ try {
   memoryMode = 'success';
   await matrix('/settings?section=ai', '记忆开关、纠正冲突、保存、删除', async () => {
     const toggle = page.getByRole('switch', { name: '启用长期记忆' }); const before = await toggle.getAttribute('aria-checked'); await toggle.click(); await expect(toggle).toHaveAttribute('aria-checked', before === 'true' ? 'false' : 'true');
-    await page.locator('.memory-management > summary').click(); await page.getByRole('button', { name: '纠正', exact: true }).click();
+    await page.locator('.memory-management > button').click(); await page.getByRole('button', { name: '纠正', exact: true }).click();
     await page.getByRole('textbox', { name: '纠正内容' }).fill('先给结论，并核对真实来源。');
     editMode = 'conflict'; await page.getByRole('button', { name: '保存纠正', exact: true }).click(); await expect(page.getByRole('alert').filter({ hasText: '记忆已被修改' })).toBeVisible();
     await expect(page.getByRole('textbox', { name: '纠正内容' })).toHaveValue('先给结论，并核对真实来源。');
@@ -134,7 +134,7 @@ try {
     await page.getByRole('button', { name: '删除', exact: true }).click(); await page.getByRole('button', { name: '确认删除', exact: true }).click(); await expect(page.getByText('此范围还没有记忆。', { exact: true })).toBeVisible();
   }, () => { memoryItems = [{ ...memory }]; });
   await matrix('/settings?section=ai', '记忆筛选标签与控件对齐', async () => {
-    await page.locator('.memory-management > summary').click(); await expect(page.locator('.memory-item')).toBeVisible();
+    await page.locator('.memory-management > button').click(); await expect(page.locator('.memory-item')).toBeVisible();
     const label = await page.locator('.memory-filters .search-field').evaluate(node => { const text = node.firstChild, range = document.createRange(); range.selectNode(text); return range.getBoundingClientRect().height; });
     assert.ok(label <= 24, '检索标签不应折成两行');
     await page.locator('.memory-filters').scrollIntoViewIfNeeded();

@@ -13,6 +13,9 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Disclosure } from "@/components/ui/disclosure";
 import { StatusMark } from "@/components/status-mark";
 import { Link, useLocation } from "@tanstack/react-router";
 import { useHpcProfile } from '@/lib/solver-location-query';
@@ -113,6 +116,7 @@ function AiSettings({ onState }: { onState: (state: AiEditState) => void }) {
   const cloudAi = signedIn && !!cloud.data?.capabilities?.ai_available;
   const cloudModel = cloud.data?.capabilities?.provider_model || cloud.data?.capabilities?.ai_provider_name;
   const usingCloud = cloudAi && data?.source === "environment";
+  const activeModel = usingCloud ? data?.model || cloudModel : cloudModel || data?.model;
   const bundledGateway = cloud.data?.gateway_url;
   const login = useMutation({
     mutationFn: () => cloudAccountLogin({ username: username.trim(), password, gateway_url: bundledGateway || gatewayUrl.trim() }),
@@ -145,21 +149,20 @@ function AiSettings({ onState }: { onState: (state: AiEditState) => void }) {
   }, [canSave]);
 
   return <div className="settings-ai">
-    <div className={`settings-connection ${cloudAi ? "is-ok" : ""}`}>
-      <span className={`status-dot ${cloudAi ? "is-ok" : "is-off"}`} />
-      {cloudAi ? <div>
-        <b>{cloudModel ? `由云端账户提供 · ${cloudModel}` : "由云端账户提供"}</b>
-        {cloud.data?.account && <span>剩余 AI 调用次数 {cloud.data.account.ai_remaining_calls}</span>}
-        {data?.source === "settings" && <span>当前使用已保存的自定义模型 · {data.model}</span>}
-      </div> : signedIn ? <div>
-        <b>云端账户已登录</b>
-        <span>{cloud.data?.notice || "当前账户的云端 AI 不可用。"}</span>
-      </div> : <div>
-        <span>{cloud.isPending ? "正在读取云端账户状态" : "登录云端账户后即可使用 AI；也可在高级里自定义模型服务"}</span>
-        {cloud.isError && <span>{message(cloud.error)}</span>}
-      </div>}
-      {!signedIn && !cloud.isPending && <Button size="compact" onClick={() => { login.reset(); setShowLogin(true); }}>登录云端账户</Button>}
-    </div>
+    <Card className="settings-cloud-ai">
+      <CardHeader>
+        <CardTitle>云端账户提供 AI</CardTitle>
+        <CardDescription>{cloudAi ? "当前云端账户可为 Agent 提供模型服务。" : signedIn ? cloud.data?.notice || "当前账户的云端 AI 不可用。" : cloud.isPending ? "正在读取云端账户状态。" : "登录云端账户后可使用云端 AI；也可在高级设置自定义模型服务。"}</CardDescription>
+        {!signedIn && !cloud.isPending && <CardAction><Button size="compact" onClick={() => { login.reset(); setShowLogin(true); }}>登录云端账户</Button></CardAction>}
+      </CardHeader>
+      <CardContent className="settings-ai-facts">
+        <Badge variant="secondary">{activeModel || "模型未提供"}</Badge>
+        {cloud.data?.account?.ai_remaining_calls != null && <Badge variant="outline">剩余 AI 调用次数 {cloud.data.account.ai_remaining_calls}</Badge>}
+        {status.data?.tools != null && <Badge variant="outline">可调用工具数 {status.data.tools}</Badge>}
+        <Badge variant={usingCloud ? "success" : "outline"}>来源 · {usingCloud ? "云端账户" : data?.configured ? SOURCE[data.source] : "未配置"}</Badge>
+        {cloud.isError && <span className="muted">{message(cloud.error)}</span>}
+      </CardContent>
+    </Card>
     <Dialog open={showLogin} onOpenChange={(open) => {
       if (login.isPending) return;
       setShowLogin(open);
@@ -184,20 +187,10 @@ function AiSettings({ onState }: { onState: (state: AiEditState) => void }) {
         </FieldGroup>
       </form>
     </Dialog>
-    <details className="settings-help">
-      <summary>高级：自定义模型服务</summary>
+    <Disclosure className="settings-help settings-custom-service" title="高级：自定义模型服务" defaultOpen={false}>
       {settings.isPending ? <p className="muted">正在读取模型设置</p>
         : settings.isError || !data ? <ErrorState title="模型设置读取失败" description={message(settings.error)} action={<Button onClick={() => void settings.refetch()}>重新读取</Button>} />
         : <form ref={formElement} className="settings-ai" data-edit-state={editState} onSubmit={(event) => { event.preventDefault(); if (canSave) save.mutate(); }}>
-    <div className={`settings-connection ${data.configured ? "is-ok" : ""}`}>
-      <span className={`status-dot ${data.configured ? "is-ok" : "is-off"}`} />
-      <div>
-        <b>{data.configured ? `已配置 · ${data.model}` : "模型未配置"}</b>
-        <span>{data.configured ? `来自${usingCloud ? "云端账户" : SOURCE[data.source]}${data.key_hint ? ` · 密钥 ${data.key_hint}` : ""}` : "填写服务地址、模型名与密钥后保存。"}</span>
-      </div>
-      {status.data?.tools ? <span className="settings-connection-tools">可调用 {status.data.tools} 个工具</span> : null}
-    </div>
-
     <fieldset className="settings-fields" disabled={busy || !loaded}>
     <FieldGroup className="settings-form">
       <Field>
@@ -271,7 +264,7 @@ function AiSettings({ onState }: { onState: (state: AiEditState) => void }) {
       </Field>
     </FieldGroup>
     </fieldset>
-    <details className="settings-help muted"><summary>连接协议与密钥保存方式</summary><p>服务需兼容 OpenAI /chat/completions 并支持函数调用；预设只代填地址。也可由平台的 CABLESIM_LLM_* 环境变量提供配置。</p><p>密钥存放在{KEY_PLACE[data.key_storage] || '当前配置指定的位置'}；页面无法读回密钥，不写入数据库与日志。</p></details>
+    <Disclosure className="settings-help muted" title="连接协议与密钥保存方式"><p>服务需兼容 OpenAI /chat/completions 并支持函数调用；预设只代填地址。也可由平台的 CABLESIM_LLM_* 环境变量提供配置。</p><p>密钥存放在{KEY_PLACE[data.key_storage] || '当前配置指定的位置'}；页面无法读回密钥，不写入数据库与日志。</p></Disclosure>
 
     <div className="settings-actions">
       <Button type="submit" variant="primary" loading={save.isPending} disabled={!canSave}>保存</Button>
@@ -280,7 +273,7 @@ function AiSettings({ onState }: { onState: (state: AiEditState) => void }) {
       {(save.error || reset.error) && <span className="field-error">{message(save.error || reset.error)}</span>}
     </div>
         </form>}
-    </details>
+    </Disclosure>
   </div>;
 }
 

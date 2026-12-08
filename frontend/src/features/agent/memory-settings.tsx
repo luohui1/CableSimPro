@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { Disclosure } from '@/components/ui/disclosure';
 import { ErrorState, InlineEmpty, LoadingState } from '@/components/states';
 import { formatDateTime } from '@/lib/format';
 import { agentMemories, correctMemory, deleteMemory, memorySettings, saveMemorySettings, type AgentMemory } from './agent-api';
@@ -65,10 +66,10 @@ export function AgentMemorySettings() {
     <h3 className="settings-subhead">长期记忆</h3><p className="muted">记住偏好与历史经验，按工程和研究隔离。记忆不是工程依据，也不代表批准。</p>
     {settings.isPending ? <LoadingState title="正在读取记忆设置" /> : settings.isError ? <ErrorState title="记忆设置读取失败" description={message(settings.error)} action={<Button onClick={() => void settings.refetch()}>重新读取记忆设置</Button>} /> : <>
       <div className="settings-row"><div><b>启用长期记忆</b><p className="muted">{!settings.data.available ? '需要先安装依赖' : save.isPending ? '保存中' : settings.data.enabled ? '已开启 · 新对话会按范围召回' : '已关闭 · 不抽取或召回新记忆'}</p></div><Switch aria-label="启用长期记忆" checked={settings.data.enabled} disabled={!settings.data.available || save.isPending} onCheckedChange={enabled => save.mutate(enabled)} /></div>
-      <details className="settings-help muted"><summary>了解记忆的使用方式</summary><p>开关单独保存、立即生效。关闭会取消待处理抽取，已保存记忆仍可查看、纠正或删除；抽取可能额外调用模型，数值结论仍须读取真实输入和运行。服务端需要安装 LangMem 依赖。</p></details>
+      <Disclosure className="settings-help muted" title="了解记忆的使用方式"><p>开关单独保存、立即生效。关闭会取消待处理抽取，已保存记忆仍可查看、纠正或删除；抽取可能额外调用模型，数值结论仍须读取真实输入和运行。服务端需要安装 LangMem 依赖。</p></Disclosure>
       {settings.data.worker_error && <p role="alert" className="field-error">记忆后台处理失败：{settings.data.worker_error}。对话记录仍保留。</p>}
     </>}
     {save.error && <p role="alert" className="field-error">{message(save.error)}。开关保留服务端已保存状态，请重试。</p>}
-    <details className="memory-management" onToggle={event => setManaging(event.currentTarget.open)}><summary>管理记忆 · 查看、纠正、删除</summary>{managing && <MemoryManager />}</details>
+    <Disclosure className="memory-management" title="管理记忆 · 查看、纠正、删除" open={managing} onOpenChange={setManaging}>{managing && <MemoryManager />}</Disclosure>
   </section>;
 }

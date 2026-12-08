@@ -13,7 +13,7 @@ export function isSectionInputTable(module: string, tab: string) {
   return module === 'section' && ['coordinates', 'media'].includes(tab);
 }
 
-/** Match the workbench's existing redirects before choosing a saved-run view. */
+/** Resolve the saved calculation run associated with an input-module route. */
 export function studyRunDestination(module: string, tab: string, definition?: StudyDefinition) {
   const inputAlias = moduleBehavior.input.has(module)
     && !isSectionInputTable(module, tab)

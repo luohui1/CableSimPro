@@ -7,6 +7,9 @@ import { EngineeringGrid } from '@/components/engineering-grid';
 import { EmptyState, ErrorState, LoadingState, StaleBanner } from '@/components/states';
 import { StatusMark, type StatusKind } from '@/components/status-mark';
 import { Button } from '@/components/ui/button';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Icon } from '@/components/icon';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog } from '@/components/ui/dialog';
@@ -103,18 +106,20 @@ export function TypeRatingTable({ tab }: { tab: string }) {
     <div className="type-result-toolbar"><CommandAction><TypeRunControl channel="rating-table" label="计算所选工况" locateIssue={reason => isStructureSourceError(reason) && state.document?.cable_types[0]
       ? <Button size="compact" onClick={() => navigate(typePath(state.workspace!.id, 'structure', 'table', location.theme)
         + '&field=' + encodeURIComponent(pointer('provenance', pointer('cable_types', state.document!.cable_types[0].id))))}>填写型号结构来源</Button>
-      : <Button size="compact" onClick={()=>navigate(typePath(state.workspace!.id,'rating-table','parameters',location.theme))}>填写载流量方法参数</Button>} definition={definition} onBusy={setRunning} unavailable={!savedStudy || !body.rows.length ? '请先添加并保存工况表' : body.selected_case_ids?.length === 0 ? '尚未选择计算工况' : undefined} /></CommandAction><Button size="compact" disabled={state.busy || state.readOnly || studies.isPending || !!studies.error || !!studyProjectionError || body.rows.length >= 100} onClick={() => { setOpen(true); setName(''); setLayout(threeCore ? 'three_core_buried_single' : 'trefoil'); }}>添加工况</Button></div>
+      : <Button size="compact" onClick={()=>navigate(typePath(state.workspace!.id,'rating-table','parameters',location.theme))}>填写载流量方法参数</Button>} definition={definition} onBusy={setRunning} unavailable={!savedStudy || !body.rows.length ? '请先添加并保存工况表' : body.selected_case_ids?.length === 0 ? '尚未选择计算工况' : undefined} /></CommandAction><Button size="compact" disabled={state.busy || state.readOnly || studies.isPending || !!studies.error || !!studyProjectionError || body.rows.length >= 100} onClick={() => { setOpen(true); setName(''); setLayout(threeCore ? 'three_core_buried_single' : 'trefoil'); }}>添加工况</Button>{tab === 'parameters' && snapshotStudy && <><Button size="compact" variant="outline" onClick={() => navigate(typePath(state.workspace!.id, 'rating-table', 'results', location.theme)
+      + (location.revision !== undefined ? '&revision=' + location.revision : '')
+      + (location.run ? '&run=' + encodeURIComponent(location.run) : ''))}>查看逐行工况</Button><Badge variant="outline">方法 {text(snapshotStudy.definition.method.plugin_id) === 'cablesim.iec60287' ? 'IEC 60287' : text(snapshotStudy.definition.method.plugin_id)} · {text(snapshotStudy.definition.method.version)}</Badge></>}</div>
     {bodyState === 'loading' ? <LoadingState title="正在读取载流量工况与结果" /> : bodyState === 'error' ? <ErrorState title="载流量表不可用" description={bodyError} action={<Button onClick={() => { setError(''); void evidence.refetch(); void studies.refetch(); void results.refetch(); }}>重新读取</Button>} /> : tab === 'parameters' ? <>
       {snapshotStudy ? <>
-        <section aria-label="载流量参数说明">
-          <p>本页编辑工况表的共用方法参数；每行排列、环境和载流量口径保存在“结果表 → 所选工况条件”。计算时同名参数以逐行工况为准。</p>
-          <p>{ratingReadOnlyFields['/rating_mode']}</p>
-          <p>可选项未单独设置时按所选方法已声明的规则处理，空白不表示逐行工况未保存。</p>
-          <Button size="compact" variant="ghost" onClick={() => navigate(typePath(state.workspace!.id, 'rating-table', 'results', location.theme)
-            + (location.revision !== undefined ? '&revision=' + location.revision : '')
-            + (location.run ? '&run=' + encodeURIComponent(location.run) : ''))}>查看逐行工况</Button>
-        </section>
-        <MethodParameterFields method={snapshotStudy.definition.method} namespace="rating-table" values={body.parameters || {}} readOnly={state.readOnly || state.busy} readOnlyFields={ratingReadOnlyFields} sources={snapshotStudy.definition.input_sources} draftFields={state.ratingDraft?.parameterFields} onDraftChange={(field, key) => state.setRatingDraft(current => { const next = current || draft(), parameterFields = { ...next.parameterFields }; if (field) parameterFields[key] = field; else delete parameterFields[key]; return { ...next, parameterFields }; })} onChange={(path, value) => state.setRatingDraft(current => { const next = current || draft(), parameters = structuredClone(next.body.parameters || {}), parts = path.split('/').filter(Boolean); let target: Record<string, unknown> = parameters; for (const key of parts.slice(0, -1)) { target[key] = optionalRecord(target[key]); target = target[key] as Record<string, unknown>; } if (value === undefined) delete target[parts.at(-1)!]; else target[parts.at(-1)!] = value; return { ...next, body: { ...next.body, parameters } }; })} />
+        <Alert variant="info" icon={<Icon name="status/info" />} className="type-rating-scope">
+          <AlertTitle>本页参数作用范围</AlertTitle>
+          <AlertDescription><ul>
+            <li>本页编辑共用方法参数；每行排列、环境与载流量口径在“结果表 → 所选工况条件”维护。</li>
+            <li>计算时逐行工况优先；全局额定模式只读并保留保存值。</li>
+            <li>未单独设置的可选项按方法声明处理；空白不表示工况未保存。</li>
+          </ul></AlertDescription>
+        </Alert>
+        <div className="type-rating-parameters"><MethodParameterFields method={snapshotStudy.definition.method} namespace="rating-table" values={body.parameters || {}} readOnly={state.readOnly || state.busy} readOnlyFields={ratingReadOnlyFields} advancedDisclosure sources={snapshotStudy.definition.input_sources} draftFields={state.ratingDraft?.parameterFields} onDraftChange={(field, key) => state.setRatingDraft(current => { const next = current || draft(), parameterFields = { ...next.parameterFields }; if (field) parameterFields[key] = field; else delete parameterFields[key]; return { ...next, parameterFields }; })} onChange={(path, value) => state.setRatingDraft(current => { const next = current || draft(), parameters = structuredClone(next.body.parameters || {}), parts = path.split('/').filter(Boolean); let target: Record<string, unknown> = parameters; for (const key of parts.slice(0, -1)) { target[key] = optionalRecord(target[key]); target = target[key] as Record<string, unknown>; } if (value === undefined) delete target[parts.at(-1)!]; else target[parts.at(-1)!] = value; return { ...next, body: { ...next.body, parameters } }; })} /></div>
       </> : <EmptyState title="尚无保存的载流量方法参数" description="先添加并保存工况。" />}
     </> : <>
       {saved && !current && <StaleBanner description="型号、方法或工况已变化；电流与拒算原因保留原运行数据。" />}

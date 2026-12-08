@@ -8,6 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Select } from '@/components/ui/select';
+import { Disclosure } from '@/components/ui/disclosure';
 import { SourceBadge } from '@/components/source-badge';
 import { LoadingState, ErrorState, InlineEmpty } from '@/components/states';
 import { creationOptions, newType, proposeType, type Origin, type Proposal } from './creation-api';
@@ -172,7 +173,7 @@ export function CreateTypeDialog({ open, onClose, initialModelId }: { open: bool
           </>}
         </div>
         {proposal && <section aria-label="结构提案" className="type-creation-proposal"><table><thead><tr><th>参数</th><th>建议值</th><th>依据</th></tr></thead><tbody>{proposal.rows.map((row, index) => { const source = optionalRecord(row.source),unit=row.unit==='m2'?'mm²':row.unit==='m'?'mm':text(row.unit),scale=row.unit==='m2'?1e6:row.unit==='m'?1000:1; return <tr key={index}><td>{text(row.label)}</td><td>{nominalNumber(numeric(row.value) === null ? null : Number(row.value) * scale, 3)} {unit}</td><td><SourceBadge kind={row.basis === 'standard_value' ? 'standard' : row.basis === 'user' ? 'user' : 'derived'} detail={dimensionBasis(JSON.stringify(source)) || text(row.formula) || [text(source.standard), text(source.clause)].filter(Boolean).join(' · ')} />{text(source.citation) || [text(source.standard), text(source.clause)].filter(Boolean).join(' · ')}</td></tr>; })}</tbody></table>
-          <details><summary>提案范围与缺项</summary><ul>{proposal.limitations.map(item => <li key={item}>{item}</li>)}</ul></details>
+          <Disclosure title="提案范围与缺项"><ul>{proposal.limitations.map(item => <li key={item}>{item}</li>)}</ul></Disclosure>
           <div><Checkbox id="type-proposal-confirm" checked={confirmed} onCheckedChange={value => setConfirmed(value===true)} disabled={busy} /><Label htmlFor="type-proposal-confirm">已核对标准值、推导条件与缺项</Label></div>
         </section>}
       </> : <>

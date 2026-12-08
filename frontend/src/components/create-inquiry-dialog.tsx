@@ -23,6 +23,7 @@ import { Dialog } from "./ui/dialog";
 import { Button } from "./ui/button";
 import { NumberField } from "./ui/number-field";
 import { Select } from "./ui/select";
+import { CreateStudySection } from "./create-study-section";
 import { Tooltip } from "./ui/tooltip";
 import { LoadingState, ErrorState, EmptyState } from "./states";
 import { SourceBadge } from "./source-badge";
@@ -378,6 +379,11 @@ export function CreateInquiryDialog({
   const loading = models.isPending || methods.isPending || contracts.isPending || projects.isPending || types.isPending;
   const formTitle =
     title ?? ((target || 0) > 0 ? `${formatNumber(target)} A 客户问询` : "");
+  const selectedRange = ranges.get(range)?.[0];
+  const selectedRangeTitle = text(optionalRecord(optionalRecord(selectedRange?.payload).specification).designation) || range;
+  const selectionSummary = rating && target && selectedRange
+    ? `将用 IEC 60287 ${rating.method.version} 核对 ${selectedRangeTitle} 系列的 ${formatNumber(target)} A 问询目标`
+    : undefined;
   return (
     <>
       <Dialog
@@ -385,17 +391,21 @@ export function CreateInquiryDialog({
         onOpenChange={onOpenChange}
         title="新建问询"
         description="先选目标电流与候选系列，再核对工程参数和敷设工况"
+        className="create-study-dialog"
         initialFocus="form"
         actions={
-          <Button
-            variant="primary"
-            disabled={
-              loading || !!error || !candidates.length || !rating || !completion
-            }
-            onClick={continueInquiry}
-          >
-            建立研究
-          </Button>
+          <>
+            {selectionSummary && <p className="create-study-summary">{selectionSummary}</p>}
+            <Button
+              variant="primary"
+              disabled={
+                loading || !!error || !candidates.length || !rating || !completion
+              }
+              onClick={continueInquiry}
+            >
+              建立研究
+            </Button>
+          </>
         }
       >
         {loading ? (
@@ -419,29 +429,35 @@ export function CreateInquiryDialog({
           />
         ) : (
           <form
-            className="create-study-form"
+            className="create-study-form inquiry-create-form"
             onSubmit={(event) => {
               event.preventDefault();
               continueInquiry();
             }}
           >
-            <Select label="所属工程" value={workspaceId || 'new-project'} onChange={value => { setWorkspaceId(value === 'new-project' ? '' : value); allocated.current = null; }}
-              options={[{ value: 'new-project', label: '新建工程' }, ...projectOptions.map(project => ({ value: text(project.id), label: text(project.name) || '未命名工程' }))]} />
-            {!workspaceId && <div className="text-field"><label htmlFor={projectNameFieldId}>工程名称</label><input id={projectNameFieldId} ref={projectNameInput} value={projectName} onChange={event=>{setProjectName(event.target.value);if(projectNameError)setFailure('');}} maxLength={120} required aria-invalid={projectNameError || undefined} aria-describedby={projectNameError ? projectNameErrorId : undefined} placeholder="填写客户与项目名称" />{projectNameError && <span id={projectNameErrorId} className="field-error" role="alert">{failure}</span>}</div>}
-            <Select
-              label="研究任务"
-              value="selection"
-              onChange={onOtherTask}
-              options={[
-                { value: "selection", label: "客户问询选型" },
-                { value: "rating", label: "额定载流量" },
-                { value: "operating", label: "运行温度" },
-                { value: "hybrid", label: "混合载流量参考研究" },
-                { value: "transient-temperature", label: "暂态温升" },
-                { value: "sheath-losses", label: "护套损耗" },
-                { value: "electrothermal-steady", label: "电热耦合" },
-              ]}
-            />
+            <CreateStudySection number="①" title="工程" description="选择所属工程；没有工程时填写名称。">
+              <Select label="所属工程" value={workspaceId || 'new-project'} onChange={value => { setWorkspaceId(value === 'new-project' ? '' : value); allocated.current = null; }}
+                searchable side="bottom" avoidCollisions collisionPadding={12} options={[
+                  { value: 'new-project', label: '新建工程', group: '新建' },
+                  ...projectOptions.map(project => ({ value: text(project.id), label: text(project.name) || '未命名工程', group: '已有工程' })),
+                ]} />
+              {!workspaceId && <div className="text-field"><label htmlFor={projectNameFieldId}>工程名称</label><input id={projectNameFieldId} ref={projectNameInput} value={projectName} onChange={event=>{setProjectName(event.target.value);if(projectNameError)setFailure('');}} maxLength={120} required aria-invalid={projectNameError || undefined} aria-describedby={projectNameError ? projectNameErrorId : undefined} placeholder="填写客户与项目名称" />{projectNameError && <span id={projectNameErrorId} className="field-error" role="alert">{failure}</span>}</div>}
+            </CreateStudySection>
+            <CreateStudySection number="②" title="任务与型号" description="设置目标电流并筛选已保存的候选型号。">
+              <Select
+                label="研究任务"
+                value="selection"
+                onChange={onOtherTask}
+                options={[
+                  { value: "selection", label: "客户问询选型" },
+                  { value: "rating", label: "额定载流量" },
+                  { value: "operating", label: "运行温度" },
+                  { value: "hybrid", label: "混合载流量参考研究" },
+                  { value: "transient-temperature", label: "暂态温升" },
+                  { value: "sheath-losses", label: "护套损耗" },
+                  { value: "electrothermal-steady", label: "电热耦合" },
+                ]}
+              />
             <NumberField
               inputRef={targetInput}
               submitOnEnter
@@ -464,7 +480,8 @@ export function CreateInquiryDialog({
               />
             </label>
             <fieldset className="inquiry-range">
-              <legend>候选型号范围 · 型号库已保存规格</legend>
+              <legend className="visually-hidden">候选型号范围 · 型号库已保存规格</legend>
+              <h4 className="inquiry-range-title">候选型号范围 · 型号库已保存规格</h4>
               {[...ranges].map(([key, items]) => (
                 <label key={key}>
                   <input
@@ -493,20 +510,13 @@ export function CreateInquiryDialog({
                 description="请先导入有来源的厂家候选规格。"
               />
             )}
-            {/* 新建默认工况来自宿主 scenarios.CreateStudyWorkspace；已有工程沿用其保存模型。 */}
-            <p className="muted">{candidates.length ? `已选 ${candidates.length} 个候选；方法为 IEC 60287。${workspaceId ? '沿用所选工程的敷设工况。' : '新建工程先采用单回直埋参考敷设。'}建立后在“输入”核对埋深、土壤和负荷，再运行。` : '请选择一个候选系列，再建立研究并补录结构参数。'}</p>
-            <SourceBadge
-              kind="library"
-              detail={
-                rating
-                  ? rating.method.plugin_id +
-                    " · " +
-                    rating.method.capability +
-                    " · " +
-                    rating.method.version
-                  : "缺少方法"
-              }
-            />
+            <p className="muted">{candidates.length ? `已选 ${candidates.length} 个候选；建立后在“输入”核对埋深、土壤和负荷，再运行。${workspaceId ? '沿用所选工程的敷设工况。' : '新建工程先采用单回直埋参考敷设。'}` : '请选择一个候选系列，再建立研究并补录结构参数。'}</p>
+            </CreateStudySection>
+            <CreateStudySection number="③" title="计算方法" description="沿用该载流量方法与保存版本。">
+              <SourceBadge kind="library" detail={rating
+                ? rating.method.plugin_id + " · " + rating.method.capability + " · " + rating.method.version
+                : "缺少方法"} />
+            </CreateStudySection>
             {failure && !projectNameError && (
               <p className="field-error" role="alert">
                 {failure}

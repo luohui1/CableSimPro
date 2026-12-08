@@ -187,9 +187,12 @@ export function TypeWorkspace() {
     {groups.map(([label, icon, ids]) => <section key={label} className="explorer-section" aria-label={label}>
       <h3><Icon name={icon} />{label}</h3>
       <div className="explorer-items">
-        {label === '结构' && document ? document.cable_types.map(item => <button key={item.id} type="button" className="explorer-item" aria-current={location.module === 'structure' && cable?.id === item.id ? 'page' : undefined} onClick={() => { setCableId(item.id); choose(null); go('structure', 'table'); }}>
-          <Icon name="object/cable" /><span>结构 · {item.cores.length} 芯 · {item.common_layers.length + item.cores.reduce((n, core) => n + core.layers.length + 1, 0)} 层</span>{resultMark('structure')}
-        </button>) : ids.map(id => { const item = typeModules.find(entry => entry.id === id)!; return <button key={id} type="button" className="explorer-item" aria-current={location.module === id ? 'page' : undefined} onClick={() => go(id, item.tabs[0][0])}><Icon name={item.icon} /><span>{item.label}</span>{resultMark(id)}</button>; })}
+        {label === '结构' && document ? document.cable_types.map(item => {
+          const detail = `${item.cores.length} 芯 · ${item.common_layers.length + item.cores.reduce((n, core) => n + core.layers.length + 1, 0)} 层`;
+          return <button key={item.id} type="button" className="explorer-item type-module-item" title={`结构 · ${detail}`} aria-current={location.module === 'structure' && cable?.id === item.id ? 'page' : undefined} onClick={() => { setCableId(item.id); choose(null); go('structure', 'table'); }}>
+            <Icon name="object/cable" /><span className="type-module-copy"><b>结构</b><small>{detail}</small></span>{resultMark('structure')}
+          </button>;
+        }) : ids.map(id => { const item = typeModules.find(entry => entry.id === id)!; return <button key={id} type="button" className="explorer-item type-module-item" title={item.label} aria-current={location.module === id ? 'page' : undefined} onClick={() => go(id, item.tabs[0][0])}><Icon name={item.icon} /><span className="type-module-copy"><b>{item.label}</b></span>{resultMark(id)}</button>; })}
       </div>
     </section>)}
   </nav>;

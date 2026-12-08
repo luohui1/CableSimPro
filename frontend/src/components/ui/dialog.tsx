@@ -23,6 +23,7 @@ function AppDialog({
   initialFocus = "action",
   fallbackFocus,
   variant = "dialog",
+  className,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -33,6 +34,7 @@ function AppDialog({
   initialFocus?: "action" | "form" | "preserve";
   fallbackFocus?: () => HTMLElement | null;
   variant?: "dialog" | "drawer";
+  className?: string;
 }) {
   const previousFocus = useRef<HTMLElement | null>(null);
   const content = useRef<HTMLDivElement | null>(null);
@@ -45,7 +47,7 @@ function AppDialog({
             forceMount
             ref={content}
             {...(!description ? { "aria-describedby": undefined } : {})}
-            className={`dialog-content ${variant === "drawer" ? "record-drawer" : ""}`}
+            className={`dialog-content ${variant === "drawer" ? "record-drawer" : ""} ${className || ""}`}
             onKeyDown={(event) => {
               const target =
                 event.target instanceof HTMLElement ? event.target : null;

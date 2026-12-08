@@ -63,7 +63,11 @@ try {
   const root = `/studies/${study.id}`,
     query = `?workspace=${workspace.id}&theme=light`;
   await go(root + "/conditions/inputs" + query);
-  const rho = page.getByRole("textbox", { name: "介质热阻率", exact: true });
+  await expect(page).toHaveURL(/conditions\/inputs/);
+  await expect(page.locator(".study-workbench")).toHaveAttribute("data-mode", "input");
+  await expect(page.locator(".answer-bar")).toHaveCount(0);
+  await expect(page.locator(".workbench-dock")).toBeHidden();
+  const rho = page.getByRole("textbox", { name: "介质热阻率", exact: true }).filter({ visible: true }).first();
   await rho.fill("");
   await rho.press("Enter");
   await page.keyboard.press("Control+s");
@@ -79,7 +83,8 @@ try {
   ).toBeVisible();
   await capture("preflight-missing-ready-light-1366");
   await page.getByRole("button", { name: "前往工况输入", exact: true }).click();
-  await expect(page).toHaveURL(/ampacity\/results/);
+  await expect(page).toHaveURL(/conditions\/inputs/);
+  await expect(page.locator(".study-workbench")).toHaveAttribute("data-mode", "input");
   await expect(rho).toHaveValue("");
   await rho.fill("1.25");
   await rho.press("Enter");

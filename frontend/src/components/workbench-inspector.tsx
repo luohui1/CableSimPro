@@ -20,7 +20,7 @@ import { Dialog } from './ui/dialog';
 import { Button } from './ui/button';
 import { LoadingState } from './states';
 import { StudyErrorState as ErrorState } from './study-error-state';
-import type { SavedCaseInputState } from '@/lib/study-active-run';
+import type { RunSnapshotSummary, SavedCaseInputState } from '@/lib/study-active-run';
 import './workbench-inspector.css';
 
 /** 输入字段按路径归类，决定保存时的说明（电缆 / 敷设 / 工况）。 */
@@ -64,7 +64,7 @@ function Groups({ groups }: { groups: PropertyGroup[] }) {
  * 工作窗口右侧检查器：所选对象（截面中的电缆、排管、介质，或结果表中的候选）在上，
  * 工况始终可改，计算方法在最下。字段直接编辑，进入同一份模型草稿。
  */
-export function WorkbenchInspector({ view = "input", onView, methodPanel, agentPanel, relationPanel, document, historical, inputStatus = "ready", onRetryInput, selection, candidate, method, activeRun }: {
+export function WorkbenchInspector({ view = "input", onView, methodPanel, agentPanel, relationPanel, document, historical, inputStatus = "ready", onRetryInput, selection, candidate, method, activeRun, inputWorkspace, runInputSummary, onModifyInputs }: {
   /** 右侧“改输入”分两页：输入（所选对象、工况）与方法（方法参数、问询条件、扫描设置）。 */
   view?: "input" | "method" | "agent";
   onView?: (view: "input" | "method" | "agent") => void;
@@ -81,6 +81,9 @@ export function WorkbenchInspector({ view = "input", onView, methodPanel, agentP
   method: { name: string; version: string; hpc: boolean; kind: string; run: string };
   demo: boolean;
   activeRun?: Record<string, unknown>;
+  inputWorkspace?: { module: string; tab: string };
+  runInputSummary?: RunSnapshotSummary | null;
+  onModifyInputs?: () => void;
 }) {
   const [layers, setLayers] = useState(false);
   const [relations,setRelations]=useState(false);
@@ -110,7 +113,48 @@ export function WorkbenchInspector({ view = "input", onView, methodPanel, agentP
       {inspectorViews.filter(item => item.id === 'input' || item.id === 'method' && methodPanel || item.id === 'agent' && agentPanel).map(item =>
         <button key={item.id} type="button" role="tab" aria-selected={view === item.id} onClick={() => onView?.(item.id)}><Icon name={item.icon} />{item.label}</button>)}
     </div></header>}
-    {agentPanel && view === "agent" ? <div className="inspector-agent"><Suspense fallback={<LoadingState title="正在读取 Agent" />}>{agentPanel}</Suspense></div> : methodPanel && view === "method" ? <div className="inspector-method">{methodPanel}</div> : <>
+    {agentPanel && view === "agent" ? <div className="inspector-agent"><Suspense fallback={<LoadingState title="正在读取 Agent" />}>{agentPanel}</Suspense></div> : methodPanel && view === "method" ? <div className="inspector-method">{methodPanel}</div> : inputWorkspace ? <div className="inspector-input-workspace" aria-label="输入">
+      {inputWorkspace.module === "conditions" ? <ConditionsInputs document={document} historical={historical} tab={inputWorkspace.tab} onSelect={() => {}} />
+        : inputWorkspace.module === "section" ? <SectionInputs tab={inputWorkspace.tab === "media" ? "media" : "coordinates"} document={document} historical={historical} onSelect={() => {}} />
+          : <>
+            <CableInputs tab="layers" document={document} historical={historical} onSelect={() => {}} />
+            {document && <Block icon="object/cable" title="额定参数">
+              <div className="inspector-fields">
+                {document.cable_types.flatMap(cable => [
+                  <DomainNumber key={cable.id + "/u0"} document={document} scope="cable" readOnly={historical} spec={{
+                    path: pointer("cable_types", cable.id, "rating", "u0"),
+                    label: entityLabel(document, cable.id) + " · U₀",
+                    unit: "kV",
+                    scale: 0.001,
+                    precision: 1,
+                    min: 0,
+                    required: true,
+                  }} />,
+                  <DomainNumber key={cable.id + "/temperature"} document={document} scope="cable" readOnly={historical} spec={{
+                    path: pointer("cable_types", cable.id, "rating", "max_conductor_temperature", "normal"),
+                    label: "导体正常温限",
+                    unit: "°C",
+                    offset: -273.15,
+                    precision: 1,
+                    min: -273.15,
+                    minExclusive: true,
+                    required: true,
+                  }} />,
+                ])}
+              </div>
+            </Block>}
+          </>}
+    </div> : runInputSummary !== undefined ? <div className="inspector-run-input-summary">
+      <Block icon="object/conditions" title="本次输入" aside={<Button size="compact" variant="outline" onClick={onModifyInputs}>修改输入</Button>}>
+        {runInputSummary ? <>
+          {(runInputSummary.sequence !== null || runInputSummary.caseLabel) && <span className="muted">{runInputSummary.sequence !== null ? `第 ${runInputSummary.sequence} 次运行` : "保存运行"}{runInputSummary.caseLabel ? ` · ${runInputSummary.caseLabel}` : ""}</span>}
+          {runInputSummary.inputStatus === "loading" ? <span className="muted">正在读取该工况保存输入…</span>
+            : runInputSummary.inputStatus === "unavailable" ? <span className="muted">该工况输入摘要不可用，完整快照仍可在运行记录中核对。</span>
+              : runInputSummary.items.length ? <dl className="inspector-list">{runInputSummary.items.map(item => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl>
+                : <span className="muted">本次运行未提供可摘要的输入项。</span>}
+        </> : <span className="muted">尚无保存运行输入；可先补充工况并预检。</span>}
+      </Block>
+    </div> : <>
     {candidate ? <Block icon="calc/selection" title={candidate.title}><Groups groups={candidate.groups} /></Block>
       : selection ? <Block icon="object/section" title={selection.title}>
         {selection.fields?.length && document

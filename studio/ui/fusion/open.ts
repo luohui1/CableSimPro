@@ -6,9 +6,14 @@ export interface HostActiveContext {
   workspaceId?: string;
   studyId?: string;
   label?: string;
+  studyTitle?: string;
+  modelLabel?: string;
   module?: string;
+  moduleLabel?: string;
   runId?: string;
+  sequence?: number;
   caseId?: string;
+  caseLabel?: string;
   isHistorical?: boolean;
 }
 
@@ -55,17 +60,37 @@ export function hostContextFromMessage(
       typeof message.context === 'string'
         ? message.context || undefined
         : previous.label,
+    studyTitle:
+      typeof message.studyTitle === 'string'
+        ? message.studyTitle || undefined
+        : undefined,
+    modelLabel:
+      typeof message.modelLabel === 'string'
+        ? message.modelLabel || undefined
+        : undefined,
     module:
       typeof activeRun?.module === 'string'
         ? activeRun.module || undefined
+        : undefined,
+    moduleLabel:
+      typeof activeRun?.moduleLabel === 'string'
+        ? activeRun.moduleLabel || undefined
         : undefined,
     runId:
       typeof activeRun?.runId === 'string'
         ? activeRun.runId || undefined
         : undefined,
+    sequence:
+      typeof activeRun?.sequence === 'number' && Number.isFinite(activeRun.sequence)
+        ? activeRun.sequence
+        : undefined,
     caseId:
       typeof activeRun?.caseId === 'string'
         ? activeRun.caseId || undefined
+        : undefined,
+    caseLabel:
+      typeof activeRun?.caseLabel === 'string'
+        ? activeRun.caseLabel || undefined
         : undefined,
     isHistorical: activeRun?.isHistorical === true,
   };

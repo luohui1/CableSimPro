@@ -88,6 +88,28 @@
 .study-workbench .workbench-canvas:has(.study-field-slot) { min-height: calc(var(--space-12) * 7); }
 .study-workbench[data-dock="max"] .workbench-canvas { min-height: 0; }
 .inspector-calculation-meta { margin: var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); }
+.inspector-input-workspace { min-width: 0; padding: var(--space-3) var(--space-4); }
+.inspector-input-workspace .input-module { gap: var(--space-3); }
+.inspector-input-workspace .input-section { padding: 0; }
+.inspector-input-workspace .input-section-content { gap: var(--space-3); }
+.inspector-input-workspace .input-form-grid { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.inspector-input-workspace .input-form-grid .number-field,
+.inspector-input-workspace .input-row-fields .number-field { width: 100%; min-width: 0; max-width: none; }
+.inspector-input-workspace .input-row-fields { min-width: 0; flex-direction: column; gap: var(--space-3); }
+.inspector-input-workspace .number-field { display: flex; min-width: 0; max-width: none; flex-direction: column; align-items: stretch; gap: var(--space-1); }
+.inspector-input-workspace .number-field-label { min-width: 0; align-items: flex-start; flex-wrap: wrap; }
+.inspector-input-workspace .number-field-label > label { min-width: 0; flex: 1 1 auto; white-space: normal; overflow-wrap: normal; word-break: normal; line-height: 1.4; }
+.inspector-input-workspace .number-field-label > .source-badge,
+.inspector-input-workspace .number-field-help { flex: none; }
+.inspector-input-workspace .field-value-line { display: block; width: 100%; min-width: 0; }
+.inspector-input-workspace .number-input { width: 100%; min-width: 0; }
+.inspector-input-workspace .number-field-help { display: inline-grid; width: var(--control-compact); height: var(--control-compact); flex: none; place-items: center; padding: 0; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-secondary); }
+.inspector-input-workspace .number-field-help:hover { background: var(--hover); color: var(--text); }
+.inspector-input-workspace [data-slot="field-description"] { margin: 0; color: var(--text-secondary); font-size: var(--text-note); line-height: 1.5; }
+.inspector-run-input-summary { padding: var(--space-2) var(--space-3); }
+.inspector-run-input-summary .inspector-block { padding: var(--space-2) 0; border-bottom: 0; }
+.inspector-run-input-summary .inspector-block > header { flex-wrap: wrap; }
+.inspector-run-input-summary .inspector-list { margin: 0; }
 .inspector-calculation-meta > summary { display: flex; justify-content: space-between; gap: var(--space-2); cursor: pointer; min-height: var(--control-compact); align-items: center; font-size: var(--text-note); }
 .study-inspector .field-value-line > .source-badge { width: var(--control-compact); padding: var(--space-1); justify-content: center; }
 .study-inspector .field-value-line > .source-badge > span { display: none; }

@@ -3,30 +3,60 @@
 // of a cable, a cable in the warmth of its soil) and what the library holds; a task is a button: one click sends it.
 import type { ComponentProps, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { Badge } from '@/components/ui/badge';
 import { Icon, ProductMark } from '../icon';
 
-export function AgentEmpty({ title, lead, composer, groups, notice, className, compact = false }: {
-  title: string;
-  /** One sentence: what the Agent can be handed. */
-  lead: string;
+export type AgentEmptyContext = {
+  workspaceId?: string;
+  studyId?: string;
+  label?: string;
+  studyTitle?: string;
+  modelLabel?: string;
+  runId?: string;
+  sequence?: number;
+  caseId?: string;
+  caseLabel?: string;
+  isHistorical?: boolean;
+};
+
+export function AgentEmpty({ title, lead, composer, groups, notice, context, className, compact = false }: {
+  title?: string;
+  lead?: string;
   composer: ReactNode;
   groups: { label: string; icon: string; tasks: ReactNode; figure?: ReactNode; facts?: ReactNode }[];
   /** Something that stops the Agent from working (no model configured), above the composer. */
   notice?: ReactNode;
+  context?: AgentEmptyContext;
   className?: string;
   compact?: boolean;
 }) {
-  return <div className={cn('mx-auto my-auto flex w-full max-w-thread flex-col gap-6 px-6', compact && 'items-start', className)}>
-    <div className={cn('flex flex-col gap-3', compact ? 'items-start text-left' : 'items-center text-center')}>
+  const bound = !!(context?.workspaceId || context?.studyId);
+  const run = context?.sequence && context.sequence > 0
+    ? `第 ${context.sequence} 次运行${context.isHistorical ? "（历史）" : ""}`
+    : context?.runId ? "运行序号未提供" : "尚无保存运行";
+  return <div className={cn('mx-auto my-auto flex w-full max-w-thread flex-col gap-4 px-6', className)}>
+    {context ? <section className="flex min-w-0 flex-col gap-3 rounded-sheet border border-line bg-surface p-4 text-left" aria-label="当前上下文">
+      <h1 className="m-0 text-base font-semibold text-ink">当前上下文</h1>
+      {bound ? <dl className={cn('m-0 grid min-w-0 gap-x-4 gap-y-2 text-sm', compact ? 'grid-cols-[5rem_minmax(0,1fr)]' : 'grid-cols-[6rem_minmax(0,1fr)]')}>
+        <dt className="text-ink-2">研究</dt><dd className="m-0 min-w-0 line-clamp-2 break-words text-ink [overflow-wrap:anywhere]" title={context.studyTitle || context.label}>{context.studyTitle || context.label || "当前研究"}</dd>
+        <dt className="text-ink-2">型号</dt><dd className="m-0 min-w-0 line-clamp-2 break-words text-ink [overflow-wrap:anywhere]" title={context.modelLabel}>{context.modelLabel || "—"}</dd>
+        <dt className="text-ink-2">运行</dt><dd className="m-0 min-w-0 text-ink">{run}</dd>
+        <dt className="text-ink-2">工况</dt><dd className="m-0 min-w-0 line-clamp-2 break-words text-ink [overflow-wrap:anywhere]" title={context.caseLabel}>{context.caseLabel || "—"}</dd>
+      </dl> : <p className="m-0 text-sm text-ink-2">未绑定研究，可从下方任务开始或在研究页打开 Agent</p>}
+      <div className="flex flex-wrap gap-2" aria-label="Agent 权限">
+        <Badge variant="outline">只读查询：自动执行</Badge>
+        <Badge variant="secondary">写入 / 重算 / 批准：需你确认</Badge>
+      </div>
+    </section> : <div className={cn('flex flex-col gap-3', compact ? 'items-start text-left' : 'items-center text-center')}>
       <ProductMark className="hidden size-10 2xl:block" />
-      <h1 className={cn('m-0 text-ink', compact ? 'text-xl font-semibold' : 'text-display')}>{title}</h1>
-      <p className="m-0 text-prose text-balance text-ink-2">{lead}</p>
-    </div>
+      {title && <h1 className={cn('m-0 text-ink', compact ? 'text-xl font-semibold' : 'text-display')}>{title}</h1>}
+      {lead && <p className="m-0 text-prose text-balance text-ink-2">{lead}</p>}
+    </div>}
     <div className="flex flex-col gap-3">
       {notice}
       {composer}
     </div>
-    <div className="grid grid-cols-2 gap-4">
+    <div className={cn('grid gap-4', compact ? 'grid-cols-1' : 'grid-cols-2')}>
       {groups.map(group => group.figure
         ? <section key={group.label} className="flex min-w-0 flex-col overflow-hidden rounded-sheet border border-line bg-surface" aria-label={group.label}>
           <header className="relative flex h-24 items-center overflow-hidden border-b border-line bg-canvas">

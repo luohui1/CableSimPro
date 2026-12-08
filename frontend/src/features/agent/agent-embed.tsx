@@ -13,6 +13,8 @@ interface SidecarStatus { agent: { configured: boolean; model?: string; provider
 interface SidecarError extends Error { starting?: boolean }
 
 export type AgentActiveRunMeta = {
+  studyTitle?: string;
+  modelLabel?: string;
   module: string;
   moduleLabel: string;
   runId: string;
@@ -167,6 +169,8 @@ export function AgentEmbed({
       workspaceId,
       studyId,
       context,
+      studyTitle: activeRun?.studyTitle,
+      modelLabel: activeRun?.modelLabel,
       activeRun,
     }, window.location.origin);
   };
@@ -176,6 +180,8 @@ export function AgentEmbed({
     workspaceId,
     studyId,
     context,
+    activeRun?.studyTitle,
+    activeRun?.modelLabel,
     activeRun?.module,
     activeRun?.moduleLabel,
     activeRun?.runId,

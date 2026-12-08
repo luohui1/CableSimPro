@@ -38,9 +38,8 @@ export function ChatGroup({ label, children }: { label: string; children: ReactN
 /** No conversation yet: where they will appear. */
 export const ChatListEmpty = () => <p className="m-0 px-3 py-2 text-sm text-ink-2">还没有对话。交办第一件事后，它会出现在这里。</p>;
 
-/** One conversation: a button, or a link through `render`. The open one takes the selection fill (copper, faint);
- *  running, a spinner at the end; a long title fades out at the end of its line, the whole of it in the tooltip. */
-export function ChatItem({ title, active, running, className, render, ...props }: { title: string; active?: boolean; running?: boolean } & useRender.ComponentProps<'button'>) {
+/** One conversation: a button, or a link through `render`; its two-line title and last-used time distinguish the history. */
+export function ChatItem({ title, updatedLabel, active, running, className, render, ...props }: { title: string; updatedLabel?: string; active?: boolean; running?: boolean } & useRender.ComponentProps<'button'>) {
   return useRender({
     defaultTagName: 'button',
     render,
@@ -48,10 +47,13 @@ export function ChatItem({ title, active, running, className, render, ...props }
       type: render ? undefined : 'button',
       title,
       'aria-current': active ? 'page' : undefined,
-      className: cn('flex h-9 w-full min-w-0 items-center gap-2 rounded-nav px-3 text-left text-sm text-ink no-underline transition-colors duration-fast outline-none hover:bg-hover focus-visible:ring-3 focus-visible:ring-ring aria-[current=page]:bg-copper-fill aria-[current=page]:font-medium', className),
+      className: cn('flex min-h-12 w-full min-w-0 items-center gap-2 rounded-nav px-3 py-2 text-left text-sm text-ink no-underline transition-colors duration-fast outline-none hover:bg-hover focus-visible:ring-3 focus-visible:ring-ring aria-[current=page]:bg-copper-fill aria-[current=page]:font-medium', className),
       children: <>
-        <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap fade-end">{title}</span>
-        {running && <Spinner className="text-ink-2" />}
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="line-clamp-2 break-words text-sm leading-5" title={title}>{title}</span>
+          {updatedLabel && <span className="text-xs text-ink-3">{updatedLabel}</span>}
+        </span>
+        {running && <Spinner className="shrink-0 text-ink-2" />}
       </>,
     }, props),
   });

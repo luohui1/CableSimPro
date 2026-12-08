@@ -13,6 +13,7 @@ import { expand } from '@/lib/contract-schema';
 import { KeyedMapEditor, NumberListEditor, ParameterSource, RowsEditor, TupleListEditor } from './structured-parameter';
 import { RangeField, isRangeField } from './ui/range-field';
 import { Select } from './ui/select';
+import { Disclosure } from './ui/disclosure';
 import {
   clearParameterDrafts,
   declaredParameterDefaults,
@@ -35,6 +36,7 @@ export type ExtraParameterControl = {
 type Props = ComponentProps<typeof ContractFields> & {
   readOnlyFields?: Readonly<Record<string, string>>;
   extraControls?: readonly ExtraParameterControl[];
+  advancedDisclosure?: boolean;
 };
 type Entry = { name: string; path: string; label: string; ownLabel: string; group: string; groupOrder: number; level: 'basic' | 'advanced' | 'expert'; order: number; field?: CoreField; source: Record<string, unknown>; spec?: NumericInput; integer?: boolean; json?: boolean;
   /** 结构化参数：数值列表、对象数组、按模型对象分项的映射；不进入表单引擎，直接按 SI 写回。 */
@@ -135,7 +137,7 @@ function stored(entry: Entry, value: unknown): unknown {
   return value;
 }
 export function BuzzformContractFields(props: Props) {
-  const { module, schema, root, prefix, values, readOnly, onChange, onDraftChange = () => {}, draftFields = {}, references, fieldErrors = {}, readOnlyFields, extraControls = [] } = props;
+  const { module, schema, root, prefix, values, readOnly, onChange, onDraftChange = () => {}, draftFields = {}, references, fieldErrors = {}, readOnlyFields, extraControls = [], advancedDisclosure = false } = props;
   const entries = useMemo(() => compile(schema, root, prefix, module, readOnly, references).map(entry => {
     const reason = readOnlyFields?.[entry.path];
     return reason && entry.field ? { ...entry, field: { ...entry.field, readOnly: true,
@@ -260,9 +262,11 @@ export function BuzzformContractFields(props: Props) {
   // 按参数所属类别折叠分组（无类别则按必填参数 / 可选参数分组）
   return <div className="buzzform-contract" data-contract-form={module}>
     {renderAccordionGroups(groups, 'basic')}
-    {advanced.length > 0 && <details className="parameter-advanced">
-      <summary>高级参数 <span>{advanced.length}</span></summary>
-      {renderAccordionGroups(advancedGroups, 'advanced')}
-    </details>}
+    {advanced.length > 0 && (advancedDisclosure
+      ? <Disclosure className="parameter-advanced-disclosure" title="高级参数" meta={advanced.length}>{renderAccordionGroups(advancedGroups, 'advanced')}</Disclosure>
+      : <details className="parameter-advanced">
+        <summary>高级参数 <span>{advanced.length}</span></summary>
+        {renderAccordionGroups(advancedGroups, 'advanced')}
+      </details>)}
   </div>;
 }

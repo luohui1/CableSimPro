@@ -23,6 +23,7 @@ export function MethodParameterFields({
   references,
   fieldErrors,
   readOnlyFields,
+  advancedDisclosure = false,
 }: {
   method: components["schemas"]["Method"];
   values: Record<string, unknown>;
@@ -34,6 +35,7 @@ export function MethodParameterFields({
   sources?: Record<string, { kind?: string }>;
   references?: Record<string, { value: string; label: string }[]>;
   fieldErrors?: Record<string, string>;
+  advancedDisclosure?: boolean;
   /** Host UI restrictions for exact scalar parameter paths; never change the contract or saved values. */
   readOnlyFields?: Readonly<Record<string, string>>;
 }) {
@@ -74,6 +76,7 @@ export function MethodParameterFields({
         references={references}
         fieldErrors={fieldErrors}
         readOnlyFields={readOnlyFields}
+        advancedDisclosure={advancedDisclosure}
       /></Suspense>
     </div>
   );

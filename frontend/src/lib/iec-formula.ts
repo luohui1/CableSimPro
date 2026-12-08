@@ -7,6 +7,59 @@ function numeric(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+export type Iec60287CalculationSteps = {
+  maxTemperatureC: number | null;
+  ambientTemperatureC: number | null;
+  ambientTemperatureSource: string | null;
+  temperatureHeadroomK: number | null;
+  resistanceOhmM: number | null;
+  dielectricLossWm: number | null;
+  lambda1: number | null;
+  lambda2: number | null;
+  t1: number | null;
+  t2: number | null;
+  t3: number | null;
+  t4: number | null;
+  ampacityA: number | null;
+};
+
+export function extractIec60287CalculationSteps(
+  caseRow: Record<string, unknown>,
+  snapshot: Record<string, unknown> = {},
+): Iec60287CalculationSteps | null {
+  const artifacts = optionalRecord(caseRow.artifacts);
+  if (!Object.hasOwn(artifacts, 'x-cablesim.iec60287-trace')) return null;
+  const trace = optionalRecord(artifacts['x-cablesim.iec60287-trace']);
+  const components = optionalRecord(trace.rating_components);
+  const caseId = typeof caseRow.case_id === 'string' ? caseRow.case_id : '';
+  const savedCase = (Array.isArray(snapshot.cases) ? snapshot.cases : [])
+    .map(optionalRecord)
+    .find((row) => row.case_id === caseId);
+  const savedInput = optionalRecord(savedCase?.input);
+  const workspaceState = optionalRecord(snapshot.workspace_state);
+  const fallbackDomain = optionalRecord(workspaceState.domain);
+  const domain = Array.isArray(savedInput.sections) ? savedInput : fallbackDomain;
+  const firstSection = Array.isArray(domain.sections) ? optionalRecord(domain.sections[0]) : {};
+  const ambientTemperatureK = numeric(optionalRecord(firstSection.medium).surface_temperature);
+  return {
+    maxTemperatureC: numeric(components.temperature_c),
+    ambientTemperatureC: ambientTemperatureK === null ? null : ambientTemperatureK - 273.15,
+    ambientTemperatureSource: ambientTemperatureK === null
+      ? null
+      : '保存工况输入快照：地表温度',
+    temperatureHeadroomK: numeric(components.temperature_headroom_k),
+    resistanceOhmM: numeric(components.ac_resistance_ohm_m),
+    dielectricLossWm: numeric(components.dielectric_loss_w_m),
+    lambda1: numeric(components.lambda1),
+    lambda2: numeric(components.lambda2),
+    t1: numeric(components.t1_k_m_w),
+    t2: numeric(components.t2_k_m_w),
+    t3: numeric(components.t3_k_m_w),
+    t4: numeric(components.t4_k_m_w),
+    ampacityA: numeric(components.ampacity_a),
+  };
+}
+
 export const SYMBOLIC_IEC_60287_LATEX = String.raw`I = \sqrt{\frac{\Delta\theta - W_{\mathrm{d}}\left[0.5\,T_1 + n\left(T_2 + T_3 + T_4\right)\right]}{R\left[T_1 + n\left(1 + \lambda_1\right)T_2 + n\left(1 + \lambda_1 + \lambda_2\right)\left(T_3 + T_4\right)\right]}}`;
 
 export const SYMBOLIC_IEC_60287_TEXT =

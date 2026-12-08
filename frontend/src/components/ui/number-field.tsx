@@ -1,6 +1,9 @@
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { cn } from "@/lib/cn";
 import { SourceBadge, type SourceKind } from "@/components/source-badge";
+import { Tooltip } from "@/components/ui/tooltip";
+import { FieldDescription } from "@/components/ui/field";
+import { Icon } from "@/components/icon";
 
 export function NumberField({
   label,
@@ -21,6 +24,8 @@ export function NumberField({
   minExclusive,
   integer,
   sourceDetail,
+  help,
+  description,
   path,
   fullPrecision,
   inputRef,
@@ -45,6 +50,8 @@ export function NumberField({
   minExclusive?: boolean;
   integer?: boolean;
   sourceDetail?: string;
+  help?: ReactNode;
+  description?: ReactNode;
   path?: string;
   fullPrecision?: string;
   inputRef?: RefObject<HTMLInputElement | null>;
@@ -70,6 +77,10 @@ export function NumberField({
     if (onDraftChange) setDraft(draftText ?? text);
   }, [draftText, text]);
   const problem = localError || error;
+  const describedBy = [
+    problem ? `${id}-error` : undefined,
+    description ? `${id}-description` : undefined,
+  ].filter(Boolean).join(" ") || undefined;
   const dirty = externalDirty || draft !== text;
   function commit(draft: string) {
     const blank = !draft.trim();
@@ -105,6 +116,7 @@ export function NumberField({
       <div className="number-field-label">
         <label htmlFor={id}>{label}</label>
         {source && <SourceBadge kind={source} detail={sourceDetail} />}
+        {help && <Tooltip content={help}><button type="button" className="number-field-help" aria-label={`${label}说明`}><Icon name="status/info" width={14} height={14} /></button></Tooltip>}
       </div>
       <div className="field-value-line">
         <div
@@ -126,7 +138,7 @@ export function NumberField({
             readOnly={locked}
             aria-required={required}
             aria-invalid={!!problem}
-            aria-describedby={problem ? `${id}-error` : undefined}
+            aria-describedby={describedBy}
             title={
               fullPrecision ||
               (value === null
@@ -159,6 +171,7 @@ export function NumberField({
           <span className="unit">{unit}</span>
         </div>
       </div>
+      {description && <FieldDescription id={`${id}-description`}>{description}</FieldDescription>}
       {problem && (
         <p id={`${id}-error`} className="field-error" role="alert">
           {problem}
