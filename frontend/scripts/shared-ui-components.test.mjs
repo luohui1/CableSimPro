@@ -539,7 +539,6 @@ test("resolveRatingResultRowDisplay 结果行仅读取保存 condition 或固定
       layout: "flat",
       ambient_temperature_c: 20,
     },
-    "草稿改名-冬季空气",
   );
   assert.equal(fromSaved.name, "夏季直埋");
   assert.equal(fromSaved.layout, "trefoil");
@@ -550,7 +549,6 @@ test("resolveRatingResultRowDisplay 结果行仅读取保存 condition 或固定
   const fromSnapshot = resolveRatingResultRowDisplay(
     { id: "case-2", value_a: 510 },
     { name: "空气工况", layout: "air", ambient_temperature_c: 40, source: "设计任务书" },
-    "草稿新名",
   );
   assert.equal(fromSnapshot.name, "空气工况");
   assert.equal(fromSnapshot.conditionSummary, "空气 · 40.0 °C");
@@ -558,15 +556,11 @@ test("resolveRatingResultRowDisplay 结果行仅读取保存 condition 或固定
   const missingSavedCondition = resolveRatingResultRowDisplay(
     { id: "case-3", value_a: 480 },
     undefined,
-    "草稿新名不可回退",
   );
   assert.equal(missingSavedCondition.name, "未输出");
   assert.equal(missingSavedCondition.conditionSummary, "未输出");
   assert.equal(missingSavedCondition.hasSavedCondition, false);
 
-  const unrunDraft = resolveRatingResultRowDisplay(undefined, undefined, "新增待算工况");
-  assert.equal(unrunDraft.name, "新增待算工况");
-  assert.equal(unrunDraft.conditionSummary, "未输出");
 });
 
 test("低压四芯标准核对仅第 4 芯不满足时 KPI=1、筛选出 1 组 1 行，且保留历史快照额外芯", () => {
@@ -689,7 +683,7 @@ test("matchConvergenceJobForRun 仅按明确运行 ID 关联匹配，不因 stud
 
 test("离散与连续采样轴点数计数共用函数：未完成返回 null 不显示兜底总数", () => {
   assert.equal(batchAxisSampleCount({ choices: ["a", "b", "c"], levels: 2 }), 3);
-  assert.equal(batchAxisSampleCount({ choices: [], levels: 4 }), null);
+  assert.equal(batchAxisSampleCount({ choices: [], levels: 4 }), 4);
   assert.equal(batchAxisSampleCount({ levels: "5" }), 5);
   assert.equal(batchAxisSampleCount({ levels: 2 }), 2);
   assert.equal(batchAxisSampleCount({ levels: "" }), null);
@@ -729,7 +723,10 @@ test("批量历史数据集快照摘要仅读所选数据集固定来源与配�
         sampling: "grid",
         seed: 7,
         source: "任务书 v2",
-        axes: [{ name: "layout", label: "排列", choices: ["a", "b", "c"] }],
+        axes: [
+          { name: "layout", label: "排列", choices: ["a", "b", "c"] },
+          { name: "soil_rho", label: "土壤热阻率", choices: [], minimum: 0.6, maximum: 1, levels: 4, unit: "K·m/W" },
+        ],
       },
       execution: { backend: "slurm" },
       method: { name: "FEM", version: "1.2.0" },
@@ -743,6 +740,7 @@ test("批量历史数据集快照摘要仅读所选数据集固定来源与配�
   assert.equal(datasetSummary.items.find((i) => i.label === "配置修订")?.value, "第 2 版（固定）");
   assert.equal(datasetSummary.items.find((i) => i.label === "固定来源")?.value, "工程 v3 · 研究 v5");
   assert.equal(datasetSummary.items.find((i) => i.label === "排列")?.value, "离散 · 3 个选项");
+  assert.match(datasetSummary.items.find(i => i.label === "土壤热阻率").value, /0\.6.* – 1.*（4 点）/);
   assert.equal(createBatchDatasetSnapshotSummary(undefined, undefined, false, false), null);
 
   const configSummary = createBatchConfigurationSummary(
@@ -754,7 +752,7 @@ test("批量历史数据集快照摘要仅读所选数据集固定来源与配�
           source_module: "thermal-field",
           parameter_space: {
             sampling: "grid",
-            axes: [{ choices: ["a", "b", "c"] }, { levels: 4 }],
+            axes: [{ choices: ["a", "b", "c"] }, { choices: [], levels: 4 }],
           },
         },
       },

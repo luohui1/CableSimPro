@@ -18,7 +18,7 @@ import type { components } from "@/api/generated/schema";
 import type { CatalogRow } from "@/api/catalogs";
 import { engineeringQuantity } from "@/lib/format";
 import { STATUS_WORDS } from '@/lib/status-vocabulary';
-import { batchAxisSampleCount, batchGridSampleCounts } from "@/lib/batch-space";
+import { batchAxisSampleCount, batchGridSampleCounts, hasBatchChoices } from "@/lib/batch-space";
 export { batchAxisSampleCount, batchGridSampleCounts };
 import { domainInputChoices } from "@/lib/domain-input-choices";
 import type { DomainDocument } from "@/lib/domain-fields";
@@ -112,7 +112,7 @@ function inputFrom(meta: Record<string, unknown>): BatchInput {
             : String(
                 engineeringQuantity(axis.name, axis.maximum, axis.unit).value,
               ),
-        levels: Array.isArray(axis.choices) ? "" : String(axis.levels ?? 2),
+        levels: hasBatchChoices(axis.choices) ? "" : String(axis.levels ?? 2),
       };
     }),
   };
@@ -226,12 +226,7 @@ export function StudyBatch({
       throw Error("请添加至少一个来自基准输入的采样参数。");
     if (!editor.source.trim()) throw new ApiError(422, "请填写参数空间的出处。", {field:'batch-space-source'});
     const axes = editor.axes.map((value, index) => {
-      if (Array.isArray(value.axis.choices)) {
-        if (!value.axis.choices.length) {
-          throw new ApiError(422, value.axis.label + "：离散采样轴缺少有效选项", {
-            field: "batch-axis-" + index + "-source",
-          });
-        }
+      if (hasBatchChoices(value.axis.choices)) {
         return value.axis;
       }
       const presentation = engineeringQuantity(
@@ -617,9 +612,7 @@ export function StudyBatch({
               value={
                 editor.sampling === "grid"
                   ? editorGridCounts.total
-                  : editor.sampleCount.trim() && Number.isFinite(Number(editor.sampleCount))
-                    ? Number(editor.sampleCount)
-                    : null
+                  : parsedNonGridSampleCount
               }
               locked={readOnly || editor.sampling === "grid"}
               unit="—"
@@ -728,7 +721,7 @@ export function StudyBatch({
                   移除
                 </Button>
               </Toolbar>
-              {value.axis.choices?.length ? (
+              {hasBatchChoices(value.axis.choices) ? (
                 <span className="muted">
                   {value.axis.choices.map((value) => value.label).join(" / ")}
                 </span>

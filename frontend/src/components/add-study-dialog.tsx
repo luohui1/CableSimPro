@@ -265,8 +265,7 @@ export function AddStudyDialog({ open, onOpenChange, theme, workspaceId, project
                 onChange={value => { setMethodId(value); setParameterSource('defaults'); }}
                 position="popper"
                 side="bottom"
-                avoidCollisions={false}
-                collisionPadding={12}
+                contentClassName="create-study-method-menu"
                 maxContentHeight="roomy"
                 options={options.map((choice) => ({
                   value: choice.id,

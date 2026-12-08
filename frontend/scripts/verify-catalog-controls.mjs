@@ -118,7 +118,19 @@ try {
   );
   assert.equal(config.configuration.definition.source_module, null);
   assert.equal(config.configuration.definition.parameter_space.sample_count, 4);
+  const savedSpace = config.configuration.definition.parameter_space;
+  assert.deepEqual(savedSpace.axes[0].choices, []);
+  await page.reload();
+  await expect(page.getByRole('textbox', { name: '下限', exact: true })).toHaveValue('0.600');
+  await expect(page.getByRole('textbox', { name: '上限', exact: true })).toHaveValue('1.000');
+  await expect(page.getByRole('textbox', { name: '网格点数', exact: true })).toHaveValue('4');
   await expect(page.getByRole('textbox', { name: '样本数', exact: true })).toHaveValue('4');
+  const [resaved] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'PUT' && response.url().endsWith('/batch-configuration')),
+    page.getByRole('button', { name: '保存批量配置' }).click(),
+  ]);
+  assert.equal(resaved.ok(), true);
+  assert.deepEqual(resaved.request().postDataJSON().parameter_space, savedSpace);
   assert.equal(config.configuration.definition.execution.backend, "slurm");
   for (const size of [
     { width: 1366, height: 768 },
