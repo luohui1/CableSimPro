@@ -781,6 +781,9 @@ test("computeResultInspectorTargetCollapsed 区分手动偏好、断点默认与
 });
 
 test("resolveRequestFocusTarget 与 focusRequestField 优先可用 combobox 并跳过 hidden / disabled / inert 控件", () => {
+  // 假 DOM 要像浏览器一样在 focus() 后更新 document.activeElement：产品代码用
+  // activeElement 核对焦点是否真的落到目标上，否则「聚焦隐藏/惰性容器」会被误判成功。
+  let activeElement = null;
   const makeNode = (tag, attrs = {}, parentElement = null) => ({
     tagName: tag.toUpperCase(),
     parentElement,
@@ -792,7 +795,7 @@ test("resolveRequestFocusTarget 与 focusRequestField 优先可用 combobox 并�
       if (attrs.role === "combobox" && sel.includes('[role="combobox"]')) return true;
       return false;
     },
-    focus() { this.focused = true; },
+    focus() { this.focused = true; activeElement = this; },
     scrollIntoView() {},
   });
 
@@ -819,10 +822,11 @@ test("resolveRequestFocusTarget 与 focusRequestField 优先可用 combobox 并�
   assert.equal(resolveRequestFocusTarget(container), visibleCombo);
 
   const prevDoc = globalThis.document;
-  globalThis.document = { querySelectorAll: () => [container] };
+  globalThis.document = { get activeElement() { return activeElement; }, querySelectorAll: () => [container] };
   try {
     assert.equal(focusRequestField("/new_model/conductor"), true);
     assert.equal(visibleCombo.focused, true);
+    assert.equal(activeElement, visibleCombo, "焦点必须真的落到可见组合框上");
     assert.equal(hiddenInput.focused, false);
   } finally {
     globalThis.document = prevDoc;
@@ -928,4 +932,124 @@ test("InputPageLayout 支持 canvasMax，且建议项 #13/#14/#15 与 #8 接线�
 
   const studyWorkspaceSrc = fs.readFileSync(path.join(frontend, "src/pages/study-workspace.tsx"), "utf8");
   assert.match(studyWorkspaceSrc, /onViewResults=\{returnToResults\}/);
+});
+
+test("layerGridFieldTarget 把真实 …/conductor/r20 缺项映射到分层网格的导体 R₂₀ 单元格", async () => {
+  const { layerGridFieldTarget } = await server.ssrLoadModule("/src/components/cable-layer-grid.tsx");
+  const rows = [
+    {
+      id: "/cable_types/cable-1/cores/0/conductor",
+      specs: {
+        area: { path: "/cable_types/cable-1/cores/0/conductor/nominal_area", label: "标称截面", unit: "mm²" },
+        r20: { path: "/cable_types/cable-1/cores/0/conductor/r20", label: "R₂₀", unit: "Ω/km" },
+      },
+    },
+    {
+      id: "/cable_types/cable-1/cores/0/layers/0",
+      specs: {
+        thickness: { path: "/cable_types/cable-1/cores/0/layers/0/thickness", label: "厚度", unit: "mm" },
+      },
+    },
+  ];
+  assert.deepEqual(layerGridFieldTarget("/cable_types/cable-1/cores/0/conductor/r20", rows), {
+    rowId: "/cable_types/cable-1/cores/0/conductor",
+    quantity: "r20",
+  });
+  assert.deepEqual(layerGridFieldTarget("/cable_types/cable-1/cores/0/layers/0/thickness", rows), {
+    rowId: "/cable_types/cable-1/cores/0/layers/0",
+    quantity: "thickness",
+  });
+  assert.equal(layerGridFieldTarget("/cable_types/cable-1/rating/u0", rows), undefined);
+  const lockedConductor = { ...rows[0], locked: { r20: true } };
+  assert.equal(layerGridFieldTarget("/cable_types/cable-1/cores/0/conductor/r20", [lockedConductor]), undefined);
+  assert.equal(layerGridFieldTarget("", rows), undefined);
+});
+
+test("focusPreflightField 4s 内始终无法聚焦时调用 onGiveUp（不静默清除），目标挂载并聚焦后调用 onFocused", async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevNow = Date.now;
+  let isInert = true;
+  let focused = false;
+  let gaveUp = false;
+  let activeEl = null;
+
+  const aside = {
+    tagName: "ASIDE",
+    parentElement: null,
+    hasAttribute: (name) => name === "inert" && isInert,
+    getAttribute: () => null,
+  };
+  const input = {
+    tagName: "INPUT",
+    parentElement: aside,
+    hasAttribute: () => false,
+    getAttribute: (name) => (name === "type" ? "number" : null),
+    matches: (sel) => sel.includes("input"),
+    focus() { activeEl = input; },
+    scrollIntoView() {},
+  };
+  const fieldNode = {
+    dataset: { fieldPath: "/cable_types/cable-1/cores/0/conductor/r20" },
+    tagName: "DIV",
+    parentElement: aside,
+    hasAttribute: () => false,
+    getAttribute: (name) => name === "role" ? "gridcell" : null,
+    matches: (selector) => selector.includes('[tabindex="0"]'),
+    closest: () => null,
+    querySelectorAll: (sel) => (sel.includes("input") ? [input] : []),
+  };
+
+  const intervals = new Map();
+  let nextId = 1;
+  let now = 0;
+  globalThis.document = {
+    get activeElement() { return activeEl; },
+    querySelector: () => null,
+    querySelectorAll: (sel) => (sel === "[data-field-path]" ? [fieldNode] : []),
+  };
+  globalThis.window = {
+    setInterval(fn) { const id = nextId++; intervals.set(id, fn); return id; },
+    clearInterval(id) { intervals.delete(id); },
+  };
+  Date.now = () => now;
+  const tick = () => { for (const fn of [...intervals.values()]) fn(); };
+  try {
+    const cancel = focusPreflightField(
+      "/cable_types/cable-1/cores/0/conductor/r20",
+      undefined,
+      { onFocused: () => { focused = true; }, onGiveUp: () => { gaveUp = true; } },
+    );
+    tick();
+    assert.equal(gaveUp, false, "4s 未到不得提前放弃");
+    assert.equal(focused, false, "目标仍 inert 时不得提前完成");
+    now = 4001;
+    tick();
+    assert.equal(gaveUp, true, "4s 定位失败必须给出可见反馈回调，而不是静默清除");
+    assert.equal(focused, false);
+    cancel();
+
+    // 目标挂载且真正取得焦点后才完成（activeElement 核对）。
+    now = 0;
+    gaveUp = false;
+    focused = false;
+    isInert = true;
+    const cancel2 = focusPreflightField(
+      "/cable_types/cable-1/cores/0/conductor/r20",
+      undefined,
+      { onFocused: () => { focused = true; }, onGiveUp: () => { gaveUp = true; } },
+    );
+    tick();
+    assert.equal(focused, false, "检查器 inert 未解除时不得完成");
+    isInert = false;
+    tick();
+    assert.equal(focused, true, "目标挂载且 activeElement 确认后应完成");
+    assert.equal(activeEl, input);
+    assert.equal(gaveUp, false);
+    cancel2();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    Date.now = prevNow;
+  }
 });

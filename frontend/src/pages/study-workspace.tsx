@@ -422,11 +422,21 @@ export function StudyWorkspace(): ReactElement {
   });
   const isBatchSpaceTab = module === "batch" && tab === "space";
   const isBatchDatasetTab = module === "batch" && tab !== "space";
+  const [batchSource, setBatchSource] = useState<{ study: string; module: string }>();
+  const batchConfigurationModule = context.moduleInputs.batch
+    ? text(optionalRecord(context.moduleInputs.batch.value).sourceModule)
+    : batchSource?.study === sid ? batchSource.module : null;
   const batchSnapshotQuery = useQuery({
-    queryKey: ["batch-configuration", study.workspace, sid, null],
+    queryKey: ["batch-configuration", study.workspace, sid, batchConfigurationModule],
     enabled: isBatchSpaceTab && !!study.workspace,
     staleTime: 15000,
-    queryFn: ({ signal }) => batchConfiguration(study.workspace, sid, undefined, signal),
+    queryFn: ({ signal }) =>
+      batchConfiguration(
+        study.workspace,
+        sid,
+        batchConfigurationModule ?? undefined,
+        signal,
+      ),
   });
   const batchHistoryQuery = useQuery({
     queryKey: ["batch-runs", study.workspace, sid],
@@ -605,7 +615,6 @@ export function StudyWorkspace(): ReactElement {
   const [inspectorCollapsed, setInspectorCollapsed] = useState(() => panelLayout.defaultLayout?.inspector === 0);
   const [inputInspectorCollapsed, setInputInspectorCollapsed] = useState(false);
   const [resultInspectorOverride, setResultInspectorOverride] = useState<boolean | null>(() => readResultInspectorOverride());
-  const autoCollapsedInspector = useRef(false);
   const resultTempExpandKey =
     studyMode !== "result" || !showResizableInspector
       ? ""
@@ -624,11 +633,6 @@ export function StudyWorkspace(): ReactElement {
   const [dismissedTempKey, setDismissedTempKey] = useState("");
   const temporaryDismissed =
     resultInspectorTempExpanded && dismissedTempKey === resultTempExpandKey;
-  const preserveInitialCollapsedRef = useRef(
-    panelLayout.defaultLayout?.inspector === 0 &&
-      readResultInspectorOverride() !== true,
-  );
-  const wasTempExpandedRef = useRef(false);
   useLayoutEffect(() => {
     if (panelLayout.defaultLayout?.explorer !== undefined) return;
     const panel = explorerRef.current;
@@ -644,27 +648,14 @@ export function StudyWorkspace(): ReactElement {
   // - 普通结果视图显式应用用户手动收起/展开偏好，无偏好时按 1600px 断点决定。
   useLayoutEffect(() => {
     if (studyMode !== "result" || !showResizableInspector) return;
-    if (resultInspectorTempExpanded) {
-      preserveInitialCollapsedRef.current = false;
-      wasTempExpandedRef.current = true;
-    } else if (wasTempExpandedRef.current) {
-      preserveInitialCollapsedRef.current = false;
-      wasTempExpandedRef.current = false;
-    }
     const sync = () => {
       const panel = inspectorRef.current;
       if (!panel) return;
-      if (preserveInitialCollapsedRef.current && !resultInspectorTempExpanded) {
-        return;
-      }
       const viewportWidth = typeof window !== "undefined" ? window.innerWidth : undefined;
-      if (
-        !resultInspectorTempExpanded &&
-        resultInspectorOverride === null &&
-        (typeof viewportWidth !== "number" || !Number.isFinite(viewportWidth) || viewportWidth <= 0)
-      ) {
-        return;
-      }
+      const knownViewport =
+        typeof viewportWidth === "number" && Number.isFinite(viewportWidth) && viewportWidth > 0;
+      // Keep the validated initial layout until the ordinary result viewport is measurable.
+      if (!resultInspectorTempExpanded && !knownViewport) return;
       const shouldCollapse = computeResultInspectorTargetCollapsed({
         viewportWidth,
         userOverride: resultInspectorOverride,
@@ -673,21 +664,15 @@ export function StudyWorkspace(): ReactElement {
       });
       if (shouldCollapse && !panel.isCollapsed()) {
         panel.collapse();
-        const collapsedNow = panel.isCollapsed();
-        autoCollapsedInspector.current =
-          !resultInspectorTempExpanded && resultInspectorOverride === null && collapsedNow;
-        setInspectorCollapsed(collapsedNow);
+        setInspectorCollapsed(panel.isCollapsed());
       } else if (!shouldCollapse && panel.isCollapsed()) {
         panel.expand();
-        const collapsedNow = panel.isCollapsed();
-        autoCollapsedInspector.current = false;
-        setInspectorCollapsed(collapsedNow);
+        setInspectorCollapsed(panel.isCollapsed());
       }
     };
     sync();
     if (
       resultInspectorTempExpanded ||
-      resultInspectorOverride !== null ||
       typeof window === "undefined" ||
       typeof window.addEventListener !== "function"
     ) {
@@ -762,6 +747,11 @@ export function StudyWorkspace(): ReactElement {
             setPendingInspectorFocus((current) =>
               current === activeRequest ? null : current,
             );
+            // A field that never mounted (or never became focusable) must not clear silently:
+            // say which input could not be located and leave the inspector open for the engineer.
+            context.notice(
+              `未能定位输入字段「${activeRequest.field}」：该控件可能未挂载或不可编辑，请在上方检查器中手动填写。`,
+            );
           },
         },
       );
@@ -777,6 +767,11 @@ export function StudyWorkspace(): ReactElement {
       const target = document.getElementById(scrollId);
       if (target) {
         target.scrollIntoView?.({ block: "nearest" });
+        setPendingInspectorFocus((current) =>
+          current === activeRequest ? null : current,
+        );
+      } else {
+        context.notice(`未能定位目标区域「${scrollId}」，请手动滚动查看。`);
         setPendingInspectorFocus((current) =>
           current === activeRequest ? null : current,
         );
@@ -798,6 +793,7 @@ export function StudyWorkspace(): ReactElement {
     search.inspector,
     search.view,
     context.domain,
+    context.notice,
     workspace.domain,
     inspectorRef,
   ]);
@@ -1671,19 +1667,12 @@ export function StudyWorkspace(): ReactElement {
                     const nextCollapsed = panel.isCollapsed();
                     setInspectorCollapsed(nextCollapsed);
                     if (studyMode === "result" && nextCollapsed !== wasCollapsed) {
-                      preserveInitialCollapsedRef.current = false;
-                      autoCollapsedInspector.current = false;
                       if (resultInspectorTempExpanded) {
-                        if (nextCollapsed) {
-                          setDismissedTempKey(resultTempExpandKey);
-                        } else {
-                          const wasDismissed = dismissedTempKey === resultTempExpandKey;
-                          setDismissedTempKey("");
-                          if (!wasDismissed) {
-                            setResultInspectorOverride(false);
-                            writeResultInspectorOverride(false);
-                          }
-                        }
+                        // Temporary expansion (method/agent/selection/preflight focus) is not a
+                        // preference: both directions only move the temporary dismissal, never
+                        // localStorage — exiting back to the ordinary result view restores the
+                        // engineer's own preference (or the 1600px breakpoint).
+                        setDismissedTempKey(nextCollapsed ? resultTempExpandKey : "");
                       } else {
                         setResultInspectorOverride(nextCollapsed);
                         writeResultInspectorOverride(nextCollapsed);
@@ -2029,7 +2018,7 @@ export function StudyWorkspace(): ReactElement {
           ) : module === "sweep" ? (
             <StudySweep run={run} tab={tab} readOnly={!!search.run} onSelect={inputProps.onSelect} />
           ) : module === "batch" ? (
-            <StudyBatch tab={tab} readOnly={!!search.run} datasetId={search.dataset || ""} onDataset={id => navigate({ params: { sid, module: "batch", tab: "results" }, search: { ...currentSearch(), dataset: id, run: "", case: undefined } })} onSelect={inputProps.onSelect} />
+            <StudyBatch tab={tab} requestedModule={batchConfigurationModule} onSourceModule={value => setBatchSource({ study: sid, module: value })} readOnly={!!search.run} datasetId={search.dataset || ""} onDataset={id => navigate({ params: { sid, module: "batch", tab: "results" }, search: { ...currentSearch(), dataset: id, run: "", case: undefined } })} onSelect={inputProps.onSelect} />
           ) : module === "method-compare" ? (
             (study.definition.modules?.["method-compare"]?.method.capability || (calculatedModule === "method-compare" ? study.definition.method.capability : "")) === "physics-comparison" ? <StudyPhysicsComparison run={run} tab={tab} readOnly={!!search.run} /> : <StudyCompare run={run} tab={tab} readOnly={!!search.run} selectedRuns={search.compare || ""} onAskAgent={handleAskAgent} onComparison={compare => navigate({ params: { sid, module: "method-compare", tab: "inputs" }, search: { ...currentSearch(), compare, run: "", case: undefined } })} />
           ) : module === "simulation" ? (

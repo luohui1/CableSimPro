@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -32,7 +32,20 @@ import { matchingFieldPath, pointerParts } from "../src/lib/missing-input.ts";
 import {
   requestErrorPointer,
   requestFieldMatch,
+  resolveRequestFocusTarget,
+  focusRequestField,
+  focusRequestFieldAfterOpen,
+  REQUEST_FOCUS_POLL_INTERVAL_MS,
+  REQUEST_FOCUS_POLL_TIMEOUT_MS,
 } from "../src/features/documents/request-fields.ts";
+import {
+  convergenceJobInheritedRunIds,
+  convergenceJobOperationRequest,
+  convergenceJobOwnRunIds,
+  convergenceJobRunIds,
+  matchConvergenceJobForRun,
+  matchConvergenceJobs,
+} from "../src/features/field/convergence-jobs.ts";
 
 const frontendRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -1449,4 +1462,189 @@ test("预审反例 6 与 7：模拟 AG Grid 先处理空格再派发 cellKeyDown
   assert.doesNotMatch(foundationSource, /\.series-chart text\b/);
   assert.match(foundationSource, /--text-secondary/);
   assert.match(foundationSource, /\.series-legend/);
+});
+
+// ---- 第二轮返修 C / F ----
+
+/** 定位测试用的最小 DOM 替身：只实现被测代码实际读取的属性与方法。 */
+function requestFieldStub({ tagName = "DIV", attrs = {}, requestPath, activeElement } = {}) {
+  const node = {
+    tagName,
+    dataset: requestPath ? { requestPath } : {},
+    parentElement: null,
+    children: [],
+    focused: false,
+    scrollCalls: 0,
+    hasAttribute: (name) => Object.hasOwn(attrs, name),
+    getAttribute: (name) => (Object.hasOwn(attrs, name) ? String(attrs[name]) : null),
+    matches: (selector) => {
+      if (tagName === "INPUT") return selector.includes("input");
+      if (tagName === "BUTTON") return selector.includes("button");
+      if (attrs.role === "combobox") return selector.includes('[role="combobox"]');
+      return false;
+    },
+    querySelectorAll: () => node.children,
+    querySelector: () => node.children[0] ?? null,
+    closest: () => null,
+    focus() {
+      node.focused = true;
+      if (activeElement) activeElement.current = node;
+    },
+    scrollIntoView() {
+      node.scrollCalls += 1;
+    },
+  };
+  return node;
+}
+
+test("阻断 F：资料表单定位只回退到明确可聚焦容器，隐藏输入 + 禁用组合框 + 普通 div 返回 false", () => {
+  const doc = { current: null };
+  const hiddenInput = requestFieldStub({ tagName: "INPUT", attrs: { type: "hidden" }, activeElement: doc });
+  const disabledCombobox = requestFieldStub({ tagName: "DIV", attrs: { role: "combobox", "aria-disabled": "true" }, activeElement: doc });
+  const plainContainer = requestFieldStub({ requestPath: "/new_model/name", activeElement: doc });
+  plainContainer.children = [hiddenInput, disabledCombobox];
+
+  // 普通 div 也能调用 focus()，但没有非负 tabindex / contenteditable / href，
+  // 不是「明确可聚焦」的回退目标，必须返回 null 而不是把焦点丢给容器。
+  assert.equal(resolveRequestFocusTarget(plainContainer), null);
+  assert.equal(plainContainer.focused, false);
+
+  const focusableContainer = requestFieldStub({ attrs: { tabindex: "0" }, activeElement: doc });
+  assert.equal(resolveRequestFocusTarget(focusableContainer), focusableContainer);
+  const linkedContainer = requestFieldStub({ tagName: "A", attrs: { href: "#field" }, activeElement: doc });
+  assert.equal(resolveRequestFocusTarget(linkedContainer), linkedContainer);
+  assert.equal(resolveRequestFocusTarget(requestFieldStub({ attrs: { tabindex: "-1" } })), null);
+
+  const previousDocument = globalThis.document;
+  globalThis.document = { activeElement: null, querySelectorAll: () => [plainContainer] };
+  try {
+    assert.equal(focusRequestField("/new_model/name"), false);
+    assert.equal(hiddenInput.focused, false, "隐藏输入不接收焦点");
+    assert.equal(disabledCombobox.focused, false, "禁用组合框不接收焦点");
+    assert.equal(plainContainer.focused, false, "普通容器不接收焦点");
+  } finally {
+    globalThis.document = previousDocument;
+  }
+});
+
+test("阻断 F：focusRequestFieldAfterOpen 每 50 ms 轮询、4 s 放弃，成功或放弃都清定时器", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const realNow = Date.now;
+  let clock = 0;
+  Date.now = () => clock;
+  const realWindow = globalThis.window;
+  globalThis.window = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) };
+  const previousDocument = globalThis.document;
+  try {
+    // 成功：立即试一次失败，目标挂载后在下一次轮询取得焦点。
+    const doc = { current: null };
+    const input = requestFieldStub({ tagName: "INPUT", activeElement: doc });
+    const container = requestFieldStub({ requestPath: "/method", activeElement: doc });
+    let present = false;
+    container.querySelectorAll = () => (present ? [input] : []);
+    globalThis.document = { get activeElement() { return doc.current; }, querySelectorAll: () => (present ? [container] : []) };
+    const settled = [];
+    focusRequestFieldAfterOpen("/method", { onSettled: (value) => settled.push(value) });
+    assert.deepEqual(settled, [], "目标未挂载时不提前判定成功或放弃");
+    present = true;
+    clock += REQUEST_FOCUS_POLL_INTERVAL_MS;
+    mock.timers.tick(REQUEST_FOCUS_POLL_INTERVAL_MS);
+    assert.deepEqual(settled, [true]);
+    assert.equal(input.focused, true);
+    assert.equal(input.scrollCalls, 1);
+    clock += REQUEST_FOCUS_POLL_TIMEOUT_MS * 2;
+    mock.timers.tick(REQUEST_FOCUS_POLL_TIMEOUT_MS);
+    assert.deepEqual(settled, [true], "成功后不再保留定时器");
+
+    // 放弃：目标始终不出现，到 4 s 上限判定失败并清定时器。
+    let polls = 0;
+    globalThis.document = { activeElement: null, querySelectorAll: () => { polls += 1; return []; } };
+    const givenUp = [];
+    focusRequestFieldAfterOpen("/never", { onSettled: (value) => givenUp.push(value) });
+    assert.equal(polls, 1, "先立即试一次，不等待首个间隔");
+    const startedAt = clock;
+    for (let index = 0; index < REQUEST_FOCUS_POLL_TIMEOUT_MS / REQUEST_FOCUS_POLL_INTERVAL_MS; index += 1) {
+      clock += REQUEST_FOCUS_POLL_INTERVAL_MS;
+      mock.timers.tick(REQUEST_FOCUS_POLL_INTERVAL_MS);
+    }
+    assert.equal(clock - startedAt, REQUEST_FOCUS_POLL_TIMEOUT_MS);
+    assert.deepEqual(givenUp, [false], "达到上限只判定一次失败");
+    assert.equal(polls, 1 + REQUEST_FOCUS_POLL_TIMEOUT_MS / REQUEST_FOCUS_POLL_INTERVAL_MS, "上限前每 50 ms 轮询一次");
+    const reached = polls;
+    clock += REQUEST_FOCUS_POLL_TIMEOUT_MS;
+    mock.timers.tick(REQUEST_FOCUS_POLL_TIMEOUT_MS);
+    assert.equal(polls, reached, "放弃后不再轮询");
+
+    // 取消：返回的函数清掉待执行的定时器。
+    let cancelledPolls = 0;
+    globalThis.document = { activeElement: null, querySelectorAll: () => { cancelledPolls += 1; return []; } };
+    const cancel = focusRequestFieldAfterOpen("/never");
+    const before = cancelledPolls;
+    clock += REQUEST_FOCUS_POLL_INTERVAL_MS;
+    mock.timers.tick(REQUEST_FOCUS_POLL_INTERVAL_MS);
+    assert.equal(cancelledPolls, before + 1);
+    cancel();
+    const afterCancel = cancelledPolls;
+    clock += REQUEST_FOCUS_POLL_TIMEOUT_MS;
+    mock.timers.tick(REQUEST_FOCUS_POLL_TIMEOUT_MS);
+    assert.equal(cancelledPolls, afterCancel, "取消后不再轮询");
+  } finally {
+    globalThis.document = previousDocument;
+    globalThis.window = realWindow;
+    Date.now = realNow;
+    mock.timers.reset();
+  }
+});
+
+test("重要 C：父作业与续作同时命中同一运行时显示作业身份，停止/恢复按选定作业 ID 发请求", () => {
+  // 续作由后端 continue_from 建立：rows 复制父作业、父作业尝试记入 history_attempts
+  // （backend/kernel/batch_convergence.py:133、:209），因此两者都会出现同一 run_id。
+  const parent = {
+    id: "conv-parent", title: "直埋研究 · 自动收敛", status: "completed", created: "2026-01-01 10:00",
+    source_run_id: "run-base",
+    rows: [{ run_id: "run-base", kind: "mesh" }, { run_id: "run-mesh-2", kind: "mesh" }],
+    attempts: [{ run_id: "run-mesh-2", status: "succeeded" }],
+    run_executions: { "run-mesh-2": { actual_cpu_seconds: 10 } },
+  };
+  const continuation = {
+    id: "conv-child", title: "直埋研究 · 自动收敛", status: "running", created: "2026-01-01 11:00",
+    source_run_id: "run-base",
+    rows: [{ run_id: "run-base", kind: "mesh" }, { run_id: "run-mesh-2", kind: "mesh" }],
+    history_attempts: [{ run_id: "run-mesh-2", status: "succeeded" }],
+    attempts: [],
+  };
+
+  // 本作业执行的运行与续作继承的观测行/尝试记录必须分开。
+  assert.deepEqual([...convergenceJobOwnRunIds(parent)].sort(), ["run-base", "run-mesh-2"]);
+  assert.deepEqual([...convergenceJobInheritedRunIds(parent)], []);
+  assert.deepEqual([...convergenceJobOwnRunIds(continuation)], ["run-base"]);
+  assert.deepEqual([...convergenceJobInheritedRunIds(continuation)], ["run-mesh-2"]);
+  assert.deepEqual([...convergenceJobRunIds(continuation)].sort(), ["run-base", "run-mesh-2"]);
+
+  // 父作业与续作同时命中基准运行：不自动绑定，先列出作业身份。
+  const base = matchConvergenceJobs([parent, continuation], "run-base");
+  assert.equal(base.ambiguous, true);
+  assert.equal(base.job, undefined);
+  assert.deepEqual(base.candidates.map((row) => row.id), ["conv-parent", "conv-child"]);
+  assert.deepEqual(base.executed.map((row) => row.id), ["conv-parent", "conv-child"]);
+  assert.deepEqual(base.inherited, []);
+
+  // 续作只是继承网格运行的证据，不认领它：唯一候选仍是父作业。
+  const mesh = matchConvergenceJobs([parent, continuation], "run-mesh-2");
+  assert.equal(mesh.ambiguous, false);
+  assert.equal(mesh.job?.id, "conv-parent");
+  assert.deepEqual(mesh.inherited.map((row) => row.id), ["conv-child"]);
+
+  // 未选定作业时不发出请求；选定后请求必须带该作业 ID。
+  assert.equal(convergenceJobOperationRequest(undefined, "cancel"), null);
+  assert.deepEqual(convergenceJobOperationRequest(parent, "cancel"),
+    { job_id: "conv-parent", path: "/convergence/conv-parent/cancel" });
+  const chosen = base.candidates.find((row) => row.id === "conv-child");
+  assert.deepEqual(convergenceJobOperationRequest(chosen, "resume"),
+    { job_id: "conv-child", path: "/convergence/conv-child/resume" });
+
+  assert.equal(matchConvergenceJobForRun([parent, continuation], "run-base"), undefined);
+  assert.equal(matchConvergenceJobForRun([parent, continuation], "run-mesh-2")?.id, "conv-parent");
+  assert.equal(matchConvergenceJobForRun([parent], "run-unrelated-same-study"), undefined);
+  assert.equal(matchConvergenceJobForRun([parent], ""), undefined);
 });

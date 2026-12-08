@@ -8,7 +8,7 @@ import { colRangesContain } from "./selection/selected-col-ranges-for-row";
 import { DataGridCell } from "./cell";
 import { DataGridMarkerCell } from "./rows/marker-cell";
 import type { ColumnLayout, WindowedColumn } from "./layout-context";
-import type { GetCellClassName, GetRowClassName, OnCellClick, OnRowClick, RowMarkersMode } from "./types";
+import type { GetCellAttributes, GetCellClassName, GetRowClassName, OnCellClick, OnRowClick, RowMarkersMode } from "./types";
 
 export type DataGridRowProps = {
   viewRowIndex: number;
@@ -34,6 +34,8 @@ export type DataGridRowProps = {
   getRowClassName?: GetRowClassName<unknown>;
   /** Forwarded to each cell; see {@link DataGridRowProps.getRowClassName}. */
   getCellClassName?: GetCellClassName<unknown>;
+  /** Forwarded to each cell's `data-*` attributes; stable identity, same guidance as `getCellClassName`. */
+  getCellAttributes?: GetCellAttributes<unknown>;
   /** Forwarded to each cell's click handler; stable identity, same guidance as `getCellClassName`. */
   onCellClick?: OnCellClick<unknown>;
   /** Forwarded to each cell; fired alongside `onCellClick` once per click. */
@@ -70,6 +72,7 @@ export const DataGridRow = memo(function DataGridRow({
   ariaRowIndexOffset,
   getRowClassName,
   getCellClassName,
+  getCellAttributes,
   onCellClick,
   onRowClick,
 }: DataGridRowProps) {
@@ -127,6 +130,7 @@ export const DataGridRow = memo(function DataGridRow({
             gridColOffset={markerColOffset}
             gridReadOnly={readOnly}
             getCellClassName={getCellClassName}
+            getCellAttributes={getCellAttributes}
             onCellClick={onCellClick}
             onRowClick={onRowClick}
             isActive={isActive}

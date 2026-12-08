@@ -77,6 +77,17 @@ function isControlHiddenOrBlocked(node: HTMLElement): boolean {
   return false;
 }
 
+/**
+ * 回退目标必须是「明确可聚焦」的容器：普通 div 也能调用 `focus()`，但浏览器
+ * 不会把焦点移过去，因此只有声明了非负 tabindex、可编辑或带 href 的链接才算。
+ */
+function isExplicitlyFocusableContainer(node: HTMLElement): boolean {
+  const tabindex = node.getAttribute?.('tabindex');
+  if (typeof tabindex === 'string' && tabindex.trim() !== '' && Number(tabindex) >= 0) return true;
+  if ((node as HTMLElement & { isContentEditable?: boolean }).isContentEditable === true) return true;
+  return node.tagName?.toLowerCase?.() === 'a' && (node.hasAttribute?.('href') ?? false);
+}
+
 /** 优先定位可用的 `role="combobox"`，排除 hidden / disabled / inert 控件。 */
 export function resolveRequestFocusTarget(field: HTMLElement): HTMLElement | null {
   const isDirectControl =
@@ -98,9 +109,8 @@ export function resolveRequestFocusTarget(field: HTMLElement): HTMLElement | nul
       if (candidate && !isControlHiddenOrBlocked(candidate)) return candidate;
     }
   }
-  if (isControlHiddenOrBlocked(field)) return null;
-  if (typeof field.focus === 'function') return field;
-  return null;
+  if (!isExplicitlyFocusableContainer(field)) return null;
+  return isControlHiddenOrBlocked(field) ? null : field;
 }
 
 export function focusRequestField(path: string): boolean {
@@ -114,11 +124,60 @@ export function focusRequestField(path: string): boolean {
   const focusTarget = resolveRequestFocusTarget(field);
   if (!focusTarget) return false;
   focusTarget.focus();
+  // 浏览器会拒绝给隐藏、禁用或惰性容器焦点；只有实际取得焦点才算定位成功。
+  if (document.activeElement !== focusTarget) return false;
   focusTarget.scrollIntoView?.({ block: 'center' });
   return true;
 }
 
-export function focusRequestFieldAfterOpen(path: string) {
-  const timer = window.setTimeout(() => focusRequestField(path), 300);
-  return () => window.clearTimeout(timer);
+export const REQUEST_FOCUS_POLL_INTERVAL_MS = 50;
+export const REQUEST_FOCUS_POLL_TIMEOUT_MS = 4000;
+
+/**
+ * 弹窗内容挂载后才可能出现目标控件：立即试一次，失败后每 50 ms 重试，最多 4 s。
+ * 成功或放弃都会清掉定时器；返回的函数供调用方在卸载或换字段时取消。
+ */
+export function focusRequestFieldAfterOpen(
+  path: string,
+  options?: { onSettled?: (focused: boolean) => void },
+): () => void {
+  let timer: number | undefined;
+  let cancelled = false;
+  const started = Date.now();
+  const clear = () => {
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+  const settle = (focused: boolean) => {
+    clear();
+    if (!cancelled) options?.onSettled?.(focused);
+  };
+  const poll = () => {
+    if (cancelled) {
+      clear();
+      return;
+    }
+    let focused = false;
+    try {
+      focused = focusRequestField(path);
+    } catch {
+      // 目标未挂载或 DOM 读取失败都按“本次未定位到”处理，继续轮询而不是中断。
+    }
+    if (focused) {
+      settle(true);
+      return;
+    }
+    if (Date.now() - started >= REQUEST_FOCUS_POLL_TIMEOUT_MS) {
+      settle(false);
+      return;
+    }
+    timer = window.setTimeout(poll, REQUEST_FOCUS_POLL_INTERVAL_MS);
+  };
+  poll();
+  return () => {
+    cancelled = true;
+    clear();
+  };
 }

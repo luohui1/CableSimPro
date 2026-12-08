@@ -1334,13 +1334,13 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
   const wp5Container = doc.createElement('div');
   doc.body.appendChild(wp5Container);
   const wp5Root = createRoot(wp5Container);
-  const renderWp5Pass = async () => {
+  const renderWp5Pass = async (workspaceKey) => {
     await React.act(async () => {
       wp5Root.render(
         React.createElement(
           QueryClientProvider,
           { client: queryClient },
-          React.createElement(StudyWorkspace),
+          React.createElement(StudyWorkspace, { key: workspaceKey }),
         ),
       );
     });
@@ -1629,6 +1629,86 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
     const nextRun = { ...trialRun, id: 'next-run', sequence: 2 };
     state.context = makeContext({ runs: [trialRun, nextRun], latestRun: nextRun });
     assert.doesNotMatch(await renderWp5Pass(), /已选结果/);
+  });
+
+  await t.test('结果检查器偏好：缓存 inspector: 0 不阻断手动展开与宽屏断点，临时展开两方向都不落偏好', async () => {
+    const inspectorOverrideKey = 'cablesim:study-result-inspector';
+    const prevInnerWidth = globalThis.innerWidth;
+    const prevInnerHeight = globalThis.innerHeight;
+    const inspectorNode = () => findNode(wp5Container, n => n.getAttribute('id') === 'inspector');
+    const inspectorButton = () => findNode(wp5Container, n => n.tagName === 'BUTTON' && n.getAttribute('aria-controls') === 'inspector');
+    const clickInspector = async () => {
+      const button = inspectorButton();
+      assert.ok(button, '结果页应提供检查器收起/展开按钮');
+      await React.act(async () => { getReactProps(button).onClick(); });
+    };
+    let mount = 0;
+    const renderResultPage = async (search) => {
+      state.params = { sid: 'study-1', module: 'ampacity', tab: 'results' };
+      state.search = { run: 'run-1', theme: 'light', workspace: 'ws-1', ...search };
+      state.context = makeContext({ runs: [completedRun], latestRun: completedRun });
+      await renderWp5Pass(++mount);
+    };
+    try {
+      // 缓存为零 + 手动展开偏好：偏好优先于布局缓存，面板必须真正展开且不 inert。
+      globalThis.innerWidth = 1366;
+      globalThis.localStorage.setItem(key3Pane, JSON.stringify({ explorer: 17, workspace: 83, inspector: 0 }));
+      globalThis.localStorage.setItem(inspectorOverrideKey, 'expanded');
+      await renderResultPage({});
+      const expandedInspector = inspectorNode();
+      assert.ok(expandedInspector, '结果页应挂载 #inspector');
+      assert.ok(expandedInspector.offsetWidth > 0, '缓存 inspector: 0 + 手动展开偏好时检查器必须展开');
+      assert.equal(expandedInspector.hasAttribute('inert'), false, '展开后不得保留 inert');
+      assert.equal(inspectorButton().getAttribute('aria-expanded'), 'true');
+
+      // 缓存为零 + 窄屏无偏好：合法的缓存收起状态保留（不被偏好逻辑反向展开）。
+      globalThis.localStorage.removeItem(inspectorOverrideKey);
+      globalThis.localStorage.setItem(key3Pane, JSON.stringify({ explorer: 17, workspace: 83, inspector: 0 }));
+      globalThis.innerWidth = 1366;
+      await renderResultPage({});
+      const narrowInspector = inspectorNode();
+      assert.equal(narrowInspector.offsetWidth, 0, '缓存 inspector: 0 + 1366 无偏好时保留缓存收起状态');
+      assert.equal(narrowInspector.hasAttribute('inert'), true);
+      assert.equal(inspectorButton().getAttribute('aria-expanded'), 'false');
+
+      // 缓存为零 + 宽屏无偏好：按 1600px 断点展开（缓存不再压过断点判定）。
+      globalThis.localStorage.setItem(key3Pane, JSON.stringify({ explorer: 17, workspace: 83, inspector: 0 }));
+      globalThis.innerWidth = 1920;
+      await renderResultPage({});
+      const wideInspector = inspectorNode();
+      assert.ok(wideInspector.offsetWidth > 0, '缓存 inspector: 0 + 1920 宽屏无偏好时检查器应按断点展开');
+      assert.equal(wideInspector.hasAttribute('inert'), false);
+      assert.equal(inspectorButton().getAttribute('aria-expanded'), 'true');
+
+      // 临时展开（方法面板）期间点“展开/收起”两个方向都只改临时忽略状态，不写 localStorage 偏好。
+      globalThis.localStorage.removeItem(inspectorOverrideKey);
+      globalThis.innerWidth = 1366;
+      await renderResultPage({ inspector: 'method' });
+      assert.ok(inspectorNode().offsetWidth > 0, '方法面板临时展开时检查器应展开');
+      await clickInspector();
+      assert.equal(inspectorNode().offsetWidth, 0, '临时展开期间点收起应真正收起');
+      assert.equal(inspectorButton().getAttribute('aria-expanded'), 'false');
+      assert.equal(
+        globalThis.localStorage.getItem(inspectorOverrideKey),
+        null,
+        '临时展开期间收起不得写入手动偏好',
+      );
+      await clickInspector();
+      assert.ok(inspectorNode().offsetWidth > 0, '临时展开期间再次点展开应重新展开');
+      assert.equal(inspectorButton().getAttribute('aria-expanded'), 'true');
+      assert.equal(
+        globalThis.localStorage.getItem(inspectorOverrideKey),
+        null,
+        '临时展开期间展开也不得写入手动偏好',
+      );
+    } finally {
+      globalThis.localStorage.removeItem(inspectorOverrideKey);
+      globalThis.localStorage.removeItem(key3Pane);
+      if (prevInnerWidth === undefined) delete globalThis.innerWidth;
+      else globalThis.innerWidth = prevInnerWidth;
+      if (prevInnerHeight === undefined) delete globalThis.innerHeight;
+      else globalThis.innerHeight = prevInnerHeight;
+    }
   });
 
   doc.body.removeChild(wp5Container);

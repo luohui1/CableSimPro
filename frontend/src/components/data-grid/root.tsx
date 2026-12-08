@@ -11,7 +11,7 @@ import {
 } from "react";
 import { DirectionProvider } from "@radix-ui/react-direction";
 import { cn } from "@/lib/cn";
-import type { DensityMode, GetCellClassName, GetRowClassName, Keymap, OnCellClick, OnRowClick } from "./types";
+import type { DensityMode, GetCellAttributes, GetCellClassName, GetRowClassName, Keymap, OnCellClick, OnRowClick } from "./types";
 import { DEFAULT_KEYMAP, validateKeymap } from "./keyboard";
 import {
   useDataGridActions,
@@ -106,6 +106,8 @@ export type DataGridRootProps<TData = unknown> = {
   getRowClassName?: GetRowClassName<TData>;
   /** Cell class hook, merged via `cn()` after the built-in cell classes. Pass a stable identity — see {@link GetCellClassName}. */
   getCellClassName?: GetCellClassName<TData>;
+  /** Per-cell `data-*` attributes (e.g. a field-path deep link). Pass a stable identity — see {@link GetCellAttributes}. */
+  getCellAttributes?: GetCellAttributes<TData>;
   /** Fired on a plain click on any cell — see {@link OnCellClick}. Attached to the cell's own existing click handler, no new subscription. Pass a stable identity, same guidance as `getCellClassName`. */
   onCellClick?: OnCellClick<TData>;
   /** Fired alongside `onCellClick` once per click regardless of column — see {@link OnRowClick}. */
@@ -147,6 +149,7 @@ export function DataGridRoot<TData = unknown>(props: DataGridRootProps<TData>): 
     renderMarkerHeader,
     getRowClassName,
     getCellClassName,
+    getCellAttributes,
     onCellClick,
     onRowClick,
     onRowWindowChange,
@@ -291,6 +294,7 @@ export function DataGridRoot<TData = unknown>(props: DataGridRootProps<TData>): 
   // consumers on every DataGridRoot render, same anti-pattern as unstable `columns`/`data`.
   const prevGetRowClassName = useRef(getRowClassName);
   const prevGetCellClassName = useRef(getCellClassName);
+  const prevGetCellAttributes = useRef(getCellAttributes);
   const prevOnCellClick = useRef(onCellClick);
   const prevOnRowClick = useRef(onRowClick);
   useEffect(() => {
@@ -301,6 +305,9 @@ export function DataGridRoot<TData = unknown>(props: DataGridRootProps<TData>): 
       if (prevGetCellClassName.current !== undefined && prevGetCellClassName.current !== getCellClassName) {
         console.warn("[data-grid] getCellClassName identity changed since the last render; pass a stable reference (e.g. useCallback) or every cell re-renders");
       }
+      if (prevGetCellAttributes.current !== undefined && prevGetCellAttributes.current !== getCellAttributes) {
+        console.warn("[data-grid] getCellAttributes identity changed since the last render; pass a stable reference (e.g. useCallback) or every cell re-renders");
+      }
       if (prevOnCellClick.current !== undefined && prevOnCellClick.current !== onCellClick) {
         console.warn("[data-grid] onCellClick identity changed since the last render; pass a stable reference (e.g. useCallback) or every cell re-renders");
       }
@@ -310,9 +317,10 @@ export function DataGridRoot<TData = unknown>(props: DataGridRootProps<TData>): 
     }
     prevGetRowClassName.current = getRowClassName;
     prevGetCellClassName.current = getCellClassName;
+    prevGetCellAttributes.current = getCellAttributes;
     prevOnCellClick.current = onCellClick;
     prevOnRowClick.current = onRowClick;
-  }, [getRowClassName, getCellClassName, onCellClick, onRowClick]);
+  }, [getRowClassName, getCellClassName, getCellAttributes, onCellClick, onRowClick]);
 
   const { indices: columnWindowIndices } = useColumnWindow(scrollRef, {
     widths,
@@ -419,6 +427,7 @@ export function DataGridRoot<TData = unknown>(props: DataGridRootProps<TData>): 
       // every row they ever receive at runtime came from this same subtree's DataGridProvider.
       getRowClassName: getRowClassName as GetRowClassName<unknown> | undefined,
       getCellClassName: getCellClassName as GetCellClassName<unknown> | undefined,
+      getCellAttributes: getCellAttributes as GetCellAttributes<unknown> | undefined,
       onCellClick: onCellClick as OnCellClick<unknown> | undefined,
       onRowClick: onRowClick as OnRowClick<unknown> | undefined,
       onRowWindowChange,
@@ -443,6 +452,7 @@ export function DataGridRoot<TData = unknown>(props: DataGridRootProps<TData>): 
       renderMarkerHeader,
       getRowClassName,
       getCellClassName,
+      getCellAttributes,
       onCellClick,
       onRowClick,
       onRowWindowChange,

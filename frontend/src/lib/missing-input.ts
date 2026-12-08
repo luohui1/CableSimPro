@@ -229,15 +229,16 @@ export function focusPreflightField(
   options?: FocusPreflightOptions,
 ): () => void {
   cancelPreflightFieldFocus();
-  if (
-    typeof window !== "undefined" &&
-    typeof window.dispatchEvent === "function" &&
-    typeof CustomEvent === "function"
-  ) {
-    window.dispatchEvent(
-      new CustomEvent("cablesim:focus-field", { detail: { path } }),
-    );
-  }
+  const requestEditor = () => {
+    if (
+      typeof window !== "undefined" &&
+      typeof window.dispatchEvent === "function" &&
+      typeof CustomEvent === "function"
+    ) {
+      window.dispatchEvent(new CustomEvent("cablesim:focus-field", { detail: { path, domain } }));
+    }
+  };
+  requestEditor();
   const controlGroups = [
     '[role="combobox"]',
     'input,select,textarea',
@@ -285,7 +286,9 @@ export function focusPreflightField(
     const isDirect =
       typeof node.matches === "function" &&
       node.matches('input,select,textarea,button,[role="combobox"],[tabindex="0"]');
-    if (isDirect) return isPreflightControlBlocked(node) ? null : node;
+    if (isDirect && node.getAttribute?.("role") !== "gridcell") {
+      return isPreflightControlBlocked(node) ? null : node;
+    }
     if (typeof node.querySelectorAll === "function") {
       for (const group of controlGroups) {
         const hit = Array.from(node.querySelectorAll<HTMLElement>(group)).find(
@@ -373,6 +376,9 @@ export function focusPreflightField(
         finishFocused();
       } else if (Date.now() - started > 4000) {
         finishGiveUp();
+      } else {
+        // The first request may open a section whose grid is still lazy-loading.
+        requestEditor();
       }
     } catch {
       finishGiveUp();

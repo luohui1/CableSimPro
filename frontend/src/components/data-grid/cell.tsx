@@ -14,7 +14,7 @@ import {
 } from "react";
 import { cn } from "@/lib/cn";
 import { COLUMN_BORDER } from "./columns/column-border";
-import type { GetCellClassName, OnCellClick, OnRowClick } from "./types";
+import type { GetCellAttributes, GetCellClassName, OnCellClick, OnRowClick } from "./types";
 import { getCellValue } from "./columns/column-helpers";
 import { useDataGridActions, useDataGridCellTypes, useDataGridCellEditingError, useDataGridCellRejectionCount, type AnyColumnDef } from "./store";
 import { useDataGridRootContext } from "./layout-context";
@@ -49,6 +49,8 @@ export type DataGridCellProps = {
   gridColOffset?: number;
   /** Forwarded from row.tsx (stable identity, root's dev guardrail) rather than read from context here, so this memoized cell's props stay shallow-equal across ticks. */
   getCellClassName?: GetCellClassName<unknown>;
+  /** Forwarded from row.tsx, same stable-identity guidance as `getCellClassName`; spread onto the cell element as `data-*`. */
+  getCellAttributes?: GetCellAttributes<unknown>;
   /** Forwarded from row.tsx, same stable-identity guidance as `getCellClassName`. Fired from this cell's own existing click handler — see {@link OnCellClick}. */
   onCellClick?: OnCellClick<unknown>;
   /** Forwarded alongside `onCellClick`, fired from the same click — see {@link OnRowClick}. */
@@ -97,6 +99,7 @@ function DataGridCellImpl(props: DataGridCellProps): ReactNode {
     gridReadOnly,
     gridColOffset = 1,
     getCellClassName,
+    getCellAttributes,
     onCellClick,
     onRowClick,
     pinnedRow: isPinnedRow,
@@ -195,6 +198,9 @@ function DataGridCellImpl(props: DataGridCellProps): ReactNode {
   // utilities, so a per-column override can still beat a grid-wide default.
   const classNameCtx = { value, row, column, viewRowIndex: rowIndex };
   const gridCellClassName = row === undefined ? undefined : getCellClassName?.(classNameCtx);
+  // Consumer-supplied `data-*` attributes (e.g. a field-path deep link). Skeleton rows have no
+  // resolvable row, so they get none — same guard as getCellClassName above.
+  const cellAttributes = row === undefined ? undefined : getCellAttributes?.(classNameCtx);
   const columnCellClassName =
     typeof column.cellClassName === "function"
       ? row === undefined
@@ -269,6 +275,7 @@ function DataGridCellImpl(props: DataGridCellProps): ReactNode {
   const cell = (
     <GridBox
       ref={cellRef}
+      {...cellAttributes}
       role="gridcell"
       aria-colindex={columnIndex + 1}
       aria-selected={isSelected || undefined}

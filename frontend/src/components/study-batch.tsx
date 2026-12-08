@@ -118,12 +118,16 @@ function inputFrom(meta: Record<string, unknown>): BatchInput {
   };
 }
 export function StudyBatch({
+  requestedModule,
+  onSourceModule,
   tab,
   datasetId,
   onDataset,
   onSelect,
   readOnly,
 }: {
+  requestedModule: string | null;
+  onSourceModule: (value: string) => void;
   tab: string;
   datasetId: string;
   onDataset: (id: string) => void;
@@ -135,16 +139,12 @@ export function StudyBatch({
     wid = context.study.workspace,
     sid = context.study.id;
   const staged = context.moduleInputs.batch;
-  const [sourceModule, setSourceModule] = useState<string | null>(null),
-    [field, setField] = useState(""),
+  const [field, setField] = useState(""),
     [status, setStatus] = useState("all"),
     [offset, setOffset] = useState(0),
     [error, setError] = useState(""),
     [open, setOpen] = useState(false),
     [ack, setAck] = useState(false);
-  const requestedModule = staged
-    ? text(optionalRecord(staged.value).sourceModule)
-    : sourceModule;
   const meta = useQuery({
     queryKey: ["batch-configuration", wid, sid, requestedModule],
     queryFn: ({ signal }) =>
@@ -591,7 +591,7 @@ export function StudyBatch({
                 group: "可采样基准模块",
               }))}
               onChange={(value) => {
-                setSourceModule(value);
+                onSourceModule(value);
                 setField("");
                 change({ ...editor, sourceModule: value, axes: [] });
               }}
