@@ -44,3 +44,8 @@ export function focusRequestField(path: string) {
   focusTarget.focus();
   focusTarget.scrollIntoView({ block: 'center' });
 }
+
+export function focusRequestFieldAfterOpen(path: string) {
+  const timer = window.setTimeout(() => focusRequestField(path), 300);
+  return () => window.clearTimeout(timer);
+}

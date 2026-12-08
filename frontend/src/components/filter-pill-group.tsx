@@ -47,8 +47,11 @@ export function FilterPillGroup({
             <span>{item.label}</span>
             {item.count !== undefined && (
               <Badge
-                variant={active ? "secondary" : (item.badgeVariant ?? "outline")}
-                className="px-1.5 py-0 text-ui-caption tabular-nums"
+                variant={active ? "default" : (item.badgeVariant ?? "outline")}
+                className={cn(
+                  "px-1.5 py-0 text-ui-caption tabular-nums",
+                  active && "border-primary-foreground bg-primary-foreground text-primary",
+                )}
               >
                 {item.count}
               </Badge>

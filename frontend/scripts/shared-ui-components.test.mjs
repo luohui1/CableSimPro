@@ -24,7 +24,7 @@ const { IecPipelineCard } = await server.ssrLoadModule("/src/components/iec-pipe
 const { extractResultBreakdowns, resultBreakdownSourceLabel } = await server.ssrLoadModule("/src/lib/result-breakdowns.ts");
 const { iecRunBasis } = await server.ssrLoadModule("/src/lib/iec-run-basis.ts");
 const { restoreStudyResultSelection } = await server.ssrLoadModule("/src/lib/study-result-selection.ts");
-const { extractStandardMissingField, standardMissingFields, standardCheckAction } = await server.ssrLoadModule("/src/features/type/standard-check.tsx");
+const { extractStandardMissingField, standardMissingFields, standardCheckAction, standardCheckFieldPath } = await server.ssrLoadModule("/src/features/type/standard-check.tsx");
 const { sweepSummarySourceLabel } = await server.ssrLoadModule("/src/lib/sweep-summary.ts");
 const { ResourceSourceReference } = await server.ssrLoadModule("/src/features/resources/source-reference.tsx");
 const { focusRequestField } = await server.ssrLoadModule("/src/features/documents/request-fields.ts");
@@ -234,8 +234,8 @@ test("IEC 保存运行依据仅来自所选 trace 声明", () => {
 test("结果模式往返只恢复仍存在的模块、保存运行、工况与预览", () => {
   const runs = [{
     id: "run-1",
-    snapshot: { module: "", cases: [{ case_id: "case-1" }] },
-    output: { cases: [{ case_id: "case-1" }] },
+    snapshot: { module: "", cases: [{ case_id: "case-1" }, { case_id: "case-0" }] },
+    output: { cases: [{ case_id: "case-1" }, { case_id: "case-0" }] },
   }];
   const selection = { module: "ampacity", run: "run-1", case: "case-1", view: "three" };
   assert.deepEqual(
@@ -251,8 +251,23 @@ test("结果模式往返只恢复仍存在的模块、保存运行、工况与�
     { module: "ampacity", run: "", case: "", view: "three" },
   );
   assert.deepEqual(
+    restoreStudyResultSelection({ ...selection, run: "", case: "case-0" }, { calculatedModule: "ampacity", resultModules: ["ampacity"], runs }),
+    { module: "ampacity", run: "", case: "case-0", view: "three" },
+  );
+  assert.deepEqual(
     restoreStudyResultSelection({ ...selection, module: "removed" }, { calculatedModule: "ampacity", resultModules: ["ampacity"], runs }),
     { module: "ampacity", run: "", case: "", view: "three" },
+  );
+});
+
+test("标准核对动作将点分隔字段转换为 JSON Pointer", () => {
+  assert.equal(
+    standardCheckFieldPath("cable_types.0.cores.0.layers.3.minimum_tape_thickness"),
+    "/cable_types/0/cores/0/layers/3/minimum_tape_thickness",
+  );
+  assert.equal(
+    standardCheckFieldPath("/cable_types/0/cores/0/layers/3/minimum_tape_thickness"),
+    "/cable_types/0/cores/0/layers/3/minimum_tape_thickness",
   );
 });
 

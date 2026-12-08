@@ -10,7 +10,7 @@ import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { change } from '@/lib/domain-fields';
 import { saveType } from './api';
 import { useTypeWorkspace } from './provider';
-import { focusRequestField } from '@/features/documents/request-fields';
+import { focusRequestFieldAfterOpen } from '@/features/documents/request-fields';
 
 type EngineeringFieldSpec = { field: string; label: string; unit: string; type: string; storage: string; scale: number; display_unit: string; min?: number; max?: number; context: string };
 const materialOptions = [{value:'steel_galvanized',label:'镀锌钢',group:'材料类别'},{value:'steel_stainless_nonmagnetic',label:'非磁性不锈钢',group:'材料类别'},{value:'aluminium',label:'铝',group:'材料类别'},{value:'aluminium_alloy',label:'铝合金',group:'材料类别'},{value:'other',label:'其他（保留缺项）',group:'材料类别'}];
@@ -27,8 +27,7 @@ export function EngineeringInputEntry({ checks, label='录入工程输入', focu
   const pending=useRef(false), disabled=state.readOnly||state.dirty||state.busy;
   useEffect(()=>{
     if(!open||!focusField)return;
-    const frame=requestAnimationFrame(()=>focusRequestField(focusField));
-    return()=>cancelAnimationFrame(frame);
+    return focusRequestFieldAfterOpen(focusField);
   },[open,focusField]);
   const provided=[...fields.values()].filter(field=>values[field.field]!=null&&values[field.field]!=='');
   async function save(){

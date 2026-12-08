@@ -61,8 +61,12 @@ export function extractIec60287CalculationSteps(
 }
 
 export const SYMBOLIC_IEC_60287_LATEX = String.raw`\begin{aligned}
-I &= \sqrt{\frac{\Delta\theta - W_{\mathrm{d}}\left[0.5\,T_1 + n\left(T_2 + T_3 + T_4\right)\right]}{R\left[\begin{aligned}
-T_1 + n\left(1 + \lambda_1\right)T_2\\
+I &= \sqrt{\frac{\Delta\theta - W_{\mathrm{d}}\left[\begin{aligned}
+0.5\,T_1\\
++ n\left(T_2 + T_3 + T_4\right)
+\end{aligned}\right]}{R\left[\begin{aligned}
+T_1\\
++ n\left(1 + \lambda_1\right)T_2\\
 + n\left(1 + \lambda_1 + \lambda_2\right)\left(T_3 + T_4\right)
 \end{aligned}\right]}}
 \end{aligned}`;
@@ -267,11 +271,19 @@ export function buildIec60287Formula(caseRow: Record<string, unknown>): FormulaP
   const sI = I.toFixed(1);
 
   const numerator = useExpandedBasicFormula
-    ? String.raw`\begin{aligned}&${sDTheta}\\&- ${texNumber(Wd!, 3)} \times \left[0.5 \times ${sT1} + 1 \times \left(${sT2} + ${sT3} + ${sT4}\right)\right]\end{aligned}`
+    ? String.raw`\begin{aligned}
+&${sDTheta}\\
+&- ${texNumber(Wd!, 3)} \times \left[\begin{aligned}
+&0.5 \times ${sT1}\\
+&+ 1 \times (${sT2} + ${sT3} + ${sT4})
+\end{aligned}\right]
+\end{aligned}`
     : `${sDTheta} - ${texNumber(dielectricRiseK!, 3)}`;
   const denominator = String.raw`${sR} \times \left[\begin{aligned}
-${sT1} + 1 \times (1 + ${sL1}) \times ${sT2}\\
-+ 1 \times (1 + ${sL1} + ${sL2}) \times (${sT3} + ${sT4})
+&${sT1}\\
+&+ 1 \times (1 + ${sL1}) \times ${sT2}\\
+&+ 1 \times (1 + ${sL1} + ${sL2})\\
+&\quad \times (${sT3} + ${sT4})
 \end{aligned}\right]`;
 
   const plainNumerator = useExpandedBasicFormula
@@ -279,14 +291,27 @@ ${sT1} + 1 \times (1 + ${sL1}) \times ${sT2}\\
     : `${sDTheta} − ${plainNumber(dielectricRiseK!, 3)}`;
   const plainDenominator = `${plainNumber(R, 3)} × [${plainNumber(t1, 3)} + 1 × (1 + ${plainNumber(l1, 3)}) × ${plainNumber(t2, 3)} + 1 × (1 + ${plainNumber(l1, 3)} + ${plainNumber(l2, 3)}) × (${plainNumber(t3, 3)} + ${plainNumber(t4, 3)})]`;
 
+  const symbolicNumerator = String.raw`\begin{aligned}
+\Delta\theta - W_{\mathrm{d}}\left[\begin{aligned}
+0.5\,T_1\\
++ n\left(T_2 + T_3 + T_4\right)
+\end{aligned}\right]
+\end{aligned}`;
+  const symbolicDenominator = String.raw`R\left[\begin{aligned}
+T_1\\
++ n\left(1 + \lambda_1\right)T_2\\
++ n\left(1 + \lambda_1 + \lambda_2\right)\left(T_3 + T_4\right)
+\end{aligned}\right]`;
+
   return {
     symbolicLatex: SYMBOLIC_IEC_60287_LATEX,
     symbolicAccessibleText: SYMBOLIC_IEC_60287_TEXT,
     substitutionLatex: String.raw`\begin{aligned}
-I &= \sqrt{\frac{${numerator}}{${denominator}}}\\
+I &= \sqrt{\frac{${symbolicNumerator}}{${symbolicDenominator}}}\\
+&= \sqrt{\frac{${numerator}}{${denominator}}}\\
 &= ${sI}\;\mathrm{A}
 \end{aligned}`,
-    substitutionAccessibleText: `I = √((${plainNumerator}) / (${plainDenominator})) = ${sI} A`,
+    substitutionAccessibleText: `I = √((Δθ − Wd × [0.5 × T1 + n × (T2 + T3 + T4)]) / (R × [T1 + n × (1 + λ1) × T2 + n × (1 + λ1 + λ2) × (T3 + T4)])) = √((${plainNumerator}) / (${plainDenominator})) = ${sI} A`,
     missingTerms: [],
     note: !useExpandedBasicFormula
       ? '分子介质损耗温升项 Δθd 直接代入保存输出值（含缓冲层或实际介质热阻路径）。'

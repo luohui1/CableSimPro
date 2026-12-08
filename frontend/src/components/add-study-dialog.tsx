@@ -263,10 +263,11 @@ export function AddStudyDialog({ open, onOpenChange, theme, workspaceId, project
                 label="计算方法"
                 value={chosen?.id}
                 onChange={value => { setMethodId(value); setParameterSource('defaults'); }}
+                position="popper"
                 side="bottom"
-                avoidCollisions
+                avoidCollisions={false}
                 collisionPadding={12}
-                contentClassName="create-study-method-options"
+                maxContentHeight="compact"
                 options={options.map((choice) => ({
                   value: choice.id,
                   label: choice.label,

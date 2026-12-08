@@ -1,6 +1,8 @@
 .iec-calculation-process { margin-bottom: var(--space-4); container-type: inline-size; }
 .iec-pipeline-header { gap: var(--space-1); }
-.iec-pipeline-title-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.iec-pipeline-title-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; }
+.iec-pipeline-basis { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-1); min-width: 0; max-width: 100%; }
+.iec-pipeline-basis [data-slot="badge"] { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .iec-calculation-process-content { display: flex; flex-direction: column; gap: var(--space-3); }
 .iec-calculation-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: var(--space-3); padding: 0; margin: 0; list-style: none; }
 .iec-calculation-step { position: relative; display: flex; flex-direction: column; min-width: 0; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-item); background: var(--panel); }

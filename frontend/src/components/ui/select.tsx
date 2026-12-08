@@ -82,8 +82,10 @@ function LabeledSelect({
   onOpenChange,
   side,
   sideOffset = 4,
+  position = "popper",
   avoidCollisions = true,
   collisionPadding = 12,
+  maxContentHeight,
   trailingAction,
   placeholder = "请选择",
   hideLabel = false,
@@ -103,8 +105,10 @@ function LabeledSelect({
   onOpenChange?: (open: boolean) => void;
   side?: "top" | "right" | "bottom" | "left";
   sideOffset?: number;
+  position?: ComponentProps<typeof Primitive.Content>["position"];
   avoidCollisions?: boolean;
   collisionPadding?: ComponentProps<typeof Primitive.Content>["collisionPadding"];
+  maxContentHeight?: "compact" | "roomy" | "available";
   trailingAction?: ReactNode;
   placeholder?: string;
   hideLabel?: boolean;
@@ -126,6 +130,8 @@ function LabeledSelect({
     ? options.filter(option => `${displayText(option.label)} ${displayText(option.description || "")}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
     : options;
   const visibleGroups = optionGroups(visibleOptions);
+  const contentHeightClass = maxContentHeight ? `select-content-height-${maxContentHeight}` : "";
+  const searchContentHeightClass = maxContentHeight ? `select-search-content-height-${maxContentHeight}` : "";
   const selected = options.find(option => option.value === value);
   const enabledIndices = visibleOptions.flatMap((option, index) => option.disabled ? [] : [index]);
   const choose = (option: Option) => {
@@ -203,7 +209,7 @@ function LabeledSelect({
               sideOffset={sideOffset}
               avoidCollisions={avoidCollisions}
               collisionPadding={collisionPadding}
-              className={`select-search-content ${contentClassName || ""}`}
+              className={`select-search-content ${searchContentHeightClass} ${contentClassName || ""}`}
               onOpenAutoFocus={event => {
                 event.preventDefault();
                 requestAnimationFrame(() => {
@@ -298,12 +304,12 @@ function LabeledSelect({
             </Primitive.Trigger>
             {options.length > 0 && <Primitive.Portal>
               <Primitive.Content
-                position="popper"
+                position={position}
                 side={side}
                 sideOffset={sideOffset}
                 avoidCollisions={avoidCollisions}
                 collisionPadding={collisionPadding}
-                className={`select-content ${contentClassName || ""}`}
+                className={`select-content ${contentHeightClass} ${contentClassName || ""}`}
               >
                 <Primitive.Viewport>
                   {visibleGroups.map((group, groupIndex) => (

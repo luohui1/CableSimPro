@@ -171,6 +171,7 @@ export function BuzzformContractFields(props: Props) {
   const groups = buildGroups(sorted.filter(entry => entry.level === 'basic'), prefix === '' ? extraControls : []);
   const advanced = sorted.filter(entry => entry.level !== 'basic');
   const advancedGroups = buildGroups(advanced);
+  const basicGroupNames = new Set(groups.map(item => item.group));
   const registries = { fields: registry, validators: {hostParameter: (value: unknown, args?: unknown) => { try { stored(entries[Number(optionalRecord(args).index)], value); return true; } catch { return false; } }} };
   const listeners = { onChange: ({fieldApi}: { fieldApi: { name: string; state: { value: unknown } } }) => {
     const entry = entries.find(entry => entry.name === fieldApi.name);
@@ -236,7 +237,7 @@ export function BuzzformContractFields(props: Props) {
       {items.filter(entry => entry.structure).map(structured)}
     </>;
   };
-  const renderAccordionGroups = (items: ReturnType<typeof buildGroups>, scope: string) => {
+  const renderAccordionGroups = (items: ReturnType<typeof buildGroups>, scope: string, hiddenTitles: ReadonlySet<string> = new Set()) => {
     if (!items.length) return null;
     if (prefix !== '') {
       return items.map(item => (
@@ -248,14 +249,16 @@ export function BuzzformContractFields(props: Props) {
     const keys = items.map(item => item.group);
     return (
       <Accordion key={`${scope}:${keys.join('|')}`} type="multiple" defaultValue={keys} className="parameter-accordion">
-        {items.map(item => (
-          <AccordionItem key={item.group} value={item.group}>
-            <AccordionTrigger>{item.group}</AccordionTrigger>
-            <AccordionContent forceMount aria-label={item.group}>
-              <div className="parameter-group">{groupBody(item)}</div>
-            </AccordionContent>
-          </AccordionItem>
-        ))}
+        {items.map(item => hiddenTitles.has(item.group)
+          ? <section key={item.group} className="parameter-group" aria-label={item.group}>{groupBody(item)}</section>
+          : (
+            <AccordionItem key={item.group} value={item.group}>
+              <AccordionTrigger>{item.group}</AccordionTrigger>
+              <AccordionContent forceMount aria-label={item.group}>
+                <div className="parameter-group">{groupBody(item)}</div>
+              </AccordionContent>
+            </AccordionItem>
+          ))}
       </Accordion>
     );
   };
@@ -270,7 +273,7 @@ export function BuzzformContractFields(props: Props) {
         title="高级参数"
         meta={advanced.length}
       >
-        {renderAccordionGroups(advancedGroups, 'advanced')}
+        {renderAccordionGroups(advancedGroups, 'advanced', basicGroupNames)}
       </Disclosure>
     )}
   </div>;

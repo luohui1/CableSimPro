@@ -10,7 +10,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { useTypeWorkspace } from './provider';
 import { formatNumber } from '@/lib/format';
-import { focusRequestField } from '@/features/documents/request-fields';
+import { focusRequestFieldAfterOpen } from '@/features/documents/request-fields';
 
 type Entry = { key: string; core: string | null; role: string; quantity: string; title: string; unit: string; criterion: string };
 const units: Record<string, string> = { r20: 'ohm/km', screen_area: 'mm2', minimum_overlap: '%' };
@@ -56,7 +56,7 @@ export function MeasurementEntry({ checks, focusField, label = '录入实测值'
   const fileInput = useRef<HTMLInputElement>(null), attempt = useRef<{ id: string; serialized: string } | null>(null), pending = useRef(false);
   const opener=useRef<HTMLButtonElement>(null), wasOpen=useRef(false);
   useEffect(()=>{const closing=wasOpen.current&&!open;wasOpen.current=open;if(closing){const frame=requestAnimationFrame(()=>opener.current?.focus());return()=>cancelAnimationFrame(frame);}},[open]);
-  useEffect(()=>{if(!open||!focusField)return;const frame=requestAnimationFrame(()=>focusRequestField(focusField));return()=>cancelAnimationFrame(frame);},[open,focusField]);
+  useEffect(()=>{if(!open||!focusField)return;return focusRequestFieldAfterOpen(focusField);},[open,focusField]);
   const disabled = state.busy || state.readOnly || state.dirty, provided = entries.filter(e => values[e.key] != null);
   async function save() {
     if (pending.current || disabled || !ack || !provided.length) return;

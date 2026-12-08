@@ -10,7 +10,7 @@ import {change} from '@/lib/domain-fields';
 import {saveType} from './api';
 import {useTypeWorkspace} from './provider';
 import {basisValue} from './basis-display';
-import {focusRequestField} from '@/features/documents/request-fields';
+import {focusRequestFieldAfterOpen} from '@/features/documents/request-fields';
 
 export async function queryTypeBasis(wid:string,revision:number){
   const response=await fetch(`/api/design/type-workspaces/${encodeURIComponent(wid)}/requirements/basis`,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:crypto.randomUUID(),expected_revision:revision}),signal:AbortSignal.timeout(45000)});
@@ -21,7 +21,7 @@ export function BasisInputRepair({field,onResolved,focusOnOpen=false}:{field?:{f
   const state=useTypeWorkspace();
   const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[plan,setPlan]=useState<Record<string,unknown>|null>(null),[resolved,setResolved]=useState<Record<string,unknown>|null>(null),[value,setValue]=useState(''),[ack,setAck]=useState(false);
   const disabled=state.readOnly||state.dirty||state.busy;
-  useEffect(()=>{if(!open||!focusOnOpen||!field?.field)return;const frame=requestAnimationFrame(()=>focusRequestField(field.field));return()=>cancelAnimationFrame(frame);},[open,focusOnOpen,field?.field]);
+  useEffect(()=>{if(!open||!focusOnOpen||!field?.field)return;return focusRequestFieldAfterOpen(field.field);},[open,focusOnOpen,field?.field]);
   const editions=array(plan?.undeclared_standards||[]).map(item=>record(item));
   const missingFields=array(plan?.missing_fields||[]).map(item=>record(item));
   const unlistedSources=array(plan?.missing||[]).map(item=>record(item));

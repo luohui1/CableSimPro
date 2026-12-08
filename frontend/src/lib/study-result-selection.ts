@@ -24,16 +24,17 @@ export function restoreStudyResultSelection(
     selection && resultModules.includes(selection.module)
       ? selection.module
       : calculatedModule;
-  if (!selection || module !== selection.module || !selection.run) {
+  if (!selection || module !== selection.module) {
     return { module, run: "", case: "", view: selection?.view };
   }
 
   const expectedModule = selection.module === calculatedModule ? "" : selection.module;
-  const run = runs.find(
-    (item) =>
-      text(item.id) === selection.run &&
-      text(optionalRecord(item.snapshot).module) === expectedModule,
+  const moduleRuns = runs.filter(
+    (item) => text(optionalRecord(item.snapshot).module) === expectedModule,
   );
+  const run = selection.run
+    ? moduleRuns.find((item) => text(item.id) === selection.run)
+    : moduleRuns.at(-1);
   if (!run) return { module, run: "", case: "", view: selection.view };
 
   const resolvedCase = selection.case
@@ -41,7 +42,7 @@ export function restoreStudyResultSelection(
     : "";
   return {
     module,
-    run: selection.run,
+    run: selection.run || "",
     case: resolvedCase === selection.case ? selection.case : "",
     view: selection.view,
   };

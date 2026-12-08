@@ -58,6 +58,14 @@ function requirement(row: StandardRow) {
 
 type DeclaredMissingField = { field: string; label: string };
 
+export function standardCheckFieldPath(path: string): string {
+  if (!path || path.startsWith("/")) return path;
+  return `/${path
+    .split(".")
+    .map((part) => part.replace(/~/g, "~0").replace(/\//g, "~1"))
+    .join("/")}`;
+}
+
 function fieldLabel(field: string) {
   return displayName(field.split('/').filter(Boolean).at(-1) || field, field);
 }
@@ -152,7 +160,7 @@ export function standardCheckAction(
     if (engineering) {
       return {
         kind: 'engineering',
-        field: text(engineering.field),
+        field: standardCheckFieldPath(text(engineering.field)),
         label: text(engineering.label),
       };
     }
@@ -160,12 +168,12 @@ export function standardCheckAction(
     const basis = missing.find((field) =>
       /\/(?:standard_kind|conductor_class)$/u.test(field.field),
     );
-    if (basis) return { kind: 'basis', ...basis };
+    if (basis) return { kind: 'basis', ...basis, field: standardCheckFieldPath(basis.field) };
 
-  if (row.basis === 'measurement') {
+    if (row.basis === 'measurement') {
       return {
         kind: 'measurement',
-        field: missing[0].field || text(row.path) || text(row.id),
+        field: standardCheckFieldPath(missing[0].field || text(row.path) || text(row.id)),
         label: missing[0].label,
       };
     }
@@ -175,7 +183,7 @@ export function standardCheckAction(
         kind: 'route',
         module: 'requirements',
         tab: 'list',
-        field: missing[0].field,
+        field: standardCheckFieldPath(missing[0].field),
         label: '查看依据输入',
       };
     }
@@ -197,7 +205,7 @@ export function standardCheckAction(
       kind: 'route',
       module: 'requirements',
       tab: 'list',
-      field: missing[0].field,
+      field: standardCheckFieldPath(missing[0].field),
       label: '查看缺项依据',
     };
   }
@@ -206,7 +214,7 @@ export function standardCheckAction(
       kind: 'route',
       module: 'requirements',
       tab: 'list',
-      field: issue.field,
+      field: standardCheckFieldPath(issue.field),
       label: issue.action,
     };
   }
@@ -215,7 +223,7 @@ export function standardCheckAction(
       kind: 'route',
       module: issue.module,
       tab: issue.tab,
-      field: issue.field,
+      field: standardCheckFieldPath(issue.field),
       label: issue.action,
     };
   }

@@ -534,11 +534,36 @@ function GenericCreateStudyDialog({
             submit();
           }}
         >
-          <CreateStudySection step="1" title="工程" description="明确研究归属与工程名称。">
+          <CreateStudySection step="1" title="工程与方法" description="明确研究归属、工程名称和计算方法。">
             <div className={workspacePicker && task !== "hybrid" ? "create-study-grid" : "flex flex-col gap-3"}>
               {workspacePicker}
               {task !== "hybrid" && (
-                <Field className="gap-1" data-invalid={!!error && !projectName.trim() ? "true" : undefined}>
+                <Select
+                  label="计算方法"
+                  value={methodId || undefined}
+                  onChange={setMethodId}
+                  disabled={!!nativeWorkspace}
+                  searchable
+                  position="popper"
+                  side="bottom"
+                  avoidCollisions={false}
+                  collisionPadding={12}
+                  maxContentHeight="roomy"
+                  options={choices.map((item) => ({
+                    value: item.id,
+                    label: item.label,
+                    description: item.description,
+                    tooltip: item.label,
+                    group: item.method.plugin_id.includes("simulation")
+                      ? "有限元数值仿真"
+                      : item.method.plugin_id.includes("iec")
+                        ? "IEC 标准解析方法"
+                        : "工程校核与参考方法",
+                  }))}
+                />
+              )}
+              {task !== "hybrid" && (
+                <Field className="gap-1 col-span-full" data-invalid={!!error && !projectName.trim() ? "true" : undefined}>
                   <FieldLabel htmlFor={projectNameId}>工程名称</FieldLabel>
                   <Input
                     id={projectNameId}
@@ -737,31 +762,8 @@ function GenericCreateStudyDialog({
             )}
           </CreateStudySection>
 
-          {task !== "hybrid" && (
-            <>
-              <CreateStudySection step="3" title="参数设置" description="选择适用方法，并按契约补齐必要参数。">
-                <Select
-                  label="计算方法"
-                  value={methodId || undefined}
-                  onChange={setMethodId}
-                  disabled={!!nativeWorkspace}
-                  searchable
-                  side="bottom"
-                  avoidCollisions
-                  collisionPadding={12}
-                  contentClassName="create-study-method-options"
-                  options={choices.map((item) => ({
-                    value: item.id,
-                    label: item.label,
-                    description: item.description,
-                    tooltip: item.label,
-                    group: item.method.plugin_id.includes("simulation")
-                      ? "有限元数值仿真"
-                      : item.method.plugin_id.includes("iec")
-                        ? "IEC 标准解析方法"
-                        : "工程校核与参考方法",
-                  }))}
-                />
+          {(task === "selection" || nativeRequested) && (
+            <CreateStudySection step="3" title="参数设置" description="按研究目标和方法契约补齐必要参数。">
                 {task === "selection" && (
                   <NumberField
                     label="目标电流"
@@ -835,8 +837,7 @@ function GenericCreateStudyDialog({
                     )}
                   </div>
                 )}
-              </CreateStudySection>
-            </>
+            </CreateStudySection>
           )}
           {error && <FieldError className="field-error">{error}</FieldError>}
           <Button
