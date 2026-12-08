@@ -177,7 +177,7 @@ export function EngineeringGrid<T extends { id: string }>({
       return {
         colId: column.id,
         headerName: unit ? `${title} (${unit})` : title,
-        headerClass: column.numeric ? 'ag-right-aligned-header engineering-grid-header-numeric' : undefined,
+        headerClass: column.numeric ? 'engineering-grid-header-numeric' : undefined,
         headerComponentParams: {
           innerHeaderComponent: HeaderWithUnit,
           innerHeaderComponentParams: { title, unit },

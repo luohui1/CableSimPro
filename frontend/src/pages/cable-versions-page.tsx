@@ -155,7 +155,7 @@ export function CableVersionsPage() {
         : <>
           <Toolbar label="型号版本筛选">
             <Field className="search-field">
-              <FieldLabel>检索型号版本</FieldLabel>
+              <FieldLabel className="sr-only">检索型号版本</FieldLabel>
               <InputGroup>
                 <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
                 <InputGroupInput aria-label="检索型号版本" value={query} onChange={event => setQuery(event.target.value)} placeholder="型号、厂家或规格" />

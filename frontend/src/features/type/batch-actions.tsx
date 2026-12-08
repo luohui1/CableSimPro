@@ -121,6 +121,16 @@ function readReceipt(): { receipt?: Receipt; error: string } {
   } catch (error) { return { error: '无法读取上次批量操作记录：' + message(error) + '。为避免丢失待核实请求，暂不能覆盖批次；请恢复本站会话存储后重新读取。' }; }
 }
 
+export function shouldShowTypeBatchBar({
+  selectedCount,
+  unresolved = false,
+}: {
+  selectedCount: number;
+  unresolved?: boolean;
+}) {
+  return selectedCount > 0 || unresolved;
+}
+
 export function TypeBatchActions({ selected, hiddenCount, inactive = false, onClear }: { selected: TypeRow[]; hiddenCount: number; inactive?: boolean; onClear: () => void }) {
   const navigation = useTypeNavigation(), queries = useQueryClient();
   const [recovery] = useState(readReceipt);
@@ -328,17 +338,24 @@ export function TypeBatchActions({ selected, hiddenCount, inactive = false, onCl
     if (batchAction === 'generate' && item.state === 'failed' && item.destination) return '查看相关输入';
     return '查看规格书与校核';
   }
+  const showBatchBar = shouldShowTypeBatchBar({ selectedCount: selected.length, unresolved });
+  if (!showBatchBar && !recoveryError && !started && !open) return null;
   return <>
-    <div className="type-batch-toolbar" role="group" aria-label="型号批量操作">
-      <span id="type-batch-selection" role="status">已选择 {selected.length} 项{hiddenCount > 0 ? '，其中 ' + hiddenCount + ' 项不在当前筛选结果中' : ''}</span>
-      <Select label="批量操作" value={action} disabled={busy || unresolved || !!recoveryError} onChange={value => setAction(value as Action)}
-        options={Object.entries(actions).map(([value, label]) => ({ value, label, group: '批量操作' }))} />
-      {(action === 'generate' || action === 'download') && <Select label="批量文档版本" value={audience} disabled={busy || unresolved || !!recoveryError} onChange={value => setAudience(value as SpecificationAudience)}
-        options={[{ value: 'customer', label: '客户版', group: '文档版本' }, { value: 'internal', label: '内部审核版', group: '文档版本' }]} />}
-      <Button ref={previewButton} variant={selected.length && !open && !inactive ? 'primary' : 'outline'} disabled={(!selected.length && !unresolved) || busy || !!recoveryError} aria-describedby="type-batch-selection" onClick={() => void prepare()}>{unresolved ? '恢复待核实批次' : '预览批量操作'}</Button>
-      {!!selected.length && <Button variant="ghost" disabled={busy} onClick={onClear}>清除选择</Button>}
-      {unresolved ? <FieldDescription>上次批次有待核实请求，请先恢复原批次；操作和文档版本暂不能更换。</FieldDescription> : !selected.length && <FieldDescription>先勾选列表中的型号，再预览操作。</FieldDescription>}
-    </div>
+    {showBatchBar && (
+      <div className="type-batch-toolbar" data-slot="type-batch-toolbar" role="group" aria-label="型号批量操作">
+        <span id="type-batch-selection" className="type-batch-count" role="status">
+          已选 {selected.length} 项{hiddenCount > 0 ? `（含筛选外 ${hiddenCount} 项）` : ''}
+        </span>
+        <Select label="操作" value={action} disabled={busy || unresolved || !!recoveryError} onChange={value => setAction(value as Action)}
+          options={Object.entries(actions).map(([value, label]) => ({ value, label, group: '批量操作' }))} />
+        {(action === 'generate' || action === 'download') && <Select label="文档版本" value={audience} disabled={busy || unresolved || !!recoveryError} onChange={value => setAudience(value as SpecificationAudience)}
+          options={[{ value: 'customer', label: '客户版', group: '文档版本' }, { value: 'internal', label: '内部审核版', group: '文档版本' }]} />}
+        {unresolved && <span className="type-batch-note">上次批次有待核实请求，请先恢复原批次</span>}
+        <div className="spacer" />
+        <Button ref={previewButton} size="compact" variant={selected.length && !open && !inactive ? 'primary' : 'outline'} disabled={(!selected.length && !unresolved) || busy || !!recoveryError} aria-describedby="type-batch-selection" onClick={() => void prepare()}>{unresolved ? '恢复待核实批次' : '预览批量操作'}</Button>
+        {!!selected.length && <Button size="compact" variant="ghost" disabled={busy} onClick={onClear}>清除选择</Button>}
+      </div>
+    )}
     {recoveryError && <div className="type-batch-receipt" role="alert"><span>{recoveryError}</span><Button onClick={retryRecovery}>重新读取批次</Button></div>}
     {started && !open && <div className="type-batch-receipt" role="status"><span>{actions[batchAction]}：共 {items.length} 项，{summary}。</span><Button ref={resultButton} onClick={show}>查看批量结果</Button></div>}
     <Dialog open={open} onOpenChange={close}>

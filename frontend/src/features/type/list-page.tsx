@@ -53,9 +53,9 @@ export function TypeListPage() {
       }
       toolbar={
         <div className="type-list-toolbar" role="group" aria-label="型号目录筛选">
-          <Field className="w-auto">
+          <Field className="search-field type-list-search">
             <FieldLabel htmlFor="type-search" className="sr-only">查找型号</FieldLabel>
-            <InputGroup className="w-72 max-w-full">
+            <InputGroup>
               <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
               <InputGroupInput id="type-search" aria-label="查找型号" value={filter} onChange={event => setFilter(event.target.value)} placeholder="查找型号或方案名称" type="search" />
             </InputGroup>

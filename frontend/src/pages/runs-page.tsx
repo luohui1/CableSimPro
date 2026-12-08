@@ -102,7 +102,7 @@ export function RunsPage() {
           <Toolbar label="运行筛选">
             {(total || query) ? (
               <Field className="search-field">
-                <FieldLabel>检索</FieldLabel>
+                <FieldLabel className="sr-only">检索</FieldLabel>
                 <InputGroup>
                   <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
                   <InputGroupInput aria-label="检索" value={q} onChange={(event) => setQ(event.target.value)} placeholder="研究、型号或方法" />

@@ -69,10 +69,11 @@
 .type-root .workbench:has([data-type-page="structure"]):not([data-dock="max"])>.workbench-canvas{flex:1 1 0;min-height:50%}
 .type-root .workbench:has([data-type-page="structure"]):not([data-dock="max"])>.workbench-dock{flex:1 1 0}
 .type-root .main-content:has([data-type-page=structure]){display:flex;flex-direction:column;overflow:hidden}
-.type-list-toolbar{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-4);border-bottom:1px solid var(--line)}
-.type-list-toolbar input,.type-name-input{height:var(--control-standard);border:1px solid var(--border);border-radius:var(--radius-input);background:var(--panel);padding-inline:var(--space-3);min-width:0;font-size:var(--text-note)}
-.type-list-toolbar input{width:calc(var(--space-12)*6);max-width:100%}
-.type-list-toolbar>.button:last-child{margin-left:auto}
+.type-list-toolbar{display:flex;align-items:center;gap:var(--space-2);padding:var(--space-3) 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.type-name-input{height:var(--control-standard);border:1px solid var(--border);border-radius:var(--radius-input);background:var(--panel);padding-inline:var(--space-3);min-width:0;font-size:var(--text-note)}
+.type-list-search{width:auto;flex:1 1 200px;max-width:320px;min-width:160px;gap:0}
+.type-list-search [data-slot="input-group"]{height:var(--control-compact)}
+.type-list-search input{min-width:0;border:0}
 .type-create-fields{display:grid;gap:var(--space-4);padding-block:var(--space-3)}
 .type-creation{display:grid;gap:var(--space-3);max-height:calc(100dvh - var(--space-12)*4);overflow:auto;padding:var(--space-1);font-size:var(--text-note)}
 .type-origin-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3);border:0;padding:0;min-width:0}
@@ -163,6 +164,7 @@
 .type-standard-locate{max-width:100%;padding-inline:var(--space-1);font-size:var(--text-note);white-space:nowrap;overflow-wrap:normal}
 .type-result-toolbar{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--line);flex-wrap:wrap}
 .type-run-control{display:flex;align-items:center;gap:var(--space-3);flex-wrap:wrap;min-width:0}
+.type-run-control:empty{display:none}
 .type-form-label{display:grid;gap:var(--space-2)}
 .type-result-toolbar>.select-field{margin-left:auto}
 .type-result-toolbar>.select-field{min-width:0;max-width:100%}
@@ -274,9 +276,10 @@ p.type-meta{font-size:var(--text-note)}
 .type-structure-issue>details{padding:var(--space-2);overflow-wrap:anywhere}
 .type-structure-issue summary{cursor:pointer;color:var(--text-secondary)}
 .type-structure-issue .state-actions{display:flex;flex-wrap:wrap;gap:var(--space-2)}
-.type-list-toolbar{padding:var(--space-3) 0;flex-wrap:wrap}
-.type-list-toolbar>.select-field{display:flex;flex-direction:row;align-items:center;gap:var(--space-2);margin-left:auto}
-.type-list-toolbar .select-trigger{min-width:calc(var(--space-12)*2.5)}
+.type-list-toolbar>.select-field{display:flex;flex-direction:row;align-items:center;gap:var(--space-1);width:auto;flex:none}
+.type-list-toolbar>.select-field>label{white-space:nowrap}
+.type-list-toolbar .select-trigger{width:auto;min-width:calc(var(--space-12)*2);height:var(--control-compact)}
+.type-list-toolbar [data-slot="toggle-group-item"]{height:var(--control-compact)}
 .type-design-card{min-width:0;overflow:auto}
 .type-design-card>.property-panel{height:auto;border:0}
 .type-design-card[data-closable=false] .property-panel>header>.icon-button{display:none}
@@ -312,7 +315,7 @@ p.type-meta{font-size:var(--text-note)}
 .type-root .type-layer-input>span{white-space:nowrap;flex-shrink:0}
 .type-root .type-name-input:is(textarea){height:auto;min-height:calc(var(--control-compact)*2);width:100%;font:inherit;padding:var(--space-2);resize:vertical;color:var(--text)}
 .type-method-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-3);padding:var(--space-3);min-width:0;min-height:0}
-.type-method-fields>.parameter-fields{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-3)}
+.type-method-fields>.parameter-fields,.input-page-inspector .type-method-fields .parameter-group .parameter-fields{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-3)}
 .type-method-fields .number-input{min-width:0;width:100%}
 .type-method-fields .parameter-field,.type-method-fields .select-field{min-width:0}
 .type-root .workbench-dock-body:has(>[data-type-layout="input"]){padding:0;overflow:hidden;display:flex;flex-direction:column}
@@ -356,7 +359,7 @@ p.type-meta{font-size:var(--text-note)}
 .type-result-trace dt{color:var(--text-secondary);margin-bottom:var(--space-1)}
 .type-root .property-panel .type-saved-formula{display:block;margin:0;text-align:left;line-height:1.8;font-variant-numeric:tabular-nums;overflow-wrap:normal;word-break:normal;white-space:normal}
 .type-saved-formula sub{vertical-align:sub;line-height:0}
-.type-rating-condition{display:-webkit-box;min-width:0;max-width:100%;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere}
+.type-rating-condition{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .type-root .property-panel .property-row.is-stacked{grid-template-columns:minmax(0,1fr);align-items:start;padding-block:var(--space-1);gap:var(--space-1)}
 .type-root .property-panel .property-row.is-stacked dd{margin:0;justify-content:flex-start;text-align:left;display:block}
 .type-root .data-table:is([aria-label="短路容量"],[aria-label="电气参数"]){width:100%;min-width:0;table-layout:fixed}

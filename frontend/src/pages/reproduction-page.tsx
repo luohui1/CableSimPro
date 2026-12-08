@@ -276,7 +276,7 @@ export function ReproductionPage() {
                 <p className="validation-purpose-note">验证目标包含公开算例、方法参考和解析基准。复现状态仅说明列明范围内的保存对拍，不代表未覆盖工况已验证。</p>
                 <Toolbar label="复现检索">
                   <Field className="search-field">
-                    <FieldLabel>检索</FieldLabel>
+                    <FieldLabel className="sr-only">检索</FieldLabel>
                     <InputGroup>
                       <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
                       <InputGroupInput

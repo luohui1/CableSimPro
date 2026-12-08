@@ -66,7 +66,7 @@ export function PageHeader({
             {step}
           </Badge>
         )}
-        <Heading className="page-header-title" title={titleText}>
+        <Heading className="page-header-title shrink-0" title={titleText}>
           {title}
         </Heading>
         {description && (

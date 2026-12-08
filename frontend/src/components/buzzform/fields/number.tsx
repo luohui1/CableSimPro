@@ -69,7 +69,7 @@ export function NumberField() {
   const isInvalid = ownInvalid || !!hostError;
   const errors = hostError ? [{ message: hostError }] : ownErrors;
   const rangeHint = (field.ui as NumberUi | undefined)?.rangeHint;
-  const ariaDescribedBy = [hostError ? errorId : ownDescription,rangeHint ? fieldApi.name+'-range' : ''].filter(Boolean).join(' ') || undefined;
+  const ariaDescribedBy = (hostError ? errorId : ownDescription) || undefined;
 
   const value = fieldApi.state.value as number | undefined;
   const ui = field.ui as NumberUi | undefined;
@@ -86,6 +86,13 @@ export function NumberField() {
     metaSource?.kind && Object.hasOwn(sourceKinds, metaSource.kind)
       ? (metaSource.kind as SourceKind)
       : undefined;
+  const tooltipParts = [
+    typeof description === "string" && description.trim() ? description.trim() : "",
+    rangeHint ? rangeHint.trim() : "",
+    precisionHint ? `完整值：${precisionHint}${suffix ? ` ${suffix}` : ""}` : "",
+  ].filter(Boolean);
+  const tooltipText = tooltipParts.join("\n");
+  const tooltipContent = tooltipParts.length > 0 ? tooltipText : description;
   const hideSteppers = ui?.hideSteppers || variant === "plain";
   const thousandSeparator = ui?.thousandSeparator;
   const copyable = ui?.copyable;
@@ -444,7 +451,7 @@ export function NumberField() {
     >
       <Field data-invalid={isInvalid} data-disabled={isDisabled}>
         {label && (
-          <div className="parameter-label-row">
+          <div data-slot="parameter-label-row" className="parameter-label-row">
             <FieldLabel
               title={typeof label === "string" && label.length > 8 ? label : undefined}
               htmlFor={fieldApi.name}
@@ -457,14 +464,14 @@ export function NumberField() {
             {validSourceKind && (
               <SourceBadge kind={validSourceKind} detail={metaSource?.detail} />
             )}
-            {description && (
-              <Tooltip content={description}>
+            {tooltipContent && (
+              <Tooltip content={<span className="parameter-tooltip-copy">{tooltipContent}</span>}>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon"
                   className="parameter-help-button"
-                  aria-label={typeof description === "string" ? `参数说明：${description}` : "查看参数说明"}
+                  aria-label={tooltipText ? `参数说明：${tooltipText}` : "查看参数说明"}
                 >
                   <Icon name="status/info" />
                 </Button>
@@ -474,9 +481,6 @@ export function NumberField() {
         )}
 
         <FieldContent>{renderInputContent()}</FieldContent>
-
-        {rangeHint && <p id={fieldApi.name+'-range'} className="parameter-range-hint">{rangeHint}</p>}
-        {precisionHint && <p className="parameter-range-hint">完整值：{precisionHint}{suffix ? ' '+suffix : ''}</p>}
 
         {description && !isInvalid && (
           <FieldDescription id={descriptionId}>{description}</FieldDescription>

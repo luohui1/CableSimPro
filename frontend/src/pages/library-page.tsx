@@ -409,10 +409,10 @@ export function AssetsPage() {
           !browsingBasis ? (
             <Toolbar label="资源筛选">
               <Field className="search-field">
-                <FieldLabel htmlFor="resource-search">检索</FieldLabel>
+                <FieldLabel htmlFor="resource-search" className="sr-only">检索</FieldLabel>
                 <InputGroup>
                   <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
-                  <InputGroupInput id="resource-search" value={q} onChange={(event) => changeFilter(() => setQ(event.target.value))} placeholder="资源名称或标识" maxLength={128} />
+                  <InputGroupInput id="resource-search" aria-label="检索" value={q} onChange={(event) => changeFilter(() => setQ(event.target.value))} placeholder="资源名称或标识" maxLength={128} />
                 </InputGroup>
               </Field>
               {group.kinds.length > 1 && (

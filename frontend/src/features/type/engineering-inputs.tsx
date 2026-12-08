@@ -14,7 +14,28 @@ import { focusRequestFieldAfterOpen } from '@/features/documents/request-fields'
 
 type EngineeringFieldSpec = { field: string; label: string; unit: string; type: string; storage: string; scale: number; display_unit: string; min?: number; max?: number; context: string };
 const materialOptions = [{value:'steel_galvanized',label:'镀锌钢',group:'材料类别'},{value:'steel_stainless_nonmagnetic',label:'非磁性不锈钢',group:'材料类别'},{value:'aluminium',label:'铝',group:'材料类别'},{value:'aluminium_alloy',label:'铝合金',group:'材料类别'},{value:'other',label:'其他（保留缺项）',group:'材料类别'}];
-export function EngineeringInputEntry({ checks, label='录入工程输入', focusField }: { checks: Record<string,unknown>[]; label?: string; focusField?: string }) {
+export function hasEngineeringInputs(checks: Record<string, unknown>[]) {
+  return checks.some(check => {
+    const row = optionalRecord(check.result);
+    return Array.isArray(row.engineering_inputs) && row.engineering_inputs.some(value => Boolean(text(optionalRecord(value).field)));
+  });
+}
+
+export function EngineeringInputEntry({
+  checks,
+  label = '录入工程输入',
+  focusField,
+  open: controlledOpen,
+  onOpenChange,
+  hideTrigger = false,
+}: {
+  checks: Record<string, unknown>[];
+  label?: string;
+  focusField?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
+}) {
   const state=useTypeWorkspace(), fields=new Map<string,EngineeringFieldSpec>();
   for(const check of checks){
     const row=optionalRecord(check.result),target=optionalRecord(row.target),index=state.document?.cable_types[0].cores.findIndex(core=>core.id===target.core_id) ?? -1;
@@ -23,8 +44,24 @@ export function EngineeringInputEntry({ checks, label='录入工程输入', focu
       if(key&&!fields.has(key))fields.set(key,{field:key,label:text(spec.label),unit:text(spec.unit)||'1',type:text(spec.type),storage:text(spec.storage)||'provenance',scale:Number(spec.scale)||1,display_unit:text(spec.display_unit)||text(spec.unit),min:spec.min==null?undefined:Number(spec.min),max:spec.max==null?undefined:Number(spec.max),context:index>=0?'芯 '+(index+1):'公共护层'});
     }
   }
-  const [open,setOpen]=useState(false),[values,setValues]=useState<Record<string,string|number|boolean|null>>({}),[drafts,setDrafts]=useState<Record<string,string|undefined>>({}),[reference,setReference]=useState(''),[ack,setAck]=useState(false),[error,setError]=useState('');
-  const pending=useRef(false), disabled=state.readOnly||state.dirty||state.busy;
+  const [internalOpen,setInternalOpen]=useState(false),[values,setValues]=useState<Record<string,string|number|boolean|null>>({}),[drafts,setDrafts]=useState<Record<string,string|undefined>>({}),[reference,setReference]=useState(''),[ack,setAck]=useState(false),[error,setError]=useState('');
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setInternalOpen(next);
+    onOpenChange?.(next);
+  };
+  const pending=useRef(false), wasOpen=useRef(false), disabled=state.readOnly||state.dirty||state.busy;
+  useEffect(() => {
+    const opening = !wasOpen.current && open;
+    wasOpen.current = open;
+    if (opening) {
+      setValues({});
+      setDrafts({});
+      setReference('');
+      setAck(false);
+      setError('');
+    }
+  }, [open]);
   useEffect(()=>{
     if(!open||!focusField)return;
     return focusRequestFieldAfterOpen(focusField);
@@ -49,7 +86,7 @@ export function EngineeringInputEntry({ checks, label='录入工程输入', focu
     }catch(failure){setError(message(failure));}finally{pending.current=false;}
   }
   if(!fields.size)return null;
-  return <><Button size="compact" variant="outline" disabled={disabled} onClick={event=>{event.stopPropagation();setValues({});setDrafts({});setReference('');setAck(false);setError('');setOpen(true);}}>{label}</Button>
+  return <>{!hideTrigger && <Button size="compact" variant="outline" disabled={disabled} onClick={event=>{event.stopPropagation();setOpen(true);}}>{label}</Button>}
     <Dialog open={open} onOpenChange={value=>{if(!pending.current)setOpen(value);}} title="录入工程输入" description="仅保存明确声明的输入；屏蔽截面仍需独立短路容量校核，不自动批准。留空项保持缺项。" actions={<Button variant="primary" loading={state.busy} disabled={disabled||!provided.length||!reference.trim()||!ack||Object.values(drafts).some(v=>v!==undefined)} onClick={()=>void save()}>保存工程输入</Button>}>
       <div className="type-measurements">
         <div className="type-measured-values type-engineering-values">{[...fields.values()].map(field=>{const itemLabel=field.context+' · '+field.label;const groupName=field.type==='material'?'材料类别':'选项';return <div key={field.field} data-engineering-field={field.label} data-request-path={field.field}>

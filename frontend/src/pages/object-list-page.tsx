@@ -194,7 +194,7 @@ export function ObjectListPage() {
           toolbar={
             <Toolbar label="研究检索">
               <Field className="search-field">
-                <FieldLabel>检索</FieldLabel>
+                <FieldLabel className="sr-only">检索</FieldLabel>
                 <InputGroup>
                   <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
                   <InputGroupInput

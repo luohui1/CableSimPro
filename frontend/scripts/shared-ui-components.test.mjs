@@ -1,10 +1,12 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const frontend = fileURLToPath(new URL("../", import.meta.url));
 const server = await createServer({
@@ -24,6 +26,8 @@ const { extractResultBreakdowns, resultBreakdownSourceLabel } = await server.ssr
 const { iecRunBasis } = await server.ssrLoadModule("/src/lib/iec-run-basis.ts");
 const { restoreStudyResultSelection, resolveResultInspectorCollapsed } = await server.ssrLoadModule("/src/lib/study-result-selection.ts");
 const { extractStandardMissingField, standardMissingFields, standardCheckAction, standardCheckFieldPath } = await server.ssrLoadModule("/src/features/type/standard-check.tsx");
+const { TypeBatchActions, shouldShowTypeBatchBar } = await server.ssrLoadModule("/src/features/type/batch-actions.tsx");
+const { TypeNavigationContext } = await server.ssrLoadModule("/src/features/type/navigation.tsx");
 const { sweepSummarySourceLabel } = await server.ssrLoadModule("/src/lib/sweep-summary.ts");
 const { ResourceSourceReference } = await server.ssrLoadModule("/src/features/resources/source-reference.tsx");
 const { focusRequestField } = await server.ssrLoadModule("/src/features/documents/request-fields.ts");
@@ -52,6 +56,82 @@ test("PageHeader 单行呈现步骤标签、标题、Tooltip 说明图标、数�
     createElement(PageHeader, { title: "交付" }),
   );
   assert.doesNotMatch(noDescription, /data-slot="page-header-info"/);
+});
+
+test("PageHeader 标题设置 shrink-0 不被压窄为 0，窄屏允许右侧操作区折行", () => {
+  const html = renderToStaticMarkup(
+    createElement(PageHeader, {
+      step: "步骤 3 / 8 · 要求",
+      title: "标准核对",
+      actions: createElement("span", null, "补录数据"),
+    }),
+  );
+  assert.match(html, /<h2[^>]*class="[^"]*page-header-title[^"]*shrink-0[^"]*"[^>]*>标准核对<\/h2>/);
+  const css = fs.readFileSync(path.join(frontend, "src/components/page-layout.css"), "utf8");
+  const headerRule = css.match(/\.page-header\s*\{[^}]*\}/)?.[0] || "";
+  const titleRule = css.match(/\.page-header-title\s*\{[^}]*\}/)?.[0] || "";
+  assert.match(headerRule, /flex-wrap:\s*wrap/);
+  assert.doesNotMatch(headerRule, /max-height:\s*48px/);
+  assert.match(titleRule, /flex-shrink:\s*0/);
+});
+
+test("TypeBatchActions 在 0 选中且无待核实批次时不渲染批量操作面板，选中 ≥1 项后显示单行操作条", () => {
+  assert.equal(shouldShowTypeBatchBar({ selectedCount: 0, unresolved: false }), false);
+  assert.equal(shouldShowTypeBatchBar({ selectedCount: 1, unresolved: false }), true);
+  assert.equal(shouldShowTypeBatchBar({ selectedCount: 0, unresolved: true }), true);
+
+  const client = new QueryClient();
+  const nav = {
+    location: { module: "list", tab: "all", theme: "light" },
+    navigate: () => {},
+    onTheme: () => {},
+  };
+  const renderBatch = (selected) =>
+    renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(
+          TypeNavigationContext.Provider,
+          { value: nav },
+          createElement(TypeBatchActions, {
+            selected,
+            hiddenCount: 0,
+            onClear: () => {},
+          }),
+        ),
+      ),
+    );
+
+  const prevSessionStorage = globalThis.sessionStorage;
+  globalThis.sessionStorage = {
+    getItem: () => null,
+    setItem: () => {},
+    removeItem: () => {},
+  };
+  try {
+    const emptyHtml = renderBatch([]);
+    assert.equal(emptyHtml, "");
+    assert.doesNotMatch(emptyHtml, /type-batch-toolbar/);
+
+    const selectedHtml = renderBatch([
+      {
+        id: "type-1",
+        name: "YJV22 8.7/15kV 3x300",
+        version: "1.0.0",
+        updated: "2026-12-01T00:00:00Z",
+        status: "draft",
+        raw: { revision: 1 },
+      },
+    ]);
+    assert.match(selectedHtml, /data-slot="type-batch-toolbar"/);
+    assert.match(selectedHtml, /已选 1 项/);
+    assert.match(selectedHtml, /预览批量操作/);
+    assert.match(selectedHtml, /清除选择/);
+  } finally {
+    if (prevSessionStorage === undefined) delete globalThis.sessionStorage;
+    else globalThis.sessionStorage = prevSessionStorage;
+  }
 });
 
 test("KpiStrip 仅渲染真实有值卡片（最多 4 张），无值或全空时不渲染且无量纲 1 不显示伪单位", () => {

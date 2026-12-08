@@ -46,16 +46,52 @@ export function measurementSource(value: unknown) {
   return reference || '未记录';
 }
 
-export function MeasurementEntry({ checks, focusField, label = '录入实测值' }: { checks: Record<string, unknown>[]; focusField?: string; label?: string }) {
+export function MeasurementEntry({
+  checks,
+  focusField,
+  label = '录入实测值',
+  open: controlledOpen,
+  onOpenChange,
+  hideTrigger = false,
+}: {
+  checks: Record<string, unknown>[];
+  focusField?: string;
+  label?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
+}) {
   const state = useTypeWorkspace(), entries = measuredEntries(checks);
-  const [open, setOpen] = useState(false), [origin, setOrigin] = useState('manufacturer');
+  const [internalOpen, setInternalOpen] = useState(false), [origin, setOrigin] = useState('manufacturer');
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setInternalOpen(next);
+    onOpenChange?.(next);
+  };
   const [sample, setSample] = useState(''), [date, setDate] = useState(''), [method, setMethod] = useState(''), [reference, setReference] = useState('');
   const [values, setValues] = useState<Record<string, number | null>>({}), [drafts, setDrafts] = useState<Record<string, string | undefined>>({});
   const [fieldErrors, setFieldErrors] = useState<Record<string,string>>({});
   const [report, setReport] = useState<{ filename: string; content_base64: string } | null>(null), [ack, setAck] = useState(false), [error, setError] = useState('');
   const fileInput = useRef<HTMLInputElement>(null), attempt = useRef<{ id: string; serialized: string } | null>(null), pending = useRef(false);
   const opener=useRef<HTMLButtonElement>(null), wasOpen=useRef(false);
-  useEffect(()=>{const closing=wasOpen.current&&!open;wasOpen.current=open;if(closing){const frame=requestAnimationFrame(()=>opener.current?.focus());return()=>cancelAnimationFrame(frame);}},[open]);
+  useEffect(() => {
+    const opening = !wasOpen.current && open;
+    const closing = wasOpen.current && !open;
+    wasOpen.current = open;
+    if (opening) {
+      setValues({});
+      setDrafts({});
+      setFieldErrors({});
+      setAck(false);
+      setError('');
+      setReport(null);
+      return;
+    }
+    if (closing && !hideTrigger) {
+      const frame = requestAnimationFrame(() => opener.current?.focus());
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [open, hideTrigger]);
   useEffect(()=>{if(!open||!focusField)return;return focusRequestFieldAfterOpen(focusField);},[open,focusField]);
   const disabled = state.busy || state.readOnly || state.dirty, provided = entries.filter(e => values[e.key] != null);
   async function save() {
@@ -86,7 +122,7 @@ export function MeasurementEntry({ checks, focusField, label = '录入实测值'
     finally { pending.current = false; }
   }
   return <>
-    <Button ref={opener} size="compact" variant="outline" disabled={disabled || !entries.length} title={state.dirty ? '请先保存设计修改' : '实测值与设计尺寸分开保存'} onClick={() => { setValues({}); setDrafts({}); setFieldErrors({}); setAck(false); setError(''); setReport(null); setOpen(true); }}>{label}</Button>
+    {!hideTrigger && <Button ref={opener} size="compact" variant="outline" disabled={disabled || !entries.length} title={state.dirty ? '请先保存设计修改' : '实测值与设计尺寸分开保存'} onClick={() => setOpen(true)}>{label}</Button>}
     <Dialog open={open} onOpenChange={value => { if (!pending.current) setOpen(value); }} title="录入实测值" description="实测值独立保存，不替换设计尺寸；留空项保持缺项。" actions={<Button variant="primary" loading={state.busy} disabled={disabled || !ack || !provided.length || !sample.trim() || !method.trim() || !reference.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(date) || Object.values(drafts).some(v => v !== undefined)} onClick={() => void save()}>保存实测记录</Button>}>
       <div className="type-measurements">
         <div className="type-measurement-sample">

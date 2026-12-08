@@ -2,10 +2,18 @@ import { useState } from 'react';
 import { CommandAction } from './command-slot';
 import { api, ApiError, array, message, numeric, optionalRecord, record, responseData, text } from '@/api/client';
 import { DataTable } from '@/components/data-table';
+import { Icon } from '@/components/icon';
 import { KpiStrip, PageHeader, ResultPageLayout } from '@/components/page-layout';
 import { InlineEmpty, ErrorState, LoadingState, StaleBanner } from '@/components/states';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Tooltip } from '@/components/ui/tooltip';
 import { formatNumber } from '@/lib/format';
 import { displayName, displayText } from '@/lib/display-names';
@@ -18,8 +26,8 @@ import { TypeRunControl, methodForArtifact } from './run-control';
 import { SavedRunPicker } from './saved-run-picker';
 import { issuePresentation } from './result-presentation';
 import { ResultTrace } from './result-detail';
-import { MeasurementEntry, measurementSource } from './measurements';
-import { EngineeringInputEntry } from './engineering-inputs';
+import { MeasurementEntry, measuredEntries, measurementSource } from './measurements';
+import { EngineeringInputEntry, hasEngineeringInputs } from './engineering-inputs';
 import { BasisInputRepair } from './basis-input-repair';
 
 const verdicts: Record<string, { variant: 'success' | 'destructive' | 'warning' | 'outline'; label: string }> = {
@@ -301,7 +309,13 @@ export function TypeStandardCheck() {
     return { id, label: `${label} · ${verdictSummary}`, rows: sourceRows };
   }).filter((group): group is NonNullable<typeof group> => group !== null);
 
+  const [measurementOpen, setMeasurementOpen] = useState(false);
+  const [engineeringOpen, setEngineeringOpen] = useState(false);
   const totalRequirements = rows.length;
+  const checkItems = rows.map(result => ({ result }));
+  const entryDisabled = state.busy || state.readOnly || state.dirty;
+  const canMeasure = !entryDisabled && measuredEntries(checkItems).length > 0;
+  const canEngineering = !entryDisabled && hasEngineeringInputs(checkItems);
   const command = <CommandAction><TypeRunControl channel="standard-check" label="执行标准核对" definition={definition} onBusy={setRunning} /></CommandAction>;
   const toggleVerdictFilter = (verdict: string) =>
     setFilter(previous => (previous === verdict ? 'all' : verdict));
@@ -334,14 +348,37 @@ export function TypeStandardCheck() {
             picker={saved ? <SavedRunPicker schema="cablesim.standard-check/1" /> : undefined}
             actions={
               <>
-                {saved && <MeasurementEntry checks={rows.map(result => ({ result }))} />}
-                {saved && <EngineeringInputEntry checks={rows.map(result => ({ result }))} />}
-                {saved && (
-                  <Button size="compact" variant="outline" onClick={() => navigation.navigate(typePath(state.workspace!.id, 'requirements', 'list', navigation.location.theme))}>
-                    要求与批准记录
-                  </Button>
-                )}
                 {command}
+                {saved && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button size="compact" variant="outline">
+                        <span>补录数据</span>
+                        <Icon name="action/chevron-down" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem
+                        disabled={!canMeasure}
+                        onSelect={() => setMeasurementOpen(true)}
+                      >
+                        录入实测值
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        disabled={!canEngineering}
+                        onSelect={() => setEngineeringOpen(true)}
+                      >
+                        录入工程输入
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        onSelect={() => navigation.navigate(typePath(state.workspace!.id, 'requirements', 'list', navigation.location.theme))}
+                      >
+                        要求与批准记录
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
               </>
             }
             nextStep={{ label: '下一步：电气参数', onClick: () => navigation.navigate(typePath(state.workspace!.id, 'electrical', 'results', navigation.location.theme)) }}
@@ -490,6 +527,12 @@ export function TypeStandardCheck() {
           />
         )}
       </ResultPageLayout>
+      {saved && (
+        <>
+          <MeasurementEntry checks={checkItems} open={measurementOpen} onOpenChange={setMeasurementOpen} hideTrigger />
+          <EngineeringInputEntry checks={checkItems} open={engineeringOpen} onOpenChange={setEngineeringOpen} hideTrigger />
+        </>
+      )}
     </div>
   );
 }
