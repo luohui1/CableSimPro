@@ -126,12 +126,12 @@ export function IecPipelineCard({
       <CardHeader className="iec-pipeline-header">
         <div className="iec-pipeline-title-row">
           <CardTitle>IEC 60287 载流量计算链</CardTitle>
-          <div className="iec-pipeline-basis" aria-label="运行依据">
-            {runBasis.label.split(" · ").map((label) => (
-              <Badge key={label} variant="outline">{label}</Badge>
-            ))}
-            {runBasis.referenceOnly && <Badge variant="warning">仅供参考</Badge>}
-          </div>
+        </div>
+        <div className="iec-pipeline-basis" aria-label="运行依据">
+          {runBasis.label.split(" · ").map((label) => (
+            <Badge key={label} variant="outline">{label}</Badge>
+          ))}
+          {runBasis.referenceOnly && <Badge variant="warning">仅供参考</Badge>}
         </div>
         <CardDescription>
           分项均读取当前所选保存工况输出；θamb 仅取保存输入快照，不从温差反推，不补算未输出分量。
