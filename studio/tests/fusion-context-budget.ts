@@ -52,9 +52,12 @@ export async function verifyContextBudget(options: Options, t: TestContext): Pro
   const approvalObservations: { id: string; operation: string; round: number; nativeSummaries: number; request: number }[] = [];
   const accepted: Proposal[] = [];
   const api = async (path: string, body?: unknown, method: 'POST' | 'PUT' = 'POST'): Promise<any> => {
-    const response = await fetch(url + path, body === undefined ? {} : {
-      method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-    });
+    const response = body === undefined
+      ? await fetch(url + path).catch((error: Error & { cause?: { code?: string } }) => {
+          if (!['ECONNRESET', 'UND_ERR_SOCKET'].includes(error.cause?.code ?? '')) throw error;
+          return fetch(url + path, { headers: { connection: 'close' } });
+        })
+      : await fetch(url + path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const result = await response.json();
     assert.ok(response.ok, `${path}: ${JSON.stringify(result)}`);
     return result;

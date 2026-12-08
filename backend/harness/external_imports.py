@@ -328,7 +328,11 @@ class StructureImports:
         digest = fingerprint(value)
         if args.get('expected_digest') and args['expected_digest'] != digest:
             fail('IMPORT_RECORD_CHANGED', '保存记录已变化，不能拼接不同版本；请重新读取首段。', 409)
-        selected = page(value, args.get('view', ''), args.get('offset', 0), args.get('limit', 10))
+        view = args.get('view', '')
+        # A single manufacturer's declaration is a copyable preview input. Larger
+        # declarations still expose each field by pointer within the model budget.
+        budget = 8000 if args['kind'] == 'upload' and re.fullmatch(r'/declarations/[0-9]+', view) else 4000
+        selected = page(value, view, args.get('offset', 0), args.get('limit', 10), budget=budget)
         identity = {'kind': args['kind'], 'id': args['id'], **{key: value[key] for key in (
             'file', 'filename', 'sha256', 'size', 'upload_id', 'preview_id', 'preview_digest',
             'valid_count', 'error_count', 'incomplete_count', 'series_id', 'status') if key in value}}

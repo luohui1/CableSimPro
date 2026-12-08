@@ -13,6 +13,8 @@ const associatedUpload = { file: '人民电器公开结构表.xlsx', sheet: '表
 test('import field source presentation distinguishes actual table cells from declarations and standard lookups', async t => {
   const server = await createServer({
     root: fileURLToPath(new URL('../', import.meta.url)),
+    configLoader: 'native',
+    cacheDir: fileURLToPath(new URL('../../.tmp/fusion-ssr-' + process.pid, import.meta.url)),
     configFile: fileURLToPath(new URL('../vite.fusion.config.ts', import.meta.url)),
     server: { middlewareMode: true, watch: null, hmr: false, ws: false }, logLevel: 'error',
   });

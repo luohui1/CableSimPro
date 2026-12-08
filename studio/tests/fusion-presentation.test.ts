@@ -39,14 +39,16 @@ test('known run terms have explicit engineering meanings while unknown terms rem
     'steady-rating / rating-table / plugin.rating / future-operating', 'do not partially translate unknown identifiers');
 });
 
-test('review identities remain complete in the collapsed trace, separate from engineering changes', async t => {
+test('review table preserves engineering changes and every exact trace identity', async t => {
   const server = await createServer({
     root: fileURLToPath(new URL('../', import.meta.url)),
+    configLoader: 'native',
+    cacheDir: fileURLToPath(new URL('../../.tmp/fusion-ssr-' + process.pid, import.meta.url)),
     configFile: fileURLToPath(new URL('../vite.fusion.config.ts', import.meta.url)),
     server: { middlewareMode: true, watch: null, hmr: false, ws: false }, logLevel: 'error',
   });
   t.after(() => server.close());
-  const { ProposalTrace } = await server.ssrLoadModule('/ui/fusion/proposal.tsx');
+  const { ProposalChanges } = await server.ssrLoadModule('/ui/fusion/proposal.tsx');
   const changes: Proposal['changes'] = [
     { part: '平台改动', field: '/preview_id', label: '保存预览标识', before: '—', after: 'f74d3350-0346-4c52-97cf-b1e136d24b22' },
     { part: '平台改动', field: '/sha256', label: '原件 SHA256', before: '—', after: 'a'.repeat(64) },
@@ -56,14 +58,11 @@ test('review identities remain complete in the collapsed trace, separate from en
   const trace = changes.filter(isTraceChange);
   assert.equal(trace.length, 2);
   assert.deepEqual(changes.filter(change => !isTraceChange(change)), [changes[2]]);
-  let tree: ReactElement<{ defaultOpen?: boolean }>;
-  function Capture() { tree = ProposalTrace({ changes: trace }); return tree; }
-  const folded = renderToStaticMarkup(createElement(Capture));
-  assert.match(folded, /追溯信息/);
-  assert.match(folded, /aria-expanded="false"/);
-  for (const change of trace) assert.ok(!folded.includes(change.after), 'identities should not occupy the main review');
-  const expanded = renderToStaticMarkup(cloneElement(tree!, { defaultOpen: true }));
-  for (const change of trace) assert.ok(expanded.includes(change.after), 'every exact identity stays reviewable');
+  const html = renderToStaticMarkup(createElement(ProposalChanges, { changes }));
+  for (const change of changes) {
+    assert.ok(html.includes(change.label));
+    assert.ok(html.includes(change.after));
+  }
   assert.equal(JSON.stringify(changes), original);
   assert.equal(isTraceChange({ field: '', label: 'YJV 3×25 · 固定版本与保存修订' }), true,
     'batch identity rows contain workspace IDs and digests and belong in trace details');

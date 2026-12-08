@@ -131,12 +131,37 @@ test('a call the platform refused is a failed step with the platform\'s own reas
   assert.equal(step.card, undefined, 'no card for a result that was not read');
 });
 
+test('a reset permits one stateless discovery retry while decisions and scoped calls remain single attempts', async () => {
+  const calls: string[] = [];
+  const transport = createServer(async (request, response) => {
+    let raw = '';
+    for await (const chunk of request) raw += chunk;
+    const name = JSON.parse(raw).tool ?? request.url;
+    calls.push(name);
+    if (name === 'object_find' && calls.filter(call => call === name).length === 2) {
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(ok({ items: [] })));
+    } else request.socket.destroy();
+  });
+  await new Promise<void>(done => transport.listen(0, '127.0.0.1', done));
+  const backend = new Backend('http://127.0.0.1:' + (transport.address() as {port:number}).port, TOKEN);
+  try {
+    const discovery = await backend.call({ tool: 'object_find', arguments: {}, discovery: 'catalog-read' }, undefined, true);
+    assert.equal(discovery.status, 'ok');
+    await assert.rejects(backend.call({ tool: 'propose_study', arguments: {}, session: 's-1', turn: 't-1' }));
+    await assert.rejects(backend.decide('p-1', true));
+    assert.deepEqual(calls, ['object_find', 'object_find', 'propose_study', '/api/agent/proposals/p-1/approve']);
+  } finally {
+    transport.closeAllConnections();
+    await new Promise<void>(done => transport.close(() => done()));
+  }
+});
+
 test('without the platform the Agent says so, not that no model is configured', async () => {
   const lonely = createSidecar({ backendUrl: 'http://127.0.0.1:9', token: TOKEN, home: mkdtempSync(join(tmpdir(), 'cable-fusion-down-')), port: 8111 });
   try {
     const status = await lonely.agent.status();
     assert.equal(status.configured, false);
-    assert.ok(status.hint?.includes('连不上老后端'), status.hint);
+    assert.ok(status.hint?.includes('无法连接工程服务'), status.hint);
     await assert.rejects(lonely.agent.send(undefined, '你好'), (error: { code?: string }) => error.code === 'BACKEND_UNREACHABLE');
   } finally {
     await lonely.close();
@@ -235,4 +260,8 @@ test('switching active run and case within the same study conversation updates w
   assert.equal(second.session, first.session);
   await sidecar.agent.idle(first.session);
   assert.ok(prompts[1].includes('run-1') && prompts[1].includes('case-b'));
+  const view = await sidecar.agent.view(first.session);
+  const turns = view.items.filter(item => item.role === 'user') as Array<{ context?: { workspace_id: string; study_id?: string; run_id?: string; case_id?: string } }>;
+  assert.deepEqual(turns.map(t => [t.context?.workspace_id, t.context?.study_id, t.context?.run_id, t.context?.case_id]),
+    [[wid, sid, 'run-2', 'case-a'], [wid, sid, 'run-1', 'case-b']]);
 });

@@ -2,7 +2,7 @@
 // as run_demo; the test never opens a developer database and never runs native finite-element solvers.
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -20,11 +20,16 @@ import { verifyContextBudget } from './fusion-context-budget.ts';
 import { assertFormalPdf, formalFileCount } from './fusion-deliveries.ts';
 import { FORMAL_DOCUMENT, FORMAL_DOCUMENT_PROMPT } from './fusion-scripts.ts';
 
+// The PDF and workbook assertions decode actual Python stdout as UTF-8, including SI units.
+process.env.PYTHONIOENCODING = 'utf-8';
+const seedTimeout = Number(process.env.CABLESIM_FUSION_SEED_TIMEOUT_MS || 180_000);
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const home = mkdtempSync(join(tmpdir(), 'cablesim-fusion-integration-'));
 const TOKEN = 'fusion-integration-scoped-transport';
 let process_: ChildProcess;
-let serverLog = '';
+const logPath = join(home, 'backend.log');
+let logOffset = 0;
+function recentLog() { return readFileSync(logPath, 'utf8').slice(logOffset); }
 let url = '';
 let sidecar: Sidecar;
 let faux: Awaited<ReturnType<typeof scriptedModel>>['faux'];
@@ -67,18 +72,19 @@ from backend.main import create_app
 import uvicorn
 uvicorn.run(create_app(os.environ['CABLESIM_DB']), host='127.0.0.1', port=${backendPort}, log_level='warning', access_log=False)
 `;
-  process_ = spawn(process.env.CABLE_STUDIO_PYTHON ?? 'python', ['-u', '-c', script], { cwd: REPO, env: environment, stdio: ['ignore', 'pipe', 'pipe'] });
-  process_.stdout?.on('data', value => { serverLog += value.toString(); });
-  process_.stderr?.on('data', value => { serverLog += value.toString(); });
-  const deadline = Date.now() + 180_000;
+  const log = openSync(logPath, 'a');
+  try { process_ = spawn(process.env.CABLE_STUDIO_PYTHON ?? 'python', ['-u', '-c', script], {
+    cwd: REPO, env: environment, stdio: ['ignore', log, log], windowsHide: true });
+  } finally { closeSync(log); }
+  const deadline = Date.now() + seedTimeout;
   let ready = false;
   while (Date.now() < deadline) {
-    if (process_.exitCode !== null || process_.signalCode !== null) throw new Error(`The real platform did not start: ${serverLog}`);
+    if (process_.exitCode !== null || process_.signalCode !== null) throw new Error(`The real platform did not start: ${recentLog()}`);
     ready = await fetch(url + '/api/workspaces', { signal: AbortSignal.timeout(1500) }).then(response => response.ok).catch(() => false);
     if (ready) break;
     await new Promise(done => setTimeout(done, 150));
   }
-  assert.ok(ready, `The real platform did not become ready: ${serverLog}`);
+  assert.ok(ready, `The real platform did not become ready: ${recentLog()}`);
   manifest = JSON.parse(readFileSync(join(home, 'engineering.seed.json'), 'utf8'));
   fixture = manifest.studies.find((study: any) => study.title.includes('110 kV') && study.run && !study.saved_evidence);
   assert.ok(fixture?.workspace && fixture.study && fixture.run, 'the declared release example must have its own saved IEC run');
@@ -86,7 +92,7 @@ uvicorn.run(create_app(os.environ['CABLESIM_DB']), host='127.0.0.1', port=${back
   faux = scripted.faux;
   runtime = scripted.runtime;
   sidecar = createSidecar({ backendUrl: url, token: TOKEN, home: join(home, 'sidecar'), port: 8111, runtime });
-}, { timeout: 190_000 });
+}, { timeout: seedTimeout + 10_000 });
 
 after(async () => {
   if (sidecar) await sidecar.close();
@@ -100,7 +106,9 @@ after(async () => {
 
 afterEach(async context => {
   if (sidecar) for (const conversation of await sidecar.agent.list()) if (conversation.running) await sidecar.agent.stop(conversation.id);
-  if (serverLog.includes('ERROR')) { context.diagnostic(serverLog.slice(-18_000)); serverLog = ''; }
+  const log = recentLog();
+  if (log.includes('ERROR')) context.diagnostic(log.slice(-18_000));
+  logOffset += log.length;
 });
 
 async function nextView(session: string, predicate: (view: ChatView) => boolean, timeout = 60_000): Promise<ChatView> {
@@ -155,7 +163,7 @@ async function baselineFixture() {
   return gbFixture;
 }
 
-test('both passes of six maintainer workflows compact natively in one 64k conversation at the actual serialized model boundary', { timeout: 360_000 }, async t => {
+test('both passes of six maintainer workflows compact natively in one 64k conversation at the actual serialized model boundary', { timeout: Number(process.env.CABLESIM_FUSION_WORKFLOW_TIMEOUT_MS || 360_000) }, async t => {
   await verifyContextBudget({ repo: REPO, home, url, token: TOKEN, fixture, manifest }, t);
 });
 

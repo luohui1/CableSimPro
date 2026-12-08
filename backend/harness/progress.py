@@ -31,17 +31,37 @@ def contains(actual, expected):
 
 def state(record, tools):
     current = turn_steps(record)
+    external = any(event['type'] == 'external.session.opened' for event in record['events'])
+    # External sessions are created per question. Approval resumes that question
+    # with a new broker turn ID without discarding its plan or completed steps.
+    if external:
+        current = record['steps']
+    decisions = {event['data']['id']: event['data'] for event in record['events']
+                 if event['type'] == 'proposal.decision'}
+
+    def completed(step):
+        result = step.get('result') or {}
+        if step.get('state') != 'succeeded' or result.get('status') != 'ok':
+            return False
+        proposal = (result.get('data') or {}).get('proposal')
+        if not external or not proposal:
+            return True
+        decision = decisions.get(proposal['id']) or {}
+        receipt = decision.get('receipt') or {}
+        return (decision.get('status') == 'approved' and receipt.get('executed') is not False
+                and not receipt.get('error') and not receipt.get('may_have_written')
+                and receipt.get('status') not in ('failed', 'uncertain', 'interrupted', 'running', 'partial'))
+
     turn = next((row['data'].get('turn_id') for row in reversed(record['events'])
                  if row['type'] == 'chat.message' and row['data'].get('role') == 'user'), None)
     plan = next((row['data']['goals'] for row in reversed(record['events'])
-                 if row['type'] == 'task.goals' and row['data']['turn_id'] == turn), [])
+                 if row['type'] == 'task.goals' and (external or row['data']['turn_id'] == turn)), [])
     goals = []
     for goal in plan:
         sources, missing = [], []
         for required in goal['requires']:
             found = next((step for step in reversed(current) if step['tool'] == required['tool'] and
-                          step.get('state') == 'succeeded' and
-                          (step.get('result') or {}).get('status') == 'ok' and
+                          completed(step) and
                           contains(step.get('arguments') or {}, required.get('arguments', {}))), None)
             if found:
                 sources.append(found['node_id'])
@@ -74,7 +94,12 @@ def update(tasks, registry, task, arguments):
     if len({goal['id'] for goal in goals}) != len(goals):
         raise HTTPException(422, {'code': 'TASK_GOAL_DUPLICATE', 'path': '/goals',
                                   'message': '目标ID须唯一；保留用户全部目标，不重复建项。'})
-    available = registry.visible(tasks.record(task['id'],model_context=True))
+    record = tasks.record(task['id'], model_context=True)
+    available = registry.visible(record)
+    if any(row['type'] == 'external.session.opened' for row in record['events']):
+        from .external_actions import tools
+        from .external import TOOL_SCOPES
+        available = {name: tool for name, tool in {**available, **tools()}.items() if name in TOOL_SCOPES}
     for index, goal in enumerate(goals):
         for required in goal['requires']:
             if required['tool'] not in available or required['tool'] in ('task_plan', 'recipe_execute'):

@@ -46,6 +46,12 @@ export function proposalPhase(input: { proposal: ProposalStatus; step: ProposalS
 const APPROVAL_TITLES: Record<string, string> = {
   propose_type_changes: '批准修改结构',
   propose_type_create: '批准新建型号',
+  propose_rating_project: '批准新建工程',
+  propose_rating_model: '批准绑定型号',
+  propose_section_layout: '批准保存敷设',
+  propose_study_preview: '批准试算（不保存）',
+  propose_fem_verification: '批准建立有限元研究',
+  propose_hpc_refinement: '批准提交超算复核',
   propose_study: '批准新建研究',
   propose_study_run: '批准运行校核',
   propose_delivery: '批准导出计算书',

@@ -32,7 +32,7 @@ export interface BackendProposal {
 }
 export interface DecisionReceipt { status: 'approved' | 'rejected'; receipt?: Record<string, any> }
 export interface ProposalState { proposal: BackendProposal; status: 'pending' | 'approved' | 'rejected'; receipt?: Record<string, any>; session?: string }
-export interface WorkbenchContext { workspace_id: string; study_id?: string; label?: string; run_id?: string; case_id?: string }
+export interface WorkbenchContext { objectKind?: 'project' | 'type' | 'study'; workspace_id: string; study_id?: string; label?: string; run_id?: string; case_id?: string }
 
 export class BackendError extends Error {
   code: string;
@@ -62,17 +62,27 @@ export class Backend {
     this.#token = token;
   }
 
-  async #send<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal; token?: boolean } = {}): Promise<T> {
+  async #send<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal; token?: boolean; discoveryRead?: boolean } = {}): Promise<T> {
+    const method = init.method ?? (init.body === undefined ? 'GET' : 'POST');
+    const request: RequestInit = {
+      method,
+      headers: { ...(init.token === false ? {} : { authorization: 'Bearer ' + this.#token }), ...(init.body === undefined ? {} : { 'content-type': 'application/json' }) },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      signal: init.signal,
+    };
     let response: Response;
     try {
-      response = await fetch(this.url + path, {
-        method: init.method ?? (init.body === undefined ? 'GET' : 'POST'),
-        headers: { ...(init.token === false ? {} : { authorization: 'Bearer ' + this.#token }), ...(init.body === undefined ? {} : { 'content-type': 'application/json' }) },
-        body: init.body === undefined ? undefined : JSON.stringify(init.body), signal: init.signal,
+      response = await fetch(this.url + path, request).catch(error => {
+        // Only GETs and catalogued, stateless discovery reads can be repeated after a lost connection.
+        if (init.signal?.aborted || (method !== 'GET' && !init.discoveryRead)
+          || !['ECONNRESET', 'UND_ERR_SOCKET'].includes(error?.cause?.code)) throw error;
+        const headers = new Headers(request.headers);
+        headers.set('connection', 'close');
+        return fetch(this.url + path, { ...request, headers });
       });
     } catch (error) {
       if (init.signal?.aborted) throw error;
-      throw new BackendError('BACKEND_UNREACHABLE', `连不上老后端（${this.url}）；请确认它在运行。`, 0);
+      throw new BackendError('BACKEND_UNREACHABLE', `无法连接工程服务（${this.url}）；请确认它在运行。`, 0);
     }
     const body = await response.json().catch(() => null);
     if (!response.ok) throw problem(body, response.status);
@@ -86,8 +96,8 @@ export class Backend {
     this.#send<StructureAttachment>('/api/agent/external/attachments', { body: { conversation_id, filename, content_base64 } });
   resume = (session: string, message: string) => this.#send<Opened>(`/api/agent/external/sessions/${encodeURIComponent(session)}/resume`, { body: { message } });
   finish = (session: string, turn: string) => this.#send<{ finished: boolean }>(`/api/agent/external/sessions/${session}/turns/${turn}/finish`, { body: {} });
-  call = (body: { tool: string; arguments: Record<string, unknown>; session?: string; turn?: string; discovery?: string }, signal?: AbortSignal) =>
-    this.#send<ToolResult>('/api/agent/external/calls', { body, signal });
+  call = (body: { tool: string; arguments: Record<string, unknown>; session?: string; turn?: string; discovery?: string }, signal?: AbortSignal, discoveryRead = false) =>
+    this.#send<ToolResult>('/api/agent/external/calls', { body, signal, discoveryRead: discoveryRead && Boolean(body.discovery) && !body.session });
   /** Only the human decision HTTP handler calls this; it is never an Agent tool. */
   decide = (proposal: string, accept: boolean) => this.#send<DecisionReceipt>(`/api/agent/proposals/${encodeURIComponent(proposal)}/${accept ? 'approve' : 'reject'}`, { body: {} });
   proposal = (proposal: string, session: string) => this.#send<ProposalState>(`/api/agent/external/proposals/${encodeURIComponent(proposal)}?session=${encodeURIComponent(session)}`);

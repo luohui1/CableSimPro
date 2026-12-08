@@ -71,6 +71,10 @@ export class ScopeBook {
   }
 
   async adoptCreated(receipt: Record<string, any>, operation: string): Promise<void> {
+    if (operation === 'propose_rating_project' && receipt.kind === 'project' && typeof receipt.workspace_id === 'string') {
+      this.#adopted.types.add(receipt.workspace_id);
+      this.#onAdopt();
+    }
     const types = createdTypeScopes(operation, receipt).filter(type => !this.#adopted.types.has(type));
     for (const type of types) this.#adopted.types.add(type);
     if (types.length) this.#onAdopt();
@@ -149,7 +153,8 @@ export function backendTools(backend: Backend, catalog: readonly BackendTool[], 
         if (tool.scope !== 'global' && !workspace) throw new BackendError('INPUT_INVALID', '缺少工程 ID。', 422);
         if (workspace) scopes().assertTarget(workspace, tool);
         const scope = workspace ? await scopes().for(workspace) : undefined;
-        const result = await backend.call({ tool: tool.name, arguments: rest, ...(scope ?? { discovery: scopes().discovery }) }, signal);
+        const result = await backend.call({ tool: tool.name, arguments: rest, ...(scope ?? { discovery: scopes().discovery }) },
+          signal, tool.scope === 'global' && tool.kind === 'read');
         remember(tool.name, result);
         if (result.status === 'error') throw new BackendError('TOOL_REFUSED', refusalText(result), 422);
         if (result.data.proposal) {

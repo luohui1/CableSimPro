@@ -2,33 +2,38 @@
 // retry), and the kit's parts, which hold the look. Nothing here is styled: what the agent did arrives as steps and cards (steps.tsx), what
 // it wrote as Markdown (the Cable Studio page's own renderer). Attachments are staged by the platform when the user sends the message.
 import {
-  ActionBarPrimitive, AttachmentPrimitive, AuiIf, ComposerPrimitive, MessagePrimitive, SuggestionPrimitive, ThreadPrimitive,
+  AttachmentPrimitive, AuiIf, ComposerPrimitive, MessagePrimitive,
   groupPartByType, useAui, useAuiState, type MessageStatus,
 } from '@assistant-ui/react';
-import { useEffect, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { STRUCTURE_ATTACHMENT_BYTES, STRUCTURE_ATTACHMENT_COUNT } from '@shared/fusion-types';
 import type { ChatStep } from '@shared/types';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldError } from '@/components/ui/field';
 import { InputGroupAddon, InputGroupTextarea } from '@/components/ui/input-group';
-import { AgentEmpty, ChatNotice, TaskStarter } from '@/kit/chat/empty';
+import { ChatNotice } from '@/kit/chat/empty';
+import { EmptyState, EmptyStateGreeting } from '@/components/ui/assistant-ui/elements/empty-state';
+import { Suggestions } from '@/components/ui/assistant-ui/elements/suggestions';
+import { ErrorState } from '@/components/ui/assistant-ui/elements/error-state';
+import { StoppedRun } from '@/components/ui/assistant-ui/elements/stopped-run';
+import { AgentStatus } from '@/components/ui/assistant-ui/elements/agent-status';
+import { DraftRestore } from '@/components/ui/assistant-ui/elements/draft-restore';
+import { Thread as ConversationThread } from '@/components/ui/assistant-ui/elements/thread.aui';
+import { MessageActions } from '@/components/ui/assistant-ui/elements/message-actions';
+import { ScrollAnchor } from '@/components/ui/assistant-ui/elements/scroll-anchor';
+import { ItemActions } from '@/components/ui/item';
+import { CurrentObject } from './current-object';
 import { ComposerAttach, ComposerFrame, ComposerSend, ComposerStop, FileChip } from '@/kit/chat/composer';
-import { AssistantMessage, StatusLine, ThreadColumn, Typing, UserMessage, threadViewportClass } from '@/kit/chat/messages';
-import { Icon } from '@/kit/icon';
+import { AssistantMessage, ThreadColumn, Typing, UserMessage } from '@/kit/chat/messages';
 import { useChat } from '@/state/queries';
-import { MarkdownText } from '../agent/markdown';
-import { ALL_STARTERS, STARTERS } from './starters';
+import { MarkdownText } from '@/components/ui/assistant-ui/elements/markdown-text';
+import { ALL_STARTERS } from './starters';
 import { StepGroup } from './steps';
 import { hostContextStore } from './open';
 import { readFailureText, sizeText, stopRequest } from './runtime';
-import { attachmentLimitProblem, canResendTurn, resolveTurnStatus, turnStatusLabel, type TurnStatus } from './turn-state';
+import { attachmentLimitProblem, canResendTurn, resolveTurnStatus, turnStatusLabel } from './turn-state';
 
-/** How each state is drawn: work in progress, a person's turn, or a turn that ended without finishing. */
-const TONE: Record<TurnStatus, 'plain' | 'working' | 'waiting' | 'attention' | 'error'> = {
-  running: 'working', waiting_review: 'waiting', stopping: 'working', stopped: 'attention', interrupted: 'attention', error: 'error', done: 'plain',
-};
 
 /** The state the sidecar gave an assistant turn, as the converted message carries it back. */
 function sidecarStatus(status: MessageStatus | undefined): string {
@@ -44,59 +49,29 @@ function waitingForReview(parts: readonly { type: string; result?: unknown }[]):
     && (part.result as ChatStep).proposal?.status === 'pending').length;
 }
 
-export function Thread({ notice, compact = false }: { notice?: ReactNode; compact?: boolean }) {
-  const sessionId = useAuiState(state => state.threads.mainThreadId);
+export function Thread({ notice, compact = false, sessionId }: { notice?: ReactNode; compact?: boolean; sessionId?: string }) {
   const view = useChat(sessionId);
   const context = useSyncExternalStore(hostContextStore.subscribe, hostContextStore.getState, hostContextStore.getState);
+  const aui = useAui();
+  const draftId = [sessionId || 'new', context.objectKind, context.workspaceId, context.studyId, context.runId, context.caseId].join('/');
   const count = view.data?.items.length ?? 0;
   // A read that failed is its own view, never a conversation with nothing in it; a new conversation and an empty history share the welcome.
   const failed = view.isError;
   const loading = !failed && Boolean(sessionId) && view.isPending && count === 0;
   const empty = !failed && !loading && count === 0;
-  return <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
-    {empty
-      ? <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-6">
-        <AgentEmpty compact={compact} context={context ?? {}}
-          notice={<p className="m-0 text-xs text-ink-2">点一个示例只会填入输入框；核对上下文和说法之后再发送。</p>}
-          groups={STARTERS.map(group => ({ label: group.label, icon: group.icon,
-            tasks: <Starters first={ALL_STARTERS.indexOf(group.tasks[0])} count={group.tasks.length} /> }))} />
-      </div>
-      : failed
-        ? <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-6">
-          <ThreadColumn className={compact ? 'px-3' : undefined}><HistoryFailure error={view.error} onRetry={() => void view.refetch()} /></ThreadColumn>
-        </div>
-        : <ThreadPrimitive.Viewport turnAnchor="top" scrollToBottomOnInitialize={false} scrollToBottomOnThreadSwitch={false} className={threadViewportClass}>
-          {/* A new turn starts at the top of the page, and a conversation that is opened shows its latest turn from the person's words on,
-              nothing cut off above. */}
-          <OpenAtLatestTurn />
-          <ThreadColumn className={compact ? 'px-3 pb-6' : 'pb-6'}>
-            {loading && <p role="status" className="m-0 py-10 text-center text-sm text-ink-2">正在打开对话…</p>}
-            <ThreadPrimitive.Messages>{() => <ThreadMessage />}</ThreadPrimitive.Messages>
-          </ThreadColumn>
-        </ThreadPrimitive.Viewport>}
-    <div className="shrink-0 border-t border-line bg-surface pt-3 pb-4">
-      <ThreadColumn className={compact ? 'relative gap-3 px-3' : 'relative gap-3'}>
-        {notice}
-        {/* Its own tool row above the composer, and in the free space beside the column when the page is wide. */}
-        {!empty && !failed && <div className="flex justify-end xl:absolute xl:bottom-1 xl:left-full xl:ml-3">
-          <ThreadPrimitive.ScrollToBottom render={<Button variant="outline" size="sm" className="disabled:invisible" />}>
-            <Icon name="action/arrow-down" data-icon="inline-start" />回到最新
-          </ThreadPrimitive.ScrollToBottom>
-        </div>}
-        <Composer placeholder={empty ? '问研究结论，或描述要完成的任务' : '接着问，或交办下一步'} />
-      </ThreadColumn>
-    </div>
-  </ThreadPrimitive.Root>;
-}
-
-/** A history that did not load: the failure itself, and the one action that reads it again — never an empty conversation. */
-function HistoryFailure({ error, onRetry }: { error: unknown; onRetry: () => void }) {
-  return <Alert variant="destructive">
-    <Icon name="status/error" />
-    <AlertTitle>读取会话失败</AlertTitle>
-    <AlertDescription>{readFailureText(error)}</AlertDescription>
-    <Button variant="outline" size="xs" className="col-start-2 mt-2 justify-self-start" onClick={onRetry}>重新读取会话</Button>
-  </Alert>;
+  return <ConversationThread compact={compact} message={ThreadMessage}
+    welcome={empty && <EmptyState className="mx-auto max-w-full items-stretch p-4">
+      <EmptyStateGreeting>载流量工程助手</EmptyStateGreeting>
+      {context.workspaceId && <CurrentObject context={context} />}
+      <Suggestions className="max-w-full" suggestions={ALL_STARTERS.map(task => task.title)} cycle={0} selectedSuggestion={null}
+        onSuggestion={title => { const task = ALL_STARTERS.find(item => item.title === title); if (task) aui.composer().setText(task.prompt); }} />
+    </EmptyState>}
+    failure={failed && <ThreadColumn className={compact ? 'px-3 py-6' : 'py-6'}><ErrorState title="读取会话失败"
+      detail={readFailureText(view.error)} retrying={view.isFetching} onRetry={() => void view.refetch()} /></ThreadColumn>}
+    beforeMessages={<><OpenAtLatestTurn />{loading && <AgentStatus state="working" label="正在打开对话…" />}</>}
+    footer={<>{notice}{!empty && !failed && <ScrollAnchor />}
+      <ComposerDraft key={draftId} identity={draftId} />
+      <Composer placeholder={empty ? '问研究结论，或描述要完成的任务' : '接着问，或交办下一步'} /></>} />;
 }
 
 /** A conversation that is opened shows its latest turn from the person's words on. The history arrives after the page is mounted, so
@@ -111,20 +86,20 @@ function OpenAtLatestTurn() {
   return null;
 }
 
-/** The starting tasks of one group: each fills the composer with its prompt, for the person to check before it goes. */
-function Starters({ first, count }: { first: number; count: number }) {
-  return <>{Array.from({ length: count }, (_, offset) => <ThreadPrimitive.SuggestionByIndex key={first + offset} index={first + offset} components={{ Suggestion: Starter }} />)}</>;
-}
-
-function Starter() {
-  const title = useAuiState(state => state.suggestion.title);
-  const task = ALL_STARTERS.find(item => item.title === title);
-  if (!task) return null;
-  // No `send` here: the prompt lands in the input as a draft (填入输入框), and the person sends it once the object and wording are right.
-  return <SuggestionPrimitive.Trigger render={<TaskStarter icon={task.icon} title={task.title} result={task.result} aria-label={`填入输入框：${task.title}`} />} />;
-}
-
 /** The input: the shared composer field, the attached tables above the text, attach and the rule on the left, stop or send on the right. */
+function ComposerDraft({ identity }: { identity: string }) {
+  const key = 'fusion-draft/' + identity;
+  const aui = useAui();
+  const text = useAuiState(state => state.composer.text);
+  const [restorable, setRestorable] = useState(() => sessionStorage.getItem(key));
+  useEffect(() => {
+    if (text) { sessionStorage.setItem(key, text); setRestorable(null); }
+    else if (!restorable) sessionStorage.removeItem(key);
+  }, [text, key, restorable]);
+  return restorable ? <DraftRestore draft={restorable} savedAt="本次浏览" onRestore={() => { aui.composer().setText(restorable); setRestorable(null); }}
+    onDiscard={() => { sessionStorage.removeItem(key); setRestorable(null); }} /> : null;
+}
+
 function Composer({ placeholder = '问研究结论，或描述要完成的任务' }: { placeholder?: string }) {
   return <ComposerPrimitive.Root>
     <Field>
@@ -136,10 +111,10 @@ function Composer({ placeholder = '问研究结论，或描述要完成的任务
           placeholder={placeholder} rows={1} autoFocus enterKeyHint="send" aria-label="给 Agent 的消息" />
         <InputGroupAddon align="block-end" className="justify-between gap-2 px-1 pt-1">
           <ComposerPrimitive.AddAttachment render={<ComposerAttach />} />
-          <span className="flex items-center gap-2">
+          <ItemActions>
             <AuiIf condition={state => state.thread.isRunning && state.thread.capabilities.cancel}><ComposerPrimitive.Cancel render={<ComposerStop />} /></AuiIf>
             <ComposerPrimitive.Send render={<ComposerSend />} />
-          </span>
+          </ItemActions>
         </InputGroupAddon>
       </ComposerPrimitive.AttachmentDropzone>
       <ComposerLimit />
@@ -161,7 +136,7 @@ function ComposerChip() {
   const aui = useAui();
   const name = useAuiState(state => state.attachment.name);
   const status = useAuiState(state => state.attachment.status.type);
-  return <AttachmentPrimitive.Root render={<span className="inline-flex" />}>
+  return <AttachmentPrimitive.Root>
     <FileChip name={name} detail={status === 'running' ? '读取文件中' : status === 'incomplete' ? '请重新选择文件' : '随消息发送，写入另行接受'}
       state={status === 'running' ? 'uploading' : status === 'incomplete' ? 'error' : 'done'} onRemove={() => aui.attachment().remove()} />
   </AttachmentPrimitive.Root>;
@@ -186,7 +161,7 @@ function PersonMessage() {
 
 function SentChip() {
   const name = useAuiState(state => state.attachment.name);
-  return <AttachmentPrimitive.Root render={<span className="inline-flex" />}><FileChip name={name} detail="本对话附件" /></AttachmentPrimitive.Root>;
+  return <AttachmentPrimitive.Root><FileChip name={name} detail="本对话附件" /></AttachmentPrimitive.Root>;
 }
 
 function AgentMessage() {
@@ -209,7 +184,7 @@ function AgentMessage() {
         {({ part }) => {
           switch (part.type) {
             case 'group-steps': return <StepGroup indices={part.indices} />;
-            case 'text': return <MarkdownText />;
+            case 'text': return <MarkdownText defer />;
             case 'tool-call': return <></>;
             case 'indicator': return <Typing />;
             default: return null;
@@ -218,17 +193,8 @@ function AgentMessage() {
       </MessagePrimitive.GroupedParts>
       <MessagePrimitive.Error><ChatNotice tone="error"><AgentError /></ChatNotice></MessagePrimitive.Error>
       {/* One fixed place says where this turn stands: 正在生成回答, 等待你审阅, 正在停止, 已停止, 已中断 or 出错. A finished turn says nothing. */}
-      {turn !== 'done' && <StatusLine tone={TONE[turn]}>{turnStatusLabel(turn)}</StatusLine>}
-      <ActionBarPrimitive.Root hideWhenRunning autohide="not-last" className="-ml-2 flex gap-1">
-        <ActionBarPrimitive.Copy render={<Button variant="ghost" size="sm" aria-label="复制" title="复制这一条回答" />}>
-          <AuiIf condition={state => state.message.isCopied}><Icon name="action/check" data-icon="inline-start" /></AuiIf>
-          <AuiIf condition={state => !state.message.isCopied}><Icon name="action/copy" data-icon="inline-start" /></AuiIf>
-        </ActionBarPrimitive.Copy>
-        {/* Only the conversation's last broken-off turn offers this; the runtime refuses a resend anywhere else. */}
-        {canResendTurn({ status, isLast }) && <ActionBarPrimitive.Reload render={<Button variant="ghost" size="sm" title="重新发送此问题：把本对话最后一条提问再发一遍，答案会落在下面" />}>
-          <Icon name="agent/retry" data-icon="inline-start" />重新发送此问题
-        </ActionBarPrimitive.Reload>}
-      </ActionBarPrimitive.Root>
+      {turn === 'stopped' ? <StoppedRun words={[]} reason="已停止" /> : turn !== 'done' && <AgentStatus state={turn === 'waiting_review' ? 'waiting' : turn === 'error' || turn === 'interrupted' ? 'failed' : 'working'} label={turnStatusLabel(turn)} />}
+      <MessageActions canResend={canResendTurn({ status, isLast })} />
     </AssistantMessage>
   </MessagePrimitive.Root>;
 }
@@ -248,5 +214,5 @@ function turnFailure(error: unknown): { text: string; code?: string } {
 function AgentError() {
   const error = useAuiState(state => 'error' in state.message ? state.message.error : undefined);
   const failure = turnFailure(error);
-  return <><span>{failure.text}</span>{failure.code && <span className="mt-1 block text-xs text-ink-3">{failure.code}</span>}</>;
+  return <><AlertDescription>{failure.text}</AlertDescription>{failure.code && <Badge variant="outline">{failure.code}</Badge>}</>;
 }

@@ -11,10 +11,12 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 import { ContextChipBar } from '@/kit/chat/context-chip-bar';
 import { ChatNotice } from '@/kit/chat/empty';
 import { Icon } from '@/kit/icon';
+import { SidebarContent } from '@/components/ui/sidebar';
+import { Card, CardContent } from '@/components/ui/card';
 import { Panel } from '@/kit/workbench/page';
 import { cn } from '@/lib/utils';
 import { useChat, useStatus } from '@/state/queries';
-import { ConversationList } from '../agent/thread-list';
+import { ConversationList } from './conversations';
 import { Inspector, proposalRows, scrollToProposal } from './inspector';
 import { agentPaneIsDrawer, resolveAgentLayout, type AgentTier } from './layout';
 import { hostContextStore, useOpen } from './open';
@@ -69,6 +71,7 @@ export function AgentPage({ sessionId }: { sessionId?: string }) {
   const chat = useChat(sessionId);
   const context = useSyncExternalStore(hostContextStore.subscribe, hostContextStore.getState, hostContextStore.getState);
   const [frame, width] = useFrameWidth();
+  const [collapsed, setCollapsed] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const layout = resolveAgentLayout({ width, compact: COMPACT });
@@ -93,7 +96,7 @@ export function AgentPage({ sessionId }: { sessionId?: string }) {
       </AlertAction>
     </Alert>
     : agent && !agent.configured
-      ? <ChatNotice><span>Agent 暂时不能用：{agent.hint}</span> <Button variant="outline" size="sm" onClick={() => open('cablesim:settings/model')}>打开模型设置</Button></ChatNotice>
+      ? <ChatNotice>Agent 暂时不能用：{agent.hint} <Button variant="outline" size="sm" onClick={() => open('cablesim:settings/model')}>打开模型设置</Button></ChatNotice>
       : undefined;
   const firstPending = pending[0];
   // The header line: the object summary, the entry to what waits for a decision, and each pane's drawer entry.
@@ -107,12 +110,13 @@ export function AgentPage({ sessionId }: { sessionId?: string }) {
           <SheetTitle>会话</SheetTitle>
           <SheetDescription>选择一场对话，或新建一场。</SheetDescription>
         </SheetHeader>
-        <div className="flex min-h-0 flex-1 flex-col px-2 pb-4"><ConversationList /></div>
+        <SidebarContent><ConversationList sessionId={sessionId} /></SidebarContent>
       </SheetContent>
     </Sheet>}
     {firstPending && <Button type="button" variant="ghost" size="xs" onClick={() => scrollToProposal(firstPending.id)}>
       <Icon name="agent/proposal" data-icon="inline-start" />查看待审{pending.length > 1 ? `（${pending.length}）` : ''}
     </Button>}
+    {!inspectorIsDrawer && <Button size="xs" variant="ghost" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>{collapsed ? "展开检查器" : "收起检查器"}</Button>}
     {inspectorIsDrawer && <Sheet open={inspectorOpen} onOpenChange={setInspectorOpen}>
       <SheetTrigger render={<Button type="button" variant="ghost" size="xs" />}>
         <Icon name="object/overview" data-icon="inline-start" />检查器
@@ -123,22 +127,22 @@ export function AgentPage({ sessionId }: { sessionId?: string }) {
     </Sheet>}
   </>;
   return <AssistantRuntimeProvider runtime={runtime}>
-    <div ref={frame} data-slot="agent-workspace" className="flex h-dvh min-h-0 overflow-hidden bg-surface text-ink">
+    <Card ref={frame} data-slot="agent-workspace" className="h-dvh min-h-0 flex-row gap-0 rounded-none bg-surface py-0 text-ink ring-0">
       {!listIsDrawer && <Panel title="会话" className={cn('flex-none border-r border-line', columns.sidebar)}
         bodyClassName="flex min-h-0 flex-col overflow-hidden">
-        <ConversationList />
+        <ConversationList sessionId={sessionId} />
       </Panel>}
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         <ContextChipBar context={context} action={headerActions} />
         {/* The conversation and its composer share one centred column, capped at the layout's threadMax (840 px = max-w-210).
             The gutter inside it comes from the conversation column itself — 24 px, or 12 px in a single-column frame, which is
             the layout's own gutter — so the page does not add a second one. One column scrolls; the root never scrolls sideways. */}
-        <div className="mx-auto flex min-h-0 w-full max-w-210 flex-1 flex-col">
-          <Thread notice={notice} compact={layout.tier === 'compact'} />
-        </div>
+        <CardContent className="mx-auto flex min-h-0 w-full max-w-210 flex-1 flex-col">
+          <Thread sessionId={sessionId} notice={notice} compact={layout.tier === 'compact'} />
+        </CardContent>
       </main>
-      {!inspectorIsDrawer && <Inspector context={context} messages={messages}
+      {!inspectorIsDrawer && !collapsed && <Inspector context={context} messages={messages}
         className={cn('flex-none border-l border-line', columns.inspector)} />}
-    </div>
+    </Card>
   </AssistantRuntimeProvider>;
 }

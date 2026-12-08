@@ -94,12 +94,14 @@ export function createSidecar(options: { backendUrl: string; token: string; home
           if (!value || typeof value !== 'object' || Array.isArray(value) || !uuid.test(String(value.workspace_id ?? ''))
             || (value.study_id !== undefined && !uuid.test(String(value.study_id)))
             || (value.label !== undefined && (typeof value.label !== 'string' || value.label.length > 300))
+            || (value.objectKind !== undefined && !['study', 'type', 'project'].includes(value.objectKind))
             || !safeId(value.run_id)
             || !safeId(value.case_id)) {
             throw new StudioError({ code: 'INPUT_INVALID', message: '当前工作台对象不完整；请重新打开目标页面。' }, 422);
           }
           context = {
             workspace_id: value.workspace_id,
+            ...(value.objectKind ? { objectKind: value.objectKind } : {}),
             ...(value.study_id ? { study_id: value.study_id } : {}),
             ...(value.label ? { label: value.label } : {}),
             ...(value.run_id ? { run_id: value.run_id } : {}),

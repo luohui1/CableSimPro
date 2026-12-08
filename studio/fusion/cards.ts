@@ -7,10 +7,11 @@ import { compact, fixed } from '../shared/format.ts';
 import { engineeringText } from '../shared/fusion-presentation.ts';
 import { resultValue } from '../shared/products.ts';
 import type { Backend, ToolResult } from './backend.ts';
+import { activityFor, type Activity } from './activity.ts';
 import { savedRatingTable } from './rating-table.ts';
 import { structureImportCard } from './structure-import.ts';
 
-export interface Shown { card?: CardRef; notes?: string[]; target?: string }
+export interface Shown { activity?: Activity; card?: CardRef; notes?: string[]; target?: string }
 
 /** Names of what the agent has met, so a step can say "研究「…」" instead of an identifier. Kept with each result, so a restart loses none. */
 const names = new Map<string, string>();
@@ -53,12 +54,10 @@ const href = (kind: string, id: string, extra: Record<string, string | undefined
 };
 
 /** The version the saved record itself declares. The installed method's version is never substituted for a missing saved one. */
-export function savedMethodVersion(method: { version?: unknown } | null | undefined): string | undefined {
-  const version = method?.version;
-  return typeof version === 'string' && version.trim() ? version.trim() : undefined;
-}
+export { savedMethodVersion } from './method-version.ts';
+import { savedMethodVersion, MISSING_METHOD_VERSION } from './method-version.ts';
 
-export const MISSING_METHOD_VERSION = '保存记录未声明方法版本，无法确认数值对应的保存方法，请在工作台查看保存运行。';
+export { MISSING_METHOD_VERSION } from './method-version.ts';
 
 export type SavedCardDecision = { numeric: true; version: string } | { numeric: false; reason: string };
 
@@ -191,7 +190,7 @@ async function savedRun(backend: Backend, workspace: string, result: ToolResult,
     },
   };
   return {
-    card: { kind: 'saved_run', href: href('study', study, { workspace, run }), view },
+    card: { kind: 'saved_run', href: href('study', study, { workspace, run }), view, ...{ caseId: kase.case_id } },
     notes: [text || `允许电流 ${view.current} A`, view.tier_note!, ...(summary.freshness === 'current' ? [] : ['这条记录已不是当前输入下的结果'])],
   };
 }
@@ -202,6 +201,8 @@ export async function describeResult(backend: Backend, tool: string, args: Recor
   const shown: Shown = target ? { target } : {};
   const study = typeof args.study_id === 'string' ? args.study_id : undefined;
   try {
+    const activity = activityFor(tool, result.data);
+    if (activity) return { ...shown, activity };
     const structure = structureImportCard(tool, args, result);
     if (structure) return { ...shown, card: structure };
     if (result.data.receipt?.kind === 'structure_preview' && result.data.receipt.preview_omitted === true)
@@ -214,7 +215,15 @@ export async function describeResult(backend: Backend, tool: string, args: Recor
           && source.snapshot?.workspace_id === workspace && typeof source.snapshot?.study_id === 'string')) {
         const first = sources[0];
         const title = first.snapshot.definition?.title;
-        return { ...shown, card: { kind: 'open', label: '两次保存运行对比' + (typeof title === 'string' && title ? ` · ${title}` : ''),
+        const diff = result.data.comparison.differences?.[0];
+        const verified = sources.every((source: any) => savedMethodVersion(source.snapshot.definition?.method));
+        const activity: Activity | undefined = verified && diff?.baseline_run_id === requested[0] && diff?.run_id === requested[1] ? {
+          kind: 'comparison', interpretation: result.data.comparison.interpretation ?? '', names: sources.map((s: any) => Number.isInteger(s.sequence) ? '运行 #' + s.sequence : s.run_id),
+          quantities: (diff.quantities ?? []).filter((q: any) => q.unit && [q.value,q.baseline,q.difference].every(Number.isFinite)).map((q: any) => ({
+            label: [q.title || q.key, q.case_id, q.entity, q.condition].join(' · '), unit: q.unit, baseline: q.baseline, value: q.value, difference: q.difference,
+          })),
+        } : undefined;
+        return { ...shown, ...(activity ? { activity } : {}), card: { kind: 'open', label: '两次保存运行对比' + (typeof title === 'string' && title ? ` · ${title}` : ''),
           href: href('study_comparison', first.snapshot.study_id, { workspace, compare: sources.map((source: any) => source.run_id).join(',') }) },
           notes: ['完整输入、方法差异和量值均来自这两条保存运行；可在工作台逐项查看并下载追溯证据。'] };
       }
@@ -255,6 +264,7 @@ export async function describeResult(backend: Backend, tool: string, args: Recor
       const saved = await savedRun(backend, workspace, { ...result, data: receipt.result }, signal);
       if (saved) return { ...shown, ...saved };
     }
+    if (receipt?.kind === 'project' || receipt?.kind === 'layout' || receipt?.kind === 'model_binding') return { ...shown, card: { kind: 'open', label: receipt.title || '查看工程敷设', href: href('project', receipt.workspace_id) } };
     if (receipt?.kind === 'study' && receipt.study_id) return { ...shown, card: { kind: 'open', label: receipt.title ?? '研究', href: href('study', receipt.study_id, { workspace }) } };
     if (receipt?.kind === 'type' && receipt.type_id) return { ...shown, card: { kind: 'open', label: receipt.title ?? '型号设计', href: href('type', receipt.type_id) } };
     if (tool === 'run_read' && workspace) {

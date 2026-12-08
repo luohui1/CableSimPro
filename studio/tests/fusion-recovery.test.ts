@@ -62,7 +62,7 @@ class RecoveryBackend extends Backend {
   };
 }
 
-async function interrupted(kind: 'study' | 'type' | 'delivery' | 'specification', localStatus: 'pending' | 'accepted', status: ProposalState['status'], receipt?: Record<string, any>) {
+async function interrupted(kind: 'study' | 'type' | 'delivery' | 'specification', localStatus: 'pending' | 'accepted', status: ProposalState['status'], receipt?: Record<string, any>, decisionSent = false) {
   const home = mkdtempSync(join(tmpdir(), 'fusion-recovery-'));
   const cwd = join(home, 'agent', 'workspace');
   const sessions = join(home, 'agent', 'sessions');
@@ -78,7 +78,7 @@ async function interrupted(kind: 'study' | 'type' | 'delivery' | 'specification'
   manager.appendMessage(fauxAssistantMessage([{ ...fauxToolCall(operation, { workspace_id: ORIGINAL }), id: 'interrupted-call' }], { stopReason: 'toolUse' }));
   const proposal: Proposal = { id: 'creation', session_id: id, project_id: ORIGINAL, step_id: 'interrupted-call', operation,
     title: '已经交给平台的创建', changes: [{ part: '对象', field: '', label: '创建', before: '—', after: '新对象' }], status: localStatus };
-  manager.appendCustomEntry('cablesim.fusion.proposal', { proposal, scope: { session: 'original-session', turn: 'original-turn' } });
+  manager.appendCustomEntry('cablesim.fusion.proposal', { proposal: { ...proposal, decisionSent }, decisionSent, scope: { session: 'original-session', turn: 'original-turn' } });
   const backend = new RecoveryBackend(status, receipt);
   const scripted = await scriptedModel();
   let agent = new FusionAgent({ home, backend, runtime: scripted.runtime, emit: () => undefined });
@@ -230,3 +230,18 @@ for (const kind of ['delivery', 'specification'] as const) for (const localStatu
     } finally { await fixture.close(); }
   });
 }
+
+test('lost decision receipt remains read-only across restart and reconciles a later terminal receipt', async () => {
+  const f = await interrupted('type', 'pending', 'pending', undefined, true);
+  try {
+    for (let i = 0; i < 2; i++) {
+      const waiting = steps(await f.agent.view(f.id)).find(step => step.proposal?.id === 'creation');
+      assert.equal(waiting?.proposal?.status, 'pending');
+      await f.restart();
+    }
+    assert.deepEqual(f.backend.decisions, []);
+    f.backend.saved = { ...f.backend.saved, status: 'approved', receipt: { kind:'type', workspace_id: NEW_TYPE, type_id: NEW_TYPE } };
+    assert.equal(steps(await f.agent.view(f.id)).find(step => step.proposal)?.proposal?.status, 'accepted');
+    assert.deepEqual(f.backend.decisions, []);
+  } finally { await f.close(); }
+});

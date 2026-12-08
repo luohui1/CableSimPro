@@ -9,8 +9,9 @@ import { createHashHistory, createRootRoute, createRoute, createRouter, Outlet, 
 import { createRoot } from 'react-dom/client';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { queryClient, useHostEvents } from '@/state/queries';
+import { queryClient } from '@/state/queries';
 import { useTheme } from '@/state/theme';
+import { HostConnection } from './connection';
 import { AgentPage } from './agent-page';
 import { applyHostMessage, MESSAGE_SOURCE } from './open';
 
@@ -34,8 +35,7 @@ function handleHostMessage(event: MessageEvent) {
 window.addEventListener('message', handleHostMessage);
 
 function Root() {
-  useHostEvents();
-  return <><Outlet /><Toaster position="top-right" /></>;
+  return <><HostConnection /><Outlet /><Toaster position="top-right" /></>;
 }
 
 const rootRoute = createRootRoute({ component: Root });

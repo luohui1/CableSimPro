@@ -1,12 +1,20 @@
 // The tool calls of one stretch of the agent's work, between its sentences: one line that opens into the timeline, then the card of what
 // they read. The sidecar sends each step whole as the tool call's result, so one component draws them all.
+import { useState } from 'react';
+import { RunActivity } from '@/components/ui/assistant-ui/elements/run-activity';
+import { ToolCall } from '@/components/ui/assistant-ui/elements/tool-call';
+import { ToolTimeline } from '@/components/ui/assistant-ui/elements/tool-timeline';
+import { ReasoningRoot, ReasoningTrigger, ReasoningContent } from '@/components/ui/assistant-ui/elements/reasoning';
+import { ItemDescription } from '@/components/ui/item';
+import { Wrench } from 'lucide-react';
 import { useAuiState } from '@assistant-ui/react';
 import type { ChatStep, StepStatus } from '@shared/types';
 import { isTraceChange } from '@shared/fusion-presentation';
-import { StepTrace, type Step, type StepParameter, type StepState } from '@/kit/chat/steps';
+import type { Step, StepParameter, StepState } from '@/kit/chat/steps';
 import { StepCards } from './cards';
 import { repeatedOpens } from './repeated-opens';
 
+const STEP_STATUS: Record<StepStatus,string> = { running:'运行中', waiting_review:'待审', done:'已完成', failed:'失败', rejected:'已拒绝', interrupted:'已中断' };
 const STATE: Record<StepStatus, StepState> = { running: 'running', waiting_review: 'waiting', done: 'done', failed: 'failed', rejected: 'rejected', interrupted: 'interrupted' };
 
 /**
@@ -42,7 +50,18 @@ export function toStep(step: ChatStep): Step {
   };
 }
 
+function Call({ step }: { step: ChatStep }) {
+  const [open, setOpen] = useState(false);
+  return <><ToolCall label={step.label} activeLabel={step.label} query={step.target ?? step.tool}
+    request={(stepParameters(step) ?? []).map(p => p.label + ' · ' + p.value).join('\n') || '未记录参数'}
+    result={toStep(step).reason || STEP_STATUS[step.status]} running={step.status === 'running'}
+    failed={step.status === 'failed'} open={open} onOpenChange={setOpen} />
+    {step.notes?.length ? <ReasoningRoot variant="ghost"><ReasoningTrigger label="结果判读依据" />
+      <ReasoningContent>{step.notes.map((note,i)=><ItemDescription key={i}>{note}</ItemDescription>)}</ReasoningContent></ReasoningRoot> : null}</>;
+}
 export function StepGroup({ indices }: { indices: readonly number[] }) {
+  const [open, setOpen] = useState(false);
+  const [timeline, setTimeline] = useState(false);
   const parts = useAuiState(state => state.message.parts);
   const steps = indices.flatMap(index => {
     const result = (parts[index] as { result?: ChatStep } | undefined)?.result;
@@ -51,7 +70,10 @@ export function StepGroup({ indices }: { indices: readonly number[] }) {
   if (!steps.length) return null;
   const repeated = repeatedOpens(parts);
   return <>
-    <StepTrace steps={steps.map(toStep)} defaultOpen={steps.some(step => step.status === 'running' || step.status === 'waiting_review')} />
+    <RunActivity open={open} onOpenChange={setOpen} status={steps.some(s=>s.status==='failed') ? 'error' : steps.some(s=>s.status==='waiting_review') ? 'requires-action' : steps.some(s=>s.status==='running') ? 'running' : 'complete'}
+      statusLabel={'工具活动 · ' + steps.length + ' 步'} entries={steps.map(step=>({ id:step.id, kind:'tool', label:step.label, content:<Call step={step} /> }))} />
+    {steps.length > 1 && <ToolTimeline open={timeline} onOpenChange={setTimeline} steps={steps.map(step=>({ id:step.id, verb:step.label, chip:STEP_STATUS[step.status], icon:Wrench }))}
+      visibleSteps={steps.length} streaming={steps.some(s=>s.status==='running')} stats={[]} restingLabel="工具时间线" activeLabel="运行中的工具" />}
     {steps.map(step => <StepCards key={step.id} step={repeated.has(step.id) ? { ...step, card: undefined } : step} />)}
   </>;
 }

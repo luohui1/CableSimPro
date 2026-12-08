@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 
-from backend.kernel.contracts import CreateStudy, Method, RunStudy
+from backend.kernel.contracts import CreateStudy, Driver, Method, PreviewStudy, RunStudy
 from backend.kernel.type_versions import NewType
 from backend.kernel.workspace import fingerprint, stamp
 from backend.plugin_host.parameter_contracts import validate_case
@@ -25,13 +25,17 @@ from .tool_registry import Tool, TEXT, object_schema
 from .external_parameters import review_points
 from .external_imports import ACTION_SCOPES as IMPORT_ACTIONS, READ_SCOPES as IMPORT_READS, StructureImports
 from .external_deliveries import AgentFormalDeliveries, document_schema
+from .external_workspace import layout_schema
 
 
 READ_SCOPES = {
+    'hpc_job_list': 'workspace', 'study_input_check': 'workspace', 'rating_model_list': 'global',
     'method_list': 'global', 'type_creation_options': 'global',
     'structure_import_inspect': 'global', 'study_compare': 'workspace', 'resource_read': 'workspace', **IMPORT_READS,
 }
 ACTION_SCOPES = {
+    'propose_hpc_refinement': 'workspace', 'propose_study_preview': 'workspace', 'propose_section_layout': 'workspace',
+    'propose_rating_project': 'workspace', 'propose_rating_model': 'workspace',
     'propose_study': 'workspace', 'propose_study_run': 'workspace',
     'propose_delivery': 'workspace', 'propose_type_create': 'workspace',
     'propose_standard_structure': 'workspace', 'propose_type_basis': 'type',
@@ -46,7 +50,25 @@ def tools():
     from .external_rating import schema as rating_schema
     from .external_resources import schema as resource_schema
     from .external_imports import tools as import_tools
+    driver = Driver.model_json_schema()
+    driver_defs = driver.pop('$defs', {})
+    model_fields = {'model_id': TEXT, 'content_sha256': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}}
     definitions = [
+        ('propose_rating_model', '提出绑定工程型号', 'propose', '使用明确的目录型号版本替换当前工程引用，保留敷设。', object_schema(model_fields, list(model_fields))),
+        ('hpc_job_list', '读取超算作业进度', 'read', '只读本研究的 Slurm 收敛任务。', object_schema({'study_id': TEXT}, ['study_id'])),
+        ('propose_hpc_refinement', '提出超算有限元加密复核', 'propose', '从已验证的有限元保存运行提交 Slurm 收敛作业；须逐次确认核时、步数和容差。', object_schema({
+            'study_id': TEXT, 'source_run_id': {'type':'string','format':'uuid'},
+            'max_core_hours': {'type':'number','exclusiveMinimum':0,'maximum':2000},
+            'max_steps': {'type':'integer','minimum':1,'maximum':16},
+            'tolerance_k': {'type':'number','exclusiveMinimum':0,'maximum':0.1},
+        }, ['study_id','source_run_id','max_core_hours','max_steps','tolerance_k'])),
+        ('study_input_check', '预检研究', 'read', '按保存修订预检本机方法，返回真实缺项和适用范围。', object_schema({'study_id': TEXT, 'module': TEXT}, ['study_id'])),
+        ('rating_model_list', '读取工程可选型号', 'read', '读取研究型号目录的名称、准确版本与来源摘要。', object_schema()),
+        ('propose_study_preview', '提出快速试算', 'propose', '接受后调用快速预览，只试算当前保存输入，不保存运行。', object_schema({'study_id': TEXT, 'module': TEXT}, ['study_id'])),
+        ('propose_section_layout', '提出敷设排列', 'propose', '明确选择截面模板、埋深和间距（m），接受后保存全部变化。模板来源保留。', layout_schema()),
+        ('propose_rating_project', '提出新建载流量工程', 'propose', '从当前保存工程复制明确的工况和敷设，绑定所选目录型号的准确版本，新工程不复制运行。', object_schema({
+            'project_name': TEXT, **model_fields,
+        }, ['project_name', 'model_id', 'content_sha256'])),
         ('method_list', '读取计算方法', 'read', '读取已安装方法的准确版本和能力；参数须继续用 plugin_inspect 读取，不猜方法标识或缺失数据。', object_schema()),
         ('type_creation_options', '读取型号创建起点', 'read', '读取旧平台实际型号版本及其摘要、标准结构输入契约。不会新建型号。', object_schema()),
         ('structure_import_inspect', '检查结构表导入能力', 'read', '读取当前型号库实际结构表契约、字段与限制。必须实际选择附件，文件名不能代替文件。上传、预览、入库和核对分别须人接受。', object_schema({'filename': {'type': 'string', 'maxLength': 255}})),
@@ -55,7 +77,7 @@ def tools():
         ('propose_rating_table', '提出保存载流量表研究', 'propose', '仅本型号：按旧平台工况契约编译并提议保存载流量表研究。逐行明确条件、口径、单位与来源，不补默认工程值。人接受只保存定义；运行与导出分别另行接受。', rating_schema()),
         ('propose_study', '提出新建研究', 'propose', '在当前工程或型号建立研究提案。source_study_id 可复制本工程准确保存的方法、参数和驱动；否则须明确 method 与 parameters。接受只保存研究，不运行。basis_request_id 只能引用本型号已接受的标准依据查询。', object_schema({
             'title': TEXT, 'source_study_id': TEXT, 'method': Method.model_json_schema(),
-            'parameters': {'type': 'object'}, 'basis_request_id': TEXT,
+            'parameters': {'type': 'object'}, 'driver': driver, 'basis_request_id': TEXT,
         }, ['title'])),
         ('propose_study_run', '提出运行研究', 'propose', '提出对当前保存修订预检并运行一次；接受后调用原研究执行服务。缺数据或范围不适用则拒绝，无结果替代；不支持本机原生求解。', object_schema({
             'study_id': TEXT, 'module': {'type': 'string', 'pattern': '^[a-z][a-z0-9-]{0,63}$'},
@@ -71,6 +93,9 @@ def tools():
         ('propose_type_basis', '提出查询型号标准依据', 'propose', '按当前型号声明的标准查询封签依据并保存查询回执；不批准标准要求、不修改结构、不运行核对研究。', object_schema()),
         ('propose_type_specification', '提出导出规格书', 'propose', '用当前型号五个通道的完整保存运行预览正式规格书；须提供用户明确给定的单位、文件编号和版次。人接受后导出含签栏与追溯页的 PDF；缺证据拒绝，草稿状态如实保留，不暗中建研究、重算或发布。', object_schema({'audience': {'enum': ['internal', 'customer']}, 'document': document_schema()}, ['audience', 'document'])),
     ]
+    for name, _, _, _, schema in definitions:
+        if name == 'propose_study':
+            schema['$defs'] = driver_defs
     return {**{entry[0]: Tool(*entry) for entry in definitions}, **import_tools()}
 
 
@@ -113,6 +138,24 @@ class ExternalActions:
         return study, selected
 
     def dispatch(self, task, name, args):
+        if name == 'hpc_job_list':
+            from .external_hpc import jobs
+            return jobs(self, task, args)
+        if name == 'rating_model_list':
+            from backend.kernel.scenarios import study_models
+            return ToolResult(status='ok', summary='已读取可选型号版本。',
+                data={'items': [{k: row[k] for k in ('id', 'name', 'version', 'content_sha256', 'source') if k in row}
+                                for row in study_models(self.store)]})
+        if name == 'study_input_check':
+            from .external_execution import require_local
+            study, selected = self.study(task, args['study_id'], args.get('module'))
+            require_local(self.research, selected)
+            result = self.research.preflight(task['workspace_id'], study['id'], task['workspace_revision'], study['revision'], args.get('module'))
+            if not result['ready'] or result.get('partial'):
+                from .external_preflight import refusal
+                reason = refusal(self.research, task['workspace_id'], study, selected, result)
+                return ToolResult(status='error', summary=reason['message'], data={**result, 'issues': reason['issues']})
+            return ToolResult(status='ok', summary='预检通过。', data=result)
         if name == 'structure_import_read':
             return StructureImports(self).read(task, args)
         if name == 'resource_read':
@@ -164,7 +207,7 @@ class ExternalActions:
                     fail('STUDY_INPUT_REQUIRED', '请提供准确方法与明确参数，或指定本工程内要复制的保存研究；不会猜测缺失输入。')
                 definition = {'method': args['method'], 'parameters': args['parameters'], 'input_source': 'domain'}
             definition['title'] = args['title']
-            for field in ('method', 'parameters'):
+            for field in ('method', 'parameters', 'driver'):
                 if field in args: definition[field] = deepcopy(args[field])
             if args.get('basis_request_id'):
                 if not is_type(task): fail('SCOPE_VIOLATION', '标准依据回执仅能绑定本型号。')
@@ -184,6 +227,13 @@ class ExternalActions:
             validate_case(capability, {'input': document, 'parameters': configuration.parameters})
             action['definition'] = configuration.model_dump(mode='json', exclude={'expected_revision'})
             change('研究名称', args['title'])
+            if 'driver' in args:
+                for key, value in args['driver'].items():
+                    if isinstance(value, list):
+                        for index, item in enumerate(value):
+                            change(f'{key} · {index + 1}', item)
+                    else:
+                        change(key, value)
             change('方法', plugin.manifest.name + ' ' + plugin.manifest.version + ' · ' + capability.title)
             for point in review_points(configuration.parameters, capability, document):
                 change(point['label'], point['value'], point['unit'], path=point['path'])
@@ -193,15 +243,23 @@ class ExternalActions:
             action['definition'], changes, assumptions = prepare(self, task, state, args)
             checks.extend(['接受只保存本型号的完整工况定义；不会计算或改写型号结构。',
                            '每行保留明确条件与来源；运行、导出均须另外接受。'])
-        elif name == 'propose_study_run':
+        elif name == 'propose_hpc_refinement':
+            from .external_hpc import prepare
+            prepare(self, task, action, change)
+        elif name in ('propose_section_layout', 'propose_rating_project', 'propose_rating_model'):
+            from .external_workspace import prepare_workspace
+            prepare_workspace(self, task, state, name, action, change, checks)
+        elif name in ('propose_study_preview', 'propose_study_run'):
             study, selected = self.study(task, args['study_id'], args.get('module'))
             from .external_execution import require_local
             plugin, capability = require_local(self.research, selected)
             action.update(study_revision=study['revision'], method=selected['method'])
             change('研究', study['definition']['title'])
             change('方法', plugin.manifest.name + ' ' + plugin.manifest.version + ' · ' + capability.title)
-            checks.extend(['接受后先执行原后端预检；缺项或范围不通过时停止。',
-                           '保存一次不可变运行，保留输入、方法版本及失败诊断；不修改工程输入。'])
+            if name == 'propose_study_preview' and not capability.preview:
+                fail('PREVIEW_NOT_SUPPORTED', '此方法未声明快速试算。')
+            checks.append('接受后仅试算，不保存运行。' if name == 'propose_study_preview'
+                          else '接受后先预检，通过后保存一次不可变运行。')
             for limit in getattr(capability, 'limitations', []) or []:
                 if isinstance(limit, str): assumptions.append(limit)
         elif name == 'propose_delivery':
@@ -303,6 +361,8 @@ class ExternalActions:
             'receipt': redact(receipt), **{k: receipt[k] for k in ('workspace_revision', 'study_id', 'study_revision') if k in receipt}})
         # Creating a different object does not silently expand the old session's
         # scope. The kernel explicitly opens a new scoped session for that object.
+        if receipt.get('kind') in ('layout', 'model_binding') and receipt.get('workspace_id') == task['workspace_id']:
+            db.execute('UPDATE agent_tasks SET workspace_revision=? WHERE id=?', (receipt['workspace_revision'], task['id']))
         db.execute('UPDATE agent_tasks SET state=?,waiting_reason=NULL,active_turn=NULL,updated=? WHERE id=?',
             ('completed', stamp(), task['id']))
         return {'status': decision, 'receipt': redact(receipt)}
@@ -358,6 +418,11 @@ class ExternalActions:
         if name in IMPORT_ACTIONS:
             return StructureImports(self).recover(task, proposal)
         with self.store.db() as db:
+            if name == 'propose_hpc_refinement' and db.execute("SELECT 1 FROM sqlite_master WHERE name='hpc_convergence'").fetchone():
+                row = db.execute('SELECT state FROM hpc_convergence WHERE request_id=?', (pid,)).fetchone()
+                if row:
+                    from .external_hpc import receipt
+                    return receipt(json.loads(row['state']))
             if name == 'propose_study_run':
                 row = db.execute('SELECT id,study FROM study_runs WHERE workspace=? AND request_id=?', (wid, pid)).fetchone()
                 if row:
@@ -435,12 +500,30 @@ class ExternalActions:
                 receipt = {'workspace_id': wid, 'study_id': saved['id'], 'study_revision': saved['revision'],
                            'kind': 'study', 'title': saved['definition']['title']}
                 return self.complete(task, proposal, decision, marker, receipt, db)
-        if name == 'propose_study_run':
+        if name == 'propose_hpc_refinement':
+            from .external_hpc import submit
+            receipt = submit(self, task, proposal)
+            with self.store.db(True) as db: return self.complete(task, proposal, decision, marker, receipt, db)
+        if name in ('propose_section_layout', 'propose_rating_project', 'propose_rating_model'):
+            from .external_workspace import save_workspace
+            with self.store.db(True) as db:
+                receipt = save_workspace(self, task, name, args, db)
+                return self.complete(task, proposal, decision, marker, receipt, db)
+        if name in ('propose_study_preview', 'propose_study_run'):
             saved, selected = self.study(task, args['study_id'], args.get('module'))
             if saved['revision'] != args['study_revision'] or selected['method'] != args['method']:
                 fail('PROPOSAL_STALE', '研究配置在审阅期间已变化；未运行。', status=409)
             from .external_execution import require_local
             require_local(self.research, selected)
+            if name == 'propose_study_preview':
+                from backend.kernel.preview import preview
+                result = preview(self.research, wid, saved['id'], PreviewStudy(expected_revision=task['workspace_revision'],
+                    expected_study_revision=saved['revision'], module=args.get('module')))
+                receipt = {key: result[key] for key in ('status', 'persisted', 'method', 'input_digest', 'headlines', 'execution_id')}
+                receipt.update(kind='preview', workspace_id=wid, study_id=saved['id'])
+                if result['status'] != 'succeeded':
+                    receipt['error'] = {'message': '快速试算未完整成功。', 'cases': [c.get('diagnostics', []) for c in result['cases']]}
+                with self.store.db(True) as db: return self.complete(task, proposal, decision, marker, receipt, db)
             checked = self.research.preflight(wid, saved['id'], task['workspace_revision'], saved['revision'], args.get('module'))
             if not checked['ready'] or checked.get('partial'):
                 from .external_preflight import refusal

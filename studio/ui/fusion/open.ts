@@ -50,6 +50,7 @@ export function formatContextRunLabel(context?: SavedRunIdentity): string {
 }
 
 export interface FusionChatContext {
+  objectKind?: ActiveObjectKind;
   workspace_id: string;
   study_id?: string;
   label?: string;
@@ -62,13 +63,13 @@ export function hostContextFromSearch(search: string): HostActiveContext {
   return {
     workspaceId: query.get('workspace') || undefined,
     studyId: query.get('study') || undefined,
-    label: query.get('context') || undefined,
+    label: query.get('context') || query.get('objectTitle') || undefined,
     module: query.get('module') || undefined,
     runId: query.get('run') || undefined,
     caseId: query.get('case') || undefined,
     isHistorical: query.get('historical') === '1',
-    objectKind: asObjectKind(query.get('objectKind')),
-    objectTitle: query.get('objectTitle') || undefined,
+    objectKind: asObjectKind(query.get('objectKind') || query.get('kind')),
+    objectTitle: query.get('objectTitle') || query.get('context') || undefined,
   };
 }
 
@@ -144,6 +145,7 @@ export function toFusionChatContext(host: HostActiveContext): FusionChatContext 
   if (!host.workspaceId) return undefined;
   return {
     workspace_id: host.workspaceId,
+    ...(host.objectKind ? { objectKind: host.objectKind } : {}),
     ...(host.studyId ? { study_id: host.studyId } : {}),
     ...(host.label ? { label: host.label } : {}),
     ...(host.runId ? { run_id: host.runId } : {}),
@@ -151,8 +153,16 @@ export function toFusionChatContext(host: HostActiveContext): FusionChatContext 
   };
 }
 
+// Full-page navigation belongs to the same-origin 8100 parent. The compact panel owns its active-run message.
+function fullPageSearch(): string | undefined {
+  if (typeof window === 'undefined' || window.parent === window) return;
+  try {
+    if (window.parent.location.pathname === '/agent') return window.parent.location.search;
+  } catch { /* A cross-origin parent cannot supply engineering context. */ }
+}
 let currentHostContext: HostActiveContext = hostContextFromSearch(
-  typeof window !== 'undefined' ? window.location.search : '',
+  fullPageSearch() ?? (
+  typeof window !== 'undefined' ? window.location.search : ''),
 );
 const hostContextListeners = new Set<() => void>();
 
@@ -174,7 +184,8 @@ export function applyHostMessage(raw: unknown): boolean {
   if (!raw || typeof raw !== 'object') return false;
   const next = hostContextFromMessage(hostContextStore.getState(), raw as Record<string, unknown>);
   if (!next) return false;
-  hostContextStore.setState(next);
+  const full = fullPageSearch();
+  hostContextStore.setState(full === undefined ? next : { ...next, ...hostContextFromSearch(full) });
   return true;
 }
 

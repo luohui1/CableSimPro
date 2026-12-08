@@ -3,6 +3,8 @@ import type { CardRef } from '../shared/types.ts';
 import type { SavedRatingTableView } from '../shared/fusion-types.ts';
 import type { Backend } from './backend.ts';
 
+import { savedMethodVersion, MISSING_METHOD_VERSION } from './method-version.ts';
+
 type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : {};
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -13,6 +15,9 @@ export async function savedRatingTable(backend: Backend, resource: RecordValue, 
   if (resource.kind !== 'rating_table' || typeof workspace !== 'string' || typeof study !== 'string' || typeof run !== 'string') return undefined;
   const href = `cablesim:type_rating/${encodeURIComponent(workspace)}?run=${encodeURIComponent(run)}`;
   const open = (reason: string): { card: CardRef; notes: string[] } => ({ card: { kind: 'open', label: '查看保存的载流量表', href }, notes: [reason] });
+  const method = record(resource.method);
+  const version = savedMethodVersion(method);
+  if (!version) return open(MISSING_METHOD_VERSION);
   if (resource.integrity !== 'verified' || typeof resource.input_digest !== 'string' || typeof resource.output_digest !== 'string') {
     return open('此表的保存输入或输出完整性尚未核对，未展示数值。请在工作台检查。');
   }
@@ -40,13 +45,12 @@ export async function savedRatingTable(backend: Backend, resource: RecordValue, 
       value_a: number(row.value_a), status: row.status, reason: typeof row.reason === 'string' ? row.reason : null,
       rating_basis: typeof condition.rating_basis_name === 'string' ? condition.rating_basis_name : '口径未声明' });
   }
-  const method = record(resource.method);
-  if (typeof method.plugin_id !== 'string' || typeof method.version !== 'string' || typeof resource.title !== 'string') return open('保存记录缺少准确的方法身份，请在工作台查看。');
+  if (typeof method.plugin_id !== 'string' || typeof resource.title !== 'string') return open('保存记录缺少准确的方法身份，请在工作台查看。');
   const methods = await backend.read<{ method: { plugin_id: string }; name: string }[]>('/api/methods?view=summary', signal);
   const named = methods.find(item => item.method.plugin_id === method.plugin_id);
   if (!named) return open('此保存方法的名称暂时无法读取，请在工作台查看完整记录。');
   return { card: { kind: 'saved_rating_table', href, view: {
-    title: resource.title, method: `${named.name} ${method.version}`,
+    title: resource.title, method: `${named.name} ${version}`,
     freshness: saved.freshness === 'current' || saved.freshness === 'historical' ? saved.freshness : 'unknown',
     rows: rows.slice(0, 8), total: rows.length,
   } }, notes: ['各工况来自同一保存运行；缺项或失败行保留原原因，未插值或重新计算。'] };

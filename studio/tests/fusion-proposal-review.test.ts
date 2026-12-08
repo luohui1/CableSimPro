@@ -9,6 +9,8 @@ test('large fusion proposals retain every reviewed change while keeping decision
   // Render the actual kit components and Base UI disclosure. Browser geometry and keyboard interaction remain in the real walk.
   const server = await createServer({
     root: fileURLToPath(new URL('../', import.meta.url)),
+    configLoader: 'native',
+    cacheDir: fileURLToPath(new URL('../../.tmp/fusion-ssr-' + process.pid, import.meta.url)),
     configFile: fileURLToPath(new URL('../vite.fusion.config.ts', import.meta.url)),
     server: { middlewareMode: true, watch: null, hmr: false, ws: false }, logLevel: 'error',
   });

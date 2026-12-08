@@ -36,6 +36,8 @@ test('host context keeps study, model, run ordinal, and case labels for the Agen
 test('ContextChipBar renders single-line study and run summary while compact AgentEmpty avoids duplicating the full context card', async t => {
   const server = await createServer({
     root: fileURLToPath(new URL('../', import.meta.url)),
+    configLoader: 'native',
+    cacheDir: fileURLToPath(new URL('../../.tmp/fusion-ssr-' + process.pid, import.meta.url)),
     configFile: fileURLToPath(new URL('../vite.fusion.config.ts', import.meta.url)),
     server: { middlewareMode: true, watch: null, hmr: false, ws: false },
     logLevel: 'error',

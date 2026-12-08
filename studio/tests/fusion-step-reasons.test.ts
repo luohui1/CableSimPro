@@ -9,6 +9,8 @@ import type { ChatStep, StepStatus } from '../shared/types.ts';
 test('the fusion timeline leaves full failure diagnostics in the existing refusal card', async t => {
   const server = await createServer({
     root: fileURLToPath(new URL('../', import.meta.url)),
+    configLoader: 'native',
+    cacheDir: fileURLToPath(new URL('../../.tmp/fusion-ssr-' + process.pid, import.meta.url)),
     configFile: fileURLToPath(new URL('../vite.fusion.config.ts', import.meta.url)),
     server: { middlewareMode: true, watch: null, hmr: false, ws: false }, logLevel: 'error',
   });
@@ -35,7 +37,8 @@ test('the fusion timeline leaves full failure diagnostics in the existing refusa
       createElement(StepTrace, { steps: [trace], defaultOpen: true }), createElement(StepCards, { step: saved })));
     assert.equal(html.split(refusal).length - 1, 1);
     assert.match(html, /data-step="failed"/);
-    assert.ok(html.includes(saved.label + '没有完成'));
+    assert.match(html, /data-slot="tool-error"/);
+    assert.ok(html.includes(saved.label));
   });
   await t.test('accepted proposals that fail retain their full reason for ProposalBlock', () => {
     for (const status of ['failed', 'rejected', 'interrupted'] as const) {

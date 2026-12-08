@@ -147,6 +147,9 @@ def test_recognised_original_declaration_is_the_reviewed_series(client, style):
     current = scope(client)
     current, upload = uploaded(client, current)
     declared = deepcopy(upload['declarations'][1])
+    page = call(client, 'structure_import_read', {'kind': 'upload', 'id': upload['upload_id'], 'view': '/declarations/1'},
+                current['session'], current['turn']).json()['data']['page']
+    assert page['complete'] and page['value'] == declared
     original = declared['series']
     # A padded sheet name still selects the same declared sheet.
     request = {'sheet': declared['sheet'] + ' ', 'first_data_row': declared['first_data_row'], 'mapping': declared['mapping']}

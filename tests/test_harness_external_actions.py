@@ -185,6 +185,10 @@ def test_missing_real_input_refuses_execution_without_inventing_results(client, 
     if missing == 'crosscheck':
         assert all(case['status'] == 'succeeded' for case in preflight.json()['cases'])
     scope = open_session(client, w)
+    checked = call(client, 'study_input_check', {'study_id': s['id']}, scope['session'], scope['turn']).json()
+    assert checked['status'] == 'error' and label in checked['summary'] and field in checked['summary']
+    assert checked['data']['issues'][0]['path'] == field
+    scope = open_session(client, w)
     proposal = propose(client, scope, 'propose_study_run', {'study_id': s['id']})
     before = counts(client)
     failed = decide(client, proposal)

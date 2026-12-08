@@ -11,14 +11,14 @@ import { reportFailure } from '@/components/notice';
 import { api } from '@/state/api';
 import { chatQuery, queryClient, useChat, useChats, useStatus } from '@/state/queries';
 import { ALL_STARTERS } from './starters';
-import { hostContextStore, MESSAGE_SOURCE, notifyPlatformChanged, toFusionChatContext } from './open';
+import { hostContextStore, MESSAGE_SOURCE, notifyPlatformChanged, toFusionChatContext, type FusionChatContext } from './open';
 import { structureAttachments, type SelectedAttachments } from './attachments';
 import { attachmentLimitProblem, canResendTurn } from './turn-state';
 
 const stepFailed = (step: ChatStep) => step.status === 'failed' || step.status === 'rejected';
 
 const textOf = (message: AppendMessage) => message.content.map(part => (part.type === 'text' ? part.text : '')).join('').trim();
-interface MessageInput { text: string; files: StructureAttachmentInput[]; selected: string[] }
+interface MessageInput { text: string; files: StructureAttachmentInput[]; selected: string[]; context?: FusionChatContext }
 
 /** The bytes behind a base64 payload: an attachment travels to the host encoded, so its size is counted from the text. */
 const base64Bytes = (encoded: string) => Math.floor(encoded.length / 4) * 3 - (encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0);
@@ -108,7 +108,7 @@ export function useAgentRuntime(sessionId: string | undefined) {
   }, [sessionId, view.data?.items]);
 
   const send = useMutation({
-    mutationFn: async (input: MessageInput) => api.send(input.text, sessionId, input.files, toFusionChatContext(hostContextStore.getState())),
+    mutationFn: async (input: MessageInput) => api.send(input.text, sessionId, input.files, input.context),
     onSuccess: async (reply, input) => {
       for (const id of input.selected) selected.current.delete(id);
       if (reply.session === sessionId) return;
@@ -131,7 +131,7 @@ export function useAgentRuntime(sessionId: string | undefined) {
     const problem = attachmentLimitProblem(files.length, files.reduce((total, file) => total + base64Bytes(file.content_base64), 0),
       { count: STRUCTURE_ATTACHMENT_COUNT, bytes: STRUCTURE_ATTACHMENT_BYTES });
     if (problem) throw new Error(problem);
-    return { text: textOf(message), files, selected: ids };
+    return { text: textOf(message), files, selected: ids, context: toFusionChatContext(hostContextStore.getState()) };
   };
   const enqueue = (message: AppendMessage) => {
     try { const input = toSend(message); if (input.text || input.files.length) send.mutate(input); }
@@ -164,7 +164,13 @@ export function useAgentRuntime(sessionId: string | undefined) {
       if (!last || !canResendTurn({ status: last.status, isLast: true })) return;
       const ask = [...items].reverse().find(item => item.role === 'user');
       const text = ask?.parts.map(part => (part.type === 'text' ? part.text : '')).join('').trim();
+      const original = (ask as (ChatMessage & { context?: FusionChatContext | null }) | undefined)?.context;
+      if (original === undefined) { reportFailure(new Error('此历史回合缺少对象记录，请新建会话后重发。')); return; }
+      if (original === null && items.some(item => Boolean((item as ChatMessage & { context?: FusionChatContext }).context))) {
+        reportFailure(new Error('原回合未绑定对象，请在未绑定的新会话重发。')); return;
+      }
       if (ask && (text || ask.attachments?.length)) await send.mutateAsync({ text: text || '', selected: [],
+        context: original ?? undefined,
         files: (ask.attachments ?? []).map(item => ({ id: item.upload })) }).catch(() => undefined);
     },
     // With a queue adapter every send goes through it, idle or not. The sidecar does the queueing: a message sent while the agent works

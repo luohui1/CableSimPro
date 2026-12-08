@@ -47,8 +47,10 @@ READ_TOOLS = {
     'workspace_read': 'workspace', 'study_list': 'workspace', 'project_digest': 'workspace', 'study_read': 'workspace',
     'run_list': 'workspace', 'run_read': 'workspace', 'type_read': 'type',
     'plugin_inspect': 'workspace', 'plugin_query': 'workspace',
+    'task_plan': 'workspace', 'fem_comparison_read': 'workspace',
 }
-PROPOSAL_TOOLS = {'propose_domain_changes': 'workspace', 'propose_method_parameters': 'workspace', 'propose_type_changes': 'type'}
+PROPOSAL_TOOLS = {'propose_domain_changes': 'workspace', 'propose_method_parameters': 'workspace',
+                  'propose_type_changes': 'type', 'propose_fem_verification': 'workspace'}
 TOOL_SCOPES = {**READ_TOOLS, **PROPOSAL_TOOLS, **ACTION_SCOPES}
 # What a call outside any session reads has no session to hold: the cards and type structures it returns carry their own identity.
 STATELESS_TASK = {'id': 'external-stateless', 'workspace_id': None, 'workspace_revision': None, 'study_id': None, 'study_revision': None,

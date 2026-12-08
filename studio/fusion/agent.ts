@@ -13,6 +13,7 @@ import { failureText, scrubValue, skillReader } from '../host/agent-tools.ts';
 import { attachmentNote, chatMessages, plainText, titleOf, type PiMessage } from '../host/chat-view.ts';
 import { StudioError } from '../host/core.ts';
 import { type Backend, type BackendTool, type WorkbenchContext } from './backend.ts';
+import type { Activity } from './activity.ts';
 import { describeResult, targetFor } from './cards.ts';
 import { agentStatus, modelBudget, NOT_CONFIGURED, resolveModel } from './model.ts';
 import { noPaths, pi, type ModelConfig } from './pi.ts';
@@ -23,13 +24,15 @@ import { createdTypeScopes, savedStructureCheck, unfinishedStructureCheck } from
 import { modelResult, projectHistory, resultText, MODEL_RESULT_MAX_CHARS, MODEL_RESULT_MAX_BYTES } from './model-result.ts';
 import { compactionSettings, engineeringCompaction, savedConversation } from './compaction.ts';
 
+import { CONTEXT_ENTRY, userTurnContexts } from './turn-context.ts';
+
 const SKILLS = resolve(dirname(fileURLToPath(import.meta.url)), '../skills');
 const PROPOSAL_ENTRY = 'cablesim.fusion.proposal';
-const CONTEXT_ENTRY = 'cablesim.fusion.context';
+
 const ADOPTED_ENTRY = 'cablesim.fusion.created';
 const ATTACHMENT_ENTRY = 'cablesim.fusion.attachment';
 const NO_NEW_COMPACTION = /^(?:Compaction failed: )?(?:Already compacted|Nothing to compact \(session too small\))$/;
-interface RecordedProposal { proposal: Proposal; scope: Entry }
+interface RecordedProposal { proposal: Proposal; scope: Entry; decisionSent?: boolean }
 interface Waiting extends RecordedProposal {
   live: Live;
   settle(decision: ReviewDecision): void;
@@ -172,6 +175,14 @@ export class FusionAgent {
     for (const proposal of waiting) proposals.set(proposal.step_id, proposal);
     const items = chatMessages({ messages, partial: live?.partial, queued: live?.queued ?? [], running: live?.running ?? false,
       proposals, describe: this.#describe, error: live?.error });
+    const activityByCall = new Map(messages.filter(m => m.role === 'toolResult' && m.toolCallId)
+      .map(m => [m.toolCallId, (m.details as { activity?: Activity } | undefined)?.activity]));
+    for (const item of items) for (const part of item.parts) {
+      if (part.type === 'step' && activityByCall.has(part.id)) Object.assign(part, { activity: activityByCall.get(part.id) });
+    }
+    const contexts = userTurnContexts(manager?.getBranch() ?? []);
+    const lastContext = live?.context ?? [...contexts.values()].at(-1);
+    for (const item of items) if (contexts.has(item.id)) Object.assign(item, { context: contexts.get(item.id) });
     const files = live?.attachments ?? this.#storedAttachments(manager);
     for (const item of items) if (item.attachments) {
       // The note is a model reference, not proof of an upload. Only platform-staged metadata creates a chip, and its original
@@ -185,7 +196,7 @@ export class FusionAgent {
     const last = messages.at(-1);
     return { id, title: first ? titleOf(plainText(first)) : '新对话', created: new Date(first?.timestamp ?? Date.now()).toISOString(),
       updated: new Date(last?.timestamp ?? Date.now()).toISOString(), message_count: items.length, running: live?.running ?? false, revision: live?.revision ?? 0,
-      epoch: this.#epoch, items, waiting };
+      epoch: this.#epoch, items, waiting, ...{ objectKind: lastContext?.objectKind, failed: items.at(-1)?.status === 'error' } };
   }
 
   #changed(live: Live, now = false): void {
@@ -215,7 +226,12 @@ export class FusionAgent {
     const seen = new Set<string>();
     const rows: ChatSummary[] = infos.map(info => {
       seen.add(info.id);
-      return { id: info.id, title: info.name ?? titleOf(info.firstMessage), created: info.created.toISOString(), updated: info.modified.toISOString(),
+      const live = this.#live.get(info.id);
+      const manager = live?.manager ?? SessionManager.open(info.path, this.#sessions, this.#cwd);
+      const branch = manager.getBranch();
+      const last = savedConversation(branch).at(-1) as PiMessage | undefined;
+      const context = live?.context ?? [...userTurnContexts(branch).values()].at(-1);
+      return { objectKind: context?.objectKind, failed: Boolean(live?.error || last?.stopReason === 'error'), id: info.id, title: info.name ?? titleOf(info.firstMessage), created: info.created.toISOString(), updated: info.modified.toISOString(),
         message_count: info.messageCount, running: Boolean(this.#live.get(info.id)?.running), revision: this.#live.get(info.id)?.revision ?? 0, epoch: this.#epoch };
     });
     for (const live of this.#live.values()) {
@@ -229,7 +245,13 @@ export class FusionAgent {
   async view(id: string): Promise<ChatView> {
     await this.#tools().catch(() => undefined);
     const live = this.#live.get(id);
-    if (live) return this.#viewOf(id, savedConversation(live.manager.getBranch()) as PiMessage[], live);
+    if (live) {
+      for (const waiting of this.#waiting.values()) {
+        if (waiting.live === live && waiting.decisionSent && !waiting.deciding)
+          await this.decide(waiting.proposal.id, false, undefined, id).catch(() => undefined);
+      }
+      return this.#viewOf(id, savedConversation(live.manager.getBranch()) as PiMessage[], live);
+    }
     const manager = await this.#restore(id);
     const opened = this.#live.get(id);
     if (opened) return this.#viewOf(id, savedConversation(opened.manager.getBranch()) as PiMessage[], opened);
@@ -267,7 +289,8 @@ export class FusionAgent {
         adopted = { types: new Set(saved.types), studies: new Map(saved.studies) };
       }
     }
-    const types = createdTypeScopes(recorded.proposal.operation, receipt);
+    const types = recorded.proposal.operation === 'propose_rating_project' && receipt.kind === 'project' && typeof receipt.workspace_id === 'string'
+      ? [receipt.workspace_id] : createdTypeScopes(recorded.proposal.operation, receipt);
     if (types.length) {
       const missing = types.filter(type => !adopted.types.has(type));
       if (!missing.length) return;
@@ -289,6 +312,7 @@ export class FusionAgent {
       // The process can also stop after persisting the human decision but before its tool resumes and records the created scope.
       if (recorded.proposal.status !== 'pending' && !(recorded.proposal.status === 'accepted' && !completed)) continue;
       const state = await this.#backend.proposal(recorded.proposal.id, recorded.scope.session);
+      if (state.status === 'pending' && recorded.decisionSent) continue;
       const decision = state.status === 'pending' ? await this.#backend.decide(recorded.proposal.id, false) : state;
       const accepted = decision.status === 'approved';
       const savedCheck = Boolean(decision.receipt && savedStructureCheck(decision.receipt));
@@ -356,13 +380,21 @@ export class FusionAgent {
     const perform = async (): Promise<Proposal> => {
       let decision;
       try {
-        decision = await this.#backend.decide(id, accept);
+        if (waiting.decisionSent) {
+          decision = await this.#backend.proposal(id, waiting.scope.session);
+        } else {
+          waiting.decisionSent = true;
+          waiting.proposal = { ...waiting.proposal, ...{ decisionSent: true } };
+          waiting.live.manager.appendCustomEntry(PROPOSAL_ENTRY, { proposal: waiting.proposal, scope: waiting.scope, decisionSent: true });
+          decision = await this.#backend.decide(id, accept);
+        }
       } catch (error) {
         // The request may have been accepted before its response was lost. Check the saved decision, never retry a business write.
         const known = await this.#backend.proposal(id, waiting.scope.session).catch(() => undefined);
         if (known && known.status !== 'pending') decision = known;
         else throw error;
       }
+      if (decision.status === 'pending') throw new StudioError({ code: 'DECISION_UNCONFIRMED', message: '审批决定已发送，回执待核对。' }, 409);
       const accepted = decision.status === 'approved';
       waiting.proposal = { ...waiting.proposal, status: accepted ? 'accepted' : 'rejected', ...(note ? { note } : {}) };
       waiting.live.manager.appendCustomEntry(PROPOSAL_ENTRY, { proposal: waiting.proposal, scope: waiting.scope });
@@ -588,20 +620,6 @@ export class FusionAgent {
   async send(id: string | undefined, text: string, context?: WorkbenchContext, attachments?: StructureAttachmentInput[]): Promise<{ session: string; accepted: 'started' | 'steered' }> {
     const inputs = attachmentInputs(attachments);
     const live = await this.#conversation(id);
-    if (context) {
-      if (live.context && (live.context.workspace_id !== context.workspace_id || live.context.study_id !== context.study_id)) {
-        throw new StudioError({ code: 'CONTEXT_CONFLICT', message: '此对话已绑定另一项工作；请新开对话后继续。' }, 409);
-      }
-      const changed =
-        !live.context ||
-        live.context.label !== context.label ||
-        live.context.run_id !== context.run_id ||
-        live.context.case_id !== context.case_id;
-      if (changed) {
-        live.context = context;
-        live.manager.appendCustomEntry(CONTEXT_ENTRY, context);
-      }
-    }
     const files: StructureAttachment[] = [];
     for (const input of inputs) {
       if ('id' in input) {
@@ -622,6 +640,21 @@ export class FusionAgent {
     const message = (text.trim() || (files.length ? '请检查附上的结构表。' : ''))
       + attachmentNote(files.map(file => ({ upload: file.id, file: file.filename })));
     if (!message) throw new StudioError({ code: 'INPUT_INVALID', message: '请写下要交办的事，或附上结构表。' }, 422);
+    if (context) {
+      if (live.context && (live.context.workspace_id !== context.workspace_id || live.context.study_id !== context.study_id)) {
+        throw new StudioError({ code: 'CONTEXT_CONFLICT', message: '此对话已绑定另一项工作；请新开对话后继续。' }, 409);
+      }
+      const changed =
+        !live.context ||
+        live.context.objectKind !== context.objectKind ||
+        live.context.run_id !== context.run_id ||
+        live.context.case_id !== context.case_id;
+      if (changed && live.running) throw new StudioError({ code: 'CONTEXT_BUSY', message: '当前回合正在使用原工况，请等本回合结束后切换运行或工况。' }, 409);
+      if (changed) {
+        live.context = context;
+        live.manager.appendCustomEntry(CONTEXT_ENTRY, context);
+      }
+    }
     if (live.running) {
       await live.session.prompt(message, { streamingBehavior: 'steer', expandPromptTemplates: false });
       this.#changed(live, true);
