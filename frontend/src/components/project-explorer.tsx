@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { StudyRow } from "@/api/research";
 import { deliveries } from "@/api/delivery";
 import { optionalRecord, text } from "@/api/client";
@@ -8,12 +8,11 @@ import { projectStudiesQuery, methodCardsQuery } from '@/lib/study-queries';
 import { entityLabel, type DomainDocument } from "@/lib/domain-fields";
 import { significantNumber, formatDateTime } from "@/lib/format";
 import { rootModule, studyEntryTab } from "@/lib/study-config";
-import { Icon } from "./icon";
 import { driverViews } from "./study-workbench-config";
-import {StatusMark} from './status-mark';
 import { Button } from "./ui/button";
 import {studyPresentation, type StudyPresentation} from './study-status';
 import { pinnedSolverCapability } from '@/lib/solver-location';
+import { WorkspaceSidebarGroup, WorkspaceSidebarRow, WorkspaceSidebarRowContent, WorkspaceSidebarStatus } from './workspace-sidebar';
 import './workbench-inspector.css';
 
 type Theme = "light" | "dark";
@@ -36,7 +35,8 @@ export function calculationKind(study: StudyRow, catalog: Plugin[]) {
 function RunDot({ study, state }: { study: StudyRow; state?: StudyPresentation }) {
   const latest = optionalRecord(study.raw.latest_run);
   const shown = state || studyPresentation(study, latest.id ? latest : undefined);
-  return <span className="explorer-state" title={shown.reason}><StatusMark kind={shown.mark} label={shown.label} /></span>;
+  const kind = shown.code === 'current' ? 'current' : shown.code === 'outdated' ? 'stale' : shown.code === 'not_run' ? 'idle' : shown.mark;
+  return <span className="explorer-state"><WorkspaceSidebarStatus kind={kind} label={shown.label} reason={shown.reason} /></span>;
 }
 
 /**
@@ -51,13 +51,6 @@ export function headlineText(value: unknown, limit = 3): string {
     .map((row) => `${limit > 1 ? text(row.title) + " " : ""}${significantNumber(row.display_value as number, 4)}${text(row.display_unit) ? " " + text(row.display_unit) : ""}`).join(" · ");
 }
 
-function Section({ icon, title, count, children, expanded, onToggle }: { icon: string; title: string; count?: number; children: ReactNode; expanded?: boolean; onToggle?: () => void }) {
-  return <section className="explorer-section" aria-label={title}>
-    <h3><Icon name={icon} />{onToggle ? <Button type="button" size="compact" variant="ghost" className="explorer-group-toggle" aria-expanded={expanded} onClick={onToggle} aria-label={`${expanded ? '收起' : '展开'}${title}`}>{title}</Button> : title}{count !== undefined && count > 0 && <span>{count}</span>}</h3>
-    <div className="explorer-items">{children}</div>
-  </section>;
-}
-
 /**
  * 工程浏览器：侧栏右侧的第二层，只列本工程真实存在的对象。
  * 模型 = 工程模型里的敷设截面、电缆、负荷工况；研究 = 本工程的研究；交付 = 已封存的计算书。
@@ -65,6 +58,7 @@ function Section({ icon, title, count, children, expanded, onToggle }: { icon: s
 export function ProjectExplorer({ workspaceId, projectName, document, modelLabel = '模型', activeStudy, activeRow, activeState, activeModelSearch, view, theme, onCreate }: {
   workspaceId: string; projectName: string; document?: DomainDocument; modelLabel?: string; activeStudy: string; activeRow?: StudyRow; activeState?: StudyPresentation; activeModelSearch?: { run: string; case?: string }; view: string; theme: Theme; onCreate: () => void;
 }) {
+  const navigate = useNavigate();
   const [studiesExpanded,setStudiesExpanded] = useState(!activeRow);
   const [booksExpanded,setBooksExpanded] = useState(false);
   const studies = useQuery({...projectStudiesQuery(workspaceId),enabled:studiesExpanded || !activeRow});
@@ -84,34 +78,49 @@ export function ProjectExplorer({ workspaceId, projectName, document, modelLabel
     <header>
       <strong title={projectName}>{projectName}</strong>
     </header>
-    {current && document && <Section icon="object/overview" title={modelLabel}>
-      {document.sections.map((section) => <Link key={section.id} className="explorer-item" {...at(current, calc, studyEntryTab(calc), { view: "section", ...(modelSearch ? { run: modelSearch.run, ...(modelSearch.case ? { case: modelSearch.case } : {}) } : {}) })} aria-current={view === "section" ? "true" : undefined}>
-        <Icon name="object/section" /><span>{section.label || "敷设截面"}</span>
-      </Link>)}
-      {document.cable_types.map((cable) => <Link key={cable.id} className="explorer-item" {...at(current, calc, studyEntryTab(calc), { view: "cable", ...(modelSearch ? { run: modelSearch.run, ...(modelSearch.case ? { case: modelSearch.case } : {}) } : {}) })} aria-current={view === "cable" ? "true" : undefined}>
-        <Icon name="object/cable" /><span>{cable.label}</span>
-      </Link>)}
-      {document.load_cases.map((load) => <a key={load.id} className="explorer-item" href="#inspector-conditions"><Icon name="object/conditions" /><span>{entityLabel(document, load.id)}</span></a>)}
-    </Section>}
-    <Section icon="calc/ampacity" title="研究" count={studies.data?.length} expanded={studiesExpanded} onToggle={()=>setStudiesExpanded(value=>!value)}>
-      {studiesExpanded && studies.isFetching && <span role="status">正在读取本工程研究</span>}
-      {studiesExpanded && studies.error && <Button type="button" size="compact" variant="ghost" onClick={()=>void studies.refetch()}>研究列表读取失败 · 重试</Button>}
+    {current && document && <WorkspaceSidebarGroup title={modelLabel}>
+      {document.sections.map((section) => <WorkspaceSidebarRow key={section.id} asChild className="explorer-item" aria-current={view === "section" ? "true" : undefined} title={section.label || "敷设截面"}>
+        <Link {...at(current, calc, studyEntryTab(calc), { view: "section", ...(modelSearch ? { run: modelSearch.run, ...(modelSearch.case ? { case: modelSearch.case } : {}) } : {}) })}>
+          <WorkspaceSidebarRowContent icon="object/section" title={section.label || "敷设截面"} />
+        </Link>
+      </WorkspaceSidebarRow>)}
+      {document.cable_types.map((cable) => <WorkspaceSidebarRow key={cable.id} asChild className="explorer-item" aria-current={view === "cable" ? "true" : undefined} title={cable.label}>
+        <Link {...at(current, calc, studyEntryTab(calc), { view: "cable", ...(modelSearch ? { run: modelSearch.run, ...(modelSearch.case ? { case: modelSearch.case } : {}) } : {}) })}>
+          <WorkspaceSidebarRowContent icon="object/cable" title={cable.label} />
+        </Link>
+      </WorkspaceSidebarRow>)}
+      {document.load_cases.map((load) => {
+        const label = entityLabel(document, load.id);
+        return <WorkspaceSidebarRow key={load.id} asChild className="explorer-item" title={label}>
+          <a href="#inspector-conditions"><WorkspaceSidebarRowContent icon="object/conditions" title={label} /></a>
+        </WorkspaceSidebarRow>;
+      })}
+    </WorkspaceSidebarGroup>}
+    <WorkspaceSidebarGroup title="研究" count={studies.data?.length} expanded={studiesExpanded} onToggle={()=>setStudiesExpanded(value=>!value)} action={{ label: '新建研究', onClick: onCreate }}>
+      {studiesExpanded && studies.isFetching && <p className="workspace-sidebar-notice" role="status">正在读取本工程研究</p>}
+      {studiesExpanded && studies.error && <p className="workspace-sidebar-notice">研究列表读取失败 <Button type="button" size="compact" variant="ghost" onClick={()=>void studies.refetch()}>重试</Button></p>}
       {rows.map((study) => {
         const module = rootModule(study.definition), kind = calculationKind(study, plugins);
         const name = head && study.title.startsWith(head + " · ") ? study.title.slice(head.length + 3) : study.title;
-        return <Link key={study.id} className="explorer-item explorer-calc" {...at(study, module, studyEntryTab(module))} aria-current={study.id === activeStudy ? "page" : undefined} title={study.title}>
-          <Icon name={kind.icon} /><span className="explorer-study-name"><b>{name}</b><small>{kind.label}{kind.hpc ? " · 超算" : ""}</small></span><RunDot study={study} state={study.id===activeStudy ? activeState : undefined} />
-        </Link>;
+        return <WorkspaceSidebarRow key={study.id} asChild className="explorer-item explorer-calc" aria-current={study.id === activeStudy ? "page" : undefined} title={study.title}>
+          <Link {...at(study, module, studyEntryTab(module))}>
+            <WorkspaceSidebarRowContent icon={kind.icon} title={name} subtitle={`${kind.label}${kind.hpc ? " · 超算" : ""}`} status={<RunDot study={study} state={study.id===activeStudy ? activeState : undefined} />} />
+          </Link>
+        </WorkspaceSidebarRow>;
       })}
-      <Button type="button" size="compact" variant="ghost" className="explorer-item explorer-add" onClick={onCreate}><Icon name="action/add" /><span>新建研究</span></Button>
-    </Section>
-    {current && <Section icon="object/delivery" title="交付" count={books.data?.length} expanded={booksExpanded} onToggle={()=>setBooksExpanded(value=>!value)}>
-      {booksExpanded && books.isFetching && <span role="status">正在读取交付列表</span>}
-      {booksExpanded && books.error && <Button type="button" size="compact" variant="ghost" onClick={()=>void books.refetch()}>交付列表读取失败 · 重试</Button>}
-      {(booksExpanded ? books.data || [] : []).map((book) => <Link key={book.id} className="explorer-item" {...at(current, "report", "preview", { delivery: book.id })}>
-        <Icon name="result/report" /><span><b>{book.kind === "specification" ? "规格书" : "计算书"} 第 {book.version} 版</b><small>{formatDateTime(book.created)}</small></span>
-      </Link>)}
-      <Link className="explorer-item explorer-add" {...at(current, "report", "content")}><Icon name="result/report" /><span>计算书内容</span></Link>
-    </Section>}
+    </WorkspaceSidebarGroup>
+    {current && <WorkspaceSidebarGroup title="交付" count={books.data?.length} expanded={booksExpanded} onToggle={()=>setBooksExpanded(value=>!value)}
+      action={{ label: '新建交付', onClick: () => { void navigate(at(current, "report", "content")); } }}>
+      {booksExpanded && books.isFetching && <p className="workspace-sidebar-notice" role="status">正在读取交付列表</p>}
+      {booksExpanded && books.error && <p className="workspace-sidebar-notice">交付列表读取失败 <Button type="button" size="compact" variant="ghost" onClick={()=>void books.refetch()}>重试</Button></p>}
+      {(booksExpanded ? books.data || [] : []).map((book) => {
+        const title = `${book.kind === "specification" ? "规格书" : "计算书"} 第 ${book.version} 版`;
+        return <WorkspaceSidebarRow key={book.id} asChild className="explorer-item" title={title}>
+          <Link {...at(current, "report", "preview", { delivery: book.id })}>
+            <WorkspaceSidebarRowContent icon="result/report" title={title} subtitle={formatDateTime(book.created)} />
+          </Link>
+        </WorkspaceSidebarRow>;
+      })}
+    </WorkspaceSidebarGroup>}
   </nav>;
 }

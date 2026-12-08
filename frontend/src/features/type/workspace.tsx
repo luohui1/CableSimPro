@@ -11,7 +11,6 @@ import { AppShell } from '@/components/app-shell';
 import { Icon } from '@/components/icon';
 import { PropertyPanel, type PropertyGroup } from '@/components/property-panel';
 import { StatusMark, type StatusKind } from '@/components/status-mark';
-import { Tooltip } from '@/components/ui/tooltip';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button, IconButton } from '@/components/ui/button';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -20,6 +19,7 @@ import { Input } from '@/components/ui/input';
 import { Dialog } from '@/components/ui/dialog';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { StageHeader } from '@/components/stage-header';
+import { WorkspaceSidebarGroup, WorkspaceSidebarRow, WorkspaceSidebarRowContent, WorkspaceSidebarStatus } from '@/components/workspace-sidebar';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
 import { fieldSource, pointer } from '@/lib/domain-fields';
 import { sourceKind } from '@/lib/selection-view';
@@ -115,7 +115,11 @@ export function TypeWorkspace() {
     if (id === 'structure' && !state.inputDirty && !selectedEvidence.data?.some(item=>optionalRecord(optionalRecord(item.study.definition).method).plugin_id==='cablesim.cable-geometry' && ['succeeded','partial'].includes(text(item.run.status))) && rows.some(row => row.outerM !== null)) return {kind:'current' as const,label:'当前',reason:'参数截面对应当前输入；外径与用料尚未运行。'};
     return moduleResultStatus(selectedEvidence.data, id, state.workspace?.revision, state.inputDirty || !!state.methodDrafts[id] || id === 'rating-table' && !!state.ratingDraft, methods.data);
   }
-  function resultMark(id: string) { const value = resultStatus(id); return <Tooltip content={value.reason}><span className="type-module-status" title={value.reason} aria-label={value.label}>{value.kind === 'unknown' ? <span className="type-module-idle" aria-hidden="true" /> : <StatusMark kind={value.kind} label={value.label} />}</span></Tooltip>; }
+  function resultMark(id: string) {
+    const value = resultStatus(id);
+    const kind = value.kind === 'current' ? 'current' : value.kind === 'historical' ? 'stale' : value.kind === 'unknown' ? 'idle' : value.kind;
+    return <WorkspaceSidebarStatus kind={kind} label={value.label} reason={value.reason} />;
+  }
   const choose = useCallback((target: LayerTarget | null) => { setSelected(target); if (target) setCollapsed(false); }, []);
   const go = (module: string, tab: string) => navigate(typePath(location.wid!, module, tab, location.theme) + (location.revision ? '&revision=' + location.revision : '') + (location.run && module === location.module ? '&run=' + encodeURIComponent(location.run) : ''));
   useEffect(() => {
@@ -201,17 +205,19 @@ export function TypeWorkspace() {
   // 型号浏览器：侧栏右侧第二层。分组标题无重复图标，子项统一按 [16px 图标 | 标题 | 右对齐状态] 三列对齐
   const explorer = <nav className="project-explorer" aria-label="型号浏览器">
     <header><span className="explorer-kicker"><Icon name="nav/cable-type" />型号设计</span></header>
-    {groups.map(([label, ids]) => <section key={label} className="explorer-section" aria-label={label}>
-      <h3 className="type-explorer-group-heading">{label}</h3>
-      <div className="explorer-items">
+    {groups.map(([label, ids]) => <WorkspaceSidebarGroup key={label} title={label}>
         {label === '结构' && document ? document.cable_types.map(item => {
           const detail = `${item.cores.length} 芯 · ${item.common_layers.length + item.cores.reduce((n, core) => n + core.layers.length + 1, 0)} 层`;
-          return <Button key={item.id} type="button" variant="ghost" className="explorer-item type-module-item" title={`结构 · ${detail}`} aria-current={location.module === 'structure' && cable?.id === item.id ? 'page' : undefined} onClick={() => { setCableId(item.id); choose(null); go('structure', 'table'); }}>
-            <Icon name="object/cable" /><span className="type-module-copy"><b>结构</b><small>{detail}</small></span>{resultMark('structure')}
-          </Button>;
-        }) : ids.map(id => { const item = typeModules.find(entry => entry.id === id)!; return <Button key={id} type="button" variant="ghost" className="explorer-item type-module-item" title={item.label} aria-current={location.module === id ? 'page' : undefined} onClick={() => go(id, item.tabs[0][0])}><Icon name={item.icon} /><span className="type-module-copy"><b>{item.label}</b></span>{resultMark(id)}</Button>; })}
-      </div>
-    </section>)}
+          return <WorkspaceSidebarRow key={item.id} className="explorer-item type-module-item" title={`结构 · ${detail}`} aria-current={location.module === 'structure' && cable?.id === item.id ? 'page' : undefined} onClick={() => { setCableId(item.id); choose(null); go('structure', 'table'); }}>
+            <WorkspaceSidebarRowContent icon="object/cable" title="结构" subtitle={detail} status={resultMark('structure')} />
+          </WorkspaceSidebarRow>;
+        }) : ids.map(id => {
+          const item = typeModules.find(entry => entry.id === id)!;
+          return <WorkspaceSidebarRow key={id} className="explorer-item type-module-item" title={item.label} aria-current={location.module === id ? 'page' : undefined} onClick={() => go(id, item.tabs[0][0])}>
+            <WorkspaceSidebarRowContent icon={item.icon} title={item.label} status={resultMark(id)} />
+          </WorkspaceSidebarRow>;
+        })}
+    </WorkspaceSidebarGroup>)}
   </nav>;
   // 命令栏与研究工作台一致：模型（保存 / 撤销）、交付（规格书）；分析在各模块里运行
   const specification = typeModules.find(entry => entry.id === 'specification');
