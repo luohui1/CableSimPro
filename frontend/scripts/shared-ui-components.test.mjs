@@ -18,12 +18,11 @@ after(() => server.close());
 
 const { PageHeader, KpiStrip, visibleKpiItems } = await server.ssrLoadModule("/src/components/page-layout.tsx");
 const { UnitField } = await server.ssrLoadModule("/src/components/unit-field.tsx");
-const { FilterPillGroup } = await server.ssrLoadModule("/src/components/filter-pill-group.tsx");
 const { TraceDisclosure } = await server.ssrLoadModule("/src/components/trace-disclosure.tsx");
 const { IecPipelineCard } = await server.ssrLoadModule("/src/components/iec-pipeline-card.tsx");
 const { extractResultBreakdowns, resultBreakdownSourceLabel } = await server.ssrLoadModule("/src/lib/result-breakdowns.ts");
 const { iecRunBasis } = await server.ssrLoadModule("/src/lib/iec-run-basis.ts");
-const { restoreStudyResultSelection } = await server.ssrLoadModule("/src/lib/study-result-selection.ts");
+const { restoreStudyResultSelection, resolveResultInspectorCollapsed } = await server.ssrLoadModule("/src/lib/study-result-selection.ts");
 const { extractStandardMissingField, standardMissingFields, standardCheckAction, standardCheckFieldPath } = await server.ssrLoadModule("/src/features/type/standard-check.tsx");
 const { sweepSummarySourceLabel } = await server.ssrLoadModule("/src/lib/sweep-summary.ts");
 const { ResourceSourceReference } = await server.ssrLoadModule("/src/features/resources/source-reference.tsx");
@@ -117,22 +116,7 @@ test("UnitField 将物理单位内嵌到 InputGroupAddon，无量纲 1 不显示
   assert.doesNotMatch(dimensionless, /class="[^"]*unit[^"]*">1</);
 });
 
-test("FilterPillGroup 与 TraceDisclosure 基于标准分段组件与折叠组件渲染", () => {
-  const pills = renderToStaticMarkup(
-    createElement(FilterPillGroup, {
-      label: "核对结论筛选",
-      value: "all",
-      onValueChange: () => {},
-      items: [
-        { value: "all", label: "全部", count: 17 },
-        { value: "missing", label: "待补数据", count: 3, badgeVariant: "warning" },
-      ],
-    }),
-  );
-  assert.match(pills, /data-slot="toggle-group"/);
-  assert.match(pills, /待补数据/);
-  assert.match(pills, />17</);
-
+test("TraceDisclosure 基于标准折叠组件渲染并支持复制摘要", () => {
   const trace = renderToStaticMarkup(
     createElement(TraceDisclosure, {
       title: "版本摘要",
@@ -144,6 +128,17 @@ test("FilterPillGroup 与 TraceDisclosure 基于标准分段组件与折叠组�
   assert.match(trace, /data-slot="disclosure"/);
   assert.match(trace, /a1b2c3d4e5f6/);
   assert.match(trace, /复制摘要/);
+});
+
+test("resolveResultInspectorCollapsed 在视口 < 1600px 时默认收起检查器并尊重用户手动切换", () => {
+  assert.equal(resolveResultInspectorCollapsed(1366, null), true);
+  assert.equal(resolveResultInspectorCollapsed(1599, null), true);
+  assert.equal(resolveResultInspectorCollapsed(1600, null), false);
+  assert.equal(resolveResultInspectorCollapsed(1920, null), false);
+  assert.equal(resolveResultInspectorCollapsed(1366, false), false);
+  assert.equal(resolveResultInspectorCollapsed(1920, true), true);
+  assert.equal(resolveResultInspectorCollapsed(undefined, null), false);
+  assert.equal(resolveResultInspectorCollapsed(Number.NaN, null), false);
 });
 
 test("IecPipelineCard 严格只展示已保存字段：λ1/λ2 无量纲不拼 ' 1'、缺损耗分量不捏造 Wc=I²R、缺项显示未输出并内嵌 T1–T4 比例条与 KaTeX 代入式", () => {

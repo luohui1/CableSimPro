@@ -1,6 +1,54 @@
 import { optionalRecord, text } from "@/api/client";
 import { resolveValidatedCaseId } from "@/lib/study-active-run";
 
+export const RESULT_INSPECTOR_COLLAPSE_BREAKPOINT = 1600;
+export const RESULT_INSPECTOR_STORAGE_KEY = "cablesim:study-result-inspector";
+
+/**
+ * 结果模式右侧“运行快照”检查器折叠判定：
+ * - 用户手动切换后（userOverride !== null）始终尊重其选择；
+ * - 无手动偏好且存在有效视口宽度时，width < 1600 默认收起以让出内容宽度；
+ * - SSR 或未提供视口宽度的最小 DOM 环境中默认不强行折叠。
+ */
+export function resolveResultInspectorCollapsed(
+  viewportWidth: number | undefined,
+  userOverride: boolean | null,
+): boolean {
+  if (userOverride !== null) return userOverride;
+  if (
+    typeof viewportWidth !== "number" ||
+    !Number.isFinite(viewportWidth) ||
+    viewportWidth <= 0
+  ) {
+    return false;
+  }
+  return viewportWidth < RESULT_INSPECTOR_COLLAPSE_BREAKPOINT;
+}
+
+export function readResultInspectorOverride(): boolean | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(RESULT_INSPECTOR_STORAGE_KEY);
+    if (raw === "collapsed") return true;
+    if (raw === "expanded") return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeResultInspectorOverride(collapsed: boolean): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(
+      RESULT_INSPECTOR_STORAGE_KEY,
+      collapsed ? "collapsed" : "expanded",
+    );
+  } catch {
+    // 存储配额或隐私模式失败时退回当前会话内存态。
+  }
+}
+
 export type StudyResultSelection = {
   module: string;
   run: string;

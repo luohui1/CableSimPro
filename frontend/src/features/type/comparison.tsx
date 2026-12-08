@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { message, numeric, optionalRecord, text } from '@/api/client';
 import { DataTable } from '@/components/data-table';
 import { SourceBadge } from '@/components/source-badge';
-import { PageHeader } from '@/components/page-layout';
+import { PageHeader, ResultPageLayout } from '@/components/page-layout';
 import { StatusMark } from '@/components/status-mark';
 import { EmptyState, ErrorState, LoadingState, StaleBanner } from '@/components/states';
 import { Button } from '@/components/ui/button';
@@ -94,21 +94,33 @@ export function TypeComparison({ tab }: { tab: string }) {
     ], <ResultTrace items={[{label:'原始数值',value:metric?.value==null?'未提供':String(metric.value)+' '+text(metric.unit)},{label:'原始条件',value:JSON.stringify(source.condition || source.conditions || {})}]} />);
   }
   const documents = variants.map(item => leafValues(item.document)), paths = [...new Set(documents.flatMap(item => Object.keys(item)))].filter(path => new Set(documents.map(item => item[path] ?? '—')).size > 1);
-  return <div className="type-page" data-type-page="comparison-results" data-type-state={bodyState}>
-    <PageHeader
-      step="步骤 7 / 8 · 分析"
-      title="方案对比"
-      description="横向对比最多 4 个独立设计方案的外径、用料、参数差异与标准满足度，择优采纳为版本草稿。"
-      nextStep={{ label: '下一步：规格书', onClick: () => navigate(typePath(state.workspace!.id, 'specification', 'content', location.theme)) }}
-    />
-    <div className="type-result-toolbar"><Button variant={state.dirty ? 'outline' : target ? 'secondary' : 'primary'} size="compact" disabled={!canBranch || busy} onClick={() => { request.current = ''; setOpen(true); setName(''); setError(''); }}>建立方案</Button>
-      {!!candidates.length && <><Select label="采纳方案" value={target?.workspace || ''} options={candidates.map(item => ({value:item.workspace,label:cleanLabel(item.name),group:'候选方案'}))} disabled={busy} onChange={setCandidate} /><Button variant={state.dirty?'outline':'primary'} size="compact" disabled={!canBranch || busy} onClick={() => { request.current = crypto.randomUUID(); setAck(false); setError(''); setAdopting(true); }}>采纳为新版本草稿</Button></>}
-      {adopted && <><StatusMark kind="draft" label="新版本草稿" /><Button size="compact" onClick={() => navigate(typePath(adopted.workspace, 'specification', 'content', location.theme))}>打开新草稿规格书</Button></>}
-      {items.map(item => <Field orientation="horizontal" className="type-check-label w-auto" key={item.workspace}><Checkbox id={'compare-check-' + item.workspace} aria-label={'对比 ' + item.name} checked={variants.includes(item)} disabled={!variants.includes(item) && variants.length >= 4} onCheckedChange={checked => setChosen(checked===true ? [...variants.map(item => item.workspace), item.workspace] : variants.filter(value => value.workspace !== item.workspace).map(item => item.workspace))} /><FieldLabel htmlFor={'compare-check-' + item.workspace} title={'输入修订 ' + item.revision}>{cleanLabel(item.name)}</FieldLabel></Field>)}</div>
-    {error && !open && !adopting && <FieldError className="field-error">{error}</FieldError>}
-    {query.isPending ? <LoadingState title="正在读取型号方案与保存证据" /> : query.error ? <ErrorState title="方案对比不可用" description={message(query.error)} action={<Button onClick={() => void query.refetch()}>重新读取</Button>} /> : items.length < 2 ? <EmptyState title="尚无可比较的方案" description="基于当前已保存型号建立独立方案。" /> : !variants.length ? <EmptyState title="请选择对比方案" description="最多同时比较四个已保存方案。" /> : <>
-      {history && <StaleBanner description="标为历史的指标保留原运行条件；各方案来源可逐项核对。" />}
-      <div className={tab==='geometry'?'type-comparison-geometry':'type-comparison-tables'}>
+  return (
+    <div className="type-page" data-type-page="comparison-results" data-type-layout="result" data-type-state={bodyState}>
+      <ResultPageLayout
+        header={
+          <PageHeader
+            step="步骤 7 / 8 · 分析"
+            title="方案对比"
+            description="横向对比最多 4 个独立设计方案的外径、用料、参数差异与标准满足度，择优采纳为版本草稿。"
+            count={items.length ? `${variants.length} / ${items.length} 方案` : undefined}
+            actions={
+              <Button variant={state.dirty ? 'outline' : target ? 'secondary' : 'primary'} size="compact" disabled={!canBranch || busy} onClick={() => { request.current = ''; setOpen(true); setName(''); setError(''); }}>
+                建立方案
+              </Button>
+            }
+            nextStep={{ label: '下一步：规格书', onClick: () => navigate(typePath(state.workspace!.id, 'specification', 'content', location.theme)) }}
+          />
+        }
+        banner={history && variants.length > 0 && items.length >= 2 ? <StaleBanner description="标为历史的指标保留原运行条件；各方案来源可逐项核对。" /> : undefined}
+      >
+        <div className="type-result-toolbar type-result-toolbar-inline">
+          {!!candidates.length && <><Select label="采纳方案" value={target?.workspace || ''} options={candidates.map(item => ({value:item.workspace,label:cleanLabel(item.name),group:'候选方案'}))} disabled={busy} onChange={setCandidate} /><Button variant={state.dirty?'outline':'primary'} size="compact" disabled={!canBranch || busy} onClick={() => { request.current = crypto.randomUUID(); setAck(false); setError(''); setAdopting(true); }}>采纳为新版本草稿</Button></>}
+          {adopted && <><StatusMark kind="draft" label="新版本草稿" /><Button size="compact" onClick={() => navigate(typePath(adopted.workspace, 'specification', 'content', location.theme))}>打开新草稿规格书</Button></>}
+          {items.map(item => <Field orientation="horizontal" className="type-check-label w-auto" key={item.workspace}><Checkbox id={'compare-check-' + item.workspace} aria-label={'对比 ' + item.name} checked={variants.includes(item)} disabled={!variants.includes(item) && variants.length >= 4} onCheckedChange={checked => setChosen(checked===true ? [...variants.map(item => item.workspace), item.workspace] : variants.filter(value => value.workspace !== item.workspace).map(item => item.workspace))} /><FieldLabel htmlFor={'compare-check-' + item.workspace} title={'输入修订 ' + item.revision}>{cleanLabel(item.name)}</FieldLabel></Field>)}
+        </div>
+        {error && !open && !adopting && <FieldError className="field-error">{error}</FieldError>}
+        {query.isPending ? <LoadingState title="正在读取型号方案与保存证据" /> : query.error ? <ErrorState title="方案对比不可用" description={message(query.error)} action={<Button onClick={() => void query.refetch()}>重新读取</Button>} /> : items.length < 2 ? <EmptyState title="尚无可比较的方案" description="基于当前已保存型号建立独立方案。" /> : !variants.length ? <EmptyState title="请选择对比方案" description="最多同时比较四个已保存方案。" /> : (
+          <div className={tab==='geometry'?'type-comparison-geometry':'type-comparison-tables'}>
       {tab === 'geometry' ? <div className="type-comparison-sections">{variants.map(item => <section key={item.workspace}><h2><span title={'输入修订 ' + item.revision}>{cleanLabel(item.name)}</span></h2><CableSection cableType={item.document.cable_types[0]} materials={item.document.materials} editable={false} label={item.name + '保存截面'} /></section>)}</div> : <DataTable label={tab === 'parameters' ? '方案参数差异' : '方案结果矩阵'} rowLabel={row => row.label} selectedId={selected} showGroups={false} groups={[{ id: 'matrix', label: '方案', rows: (tab === 'parameters' ? paths : keys).map(id => ({ id, label: tab === 'parameters' ? parameterLabel(variants[0]?.document,id) : labels[id] || text(variants.find(item => item.values[id])?.values[id]?.title) || id })) }]} columns={[{ id: 'metric', label: tab === 'parameters' ? '输入字段' : '指标', wrap: true, render: row => <span title={tab==='parameters'?row.id:undefined}>{row.label}</span> }, ...variants.map((item, index) => ({ id: item.workspace, label: cleanLabel(item.name), wrap: true, render: (row: { id: string }) => {
         if (tab === 'parameters') return parameterDisplay(item.document,row.id,documents[index][row.id]);
         const metric = item.values[row.id], presentation = engineeringQuantity(row.id === 'outer_diameter' ? 'diameter' : row.id, metric?.value, text(metric?.unit));
@@ -128,9 +140,11 @@ export function TypeComparison({ tab }: { tab: string }) {
             {result?.reason && <span>{result.reason}</span>}<Button variant="ghost" size="compact" onClick={() => navigate(typePath(item.workspace, targetTab[0], targetTab[1], location.theme))}>{result?.verdict==='missing'?'补结构数据':'打开标准核对'}</Button></div>;
         }}))
       ]} />}
-      </div>
-    </>}
-    <Dialog open={open} onOpenChange={value => { if (!busy) setOpen(value); }} title="建立独立型号方案" description="从当前已保存版本分支；计算结果不会转成新方案的当前结果。" actions={<Button variant="primary" disabled={!name.trim()} loading={busy} onClick={() => void branch()}>建立方案</Button>}><Field><FieldLabel htmlFor="compare-branch-name">方案名称</FieldLabel><Input id="compare-branch-name" aria-label="方案名称" value={name} maxLength={80} onChange={event => { setName(event.target.value); request.current = ''; }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void branch(); } }} /></Field>{error && <FieldError className="field-error">{error}</FieldError>}</Dialog>
-    <Dialog open={adopting} onOpenChange={value => {if(!busy)setAdopting(value);}} title="采纳为新版本草稿" description={`${cleanLabel(target?.name || '')}；输入与保存结果保持对应，缺项和未覆盖项随草稿保留。`} actions={<Button variant="primary" disabled={!ack} loading={busy} onClick={() => void adopt()}>确认采纳</Button>}><Field orientation="horizontal" className="type-check-label"><Checkbox id="compare-adopt-ack" aria-label="已核对方案、全部要求与保存结果" checked={ack} disabled={busy} onCheckedChange={value => setAck(value===true)} /><FieldLabel htmlFor="compare-adopt-ack">已核对方案、全部要求与保存结果；采纳不代表批准或发布</FieldLabel></Field>{error && <FieldError className="field-error">{error}</FieldError>}</Dialog>
-  </div>;
+        </div>
+        )}
+      </ResultPageLayout>
+      <Dialog open={open} onOpenChange={value => { if (!busy) setOpen(value); }} title="建立独立型号方案" description="从当前已保存版本分支；计算结果不会转成新方案的当前结果。" actions={<Button variant="primary" disabled={!name.trim()} loading={busy} onClick={() => void branch()}>建立方案</Button>}><Field><FieldLabel htmlFor="compare-branch-name">方案名称</FieldLabel><Input id="compare-branch-name" aria-label="方案名称" value={name} maxLength={80} onChange={event => { setName(event.target.value); request.current = ''; }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void branch(); } }} /></Field>{error && <FieldError className="field-error">{error}</FieldError>}</Dialog>
+      <Dialog open={adopting} onOpenChange={value => {if(!busy)setAdopting(value);}} title="采纳为新版本草稿" description={`${cleanLabel(target?.name || '')}；输入与保存结果保持对应，缺项和未覆盖项随草稿保留。`} actions={<Button variant="primary" disabled={!ack} loading={busy} onClick={() => void adopt()}>确认采纳</Button>}><Field orientation="horizontal" className="type-check-label"><Checkbox id="compare-adopt-ack" aria-label="已核对方案、全部要求与保存结果" checked={ack} disabled={busy} onCheckedChange={value => setAck(value===true)} /><FieldLabel htmlFor="compare-adopt-ack">已核对方案、全部要求与保存结果；采纳不代表批准或发布</FieldLabel></Field>{error && <FieldError className="field-error">{error}</FieldError>}</Dialog>
+    </div>
+  );
 }

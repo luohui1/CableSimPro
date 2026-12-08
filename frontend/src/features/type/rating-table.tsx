@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { message, numeric, optionalRecord, record, text } from '@/api/client';
 import type { components } from '@/api/generated/schema';
 import { EngineeringGrid } from '@/components/engineering-grid';
-import { InputPageLayout, PageHeader } from '@/components/page-layout';
+import { InputPageLayout, PageHeader, ResultPageLayout } from '@/components/page-layout';
 import { UnitField } from '@/components/unit-field';
 import { EmptyState, ErrorState, InlineEmpty, LoadingState, StaleBanner } from '@/components/states';
 import { StatusMark, type StatusKind } from '@/components/status-mark';
@@ -274,30 +274,41 @@ export function TypeRatingTable({ tab }: { tab: string }) {
     );
   }
 
-  return <div className="type-page" data-type-page="rating-table-results" data-type-state={bodyState}>
-    <PageHeader
-      step="步骤 6 / 8 · 分析"
-      title="载流量表"
-      description="维护典型敷设排列与环境工况矩阵，批量计算本型号各工况允许电流。"
-      nextStep={{ label: '下一步：方案对比', onClick: () => navigate(typePath(state.workspace!.id, 'comparison', 'matrix', location.theme)) }}
-    />
-    <div className="type-result-toolbar">{runControlNode}<Button size="compact" disabled={state.busy || state.readOnly || studies.isPending || !!studies.error || !!studyProjectionError || body.rows.length >= 100} onClick={() => { setOpen(true); setName(''); setLayout(threeCore ? 'three_core_buried_single' : 'trefoil'); }}>添加工况</Button></div>
-    {bodyState === 'loading' ? <LoadingState title="正在读取载流量工况与结果" /> : bodyState === 'error' ? <ErrorState title="载流量表不可用" description={bodyError} action={<Button onClick={() => { setError(''); void evidence.refetch(); void studies.refetch(); void results.refetch(); }}>重新读取</Button>} /> : <>
-      {saved && !current && <StaleBanner description="型号、方法或工况已变化；电流与拒算原因保留原运行数据。" />}
-      {!rows.length ? <EmptyState title="尚无载流量工况" description="添加工况，核对尺寸与来源后保存。" /> : <>
-        <div className="type-result-toolbar"><Field orientation="horizontal" className="type-check-label w-auto"><Checkbox id="rating-select-all" aria-label="选择全部工况" checked={chosenCount===rows.length?true:chosenCount===0?false:'indeterminate'} disabled={state.readOnly||state.busy} onCheckedChange={checked=>{const next=draft();state.setRatingDraft({...next,body:{...next.body,selected_case_ids:checked===true?rows.map(row=>row.id):[]}});}} /><FieldLabel htmlFor="rating-select-all">全选工况</FieldLabel></Field><Badge variant="outline">已选 {chosenCount} / {rows.length}</Badge></div>
-        <EngineeringGrid<Row> label="载流量表" rowLabel={row => row.name} selectedId={selected} onSelect={select} rows={rows} columns={[
-          { id: 'chosen', label: '计算', width: 62, minWidth: 56, sortable: false, filter: false, resizable: false, render: row => <Checkbox aria-label={'计算 ' + row.name} checked={!body.selected_case_ids || body.selected_case_ids.includes(row.id)} disabled={state.readOnly || state.busy} onCheckedChange={checked => { const next = draft(), ids = new Set(next.body.selected_case_ids ?? next.body.rows.map(row => row.case_id)); checked === true ? ids.add(row.id) : ids.delete(row.id); state.setRatingDraft({ ...next, body: { ...next.body, selected_case_ids: [...ids] } }); }} /> },
-          { id: 'name', label: '工况', flex: 1.3, minWidth: 136, sortValue: row => row.name, render: row => row.name },
-          { id: 'current', label: '允许电流', unit: 'A', numeric: true, flex: 1, minWidth: 118, sortValue: row => numeric(results.data?.rows.find(result => result.id === row.id)?.value_a), render: row => formatNumber(numeric(results.data?.rows.find(result => result.id === row.id)?.value_a), 1) },
-          { id: 'status', label: '状态', flex: 0.95, minWidth: 104, sortValue: row => text(results.data?.rows.find(item => item.id === row.id)?.status) || '未运行', render: row => { const result = results.data?.rows.find(item => item.id === row.id); return <StatusMark kind={statusKinds[text(result?.status)] || 'unknown'} label={text(result?.status) || '未运行'} detail={text(result?.reason) || undefined} />; } },
-          { id: 'margin', label: '余量', unit: 'A', numeric: true, flex: 0.9, minWidth: 102, sortValue: row => numeric(optionalRecord(results.data?.rows.find(item => item.id === row.id)).margin_a), render: row => { const result = optionalRecord(results.data?.rows.find(item => item.id === row.id)); return <span title="只显示保存运行提供的余量；未提供时保持缺项">{formatNumber(numeric(result.margin_a), 1)}</span>; } },
-          { id: 'conditions', label: '条件', unit: '°C · m', flex: 1.6, minWidth: 180, sortValue: row => numeric(row.ambient_temperature_c), filterValue: row => `${formatNumber(numeric(row.ambient_temperature_c), 1)} ${row.layout === 'air' ? '空气敷设' : `${formatNumber(numeric(row.depth_m), 2)} ${formatNumber(numeric(row.soil_rho_k_m_w), 2)}`} ${row.source || ''}`, render: row => {
-            const summary = `${formatNumber(numeric(row.ambient_temperature_c), 1)} °C${row.layout === 'air' ? ' · 空气敷设' : ` · ${formatNumber(numeric(row.depth_m), 2)} m · ${formatNumber(numeric(row.soil_rho_k_m_w), 2)} K·m/W`}`;
-            const full = `${summary} · ${row.source || '条件来源待补'}`;
-            return <span className="type-rating-condition" title={full}>{summary}</span>;
-          } },
-        ]} />
+  return (
+    <div className="type-page" data-type-page="rating-table-results" data-type-layout="result" data-type-state={bodyState}>
+      {runControlNode}
+      <ResultPageLayout
+        header={
+          <PageHeader
+            step="步骤 6 / 8 · 分析"
+            title="载流量表"
+            description="维护典型敷设排列与环境工况矩阵，批量计算本型号各工况允许电流；仅显示保存运行输出的数值与余量。"
+            count={rows.length ? `${rows.length} 项工况` : undefined}
+            actions={
+              <Button size="compact" variant="outline" disabled={state.busy || state.readOnly || studies.isPending || !!studies.error || !!studyProjectionError || body.rows.length >= 100} onClick={() => { setOpen(true); setName(''); setLayout(threeCore ? 'three_core_buried_single' : 'trefoil'); }}>
+                添加工况
+              </Button>
+            }
+            nextStep={{ label: '下一步：方案对比', onClick: () => navigate(typePath(state.workspace!.id, 'comparison', 'matrix', location.theme)) }}
+          />
+        }
+        banner={saved && !current ? <StaleBanner description="型号、方法或工况已变化；电流与拒算原因保留原运行数据。" /> : undefined}
+      >
+        {bodyState === 'loading' ? <LoadingState title="正在读取载流量工况与结果" /> : bodyState === 'error' ? <ErrorState title="载流量表不可用" description={bodyError} action={<Button onClick={() => { setError(''); void evidence.refetch(); void studies.refetch(); void results.refetch(); }}>重新读取</Button>} /> : <>
+          {!rows.length ? <EmptyState title="尚无载流量工况" description="添加工况，核对尺寸与来源后保存。" /> : <>
+            <div className="type-result-toolbar type-result-toolbar-inline"><Field orientation="horizontal" className="type-check-label w-auto"><Checkbox id="rating-select-all" aria-label="选择全部工况" checked={chosenCount===rows.length?true:chosenCount===0?false:'indeterminate'} disabled={state.readOnly||state.busy} onCheckedChange={checked=>{const next=draft();state.setRatingDraft({...next,body:{...next.body,selected_case_ids:checked===true?rows.map(row=>row.id):[]}});}} /><FieldLabel htmlFor="rating-select-all">全选工况</FieldLabel></Field><Badge variant="outline">已选 {chosenCount} / {rows.length}</Badge></div>
+            <EngineeringGrid<Row> label="载流量表" rowLabel={row => row.name} selectedId={selected} onSelect={select} rows={rows} columns={[
+              { id: 'chosen', label: '计算', pinned: 'left', width: 58, minWidth: 54, sortable: false, filter: false, resizable: false, render: row => <Checkbox aria-label={'计算 ' + row.name} checked={!body.selected_case_ids || body.selected_case_ids.includes(row.id)} disabled={state.readOnly || state.busy} onCheckedChange={checked => { const next = draft(), ids = new Set(next.body.selected_case_ids ?? next.body.rows.map(row => row.case_id)); checked === true ? ids.add(row.id) : ids.delete(row.id); state.setRatingDraft({ ...next, body: { ...next.body, selected_case_ids: [...ids] } }); }} /> },
+              { id: 'name', label: '工况', pinned: 'left', width: 156, minWidth: 130, sortValue: row => row.name, render: row => row.name },
+              { id: 'current', label: '允许电流', unit: 'A', numeric: true, flex: 1, minWidth: 118, sortValue: row => numeric(results.data?.rows.find(result => result.id === row.id)?.value_a), render: row => formatNumber(numeric(results.data?.rows.find(result => result.id === row.id)?.value_a), 1) },
+              { id: 'status', label: '状态', flex: 0.95, minWidth: 104, sortValue: row => text(results.data?.rows.find(item => item.id === row.id)?.status) || '未运行', render: row => { const result = results.data?.rows.find(item => item.id === row.id); return <StatusMark kind={statusKinds[text(result?.status)] || 'unknown'} label={text(result?.status) || '未运行'} detail={text(result?.reason) || undefined} />; } },
+              { id: 'margin', label: '余量', unit: 'A', numeric: true, flex: 0.9, minWidth: 102, sortValue: row => numeric(optionalRecord(results.data?.rows.find(item => item.id === row.id)).margin_a), render: row => { const result = optionalRecord(results.data?.rows.find(item => item.id === row.id)); return <span title="只显示保存运行提供的余量；未提供时保持缺项">{formatNumber(numeric(result.margin_a), 1)}</span>; } },
+              { id: 'conditions', label: '条件', unit: '°C · m', flex: 1.6, minWidth: 180, sortValue: row => numeric(row.ambient_temperature_c), filterValue: row => `${formatNumber(numeric(row.ambient_temperature_c), 1)} ${row.layout === 'air' ? '空气敷设' : `${formatNumber(numeric(row.depth_m), 2)} ${formatNumber(numeric(row.soil_rho_k_m_w), 2)}`} ${row.source || ''}`, render: row => {
+                const summary = `${formatNumber(numeric(row.ambient_temperature_c), 1)} °C${row.layout === 'air' ? ' · 空气敷设' : ` · ${formatNumber(numeric(row.depth_m), 2)} m · ${formatNumber(numeric(row.soil_rho_k_m_w), 2)} K·m/W`}`;
+                const full = `${summary} · ${row.source || '条件来源待补'}`;
+                return <span className="type-rating-condition" title={full}>{summary}</span>;
+              } },
+            ]} />
         {row && (
           <Disclosure className="type-rating-edit" defaultOpen title={`所选工况条件 · ${row.name}`}>
             <div className="type-rating-fields">
@@ -335,7 +346,9 @@ export function TypeRatingTable({ tab }: { tab: string }) {
         )}
       </>}
     </>}
-    {location.run && history.error && <ErrorState title="保存运行目录不可用" description={message(history.error)} action={<Button onClick={() => void history.refetch()}>重新读取运行目录</Button>} />}
-    {addDialogNode}
-  </div>;
+        {location.run && history.error && <ErrorState title="保存运行目录不可用" description={message(history.error)} action={<Button onClick={() => void history.refetch()}>重新读取运行目录</Button>} />}
+      </ResultPageLayout>
+      {addDialogNode}
+    </div>
+  );
 }

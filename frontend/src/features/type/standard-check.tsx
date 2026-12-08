@@ -2,13 +2,10 @@ import { useState } from 'react';
 import { CommandAction } from './command-slot';
 import { api, ApiError, array, message, numeric, optionalRecord, record, responseData, text } from '@/api/client';
 import { DataTable } from '@/components/data-table';
-import { FilterPillGroup } from '@/components/filter-pill-group';
-import { PageHeader } from '@/components/page-layout';
+import { KpiStrip, PageHeader, ResultPageLayout } from '@/components/page-layout';
 import { InlineEmpty, ErrorState, LoadingState, StaleBanner } from '@/components/states';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent } from '@/components/ui/card';
-import { Progress } from '@/components/ui/progress';
 import { Tooltip } from '@/components/ui/tooltip';
 import { formatNumber } from '@/lib/format';
 import { displayName, displayText } from '@/lib/display-names';
@@ -304,199 +301,195 @@ export function TypeStandardCheck() {
     return { id, label: `${label} · ${verdictSummary}`, rows: sourceRows };
   }).filter((group): group is NonNullable<typeof group> => group !== null);
 
-  const totalRequirements = rows.length, passedCount = numeric(counts.passed) || 0;
+  const totalRequirements = rows.length;
   const command = <CommandAction><TypeRunControl channel="standard-check" label="执行标准核对" definition={definition} onBusy={setRunning} /></CommandAction>;
+  const toggleVerdictFilter = (verdict: string) =>
+    setFilter(previous => (previous === verdict ? 'all' : verdict));
+  const verdictTone: Record<string, 'success' | 'destructive' | 'warning' | 'muted'> = {
+    passed: 'success',
+    failed: 'destructive',
+    missing: 'warning',
+    uncovered: 'muted',
+  };
+  const kpiItems = saved ? Object.entries(verdicts).map(([key, item]) => ({
+    id: key,
+    label: item.label,
+    value: numeric(counts[key]) ?? 0,
+    unit: '项',
+    tone: verdictTone[key],
+    active: filter === key,
+    ariaLabel: `按${item.label}筛选，共 ${numeric(counts[key]) ?? 0} 项`,
+    source: filter === key ? '已筛选 · 再次点击显示全部' : key === 'passed' ? `共 ${totalRequirements} 项 · 点击筛选` : `点击仅看${item.label}`,
+    onClick: () => toggleVerdictFilter(key),
+  })) : [];
 
   return (
-    <div className="type-page" data-type-page="standard-check-results" data-type-state={bodyState}>
-      <PageHeader
-        step="步骤 3 / 8 · 要求"
-        title="标准核对"
-        description={standards.length ? `按已声明标准（${standards.join('、')}）逐条比对本型号结构尺寸、实测记录与工程输入。` : '逐条比对本型号结构尺寸、实测记录与工程输入，判定来自已保存标准核对工件。'}
-        picker={saved ? <SavedRunPicker schema="cablesim.standard-check/1" /> : undefined}
-        actions={
-          <>
-            {saved && (
-              <Button size="compact" variant="outline" onClick={() => navigation.navigate(typePath(state.workspace!.id, 'requirements', 'list', navigation.location.theme))}>
-                要求与批准记录
-              </Button>
-            )}
-            {command}
-          </>
+    <div className="type-page" data-type-page="standard-check-results" data-type-layout="result" data-type-state={bodyState}>
+      <ResultPageLayout
+        header={
+          <PageHeader
+            step="步骤 3 / 8 · 要求"
+            title="标准核对"
+            description={standards.length ? `按已声明标准（${standards.join('、')}）逐条比对本型号结构尺寸、实测记录与工程输入。` : '逐条比对本型号结构尺寸、实测记录与工程输入，判定来自已保存标准核对工件。'}
+            picker={saved ? <SavedRunPicker schema="cablesim.standard-check/1" /> : undefined}
+            actions={
+              <>
+                {saved && <MeasurementEntry checks={rows.map(result => ({ result }))} />}
+                {saved && <EngineeringInputEntry checks={rows.map(result => ({ result }))} />}
+                {saved && (
+                  <Button size="compact" variant="outline" onClick={() => navigation.navigate(typePath(state.workspace!.id, 'requirements', 'list', navigation.location.theme))}>
+                    要求与批准记录
+                  </Button>
+                )}
+                {command}
+              </>
+            }
+            nextStep={{ label: '下一步：电气参数', onClick: () => navigation.navigate(typePath(state.workspace!.id, 'electrical', 'results', navigation.location.theme)) }}
+          />
         }
-        nextStep={{ label: '下一步：电气参数', onClick: () => navigation.navigate(typePath(state.workspace!.id, 'electrical', 'results', navigation.location.theme)) }}
-      />
-      {bodyState === 'loading' ? (
-        <LoadingState title="正在读取或核对型号要求" />
-      ) : bodyState === 'error' ? (
-        <ErrorState title="标准核对不可用" description={error || message(evidence.error)} action={<Button onClick={() => void evidence.refetch()}>重新读取</Button>} />
-      ) : !saved ? (
-        <InlineEmpty title="尚无标准核对结果，使用命令栏执行核对。" />
-      ) : (
-        <>
-          {!current && <StaleBanner description="输入或方法已变化；保留原要求与判定，人工批准保持关闭。" />}
-          <Card className="type-standard-check-card">
-            <CardContent className="type-standard-check-content">
-              <section className="type-check-summary" aria-label="核对摘要">
-                <div className="type-check-summary-copy">
-                  <div className="type-check-summary-actions">
-                    <MeasurementEntry checks={rows.map(result => ({ result }))} />
-                    <EngineeringInputEntry checks={rows.map(result => ({ result }))} />
-                  </div>
-                </div>
-                <div className="type-check-summary-status">
-                  <div className="type-check-progress">
-                    <strong>核对结果 {passedCount}/{totalRequirements} 满足</strong>
-                    <Progress value={totalRequirements ? (passedCount / totalRequirements) * 100 : 0} aria-label="满足要求比例" />
-                  </div>
-                  <FilterPillGroup
-                    className="type-check-filter-pills"
-                    label="按判定筛选"
-                    value={filter}
-                    onValueChange={setFilter}
-                    items={[
-                      { value: 'all', label: '全部', count: totalRequirements },
-                      ...Object.entries(verdicts).map(([key, item]) => ({
-                        value: key,
-                        label: item.label,
-                        count: counts[key] ?? 0,
-                        badgeVariant: item.variant,
-                      })),
-                    ]}
-                  />
-                </div>
-              </section>
-
-              <DataTable
-                label="标准核对"
-                selectedId={selected}
-                onSelect={choose}
-                rowLabel={row => `${groupFor(row).label} · ${stripScopePrefix(text(row.title), groupFor(row).label)} ${requirement(row)}`}
-                groups={groupedRows}
-                columns={[
-                  {
-                    id: 'title',
-                    label: '检验项目与条款',
-                    render: row => {
-                      const group = groupFor(row);
-                      const title = stripScopePrefix(text(row.title), group.label);
-                      const citation = text(row.citation)?.replace(/（PDF.*$/, '') || [text(row.standard), text(row.clause)].filter(Boolean).join(' · ') || '本库暂未收录';
-                      const missingInfo = extractStandardMissingField(row);
-                      return (
-                        <div className="type-requirement">
-                          <strong title={title}>{title}</strong>
-                          <Tooltip content={text(row.citation) || citation}>
-                            <small tabIndex={0} title={text(row.citation) || citation}>{citation}</small>
-                          </Tooltip>
-                          {missingInfo && (
-                            <Tooltip content={missingInfo.detailText}>
-                              <small className="type-requirement-missing" tabIndex={0}>{missingInfo.shortText}</small>
-                            </Tooltip>
-                          )}
-                        </div>
-                      );
-                    },
-                  },
-                  {
-                    id: 'requirement',
-                    label: '标准要求',
-                    numeric: true,
-                    render: row => {
-                      const limitText = requirement(row);
-                      const savedFormula = text(row.limit_formula);
-                      return savedFormula ? (
-                        <div className="type-requirement">
-                          <span>{limitText}</span>
-                          <small>{savedFormula}</small>
-                        </div>
-                      ) : (
-                        limitText
-                      );
-                    },
-                  },
-                  {
-                    id: 'actual',
-                    label: '实际值与来源',
-                    numeric: true,
-                    render: row => {
-                      const hasActual = row.actual !== null && row.actual !== undefined || Boolean(text(row.rule_actual));
-                      const actualText = hasActual
-                        ? text(row.rule_actual) || resultValue(row.actual, row)
-                        : '—';
-                      const basisTag = basisLabels[text(row.basis)];
-                      return (
-                        <span className="type-standard-actual-cell">
-                          <span>{actualText}</span>
-                          {basisTag && actualText !== '—' && <Badge variant="outline">{basisTag}</Badge>}
-                        </span>
-                      );
-                    },
-                  },
-                  {
-                    id: 'margin',
-                    label: '余量',
-                    numeric: true,
-                    render: row => resultValue(row.margin, row),
-                  },
-                  {
-                    id: 'verdict',
-                    label: '判定',
-                    render: row => <Badge variant={verdicts[text(row.verdict)].variant}>{verdicts[text(row.verdict)].label}</Badge>,
-                  },
-                  {
-                    id: 'action',
-                    label: '处理',
-                    render: row => {
-                      const action = standardCheckAction(row, cableId);
-                      if (!action) return <span className="muted">—</span>;
-                      if (action.kind === 'engineering') {
-                        return <EngineeringInputEntry checks={[{ result: row }]} label="录入工程输入" focusField={action.field} />;
-                      }
-                      if (action.kind === 'measurement') {
-                        return <MeasurementEntry checks={[{ result: row }]} label="录入实测值" focusField={action.field} />;
-                      }
-                      if (action.kind === 'basis') {
-                        return <BasisInputRepair field={action} focusOnOpen onResolved={() => {}} />;
-                      }
-                      if (action.kind === 'structure') {
-                        return (
-                          <Button
-                            variant="ghost"
-                            size="compact"
-                            className="type-standard-locate"
-                            onClick={event => {
-                              event.stopPropagation();
-                              navigation.navigate(typePath(state.workspace!.id, 'structure', 'table', navigation.location.theme) + '&layer=' + encodeURIComponent(action.layer));
-                            }}
-                          >
-                            {action.label}
-                          </Button>
+        banner={saved && !current ? <StaleBanner description="输入或方法已变化；保留原要求与判定，人工批准保持关闭。" /> : undefined}
+        kpi={bodyState !== 'loading' && bodyState !== 'error' && saved ? <KpiStrip label="标准核对判定统计" items={kpiItems} /> : undefined}
+      >
+        {bodyState === 'loading' ? (
+          <LoadingState title="正在读取或核对型号要求" />
+        ) : bodyState === 'error' ? (
+          <ErrorState title="标准核对不可用" description={error || message(evidence.error)} action={<Button onClick={() => void evidence.refetch()}>重新读取</Button>} />
+        ) : !saved ? (
+          <InlineEmpty title="尚无标准核对结果，使用命令栏执行核对。" />
+        ) : filter !== 'all' && !groupedRows.length ? (
+          <InlineEmpty
+            title={`当前没有“${verdicts[filter]?.label || filter}”项`}
+            action={<Button size="compact" variant="outline" onClick={() => setFilter('all')}>显示全部（{totalRequirements} 项）</Button>}
+          />
+        ) : (
+          <DataTable
+            label="标准核对"
+            selectedId={selected}
+            onSelect={choose}
+            rowLabel={row => `${groupFor(row).label} · ${stripScopePrefix(text(row.title), groupFor(row).label)} ${requirement(row)}`}
+            groups={groupedRows}
+            columns={[
+              {
+                id: 'title',
+                label: '检验项目与条款',
+                render: row => {
+                  const group = groupFor(row);
+                  const title = stripScopePrefix(text(row.title), group.label);
+                  const citation = text(row.citation)?.replace(/（PDF.*$/, '') || [text(row.standard), text(row.clause)].filter(Boolean).join(' · ') || '本库暂未收录';
+                  const missingInfo = extractStandardMissingField(row);
+                  return (
+                    <div className="type-requirement">
+                      <strong title={title}>{title}</strong>
+                      <Tooltip content={text(row.citation) || citation}>
+                        <small tabIndex={0} title={text(row.citation) || citation}>{citation}</small>
+                      </Tooltip>
+                      {missingInfo && (
+                        <Tooltip content={missingInfo.detailText}>
+                          <small className="type-requirement-missing" tabIndex={0}>{missingInfo.shortText}</small>
+                        </Tooltip>
+                      )}
+                    </div>
+                  );
+                },
+              },
+              {
+                id: 'requirement',
+                label: '标准要求',
+                numeric: true,
+                render: row => {
+                  const limitText = requirement(row);
+                  const savedFormula = text(row.limit_formula);
+                  return savedFormula ? (
+                    <div className="type-requirement">
+                      <span>{limitText}</span>
+                      <small>{savedFormula}</small>
+                    </div>
+                  ) : (
+                    limitText
+                  );
+                },
+              },
+              {
+                id: 'actual',
+                label: '实际值与来源',
+                numeric: true,
+                render: row => {
+                  const hasActual = row.actual !== null && row.actual !== undefined || Boolean(text(row.rule_actual));
+                  const actualText = hasActual
+                    ? text(row.rule_actual) || resultValue(row.actual, row)
+                    : '—';
+                  const basisTag = basisLabels[text(row.basis)];
+                  return (
+                    <span className="type-standard-actual-cell">
+                      <span>{actualText}</span>
+                      {basisTag && actualText !== '—' && <Badge variant="outline">{basisTag}</Badge>}
+                    </span>
+                  );
+                },
+              },
+              {
+                id: 'margin',
+                label: '余量',
+                numeric: true,
+                render: row => resultValue(row.margin, row),
+              },
+              {
+                id: 'verdict',
+                label: '判定',
+                render: row => <Badge variant={verdicts[text(row.verdict)].variant}>{verdicts[text(row.verdict)].label}</Badge>,
+              },
+              {
+                id: 'action',
+                label: '处理',
+                render: row => {
+                  const action = standardCheckAction(row, cableId);
+                  if (!action) return <span className="muted">—</span>;
+                  if (action.kind === 'engineering') {
+                    return <EngineeringInputEntry checks={[{ result: row }]} label="录入工程输入" focusField={action.field} />;
+                  }
+                  if (action.kind === 'measurement') {
+                    return <MeasurementEntry checks={[{ result: row }]} label="录入实测值" focusField={action.field} />;
+                  }
+                  if (action.kind === 'basis') {
+                    return <BasisInputRepair field={action} focusOnOpen onResolved={() => {}} />;
+                  }
+                  if (action.kind === 'structure') {
+                    return (
+                      <Button
+                        variant="ghost"
+                        size="compact"
+                        className="type-standard-locate"
+                        onClick={event => {
+                          event.stopPropagation();
+                          navigation.navigate(typePath(state.workspace!.id, 'structure', 'table', navigation.location.theme) + '&layer=' + encodeURIComponent(action.layer));
+                        }}
+                      >
+                        {action.label}
+                      </Button>
+                    );
+                  }
+                  return (
+                    <Button
+                      variant="ghost"
+                      size="compact"
+                      className="type-standard-locate"
+                      onClick={event => {
+                        event.stopPropagation();
+                        navigation.navigate(
+                          typePath(state.workspace!.id, action.module, action.tab, navigation.location.theme)
+                            + (action.field ? '&field=' + encodeURIComponent(action.field) : ''),
                         );
-                      }
-                      return (
-                        <Button
-                          variant="ghost"
-                          size="compact"
-                          className="type-standard-locate"
-                          onClick={event => {
-                            event.stopPropagation();
-                            navigation.navigate(
-                              typePath(state.workspace!.id, action.module, action.tab, navigation.location.theme)
-                                + (action.field ? '&field=' + encodeURIComponent(action.field) : ''),
-                            );
-                          }}
-                        >
-                          {action.label}
-                        </Button>
-                      );
-                    },
-                  },
-                ]}
-              />
-            </CardContent>
-          </Card>
-        </>
-      )}
+                      }}
+                    >
+                      {action.label}
+                    </Button>
+                  );
+                },
+              },
+            ]}
+          />
+        )}
+      </ResultPageLayout>
     </div>
   );
 }

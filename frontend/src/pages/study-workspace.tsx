@@ -8,7 +8,7 @@ import { Redirect } from "@/components/redirect";
 import { studyModuleRoute, studyRootRoute } from "@/router";
 import { useStudy } from "@/components/study-provider";
 import { AppShell } from "@/components/app-shell";
-import { InputPageLayout } from "@/components/page-layout";
+import { InputPageLayout, ResultPageLayout } from "@/components/page-layout";
 import { Badge } from "@/components/ui/badge";
 import { Button, IconButton } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -79,7 +79,13 @@ import {
 import { StudyMethodForm } from "@/components/study-method-form";
 import { StudyResults } from "@/components/study-results";
 import { filterStudyPreviewHeadlines } from "@/lib/study-preview-headlines";
-import { restoreStudyResultSelection, type StudyResultSelection } from "@/lib/study-result-selection";
+import {
+  readResultInspectorOverride,
+  resolveResultInspectorCollapsed,
+  restoreStudyResultSelection,
+  writeResultInspectorOverride,
+  type StudyResultSelection,
+} from "@/lib/study-result-selection";
 import { SimulationSetup } from "@/components/simulation-setup";
 import { StudyRunControl } from "@/components/study-run-control";
 import { StudyPhysicsComparison } from "@/components/study-physics-comparison";
@@ -91,7 +97,6 @@ import { downloadBlob } from '@/lib/download';
 import { hpcJson } from '@/features/field/run-label';
 
 import { moduleDefinitions, moduleBehavior } from "./study-modules";
-import { WorkbenchSplitter } from "@/components/workbench-splitter";
 // Optional result viewers load only when opened, leaving the input workbench
 // interactive while keeping each viewer's own state and saved evidence intact.
 const FieldView = lazy(() => import('@/features/field/field-view').then(m => ({ default: m.FieldView })));
@@ -631,12 +636,46 @@ export function StudyWorkspace(): ReactElement {
   const [explorerCollapsed, setExplorerCollapsed] = useState(() => panelLayout.defaultLayout?.explorer === 0);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(() => panelLayout.defaultLayout?.inspector === 0);
   const [inputInspectorCollapsed, setInputInspectorCollapsed] = useState(false);
+  const [resultInspectorOverride, setResultInspectorOverride] = useState<boolean | null>(() => readResultInspectorOverride());
+  const autoCollapsedInspector = useRef(false);
   const effectiveInspectorCollapsed = useInputPageLayout ? inputInspectorCollapsed : inspectorCollapsed;
   useLayoutEffect(() => {
     if (panelLayout.defaultLayout?.explorer !== undefined) return;
     const panel = explorerRef.current;
     if (panel && !panel.isCollapsed() && panel.getSize().inPixels < 240) panel.resize(240);
   }, [explorerRef, panelLayout.defaultLayout]);
+  // 模板 C 宽度预算：视口宽度 < 1600px 时，研究结果模式右侧“运行快照”检查器默认收起；用户手动切换后记住。
+  useLayoutEffect(() => {
+    if (studyMode !== "result" || !showResizableInspector) return;
+    if (resultInspectorOverride !== null) return;
+    if (search.inspector === "method" || search.inspector === "agent" || inspectorSelection) return;
+    const sync = () => {
+      const panel = inspectorRef.current;
+      if (!panel) return;
+      const viewportWidth = typeof window !== "undefined" ? window.innerWidth : undefined;
+      if (typeof viewportWidth !== "number" || !Number.isFinite(viewportWidth) || viewportWidth <= 0) {
+        return;
+      }
+      const shouldCollapse = resolveResultInspectorCollapsed(viewportWidth, null);
+      if (shouldCollapse && !panel.isCollapsed()) {
+        panel.collapse();
+        const collapsedNow = panel.isCollapsed();
+        autoCollapsedInspector.current = collapsedNow;
+        setInspectorCollapsed(collapsedNow);
+      } else if (!shouldCollapse && autoCollapsedInspector.current && panel.isCollapsed()) {
+        panel.expand();
+        const collapsedNow = panel.isCollapsed();
+        autoCollapsedInspector.current = false;
+        setInspectorCollapsed(collapsedNow);
+      }
+    };
+    sync();
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") {
+      return;
+    }
+    window.addEventListener("resize", sync);
+    return () => window.removeEventListener("resize", sync);
+  }, [studyMode, showResizableInspector, resultInspectorOverride, search.inspector, inspectorSelection, inspectorRef]);
   useEffect(() => {
     if (useInputPageLayout) {
       if (search.inspector === "method" || search.inspector === "agent" || inspectorSelection) {
@@ -1363,6 +1402,65 @@ export function StudyWorkspace(): ReactElement {
                         }
                       />}
     </>} />;
+  const canvasSection = mountCanvas ? (
+    <section className={`workbench-canvas ${useInputPageLayout ? "study-input-canvas" : ""}`} aria-label="模型">
+      <div className="workbench-views study-canvas-toolbar" role="toolbar" aria-label="视图与绘图工具">
+        <div className="study-view-switch" role="group" data-slot="toggle-group" aria-label="模型视图">
+        {([["field", "calc/thermal-field", missingTemperatureField ? "温度场 · 无数据" : fieldView?.kind === "iec" ? "土壤温度场" : "温度场"], ...modelViews.map(item => [item.id, item.icon, item.label]), ["three", "result/field", "三维"]] as ["field" | "section" | "cable" | "three", string, string][]).map(([value, icon, label]) => (
+          <Button key={value} type="button" size="compact" variant="ghost" aria-label={label} title={label} disabled={value === 'field' && missingTemperatureField} aria-pressed={canvasView === value} onClick={() => navigate({ search: { ...currentSearch(), view: value }, replace: true })}>
+            <Icon name={icon} /><span className="study-view-label">{label}</span>
+          </Button>
+        ))}
+        </div>
+        <Button size="compact" variant="ghost" className="study-model-size" aria-pressed={canvasMax} onClick={() => setCanvasMax(value => !value)}>{canvasMax ? '还原模型布局' : '放大模型'}</Button>
+        <div data-drawing-toolbar-slot />
+        {canvasView==='field' && fieldView?.kind==='fem' && <Button size="compact" variant="ghost" onClick={()=>setFullFieldDomain(value=>!value)}>{fullFieldDomain ? '对准电缆区域' : '适配全域'}</Button>}
+      </div>
+      {canvasView === 'three' && !!run?.id && !!reportImage?.runId && reportImage.runId === run.id && <div className="study-report-image-status"><StatusMark kind="saved" label="三维图已选入计算书" /></div>}
+      {canvasView === "field" && fieldView ? (
+        <div className="study-field-slot" data-run-id={text((needsFieldProjection ? fieldRun : shownRun)?.id)} data-case-id={text(fieldView.case.case_id)} data-field-digest={text(optionalRecord(fieldView.case.artifact_digests)['x-cablesim.temperature-field'])}><FieldView
+          label={fieldView.kind === "iec" ? `土壤温度场（IEC 解析） · ${fieldLoadLabel(fieldView.case)}` : "温度场"}
+          key={`${activeRunKey}:${fullFieldDomain ? 'full-domain' : 'cable-region'}`}
+          points={focusedField!.points}
+          triangles={focusedField!.triangles}
+          values={focusedField!.values}
+          samplePoint={optionalRecord(fieldView.field.convergence).display_decimated === true ? async point => {
+            const value = await hpcJson(`/workspaces/${text(run?.workspace)}/fields/${text(run?.id)}/sample?case_id=${encodeURIComponent(text(fieldView.case.case_id))}`, {
+              method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([point])});
+            const kelvin = numeric((Array.isArray(value.temperature_k) ? value.temperature_k : [])[0]);
+            if (kelvin === null) throw Error('该取样点没有有效温度，请选择计算域内的位置。');
+            return kelvin - 273.15;
+          } : undefined}
+          maskObjects={fieldView.kind === "iec"}
+          circles={fieldView.excluded.length
+            ? fieldView.excluded.map((region) => ({ x: region.x, z: region.z, r: region.r, label: canvasDocument ? entityLabel(canvasDocument, region.label) : region.label }))
+            : (fieldView.geometry?.cables || []).map((cable) => ({ x: cable.x, z: cable.z, r: cable.shape.radiusM, label: cable.label }))}
+          groundZ={fieldView.geometry ? 0 : undefined}
+          hotspot={{ point: fieldView.hotspot.point, value: fieldView.hotspot.temperature - 273.15, label: fieldView.kind === "iec" ? "土壤最高" : "最高" }}
+          // IEC 解析场只有土壤区域，导体温限画在色标上没有意义
+          limit={conductorLimit === undefined || fieldView.kind === "iec" ? undefined : { value: conductorLimit, label: `${conductorLimit.toFixed(0)} 限值` }}
+        />
+        {fieldView.kind === "iec" && <FieldDescription className="field-basis" title={`${fieldLoadLabel(fieldView.case)}的保存温度场；允许电流是温限下的能力。查看额定温升，请按允许电流另行运行。${fieldView.limitations.join("；")}`}>{fieldLoadLabel(fieldView.case)} · 额定温升需按允许电流另行运行</FieldDescription>}
+        </div>
+      ) : canvasView === 'field' && needsFieldProjection && fieldProjection.isPending ? <LoadingState title="正在读取保存场图" />
+        : canvasView === 'field' && fieldProjection.error ? <ErrorState title="场图读取失败" description={message(fieldProjection.error)} action={<Button onClick={() => void fieldProjection.refetch()}>重新读取</Button>} />
+        : canvasView === 'field' ? <InlineEmpty title="该工况没有温度场" />
+        : useSavedCanvasInput && savedCaseResolution.status === "loading" ? <LoadingState title="正在读取该工况保存输入" />
+        : useSavedCanvasInput && savedCaseResolution.status === "unavailable" ? <ErrorState title="该工况输入未取得" description="保存工况输入缺失或未通过摘要核验，不能显示基础模型作为替代。" action={historicalCaseInputEnabled ? <Button onClick={() => void historicalCaseInput.refetch()}>重新读取</Button> : undefined} />
+        : needsDrawingInput && drawingInput.isFetching && !drawingInput.data ? <LoadingState title="正在读取保存工况的模型输入" />
+        : needsDrawingInput && drawingInput.error ? <ErrorState description={message(drawingInput.error)} action={<Button onClick={() => void drawingInput.refetch()}>重新读取</Button>} />
+        : savedCandidateDrawing && !drawingDocument ? <ErrorState title="保存候选模型不可用" description="所选工况没有可核对的模型输入，不能显示当前工程作为替代。" action={<Button onClick={() => void drawingInput.refetch()}>重新读取</Button>} /> : (
+        <StudyDrawing document={savedCandidateDrawing ? drawingDocument! : canvasView === 'cable' || context.dirty ? canvasDocument! : drawingDocument!} historical={viewingOldInput} readOnly={canvasReadOnly} kind={canvasView === "cable" ? "cable" : canvasView === "three" ? "scene" : "section"} run={drawingRun} fieldCase={drawingCase} onSelect={inputProps.onSelect} annotations={annotations}
+          preview={capabilityEntry?.preview === true && !methodInfo.hpc && !canvasReadOnly && !independentInput ? geometryPreview : undefined}
+          onPropose={canvasReadOnly || independentInput ? undefined : changes => { if(context.dirty) throw Error('请先保存当前修改，再审核几何方案。'); setGeometryProposal({changes,revision:Number(workspace.revision),studyRevision:study.revision}); }} onExport={async image => {
+          if (!run || context.dirty || image.metadata.field?.provisional || image.metadata.field?.runId !== run.id) throw Error('请从所选保存运行的三维结果导出，试算图不能进入计算书。');
+          setReportImage({runId: text(run.id), image});
+          downloadBlob(image.blob, '三维视图.png');
+        }} />
+      )}
+    </section>
+  ) : null;
+
   return (
     <>
       <Tabs
@@ -1439,6 +1537,7 @@ export function StudyWorkspace(): ReactElement {
                   aria-expanded={!effectiveInspectorCollapsed}
                   aria-controls="inspector"
                   aria-label={effectiveInspectorCollapsed ? "展开检查器" : "收起检查器"}
+                  title={studyMode === "result" ? "展开或收起运行快照检查器" : "展开或收起参数检查器"}
                   onClick={() => {
                     if (useInputPageLayout) {
                       setInputInspectorCollapsed((value) => !value);
@@ -1446,12 +1545,19 @@ export function StudyWorkspace(): ReactElement {
                     }
                     const panel = inspectorRef.current;
                     if (!panel) return;
-                    if (panel.isCollapsed()) {
+                    const wasCollapsed = panel.isCollapsed();
+                    if (wasCollapsed) {
                       panel.expand();
                     } else {
                       panel.collapse();
                     }
-                    setInspectorCollapsed(panel.isCollapsed());
+                    const nextCollapsed = panel.isCollapsed();
+                    setInspectorCollapsed(nextCollapsed);
+                    if (studyMode === "result" && nextCollapsed !== wasCollapsed) {
+                      autoCollapsedInspector.current = false;
+                      setResultInspectorOverride(nextCollapsed);
+                      writeResultInspectorOverride(nextCollapsed);
+                    }
                   }}
                 >
                   检查器
@@ -1592,65 +1698,7 @@ export function StudyWorkspace(): ReactElement {
                 inspectorLabel="研究参数检查器"
                 inspectorId="inspector"
                 inspectorCollapsed={inputInspectorCollapsed}
-                canvas={mountCanvas ? (
-                  <section className="workbench-canvas study-input-canvas" aria-label="模型">
-                    <div className="workbench-views study-canvas-toolbar" role="toolbar" aria-label="视图与绘图工具">
-                      <div className="study-view-switch" role="group" data-slot="toggle-group" aria-label="模型视图">
-                      {([["field", "calc/thermal-field", missingTemperatureField ? "温度场 · 无数据" : fieldView?.kind === "iec" ? "土壤温度场" : "温度场"], ...modelViews.map(item => [item.id, item.icon, item.label]), ["three", "result/field", "三维"]] as ["field" | "section" | "cable" | "three", string, string][]).map(([value, icon, label]) => (
-                        <Button key={value} type="button" size="compact" variant="ghost" aria-label={label} title={label} disabled={value === 'field' && missingTemperatureField} aria-pressed={canvasView === value} onClick={() => navigate({ search: { ...currentSearch(), view: value }, replace: true })}>
-                          <Icon name={icon} /><span className="study-view-label">{label}</span>
-                        </Button>
-                      ))}
-                      </div>
-                      <Button size="compact" variant="ghost" className="study-model-size" aria-pressed={canvasMax} onClick={() => setCanvasMax(value => !value)}>{canvasMax ? '还原模型布局' : '放大模型'}</Button>
-                      <div data-drawing-toolbar-slot />
-                      {canvasView==='field' && fieldView?.kind==='fem' && <Button size="compact" variant="ghost" onClick={()=>setFullFieldDomain(value=>!value)}>{fullFieldDomain ? '对准电缆区域' : '适配全域'}</Button>}
-                    </div>
-                    {canvasView === 'three' && !!run?.id && !!reportImage?.runId && reportImage.runId === run.id && <div className="study-report-image-status"><StatusMark kind="saved" label="三维图已选入计算书" /></div>}
-                    {canvasView === "field" && fieldView ? (
-                      <div className="study-field-slot" data-run-id={text((needsFieldProjection ? fieldRun : shownRun)?.id)} data-case-id={text(fieldView.case.case_id)} data-field-digest={text(optionalRecord(fieldView.case.artifact_digests)['x-cablesim.temperature-field'])}><FieldView
-                        label={fieldView.kind === "iec" ? `土壤温度场（IEC 解析） · ${fieldLoadLabel(fieldView.case)}` : "温度场"}
-                        key={`${activeRunKey}:${fullFieldDomain ? 'full-domain' : 'cable-region'}`}
-                        points={focusedField!.points}
-                        triangles={focusedField!.triangles}
-                        values={focusedField!.values}
-                        samplePoint={optionalRecord(fieldView.field.convergence).display_decimated === true ? async point => {
-                          const value = await hpcJson(`/workspaces/${text(run?.workspace)}/fields/${text(run?.id)}/sample?case_id=${encodeURIComponent(text(fieldView.case.case_id))}`, {
-                            method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([point])});
-                          const kelvin = numeric((Array.isArray(value.temperature_k) ? value.temperature_k : [])[0]);
-                          if (kelvin === null) throw Error('该取样点没有有效温度，请选择计算域内的位置。');
-                          return kelvin - 273.15;
-                        } : undefined}
-                        maskObjects={fieldView.kind === "iec"}
-                        circles={fieldView.excluded.length
-                          ? fieldView.excluded.map((region) => ({ x: region.x, z: region.z, r: region.r, label: canvasDocument ? entityLabel(canvasDocument, region.label) : region.label }))
-                          : (fieldView.geometry?.cables || []).map((cable) => ({ x: cable.x, z: cable.z, r: cable.shape.radiusM, label: cable.label }))}
-                        groundZ={fieldView.geometry ? 0 : undefined}
-                        hotspot={{ point: fieldView.hotspot.point, value: fieldView.hotspot.temperature - 273.15, label: fieldView.kind === "iec" ? "土壤最高" : "最高" }}
-                        limit={conductorLimit === undefined || fieldView.kind === "iec" ? undefined : { value: conductorLimit, label: `${conductorLimit.toFixed(0)} 限值` }}
-                      />
-                      {fieldView.kind === "iec" && <FieldDescription className="field-basis" title={`${fieldLoadLabel(fieldView.case)}的保存温度场；允许电流是温限下的能力。查看额定温升，请按允许电流另行运行。${fieldView.limitations.join("；")}`}>{fieldLoadLabel(fieldView.case)} · 额定温升需按允许电流另行运行</FieldDescription>}
-                      </div>
-                    ) : canvasView === 'field' && needsFieldProjection && fieldProjection.isPending ? <LoadingState title="正在读取保存场图" />
-                      : canvasView === 'field' && fieldProjection.error ? <ErrorState title="场图读取失败" description={message(fieldProjection.error)} action={<Button onClick={() => void fieldProjection.refetch()}>重新读取</Button>} />
-                      : canvasView === 'field' ? <InlineEmpty title="该工况没有温度场" />
-                      : useSavedCanvasInput && savedCaseResolution.status === "loading" ? <LoadingState title="正在读取该工况保存输入" />
-                      : useSavedCanvasInput && savedCaseResolution.status === "unavailable" ? <ErrorState title="该工况输入未取得" description="保存工况输入缺失或未通过摘要核验，不能显示基础模型作为替代。" action={historicalCaseInputEnabled ? <Button onClick={() => void historicalCaseInput.refetch()}>重新读取</Button> : undefined} />
-                      : needsDrawingInput && drawingInput.isFetching && !drawingInput.data ? <LoadingState title="正在读取保存工况的模型输入" />
-                      : needsDrawingInput && drawingInput.error ? <ErrorState description={message(drawingInput.error)} action={<Button onClick={() => void drawingInput.refetch()}>重新读取</Button>} />
-                      : savedCandidateDrawing && !drawingDocument ? <ErrorState title="保存候选模型不可用" description="所选工况没有可核对的模型输入，不能显示当前工程作为替代。" action={<Button onClick={() => void drawingInput.refetch()}>重新读取</Button>} /> : (
-                      <StudyDrawing document={savedCandidateDrawing ? drawingDocument! : canvasView === 'cable' || context.dirty ? canvasDocument! : drawingDocument!} historical={viewingOldInput} readOnly={canvasReadOnly} kind={canvasView === "cable" ? "cable" : canvasView === "three" ? "scene" : "section"} run={drawingRun} fieldCase={drawingCase} onSelect={inputProps.onSelect} annotations={annotations}
-                        preview={capabilityEntry?.preview === true && !methodInfo.hpc && !canvasReadOnly && !independentInput ? geometryPreview : undefined}
-                        onPropose={canvasReadOnly || independentInput ? undefined : changes => { if(context.dirty) throw Error('请先保存当前修改，再审核几何方案。'); setGeometryProposal({changes,revision:Number(workspace.revision),studyRevision:study.revision}); }} onExport={async image => {
-                        if (!run || context.dirty || image.metadata.field?.provisional || image.metadata.field?.runId !== run.id) throw Error('请从所选保存运行的三维结果导出，试算图不能进入计算书。');
-                        setReportImage({runId: text(run.id), image});
-                        downloadBlob(image.blob, '三维视图.png');
-                      }} />
-                    )}
-                  </section>
-                ) : (
-                  <InlineEmpty title="当前输入视图没有可预览模型" />
-                )}
+                canvas={canvasSection ?? <InlineEmpty title="当前输入视图没有可预览模型" />}
                 inspector={inspectorNode}
                 trialBar={
                   <StudyCanvasPreview
@@ -1667,66 +1715,16 @@ export function StudyWorkspace(): ReactElement {
             </div>
           ) : (
           <div className={`workbench study-workbench ${showCanvas ? "" : "workbench-no-canvas"} ${answer || preview.result || preview.error ? "has-answer" : ""}`} data-analysis={module} data-mode={studyMode} data-dock={studyMode === "result" && dockMax ? "max" : undefined} data-canvas={showCanvas && canvasMax ? 'max' : undefined}>
-          {studyMode === "result" && (answer || preview.result || preview.error) && <section className="answer-bar" aria-label="结论">{answer}<PreviewStrip preview={preview} saved={run?.headlines || (overallRun.id === run?.id ? overallRun.headlines : undefined)} /></section>}
-          {mountCanvas && (
-            <section className="workbench-canvas" aria-label="模型">
-              <div className="workbench-views study-canvas-toolbar" role="toolbar" aria-label="视图与绘图工具">
-                <div className="study-view-switch" role="group" data-slot="toggle-group" aria-label="模型视图">
-                {([["field", "calc/thermal-field", missingTemperatureField ? "温度场 · 无数据" : fieldView?.kind === "iec" ? "土壤温度场" : "温度场"], ...modelViews.map(item => [item.id, item.icon, item.label]), ["three", "result/field", "三维"]] as ["field" | "section" | "cable" | "three", string, string][]).map(([value, icon, label]) => (
-                  <Button key={value} type="button" size="compact" variant="ghost" aria-label={label} title={label} disabled={value === 'field' && missingTemperatureField} aria-pressed={canvasView === value} onClick={() => navigate({ search: { ...currentSearch(), view: value }, replace: true })}>
-                    <Icon name={icon} /><span className="study-view-label">{label}</span>
-                  </Button>
-                ))}
-                </div>
-                <Button size="compact" variant="ghost" className="study-model-size" aria-pressed={canvasMax} onClick={() => setCanvasMax(value => !value)}>{canvasMax ? '还原模型布局' : '放大模型'}</Button>
-                <div data-drawing-toolbar-slot />
-                {canvasView==='field' && fieldView?.kind==='fem' && <Button size="compact" variant="ghost" onClick={()=>setFullFieldDomain(value=>!value)}>{fullFieldDomain ? '对准电缆区域' : '适配全域'}</Button>}
-              </div>
-              {canvasView === 'three' && !!run?.id && !!reportImage?.runId && reportImage.runId === run.id && <div className="study-report-image-status"><StatusMark kind="saved" label="三维图已选入计算书" /></div>}
-              {canvasView === "field" && fieldView ? (
-                <div className="study-field-slot" data-run-id={text((needsFieldProjection ? fieldRun : shownRun)?.id)} data-case-id={text(fieldView.case.case_id)} data-field-digest={text(optionalRecord(fieldView.case.artifact_digests)['x-cablesim.temperature-field'])}><FieldView
-                  label={fieldView.kind === "iec" ? `土壤温度场（IEC 解析） · ${fieldLoadLabel(fieldView.case)}` : "温度场"}
-                  key={`${activeRunKey}:${fullFieldDomain ? 'full-domain' : 'cable-region'}`}
-                  points={focusedField!.points}
-                  triangles={focusedField!.triangles}
-                  values={focusedField!.values}
-                  samplePoint={optionalRecord(fieldView.field.convergence).display_decimated === true ? async point => {
-                    const value = await hpcJson(`/workspaces/${text(run?.workspace)}/fields/${text(run?.id)}/sample?case_id=${encodeURIComponent(text(fieldView.case.case_id))}`, {
-                      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([point])});
-                    const kelvin = numeric((Array.isArray(value.temperature_k) ? value.temperature_k : [])[0]);
-                    if (kelvin === null) throw Error('该取样点没有有效温度，请选择计算域内的位置。');
-                    return kelvin - 273.15;
-                  } : undefined}
-                  maskObjects={fieldView.kind === "iec"}
-                  circles={fieldView.excluded.length
-                    ? fieldView.excluded.map((region) => ({ x: region.x, z: region.z, r: region.r, label: canvasDocument ? entityLabel(canvasDocument, region.label) : region.label }))
-                    : (fieldView.geometry?.cables || []).map((cable) => ({ x: cable.x, z: cable.z, r: cable.shape.radiusM, label: cable.label }))}
-                  groundZ={fieldView.geometry ? 0 : undefined}
-                  hotspot={{ point: fieldView.hotspot.point, value: fieldView.hotspot.temperature - 273.15, label: fieldView.kind === "iec" ? "土壤最高" : "最高" }}
-                  // IEC 解析场只有土壤区域，导体温限画在色标上没有意义
-                  limit={conductorLimit === undefined || fieldView.kind === "iec" ? undefined : { value: conductorLimit, label: `${conductorLimit.toFixed(0)} 限值` }}
-                />
-                {fieldView.kind === "iec" && <FieldDescription className="field-basis" title={`${fieldLoadLabel(fieldView.case)}的保存温度场；允许电流是温限下的能力。查看额定温升，请按允许电流另行运行。${fieldView.limitations.join("；")}`}>{fieldLoadLabel(fieldView.case)} · 额定温升需按允许电流另行运行</FieldDescription>}
-                </div>
-              ) : canvasView === 'field' && needsFieldProjection && fieldProjection.isPending ? <LoadingState title="正在读取保存场图" />
-                : canvasView === 'field' && fieldProjection.error ? <ErrorState title="场图读取失败" description={message(fieldProjection.error)} action={<Button onClick={() => void fieldProjection.refetch()}>重新读取</Button>} />
-                : canvasView === 'field' ? <InlineEmpty title="该工况没有温度场" />
-                : useSavedCanvasInput && savedCaseResolution.status === "loading" ? <LoadingState title="正在读取该工况保存输入" />
-                : useSavedCanvasInput && savedCaseResolution.status === "unavailable" ? <ErrorState title="该工况输入未取得" description="保存工况输入缺失或未通过摘要核验，不能显示基础模型作为替代。" action={historicalCaseInputEnabled ? <Button onClick={() => void historicalCaseInput.refetch()}>重新读取</Button> : undefined} />
-                : needsDrawingInput && drawingInput.isFetching && !drawingInput.data ? <LoadingState title="正在读取保存工况的模型输入" />
-                : needsDrawingInput && drawingInput.error ? <ErrorState description={message(drawingInput.error)} action={<Button onClick={() => void drawingInput.refetch()}>重新读取</Button>} />
-                : savedCandidateDrawing && !drawingDocument ? <ErrorState title="保存候选模型不可用" description="所选工况没有可核对的模型输入，不能显示当前工程作为替代。" action={<Button onClick={() => void drawingInput.refetch()}>重新读取</Button>} /> : (
-                <StudyDrawing document={savedCandidateDrawing ? drawingDocument! : canvasView === 'cable' || context.dirty ? canvasDocument! : drawingDocument!} historical={viewingOldInput} readOnly={canvasReadOnly} kind={canvasView === "cable" ? "cable" : canvasView === "three" ? "scene" : "section"} run={drawingRun} fieldCase={drawingCase} onSelect={inputProps.onSelect} annotations={annotations}
-                  preview={capabilityEntry?.preview === true && !methodInfo.hpc && !canvasReadOnly && !independentInput ? geometryPreview : undefined}
-                  onPropose={canvasReadOnly || independentInput ? undefined : changes => { if(context.dirty) throw Error('请先保存当前修改，再审核几何方案。'); setGeometryProposal({changes,revision:Number(workspace.revision),studyRevision:study.revision}); }} onExport={async image => {
-                  if (!run || context.dirty || image.metadata.field?.provisional || image.metadata.field?.runId !== run.id) throw Error('请从所选保存运行的三维结果导出，试算图不能进入计算书。');
-                  setReportImage({runId: text(run.id), image});
-                  downloadBlob(image.blob, '三维视图.png');
-                }} />
-              )}
-            </section>
-          )}
-          {showCanvas && <WorkbenchSplitter kind="study" />}
+          <ResultPageLayout
+            className="study-result-layout"
+            kpi={studyMode === "result" && (answer || preview.result || preview.error) ? (
+              <section className="answer-bar" aria-label="结论">
+                {answer}
+                <PreviewStrip preview={preview} saved={run?.headlines || (overallRun.id === run?.id ? overallRun.headlines : undefined)} />
+              </section>
+            ) : undefined}
+            preview={showCanvas ? canvasSection : undefined}
+          >
           <section className="workbench-dock" aria-label="计算结果">
             <div className="workbench-dock-bar">
               <TabsList aria-label={`${definition.label}页签`}>
@@ -2013,6 +2011,7 @@ export function StudyWorkspace(): ReactElement {
           )}
           </TabsContent>
           </section>
+          </ResultPageLayout>
           </div>
           )}
                 </main>
