@@ -18,7 +18,7 @@ import { Select } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { Dialog } from '@/components/ui/dialog';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { StageHeader } from '@/components/stage-header';
+import { PageHeader } from '@/components/page-layout';
 import { WorkspaceSidebarGroup, WorkspaceSidebarRow, WorkspaceSidebarRowContent, WorkspaceSidebarStatus } from '@/components/workspace-sidebar';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
 import { fieldSource, pointer } from '@/lib/domain-fields';
@@ -282,8 +282,7 @@ export function TypeWorkspace() {
           {state.dirty && <Alert variant="warning" className="type-notice-alert"><AlertDescription>{state.changeCount} 处未保存 · {state.inputDirty ? evidence.data?.length ? '保存后重算受影响的结果。' : '保存后用于计算和交付。' : '保存方法条件后可运行。'}</AlertDescription></Alert>}
           {!document || state.loading ? null : !module ? <ErrorState title="型号模块不存在" description="此地址未注册为型号模块。" />
             : location.module === 'structure' ? <>
-              <StageHeader
-                className="type-stage-header"
+              <PageHeader
                 step="步骤 1 / 8 · 结构"
                 title="结构设计"
                 description="编辑线芯与公共护层尺寸、绑定固定材料版本，并推导成品外径与单位长度用料。"

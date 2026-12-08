@@ -4,6 +4,8 @@ import { deliveries, delivery, deliveryFile, deliveryPdf, deliveryPreview, type 
 import { workspaces, typeIndex } from "@/api/research";
 import { message, text, ApiError, optionalRecord } from "@/api/client";
 import { CatalogShell, usePageTheme } from "@/components/catalog-shell";
+import { Icon } from "@/components/icon";
+import { ListPageLayout, PageHeader } from "@/components/page-layout";
 import { DataTable } from "@/components/data-table";
 import { Toolbar } from "@/components/toolbar";
 import { Select } from "@/components/ui/select";
@@ -13,7 +15,6 @@ import { VersionNotice } from '@/components/version-notice';
 import { PropertyPanel } from "@/components/property-panel";
 import { RelationPanel } from "@/components/relation-panel";
 import { TraceDisclosure } from "@/components/trace-disclosure";
-import { Badge } from "@/components/ui/badge";
 import { formatDateTime } from '@/lib/format';
 
 type Row = DeliverySummary & { wid: string; owner: string };
@@ -83,7 +84,7 @@ export function DeliveriesPage() {
         ? { to: `/types/${filter}/specification/content`, search: { theme } }
         : { to: "/studies", search: { theme, workspace: filter } })}>{model ? '打开型号规格书' : '打开工程研究'}</Button>} />;
   }
-  return <CatalogShell title="交付" status={<Badge variant="outline">{pending ? "读取中" : `${rows.length} 份`} · 下载存档，不重新计算</Badge>}
+  return <CatalogShell title="交付" hideTopbar
     property={selected ? <PropertyPanel collapsed={false} title={label(selected)} onToggle={() => go(filter, "")}
       groups={[{ label: "名片", items: [
         { label: "所属", value: selected.owner },
@@ -94,31 +95,54 @@ export function DeliveriesPage() {
         <TraceDisclosure rows={[{ label: "存档校验码", value: selected.digest, mono: true }]} />
         <section aria-label="关联"><h3>关联</h3><RelationPanel kind="delivery" id={selected.id} /></section>
       </>} /> : undefined}>
-    <Toolbar label="交付筛选">
-      <Select label="所属" value={filter || "all"} onChange={value => go(value === "all" ? "" : value, "")}
-        options={[{ value: "all", label: "全部工程与型号", group: "筛选范围" }, ...owners.map(owner => ({ value: owner.wid, label: owner.name, group: "工程与型号" }))]} />
-      {/* 没有交付时不显示下载版本选择 */}
-      {!!rows.length && <Select label="PDF 版本" value={audience} disabled={download.isPending} onChange={value => setAudience(value as ReportAudience)} options={[{value:"customer",label:"客户版"},{value:"internal",label:"内部审核版"}]} />}
-      {selected && <Button variant="secondary" size="compact" disabled={!receipt.data || receipt.isError} loading={previewRequested && document.isPending} onClick={() => setPreviewId(previewRequested ? '' : selected.id)}>{previewRequested ? '收起预览' : '预览存档'}</Button>}
-    </Toolbar>
-    {pending ? <LoadingState title="正在读取交付" />
-      : failure ? <ErrorState description={message(failure)} action={<Button onClick={() => { void spaces.refetch(); lists.forEach(list => void list.refetch()); }}>重新读取</Button>} />
-      : !rows.length ? emptyList()
-      : <DataTable<Row> label="计算书与规格书" showGroups={false} selectedId={did}
-        groups={[{id:"deliveries",label:"交付版本",rows}]} rowLabel={label}
-        onSelect={row => go(filter, row.id)}
-        columns={[
-          {id:"owner",label:"所属",wrap:true,render:row=>row.owner},
-          {id:"kind",label:"文档",render:row=>row.kind === "specification" ? "规格书" : "计算书"},
-          {id:"version",label:"版本",render:row=>`第 ${row.version} 版`},
-          {id:"created",label:"生成时间",render:row=>formatDateTime(row.created)},
-          {id:"sources",label:"来源",numeric:true,render:row=>`${row.sources.length} 个固定运行`},
-          {id:"state",label:"结果状态",render:row=><VersionNotice value={row} target={{wid:row.wid,runId:row.sources[0]?.run_id}} />},
-          {id:"download",label:"操作",render:row=><div className="report-toolbar"><Button size="compact" loading={download.isPending && download.variables?.row.id===row.id} disabled={download.isPending} onClick={event=>{event.stopPropagation();download.mutate({row,format:"pdf"});}}>下载 PDF</Button><Button variant="ghost" size="compact" disabled={download.isPending} onClick={event=>{event.stopPropagation();download.mutate({row,format:"html"});}}>HTML 存档</Button></div>},
-        ]} />}
-    {!!download.error && <ErrorState description={message(download.error)} />}
-    {did && !pending && !failure && !selected && <ErrorState description="所选交付版本已不可用，或不属于当前筛选" />}
-    {selected && (receipt.isPending ? <LoadingState title="正在核对交付版本" /> : receipt.error ? <ErrorState description={message(receipt.error)} action={<Button onClick={() => void receipt.refetch()}>重新读取</Button>} /> : !previewRequested ? null : document.isPending ? <LoadingState title="正在读取保存的正文" /> : document.error ? <ErrorState description={message(document.error)} action={<Button onClick={() => void document.refetch()}>重新读取</Button>} /> : document.data &&
-      <section className="report-module" aria-label="交付存档预览"><VersionNotice value={document.data} target={{wid:selected.wid,runId:selected.sources[0]?.run_id}} /><iframe className="report-frame" title="交付存档预览" sandbox="" srcDoc={preview} /></section>)}
+    <ListPageLayout
+      header={
+        <PageHeader
+          topbar
+          headingAs="h1"
+          title="交付"
+          description="全部工程与型号的计算书和规格书存档；下载使用已保存存档，不重新计算。"
+          count={pending ? "读取中" : `${rows.length} 份`}
+        />
+      }
+      toolbar={
+        <Toolbar label="交付筛选">
+          <Select label="所属" value={filter || "all"} onChange={value => go(value === "all" ? "" : value, "")}
+            options={[{ value: "all", label: "全部工程与型号", group: "筛选范围" }, ...owners.map(owner => ({ value: owner.wid, label: owner.name, group: "工程与型号" }))]} />
+          {/* 没有交付时不显示下载版本选择 */}
+          {!!rows.length && <Select label="PDF 版本" value={audience} disabled={download.isPending} onChange={value => setAudience(value as ReportAudience)} options={[{value:"customer",label:"客户版"},{value:"internal",label:"内部审核版"}]} />}
+          {selected && <Button variant="secondary" size="compact" disabled={!receipt.data || receipt.isError} loading={previewRequested && document.isPending} onClick={() => setPreviewId(previewRequested ? '' : selected.id)}>{previewRequested ? '收起预览' : '预览存档'}</Button>}
+          <div className="spacer" />
+          <Button variant="outline" size="compact" onClick={() => { void spaces.refetch(); lists.forEach(list => void list.refetch()); }}>
+            <Icon name="action/refresh" />
+            刷新
+          </Button>
+        </Toolbar>
+      }
+      footer={
+        <>
+          {!!download.error && <ErrorState description={message(download.error)} />}
+          {did && !pending && !failure && !selected && <ErrorState description="所选交付版本已不可用，或不属于当前筛选" />}
+          {selected && (receipt.isPending ? <LoadingState title="正在核对交付版本" /> : receipt.error ? <ErrorState description={message(receipt.error)} action={<Button onClick={() => void receipt.refetch()}>重新读取</Button>} /> : !previewRequested ? null : document.isPending ? <LoadingState title="正在读取保存的正文" /> : document.error ? <ErrorState description={message(document.error)} action={<Button onClick={() => void document.refetch()}>重新读取</Button>} /> : document.data &&
+            <section className="report-module" aria-label="交付存档预览"><VersionNotice value={document.data} target={{wid:selected.wid,runId:selected.sources[0]?.run_id}} /><iframe className="report-frame" title="交付存档预览" sandbox="" srcDoc={preview} /></section>)}
+        </>
+      }
+    >
+      {pending ? <LoadingState title="正在读取交付" />
+        : failure ? <ErrorState description={message(failure)} action={<Button onClick={() => { void spaces.refetch(); lists.forEach(list => void list.refetch()); }}>重新读取</Button>} />
+        : !rows.length ? emptyList()
+        : <DataTable<Row> label="计算书与规格书" showGroups={false} selectedId={did}
+          groups={[{id:"deliveries",label:"交付版本",rows}]} rowLabel={label}
+          onSelect={row => go(filter, row.id)}
+          columns={[
+            {id:"owner",label:"所属",wrap:true,render:row=>row.owner},
+            {id:"kind",label:"文档",render:row=>row.kind === "specification" ? "规格书" : "计算书"},
+            {id:"version",label:"版本",render:row=>`第 ${row.version} 版`},
+            {id:"created",label:"生成时间",render:row=>formatDateTime(row.created)},
+            {id:"sources",label:"来源",numeric:true,render:row=>`${row.sources.length} 个固定运行`},
+            {id:"state",label:"结果状态",render:row=><VersionNotice value={row} target={{wid:row.wid,runId:row.sources[0]?.run_id}} />},
+            {id:"download",label:"操作",render:row=><div className="report-toolbar"><Button size="compact" loading={download.isPending && download.variables?.row.id===row.id} disabled={download.isPending} onClick={event=>{event.stopPropagation();download.mutate({row,format:"pdf"});}}>下载 PDF</Button><Button variant="ghost" size="compact" disabled={download.isPending} onClick={event=>{event.stopPropagation();download.mutate({row,format:"html"});}}>HTML 存档</Button></div>},
+          ]} />}
+    </ListPageLayout>
   </CatalogShell>;
 }

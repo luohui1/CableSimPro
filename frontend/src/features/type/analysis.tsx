@@ -6,7 +6,7 @@ import { inputContractQuery } from '@/api/input-contracts';
 import type { components } from '@/api/generated/schema';
 import { DataTable } from '@/components/data-table';
 import { SourceBadge } from '@/components/source-badge';
-import { StageHeader } from '@/components/stage-header';
+import { PageHeader } from '@/components/page-layout';
 import { StatusMark, type StatusKind } from '@/components/status-mark';
 import { InlineEmpty, ErrorState, LoadingState, StaleBanner } from '@/components/states';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -127,8 +127,7 @@ export function TypeAnalysis({ module, tab }: { module: 'electrical' | 'short-ci
   const bodyState = tab==='parameters' && (bodyError || contractError) ? 'error' : running || currentParameters && studies.isPending || parameterContractPending || !independentParameters && evidence.isPending ? 'loading' : bodyError ? 'error' : independentParameters ? 'success' : !saved ? 'empty' : current ? 'success' : 'historical';
   const displayedRows:(AnalysisRow&{members:AnalysisRow[]})[]=module==='short-circuit'?identicalCoreRows(rows,state.document?.cable_types[0]?.cores.map(core=>core.id)||[]):rows.map(row=>({...row,members:[row]}));
   return <div className="type-page" data-type-page={module + '-results'} data-type-state={bodyState}>
-    <StageHeader
-      className="type-stage-header"
+    <PageHeader
       step={module === 'electrical' ? '步骤 4 / 8 · 分析' : '步骤 5 / 8 · 分析'}
       title={name}
       description={module === 'electrical' ? '按固定方法契约计算导体交流电阻、电感、电容与充电电流，支持临时试算与保存运行。' : '校核导体与金属护层绝热/非绝热允许短路电流及持续时间曲线。'}

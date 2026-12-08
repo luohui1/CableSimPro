@@ -3,7 +3,7 @@ import { CommandAction } from './command-slot';
 import { api, ApiError, array, message, numeric, optionalRecord, record, responseData, text } from '@/api/client';
 import { DataTable } from '@/components/data-table';
 import { FilterPillGroup } from '@/components/filter-pill-group';
-import { StageHeader } from '@/components/stage-header';
+import { PageHeader } from '@/components/page-layout';
 import { InlineEmpty, ErrorState, LoadingState, StaleBanner } from '@/components/states';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -309,8 +309,7 @@ export function TypeStandardCheck() {
 
   return (
     <div className="type-page" data-type-page="standard-check-results" data-type-state={bodyState}>
-      <StageHeader
-        className="type-stage-header"
+      <PageHeader
         step="步骤 3 / 8 · 要求"
         title="标准核对"
         description={standards.length ? `按已声明标准（${standards.join('、')}）逐条比对本型号结构尺寸、实测记录与工程输入。` : '逐条比对本型号结构尺寸、实测记录与工程输入，判定来自已保存标准核对工件。'}

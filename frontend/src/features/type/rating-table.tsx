@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { message, numeric, optionalRecord, record, text } from '@/api/client';
 import type { components } from '@/api/generated/schema';
 import { EngineeringGrid } from '@/components/engineering-grid';
-import { StageHeader } from '@/components/stage-header';
+import { PageHeader } from '@/components/page-layout';
 import { UnitField } from '@/components/unit-field';
 import { EmptyState, ErrorState, LoadingState, StaleBanner } from '@/components/states';
 import { StatusMark, type StatusKind } from '@/components/status-mark';
@@ -133,8 +133,7 @@ export function TypeRatingTable({ tab }: { tab: string }) {
   const bodyState = running || !independentParameters && evidence.isPending || !state.readOnly && studies.isPending || saved && tab !== 'parameters' && results.isPending ? 'loading' : bodyError ? 'error' : independentParameters ? 'success' : !saved ? 'empty' : current ? 'success' : 'historical';
   if(unsupported)return <div className="type-page" data-type-page="rating-table-results" data-type-state="inapplicable"><EmptyState title="四芯载流量 · 方法未覆盖" description="四芯及 3+1 的中性线负荷与完整热路尚未接入。10 kV 及以下可在研究中按 GB 50217 校正有出处的同型号单根基准值；须核对温限、埋深、土壤及中性线负荷条件。没有适用基准时不输出电流。" action={<><Button disabled={state.dirty||state.busy||state.readOnly} onClick={()=>setStudyOpen(true)}>新建载流量研究</Button><Button variant="ghost" onClick={()=>navigate(typePath(state.workspace!.id,'structure','table',location.theme))}>继续完善护层与材料</Button></>} /><TypeStudyDialog open={studyOpen} onOpenChange={setStudyOpen} /></div>;
   return <div className="type-page" data-type-page="rating-table-results" data-type-state={bodyState}>
-    <StageHeader
-      className="type-stage-header"
+    <PageHeader
       step="步骤 6 / 8 · 分析"
       title="载流量表"
       description="维护典型敷设排列与环境工况矩阵，批量计算本型号各工况允许电流。"

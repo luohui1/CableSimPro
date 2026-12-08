@@ -30,7 +30,7 @@ import { StudyErrorState as ErrorState } from '@/components/study-error-state';
 import { StatusMark } from "./status-mark";
 import { PreflightDialog } from "./preflight-dialog";
 import { Toolbar } from "./toolbar";
-import { StageHeader } from "./stage-header";
+import { PageHeader } from "./page-layout";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card, CardContent } from "./ui/card";
@@ -467,7 +467,7 @@ export function StudyBatch({
     >
       {tab === "space" ? (
         <QueryState query={meta} empty={false}>
-          <StageHeader
+          <PageHeader
             step="步骤 1 / 2 · 参数空间"
             title="批量仿真参数空间"
             description="固定基准模块输入快照，设定变化轴范围与采样点数，经超算核时预检后提交批量计算。"
@@ -859,7 +859,7 @@ export function StudyBatch({
               search={current => ({ ...current, workspace: wid, run: "", dataset: "" })}>
               设置批量参数
             </Link> : undefined} /> : <>
-          <StageHeader
+          <PageHeader
             step="步骤 2 / 2 · 数据集结果"
             title="批量仿真数据集"
             description="核对各独立样本的采样参数、最热导体温度、允许电流与收敛状态；异常样本保留原始诊断。"

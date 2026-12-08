@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { message, numeric, optionalRecord, text } from '@/api/client';
 import { DataTable } from '@/components/data-table';
 import { SourceBadge } from '@/components/source-badge';
-import { StageHeader } from '@/components/stage-header';
+import { PageHeader } from '@/components/page-layout';
 import { StatusMark } from '@/components/status-mark';
 import { EmptyState, ErrorState, LoadingState, StaleBanner } from '@/components/states';
 import { Button } from '@/components/ui/button';
@@ -95,8 +95,7 @@ export function TypeComparison({ tab }: { tab: string }) {
   }
   const documents = variants.map(item => leafValues(item.document)), paths = [...new Set(documents.flatMap(item => Object.keys(item)))].filter(path => new Set(documents.map(item => item[path] ?? '—')).size > 1);
   return <div className="type-page" data-type-page="comparison-results" data-type-state={bodyState}>
-    <StageHeader
-      className="type-stage-header"
+    <PageHeader
       step="步骤 7 / 8 · 分析"
       title="方案对比"
       description="横向对比最多 4 个独立设计方案的外径、用料、参数差异与标准满足度，择优采纳为版本草稿。"

@@ -16,7 +16,7 @@ const server = await createServer({
 });
 after(() => server.close());
 
-const { StageHeader } = await server.ssrLoadModule("/src/components/stage-header.tsx");
+const { PageHeader, KpiStrip, visibleKpiItems } = await server.ssrLoadModule("/src/components/page-layout.tsx");
 const { UnitField } = await server.ssrLoadModule("/src/components/unit-field.tsx");
 const { FilterPillGroup } = await server.ssrLoadModule("/src/components/filter-pill-group.tsx");
 const { TraceDisclosure } = await server.ssrLoadModule("/src/components/trace-disclosure.tsx");
@@ -29,19 +29,67 @@ const { sweepSummarySourceLabel } = await server.ssrLoadModule("/src/lib/sweep-s
 const { ResourceSourceReference } = await server.ssrLoadModule("/src/features/resources/source-reference.tsx");
 const { focusRequestField } = await server.ssrLoadModule("/src/features/documents/request-fields.ts");
 
-test("StageHeader 统一呈现步骤标签、标题、职责说明与下一步出口", () => {
+test("PageHeader 单行呈现步骤标签、标题、Tooltip 说明图标、数量 Badge 与下一步出口（不渲染说明段落）", () => {
   const html = renderToStaticMarkup(
-    createElement(StageHeader, {
+    createElement(PageHeader, {
       step: "步骤 3 / 8 · 要求",
       title: "标准核对",
+      count: "17 项",
       description: "逐条比对当前设计尺寸、实测与工程输入。",
       nextStep: { label: "下一步：电气参数", onClick: () => {} },
     }),
   );
-  assert.match(html, /data-slot="stage-header"/);
+  assert.match(html, /data-slot="page-header"/);
+  assert.doesNotMatch(html, /data-slot="card"/);
   assert.match(html, /步骤 3 \/ 8 · 要求/);
   assert.match(html, /标准核对/);
+  assert.match(html, /17 项/);
+  assert.match(html, /data-slot="page-header-info"/);
+  assert.match(html, /aria-label="说明：逐条比对当前设计尺寸、实测与工程输入。"/);
+  assert.doesNotMatch(html, />逐条比对当前设计尺寸、实测与工程输入。</);
   assert.match(html, /下一步：电气参数/);
+
+  const noDescription = renderToStaticMarkup(
+    createElement(PageHeader, { title: "交付" }),
+  );
+  assert.doesNotMatch(noDescription, /data-slot="page-header-info"/);
+});
+
+test("KpiStrip 仅渲染真实有值卡片（最多 4 张），无值或全空时不渲染且无量纲 1 不显示伪单位", () => {
+  const emptyHtml = renderToStaticMarkup(
+    createElement(KpiStrip, {
+      items: [
+        { id: "a", label: "载流量", value: null, unit: "A" },
+        { id: "b", label: "温度", value: undefined, unit: "°C" },
+        { id: "c", label: "电阻", value: "" },
+        { id: "d", label: "占位", value: "—" },
+        { id: "e", label: "非法", value: Number.NaN },
+      ],
+    }),
+  );
+  assert.equal(emptyHtml, "");
+
+  const items = [
+    { id: "i1", label: "允许电流", value: "615.4", unit: "A", source: "保存运行" },
+    { id: "i2", label: "待补数据", value: 0, unit: "项", tone: "warning", onClick: () => {}, active: true },
+    { id: "i3", label: "损耗因数", value: "0.2070", unit: "1" },
+    { id: "i4", label: "空值跳过", value: null, unit: "K" },
+    { id: "i5", label: "最热导体", value: "90.0", unit: "°C" },
+    { id: "i6", label: "超出上限", value: "999", unit: "W/m" },
+  ];
+  assert.equal(visibleKpiItems(items).length, 4);
+
+  const html = renderToStaticMarkup(createElement(KpiStrip, { items }));
+  assert.match(html, /data-slot="kpi-strip"/);
+  assert.match(html, /data-count="4"/);
+  assert.match(html, /615\.4/);
+  assert.match(html, />A</);
+  assert.match(html, />0</);
+  assert.match(html, /aria-pressed="true"/);
+  assert.match(html, /0\.2070/);
+  assert.doesNotMatch(html, /kpi-card-unit">1</);
+  assert.doesNotMatch(html, /空值跳过/);
+  assert.doesNotMatch(html, /超出上限/);
 });
 
 test("UnitField 将物理单位内嵌到 InputGroupAddon，无量纲 1 不显示伪单位尾缀", () => {

@@ -23,6 +23,7 @@ export function CatalogShell({
   actions,
   tabs,
   property,
+  hideTopbar = false,
 }: {
   title: string;
   path?: string;
@@ -31,6 +32,7 @@ export function CatalogShell({
   actions?: ReactNode;
   tabs?: ReactNode;
   property?: ReactNode;
+  hideTopbar?: boolean;
 }) {
   const { theme, search, navigate } = usePageTheme();
   return (
@@ -39,6 +41,7 @@ export function CatalogShell({
       path={path}
       status={status}
       actions={actions}
+      hideTopbar={hideTopbar}
       theme={theme}
       onUnavailable={() => {}}
       onTheme={() =>

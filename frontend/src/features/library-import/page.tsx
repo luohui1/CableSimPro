@@ -5,7 +5,7 @@ import { message } from '@/api/client';
 import { CatalogShell } from '@/components/catalog-shell';
 import { DataTable } from '@/components/data-table';
 import { LoadingState, ErrorState } from '@/components/states';
-import { StageHeader } from '@/components/stage-header';
+import { PageHeader } from '@/components/page-layout';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
@@ -278,7 +278,7 @@ function ImportWizard({ onOpenSeries }: { onOpenSeries: (id: string) => void }) 
   }
 
   return <div className="library-import-wizard" aria-busy={!!busy}>
-    <StageHeader
+    <PageHeader
       step={receipt ? '已完成入库' : `步骤 ${step + 1} / ${STEPS.length}`}
       title={receipt ? `已保存 ${receipt.created} 个规格草稿` : STEPS[step]}
       description="依次完成文件上传、工作表定位、列映射、系列声明与逐行预览，全部数值保留原表位置与来源摘要。"

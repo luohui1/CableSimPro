@@ -13,7 +13,7 @@ import {
   text,
 } from "@/api/client";
 import { CatalogShell, usePageTheme } from "@/components/catalog-shell";
-import { StageHeader } from "@/components/stage-header";
+import { PageHeader } from "@/components/page-layout";
 import { TraceDisclosure } from "@/components/trace-disclosure";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -473,7 +473,7 @@ function DocumentWorkspace({ did }: { did: string }) {
       data-state={state}
       onKeyDown={reviewKey}
     >
-      <StageHeader
+      <PageHeader
         className="document-toolbar"
         step={
           proposal.data || showProposal

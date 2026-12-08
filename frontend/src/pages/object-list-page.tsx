@@ -9,12 +9,13 @@ import {
 } from "@/api/research";
 import { message, optionalRecord, text } from "@/api/client";
 import { AppShell } from "@/components/app-shell";
+import { ListPageLayout, PageHeader } from "@/components/page-layout";
 import { LazyCreateStudyDialog as CreateStudyDialog } from "@/components/lazy-create-study-dialog";
 import { DataTable, type Column } from "@/components/data-table";
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { StatusMark } from "@/components/status-mark";
 import {
@@ -124,56 +125,35 @@ export function ObjectListPage() {
       navigate({ to: "/types", search: { theme } });
     else setNotice(`${label}即将迁移`);
   }
+  const pageTitle = search.kind === "simulation" ? "电缆仿真研究" : search.kind === "ampacity" ? "载流量研究" : "工程与研究";
+  const headerStatus = (studies.isError || studies.isFetching) ? (
+    <StatusMark
+      kind={
+        studies.isError && studies.data
+          ? "historical"
+          : studies.isError
+            ? "error"
+            : "running"
+      }
+      label={
+        studies.isError && studies.data
+          ? "上次列表"
+          : studies.isError
+            ? "读取失败"
+            : "读取中"
+      }
+      detail={
+        studies.isError
+          ? message(studies.error)
+          : "对象来自正式宿主，按更新时间排列。"
+      }
+    />
+  ) : undefined;
   return (
     <>
       <AppShell
-        title={search.kind === "simulation" ? "电缆仿真研究" : search.kind === "ampacity" ? "载流量研究" : "工程与研究"}
-        status={
-          (studies.isError || studies.isFetching) && <StatusMark
-            kind={
-              studies.isError && studies.data
-                ? "historical"
-                : studies.isError
-                  ? "error"
-                  : studies.isFetching
-                    ? "running"
-                    : "current"
-            }
-            label={
-              studies.isError && studies.data
-                ? "上次列表"
-                : studies.isError
-                  ? "读取失败"
-                  : studies.isFetching
-                    ? "读取中"
-                    : ""
-            }
-            detail={
-              studies.isError
-                ? message(studies.error)
-                : "对象来自正式宿主，按更新时间排列。"
-            }
-          />
-        }
-        actions={
-          <>
-            <Button
-              size="compact"
-              onClick={() => {
-                studies.refetch();
-              }}
-            >
-              刷新
-            </Button>
-            <Button
-              variant="primary"
-              size="compact"
-              onClick={() => setCreate(true)}
-            >
-              新建研究
-            </Button>
-          </>
-        }
+        title={pageTitle}
+        hideTopbar
         activeNavigation="研究"
         onGlobalNavigate={global}
         onUnavailable={setNotice}
@@ -186,11 +166,32 @@ export function ObjectListPage() {
           })
         }
       >
-        {studies.isError && studies.data && (
-          <StaleBanner description="连接中断，保留上次读取的列表。" />
-        )}
-        <section className="object-section">
-          {(
+        <ListPageLayout
+          header={
+            <PageHeader
+              topbar
+              headingAs="h1"
+              title={pageTitle}
+              description="全部研究来自正式宿主，按所属工程分组并依状态与更新时间排序。"
+              count={!studies.isPending ? `${tableGroups.length} 个工程 · ${rows.length} 项研究` : undefined}
+              status={headerStatus}
+              actions={
+                <Button
+                  variant="primary"
+                  size="compact"
+                  onClick={() => setCreate(true)}
+                >
+                  新建研究
+                </Button>
+              }
+            />
+          }
+          banner={
+            studies.isError && studies.data ? (
+              <StaleBanner description="连接中断，保留上次读取的列表。" />
+            ) : undefined
+          }
+          toolbar={
             <Toolbar label="研究检索">
               <Field className="search-field">
                 <FieldLabel>检索</FieldLabel>
@@ -204,9 +205,21 @@ export function ObjectListPage() {
                   />
                 </InputGroup>
               </Field>
-              <FieldDescription>{tableGroups.length} 个工程 · {rows.length} 项研究</FieldDescription>
+              <div className="spacer" />
+              <Button
+                variant="outline"
+                size="compact"
+                loading={studies.isFetching && !studies.isPending}
+                onClick={() => {
+                  void studies.refetch();
+                }}
+              >
+                <Icon name="action/refresh" />
+                刷新
+              </Button>
             </Toolbar>
-          )}
+          }
+        >
           {studies.isPending ? (
             <LoadingState title="正在读取研究" />
           ) : studies.isError && !studies.data ? (
@@ -233,7 +246,7 @@ export function ObjectListPage() {
               }
             />
           )}
-        </section>
+        </ListPageLayout>
       </AppShell>
       <CreateStudyDialog open={create} onOpenChange={setCreate} theme={theme} />
       <Dialog

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, array, message, numeric, optionalRecord, record, responseData, text } from '@/api/client';
 import type { components } from '@/api/generated/schema';
 import { DataTable } from '@/components/data-table';
-import { StageHeader } from '@/components/stage-header';
+import { PageHeader } from '@/components/page-layout';
 import { InlineEmpty, ErrorState, LoadingState, StaleBanner } from '@/components/states';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -74,8 +74,7 @@ export function TypeRequirements({ tab }: { tab: string }) {
   const loadingTitle = approve.isPending ? '正在保存批准记录' : running ? '正在查询依据并更新要求目录' : evidence.isPending ? '读取保存运行 · 1/2' : '读取要求目录 · 2/2';
   const definition = () => standardDefinition(state.workspace!.id, state.document!.name, state.document!.cable_types[0].id, current ? runId : undefined);
   return <div className="type-page" data-type-page="requirements-results" data-type-state={bodyState}>
-    <StageHeader
-      className="type-stage-header"
+    <PageHeader
       step="步骤 2 / 8 · 要求"
       title="要求与标准"
       description="声明执行标准固定版本，核对产品条款出处并由人工逐条批准适用要求。"

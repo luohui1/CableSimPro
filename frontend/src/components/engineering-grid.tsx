@@ -99,6 +99,7 @@ export type EngineeringColumn<T> = {
   minWidth?: number;
   maxWidth?: number;
   flex?: number;
+  pinned?: 'left' | 'right';
   sortValue?: (row: T) => number | string | null | undefined;
   filterValue?: (row: T) => string | number | null | undefined;
   render: (row: T) => ReactNode;
@@ -188,7 +189,8 @@ export function EngineeringGrid<T extends { id: string }>({
         width: column.width,
         minWidth: column.minWidth ?? (column.width ? Math.min(column.width, 64) : 84),
         maxWidth: column.maxWidth,
-        flex: column.width !== undefined && column.flex === undefined ? undefined : (column.flex ?? 1),
+        pinned: column.pinned,
+        flex: column.pinned || (column.width !== undefined && column.flex === undefined) ? undefined : (column.flex ?? 1),
         valueGetter: (params) => {
           if (!params.data) return null;
           if (column.sortValue) return column.sortValue(params.data);

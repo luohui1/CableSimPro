@@ -133,7 +133,6 @@
 .type-result-summary{display:flex;align-items:center;gap:var(--space-6);padding:var(--space-4);border-bottom:1px solid var(--line);flex-wrap:wrap}
 .type-result-summary strong{font-size:var(--text-subheading)}
 .type-result-summary .unit{margin-left:var(--space-2)}
-.type-stage-header{margin:var(--space-3) var(--space-4) var(--space-2)}
 .type-notice-alert{margin:var(--space-2) var(--space-4)}
 .type-standard-check-card{margin:var(--space-2) var(--space-4) var(--space-4);min-width:0}
 .type-standard-check-content{display:flex;flex-direction:column;gap:var(--space-4)}

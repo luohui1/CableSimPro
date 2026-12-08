@@ -5,6 +5,7 @@ import { assetCatalog, assetDetail } from "@/api/catalogs";
 import { message, numeric, optionalRecord, text } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { CatalogShell } from "@/components/catalog-shell";
+import { ListPageLayout, PageHeader } from "@/components/page-layout";
 import { DataTable } from "@/components/data-table";
 import { PropertyPanel, type PropertyGroup } from "@/components/property-panel";
 import { RelationPanel } from "@/components/relation-panel";
@@ -315,12 +316,17 @@ export function AssetsPage() {
   // 筛选后选中的那条不在结果里：面板不再显示它（地址里的 item 保留，清空筛选后恢复）
   const showing = selected && (!filtered || pending || rows.some((row) => row.id === selected)) ? selected : "";
   const selectedCoverage = groupId === 'materials' && detail.data?.kind === 'material' ? assetCoverage(optionalRecord(detail.data.release)) : undefined;
+  const headerDescription = browsingBasis
+    ? "只读标准依据浏览，按固定版本引用。"
+    : groupId === "materials"
+      ? "管理固定材料资源版本；可经工具栏从已保存输入捕获部件与研究模板，物性覆盖口径见页底说明。"
+      : groupId === "templates"
+        ? "管理普通组织模板版本；如需直接应用已保存输入，请经工具栏进入“部件与研究模板”。"
+        : "管理固定资源版本；发布后不会自动替换既有引用，历史运行与交付保留原版本。";
   return (
     <CatalogShell
       title={group.title}
-      status={<FieldDescription>{browsingBasis ? '只读依据 · 按版本引用' : `${total} 项 · 固定资源版本`}</FieldDescription>}
-      actions={browsingBasis ? undefined : <><Button variant={modalOpen || selectedCount || unresolved ? 'outline' : 'primary'} size="compact" disabled={unresolved} onClick={() => openEditor()}>新建资源</Button><Button size="compact" disabled={unresolved} onClick={openImport}>导入资源草稿</Button></>}
-      tabs={groupId === 'standards' ? <Tabs value={activeStandardsTab} onValueChange={changeStandardsTab}><TabsList aria-label="标准与规则视图"><TabsTrigger value="basis">依据浏览</TabsTrigger><TabsTrigger value="resources">资源版本</TabsTrigger></TabsList></Tabs> : undefined}
+      hideTopbar
       property={
         showing && !browsingBasis ? (
           <PropertyPanel
@@ -346,55 +352,121 @@ export function AssetsPage() {
         ) : undefined
       }
     >
-      {(groupId === 'materials' || groupId === 'templates') && <div className="resource-batch-toolbar" aria-label="保存输入资源应用">
-        <span>从已保存输入捕获部件与研究模板；进入“部件与研究模板”后核对并应用固定版本。</span>
-        <Button asChild variant="outline" size="compact"><Link to="/resources/cables/structure-import" search={(previous) => ({ theme: previous.theme === 'dark' ? 'dark' : 'light' })}>从保存输入建立与应用资源</Link></Button>
-      </div>}
-      {groupId === 'templates' && <Disclosure className="resource-scope" title="模板作用域 · 适用对象与修改影响"><p>本页可建立、编辑、核对和发布普通组织模板版本。这些定义不含从保存输入捕获的应用内容，不能直接应用到工程布置或研究参数。</p><p>需应用已保存输入时，使用上方入口进入“部件与研究模板”，从真实保存输入捕获、核对和发布固定版本后再应用。研究内置布置模板仍是独立的局部入口；资源发布不会自动替换既有引用，已有运行与历史交付保留原版本。</p></Disclosure>}
-      {groupId === 'materials' && <Disclosure className="resource-scope" title="物性覆盖口径 · 已登记项"><p>比例统计本资源登记的数值物性与明确缺项，按物性名称去重；参考摘录不等于计算参数。未登记项不纳入分母，不代表满足所有计算方法。适用条件和来源在详情中核对。</p></Disclosure>}
-      {browsingBasis ? <StandardsBrowser /> : (
-        <>
-          {(editReceipt || deriveReceipt || operationReceipt) && <div className="resource-batch-toolbar" role="status"><span>保留了尚待确认的资源操作，请先恢复原记录。</span>
-            {editReceipt && <Button variant={modalOpen ? 'outline' : 'primary'} onClick={() => openEditor()}>恢复未确认保存</Button>}
-            {deriveReceipt && <Button variant={modalOpen || !!editReceipt ? 'outline' : 'primary'} onClick={() => openDerivation(deriveReceipt.asset)}>恢复未确认派生</Button>}
-            {operationReceipt && <Button variant={modalOpen || !!editReceipt || !!deriveReceipt ? 'outline' : 'primary'} onClick={() => openOperation(operationReceipt.action, operationReceipt.items)}>恢复资源操作</Button>}
-          </div>}
-          {savedElsewhere && <div className="resource-batch-toolbar" role="status"><span>{kinds[savedElsewhere.kind]}“{savedElsewhere.name}” · {savedElsewhere.version} 已保存，当前资源类别与选择保持不变。</span>
-            <Button onClick={() => openResource(savedElsewhere.id, resourceGroup(savedElsewhere.kind))}>打开该资源</Button>
-            <Button variant="ghost" onClick={() => setSavedElsewhere(null)}>关闭保存提示</Button>
-          </div>}
-          <Toolbar label="资源筛选">
-            <Field className="search-field">
-              <FieldLabel htmlFor="resource-search">检索</FieldLabel>
-              <InputGroup>
-                <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
-                <InputGroupInput id="resource-search" value={q} onChange={(event) => changeFilter(() => setQ(event.target.value))} placeholder="资源名称或标识" maxLength={128} />
-              </InputGroup>
-            </Field>
-            {group.kinds.length > 1 && (
+      <ListPageLayout
+        header={
+          <PageHeader
+            topbar
+            headingAs="h1"
+            title={group.title}
+            description={headerDescription}
+            count={browsingBasis ? "只读依据" : `${total} 项`}
+            actions={
+              browsingBasis ? undefined : (
+                <Button
+                  variant={modalOpen || selectedCount || unresolved ? "outline" : "primary"}
+                  size="compact"
+                  disabled={unresolved}
+                  onClick={() => openEditor()}
+                >
+                  新建资源
+                </Button>
+              )
+            }
+          />
+        }
+        tabs={
+          groupId === "standards" ? (
+            <Tabs value={activeStandardsTab} onValueChange={changeStandardsTab}>
+              <TabsList aria-label="标准与规则视图">
+                <TabsTrigger value="basis">依据浏览</TabsTrigger>
+                <TabsTrigger value="resources">资源版本</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          ) : undefined
+        }
+        banner={
+          !browsingBasis ? (
+            <>
+              {(editReceipt || deriveReceipt || operationReceipt) && (
+                <div className="resource-batch-toolbar" role="status">
+                  <span>保留了尚待确认的资源操作，请先恢复原记录。</span>
+                  {editReceipt && <Button variant={modalOpen ? 'outline' : 'primary'} onClick={() => openEditor()}>恢复未确认保存</Button>}
+                  {deriveReceipt && <Button variant={modalOpen || !!editReceipt ? 'outline' : 'primary'} onClick={() => openDerivation(deriveReceipt.asset)}>恢复未确认派生</Button>}
+                  {operationReceipt && <Button variant={modalOpen || !!editReceipt || !!deriveReceipt ? 'outline' : 'primary'} onClick={() => openOperation(operationReceipt.action, operationReceipt.items)}>恢复资源操作</Button>}
+                </div>
+              )}
+              {savedElsewhere && (
+                <div className="resource-batch-toolbar" role="status">
+                  <span>{kinds[savedElsewhere.kind]}“{savedElsewhere.name}” · {savedElsewhere.version} 已保存，当前资源类别与选择保持不变。</span>
+                  <Button onClick={() => openResource(savedElsewhere.id, resourceGroup(savedElsewhere.kind))}>打开该资源</Button>
+                  <Button variant="ghost" onClick={() => setSavedElsewhere(null)}>关闭保存提示</Button>
+                </div>
+              )}
+            </>
+          ) : undefined
+        }
+        toolbar={
+          !browsingBasis ? (
+            <Toolbar label="资源筛选">
+              <Field className="search-field">
+                <FieldLabel htmlFor="resource-search">检索</FieldLabel>
+                <InputGroup>
+                  <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
+                  <InputGroupInput id="resource-search" value={q} onChange={(event) => changeFilter(() => setQ(event.target.value))} placeholder="资源名称或标识" maxLength={128} />
+                </InputGroup>
+              </Field>
+              {group.kinds.length > 1 && (
+                <Select
+                  label="类别"
+                  value={kind}
+                  onChange={value => changeFilter(() => setKind(value))}
+                  options={[{ value: "all", label: "全部", group: "筛选范围" }, ...group.kinds.map((value) => ({ value, label: kinds[value], group: "资源类别" }))]}
+                />
+              )}
               <Select
-                label="类别"
-                value={kind}
-                onChange={value => changeFilter(() => setKind(value))}
-                options={[{ value: "all", label: "全部", group: "筛选范围" }, ...group.kinds.map((value) => ({ value, label: kinds[value], group: "资源类别" }))]}
+                label="状态"
+                value={status}
+                onChange={value => changeFilter(() => setStatus(value))}
+                options={[{ value: "all", label: "全部", group: "筛选范围" }, ...Object.entries(statuses).map(([value, label]) => ({ value, label, group: "发布状态" }))]}
               />
-            )}
-            <Select
-              label="状态"
-              value={status}
-              onChange={value => changeFilter(() => setStatus(value))}
-              options={[{ value: "all", label: "全部", group: "筛选范围" }, ...Object.entries(statuses).map(([value, label]) => ({ value, label, group: "发布状态" }))]}
-            />
-            {filtered && <Button size="compact" onClick={clearFilters}>清除筛选</Button>}
-          </Toolbar>
-          {(!!rows.length || selectedCount > 0) && <div className="resource-batch-toolbar"><label><Checkbox aria-label="选择本页资源" disabled={!rows.length} title={!rows.length ? '当前筛选没有资源，可清除筛选后选择' : undefined} checked={rows.length && rows.every(row => !!chosen[row.id]) ? true : rows.some(row => !!chosen[row.id]) ? 'indeterminate' : false}
-            onCheckedChange={value => setChosen(previous => { const next = { ...previous }; for (const row of rows) { if (value === true && Object.keys(next).length < 50) next[row.id] = text(row.name); else if (value !== true) delete next[row.id]; } return next; })} /> 选择本页</label>
-            <span>已选 {selectedCount} 项{selectedCount > rows.filter(row => chosen[row.id]).length ? `（含本页以外 ${selectedCount - rows.filter(row => chosen[row.id]).length} 项）` : ''}</span>
-            {selectedCount > 0 && <><Select label="批量操作" value={batchAction} onChange={value => setBatchAction(value as ResourceOperation)} options={[{ value: 'export', label: '导出固定版本定义', group: '导出' }, ...Object.entries(assetActions).map(([value, label]) => ({ value, label, group: '生命周期操作' }))]} />
-              <Button variant={modalOpen || unresolved ? 'outline' : 'primary'} disabled={unresolved} onClick={() => openOperation(batchAction, Object.entries(chosen).map(([id, name]) => ({ id, name })))}>预检批量操作</Button>
-              <Button onClick={() => setChosen({})}>清除所选</Button></>}
-            {selectedCount >= 50 && <span>每批最多 50 项；完成后可继续选择下一批。</span>}
-          </div>}
+              {filtered && <Button size="compact" onClick={clearFilters}>清除筛选</Button>}
+              <div className="spacer" />
+              {(groupId === 'materials' || groupId === 'templates') && (
+                <Button asChild variant="outline" size="compact">
+                  <Link to="/resources/cables/structure-import" search={(previous) => ({ theme: previous.theme === 'dark' ? 'dark' : 'light' })}>从保存输入建立与应用资源</Link>
+                </Button>
+              )}
+              <Button variant="outline" size="compact" disabled={unresolved} onClick={openImport}>导入资源草稿</Button>
+              <Button variant="outline" size="compact" onClick={() => pages.forEach((page) => void page.refetch())}>
+                <Icon name="action/refresh" />
+                刷新
+              </Button>
+            </Toolbar>
+          ) : undefined
+        }
+        secondaryToolbar={
+          !browsingBasis && (!!rows.length || selectedCount > 0) ? (
+            <div className="resource-batch-toolbar">
+              <label><Checkbox aria-label="选择本页资源" disabled={!rows.length} title={!rows.length ? '当前筛选没有资源，可清除筛选后选择' : undefined} checked={rows.length && rows.every(row => !!chosen[row.id]) ? true : rows.some(row => !!chosen[row.id]) ? 'indeterminate' : false}
+                onCheckedChange={value => setChosen(previous => { const next = { ...previous }; for (const row of rows) { if (value === true && Object.keys(next).length < 50) next[row.id] = text(row.name); else if (value !== true) delete next[row.id]; } return next; })} /> 选择本页</label>
+              <span>已选 {selectedCount} 项{selectedCount > rows.filter(row => chosen[row.id]).length ? `（含本页以外 ${selectedCount - rows.filter(row => chosen[row.id]).length} 项）` : ''}</span>
+              {selectedCount > 0 && <><Select label="批量操作" value={batchAction} onChange={value => setBatchAction(value as ResourceOperation)} options={[{ value: 'export', label: '导出固定版本定义', group: '导出' }, ...Object.entries(assetActions).map(([value, label]) => ({ value, label, group: '生命周期操作' }))]} />
+                <Button variant={modalOpen || unresolved ? 'outline' : 'primary'} disabled={unresolved} onClick={() => openOperation(batchAction, Object.entries(chosen).map(([id, name]) => ({ id, name })))}>预检批量操作</Button>
+                <Button onClick={() => setChosen({})}>清除所选</Button></>}
+              {selectedCount >= 50 && <span>每批最多 50 项；完成后可继续选择下一批。</span>}
+            </div>
+          ) : undefined
+        }
+        footer={
+          (groupId === 'templates' || groupId === 'materials') ? (
+            <>
+              {groupId === 'templates' && <Disclosure className="resource-scope" title="模板作用域 · 适用对象与修改影响"><p>本页可建立、编辑、核对和发布普通组织模板版本。这些定义不含从保存输入捕获的应用内容，不能直接应用到工程布置或研究参数。</p><p>需应用已保存输入时，使用上方入口进入“部件与研究模板”，从真实保存输入捕获、核对和发布固定版本后再应用。研究内置布置模板仍是独立的局部入口；资源发布不会自动替换既有引用，已有运行与历史交付保留原版本。</p></Disclosure>}
+              {groupId === 'materials' && <Disclosure className="resource-scope" title="物性覆盖口径 · 已登记项"><p>比例统计本资源登记的数值物性与明确缺项，按物性名称去重；参考摘录不等于计算参数。未登记项不纳入分母，不代表满足所有计算方法。适用条件和来源在详情中核对。</p></Disclosure>}
+            </>
+          ) : undefined
+        }
+      >
+        {browsingBasis ? <StandardsBrowser /> : (
           <div
             data-page="library"
             data-state={pending ? "loading" : failure ? "error" : !rows.length ? "empty" : rows.every((row) => row.status === "deprecated") ? "historical" : "success"}
@@ -501,8 +573,8 @@ export function AssetsPage() {
             {(offset > 0 || hasNext) && <nav className="resource-pagination" aria-label="资源分页"><Button disabled={pending || offset === 0} title={offset === 0 ? '已在第一页' : undefined} onClick={() => setOffset(value => Math.max(0, value - PAGE))}>上一页资源</Button>
               <span>第 {Math.floor(offset / PAGE) + 1} 页 · 每个类别最多 {PAGE} 项 · 共 {total} 项</span><Button disabled={pending || !hasNext} title={!hasNext ? '已到最后一页' : undefined} onClick={() => setOffset(value => value + PAGE)}>下一页资源</Button></nav>}
           </div>
-        </>
-      )}
+        )}
+      </ListPageLayout>
       {editor && editor.group === groupId && <AssetEditor key={editor.key} open={editor.open} kinds={[...group.kinds]} asset={editor.asset} resume={editor.resume} onClose={() => closeDialog('editor', editor)} onSaved={asset => saved('editor', editor, asset)} />}
       {operation && operation.group === groupId && <ResourceOperationsDialog key={operation.key} open={operation.open} operation={operation.action} ids={operation.ids} resume={operation.resume} onClose={() => closeDialog('operation', operation)} onChanged={() => { if (currentDialog('operation', operation)) refresh(); }} onInspect={id => {
         if (!currentDialog('operation', operation)) return;

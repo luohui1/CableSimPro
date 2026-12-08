@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, array, message, numeric, optionalRecord, text } from '@/api/client';
 import { DataTable } from '@/components/data-table';
-import { StageHeader } from '@/components/stage-header';
+import { PageHeader } from '@/components/page-layout';
 import { StatusMark } from '@/components/status-mark';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -101,8 +101,7 @@ export function TypeSpecification({ tab }: { tab: string }) {
   const blockedTarget = destinations[blockedChannel];
   const inCommand=useTypeCommand({id:'specification-generate',label:status==='published'?'导出 PDF':'生成规格书',role:'primary',loading:busy,disabledReason:!spec?'规格书尚未读取':reason||(state.readOnly&&status!=='published'?'此版本不可生成':undefined),onSelect:()=>void generate()});
   return <div className="type-page" data-type-page="specification-results" data-type-state={bodyState}>
-    <StageHeader
-      className="type-stage-header"
+    <PageHeader
       step="步骤 8 / 8 · 交付"
       title="规格书与发布评审"
       description="汇总当前固定结果生成客户版/内部审核版规格书，处理发布阻塞并执行人工评审与发布。"

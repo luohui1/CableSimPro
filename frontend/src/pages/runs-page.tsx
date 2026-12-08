@@ -3,14 +3,16 @@ import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import type { ObjectCard } from "@/api/object-index";
 import { message, text } from "@/api/client";
 import { CatalogShell } from "@/components/catalog-shell";
+import { ListPageLayout, PageHeader } from "@/components/page-layout";
 import { EngineeringGrid } from "@/components/engineering-grid";
 import { ObjectChip, ObjectLink, statusMark } from "@/components/object-link";
 import { StatusMark } from "@/components/status-mark";
 import { ErrorState, InlineEmpty, LoadingState } from "@/components/states";
 import { Toolbar } from "@/components/toolbar";
 import { Icon } from "@/components/icon";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { HpcJobList } from "@/features/field/hpc-job-list";
 import { formatDateTime } from '@/lib/format';
@@ -84,42 +86,62 @@ export function RunsPage() {
     return studies.isError || query?.isError ? '摘要读取失败' : studies.data && !studies.data.some(study => study.id === row.parent?.id) ? '所属研究未找到' : '摘要读取中';
   };
   return (
-    <CatalogShell title="运行与作业" status={<FieldDescription>{total === undefined ? "读取中" : `${total} 次运行`} · 单次运行在所属研究或型号里查看</FieldDescription>}>
-      <section className="object-section run-record-list" aria-label="运行">
-        <header><h2>运行</h2></header>
-        {!!rows.length && readingSummaries && <span className="muted" role="status">正在读取方法与结论</span>}
-        {(total || query) ? <Toolbar label="运行筛选">
-          <Field className="search-field">
-            <FieldLabel>检索</FieldLabel>
-            <InputGroup>
-              <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
-              <InputGroupInput aria-label="检索" value={q} onChange={(event) => setQ(event.target.value)} placeholder="研究、型号或方法" />
-            </InputGroup>
-          </Field>
-        </Toolbar> : null}
-        {runs.isPending ? <LoadingState title="正在读取运行" />
-          : runs.error && !rows.length ? <ErrorState description={message(runs.error)} action={<Button onClick={() => void runs.refetch()}>重新读取</Button>} />
-          : !rows.length ? <InlineEmpty title={query ? "没有匹配的运行" : "还没有运行。在研究或型号里预检并运行后会出现在这里。"} />
-          : <>
-            <EngineeringGrid<ObjectCard & { id: string }> label="运行" rowLabel={(row) => saved.get(row.id)?.name || (row.parent?.kind === 'study' ? '保存运行' : row.name)} rows={rows}
-              columns={[
-                { id: "name", label: "运行", flex: 1.3, minWidth: 160, sortValue: (row) => saved.get(row.id)?.name || (row.parent?.kind === 'study' ? '保存运行' : row.name), render: (row) => {
-                  const name = saved.get(row.id)?.name || (row.parent?.kind === 'study' ? '保存运行' : row.name);
-                  const [number, ...task] = name.split(' · ');
-                  return <ObjectLink card={row}><span className="run-name-part">{number}</span>{task.length > 0 && <> · <span className="run-name-part">{task.join(' · ')}</span></>}</ObjectLink>;
-                } },
-                { id: "parent", label: "所属", flex: 1.4, minWidth: 170, sortValue: (row) => owner(row)?.name || '', render: (row) => owner(row) ? <ObjectChip card={{ ...owner(row)!, status: { code: "", label: "" } }} status={false} /> : "—" },
-                { id: "state", label: "状态", width: 120, minWidth: 100, sortValue: (row) => statusLabel(row.status.code, row.status.label), render: (row) => <StatusMark kind={statusMark(row.status.code)} label={statusLabel(row.status.code, row.status.label)} detail={row.status.reason || undefined} /> },
-                { id: 'method', label: '方法', flex: 1.2, minWidth: 140, sortValue: row => saved.get(row.id)?.method || '', render: row => saved.get(row.id)?.method || '—' },
-                { id: 'conclusion', label: '结论摘要', flex: 1.8, minWidth: 200, sortValue: row => saved.get(row.id)?.conclusion || '', render: row => saved.get(row.id)?.conclusion ? <span title={saved.get(row.id)?.conclusion}>{saved.get(row.id)?.conclusion}</span> : saved.has(row.id) || row.parent?.kind !== 'study' ? <ObjectLink card={row}>查看结果</ObjectLink> : <span>{pendingSummary(row) === '摘要读取中' ? '—' : pendingSummary(row)}</span> },
-                { id: "updated", label: "时间", width: 176, minWidth: 176, numeric: true, filterType: "text", sortValue: (row) => short(row.updated), filterValue: (row) => short(row.updated), render: (row) => <span title={short(row.updated)}>{short(row.updated)}</span> },
-              ]} />
-            {(studies.isError || types.isError || summaries.some(query => query.isError)) && <Button size="compact" onClick={() => { void studies.refetch(); if (types.isError) void types.refetch(); for (const query of summaries) if (query.isError) void query.refetch(); }}>重新读取摘要</Button>}
-            {runs.error ? <ErrorState description={message(runs.error)} action={<Button onClick={() => void runs.fetchNextPage()}>重新读取</Button>} />
-              : runs.hasNextPage ? <div className="list-more"><Button size="compact" disabled={runs.isFetchingNextPage} onClick={() => void runs.fetchNextPage()}>{runs.isFetchingNextPage ? "读取中" : `加载更多（已显示 ${rows.length} / ${total}）`}</Button></div> : null}
-          </>}
-      </section>
-      <HpcJobList />
+    <CatalogShell title="运行与作业" hideTopbar>
+      <ListPageLayout
+        header={
+          <PageHeader
+            topbar
+            headingAs="h1"
+            title="运行与作业"
+            description="单次运行在所属研究或型号里查看；此处提供跨对象筛选视图与超算作业状态。"
+            count={total === undefined ? "读取中" : `${total} 次运行`}
+            status={!!rows.length && readingSummaries ? <Badge variant="secondary" role="status">正在读取方法与结论</Badge> : undefined}
+          />
+        }
+        toolbar={
+          <Toolbar label="运行筛选">
+            {(total || query) ? (
+              <Field className="search-field">
+                <FieldLabel>检索</FieldLabel>
+                <InputGroup>
+                  <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
+                  <InputGroupInput aria-label="检索" value={q} onChange={(event) => setQ(event.target.value)} placeholder="研究、型号或方法" />
+                </InputGroup>
+              </Field>
+            ) : null}
+            <div className="spacer" />
+            <Button variant="outline" size="compact" loading={runs.isFetching && !runs.isPending} onClick={() => void runs.refetch()}>
+              <Icon name="action/refresh" />
+              刷新
+            </Button>
+          </Toolbar>
+        }
+        footer={<HpcJobList />}
+      >
+        <section className="run-record-list" aria-label="运行">
+          {runs.isPending ? <LoadingState title="正在读取运行" />
+            : runs.error && !rows.length ? <ErrorState description={message(runs.error)} action={<Button onClick={() => void runs.refetch()}>重新读取</Button>} />
+            : !rows.length ? <InlineEmpty title={query ? "没有匹配的运行" : "还没有运行。在研究或型号里预检并运行后会出现在这里。"} />
+            : <>
+              <EngineeringGrid<ObjectCard & { id: string }> label="运行" rowLabel={(row) => saved.get(row.id)?.name || (row.parent?.kind === 'study' ? '保存运行' : row.name)} rows={rows}
+                columns={[
+                  { id: "name", label: "运行", pinned: "left", width: 210, minWidth: 160, sortValue: (row) => saved.get(row.id)?.name || (row.parent?.kind === 'study' ? '保存运行' : row.name), render: (row) => {
+                    const name = saved.get(row.id)?.name || (row.parent?.kind === 'study' ? '保存运行' : row.name);
+                    const [number, ...task] = name.split(' · ');
+                    return <ObjectLink card={row}><span className="run-name-part">{number}</span>{task.length > 0 && <> · <span className="run-name-part">{task.join(' · ')}</span></>}</ObjectLink>;
+                  } },
+                  { id: "parent", label: "所属", flex: 1.4, minWidth: 170, sortValue: (row) => owner(row)?.name || '', render: (row) => owner(row) ? <ObjectChip card={{ ...owner(row)!, status: { code: "", label: "" } }} status={false} /> : "—" },
+                  { id: "state", label: "状态", width: 120, minWidth: 100, sortValue: (row) => statusLabel(row.status.code, row.status.label), render: (row) => <StatusMark kind={statusMark(row.status.code)} label={statusLabel(row.status.code, row.status.label)} detail={row.status.reason || undefined} /> },
+                  { id: 'method', label: '方法', flex: 1.2, minWidth: 140, sortValue: row => saved.get(row.id)?.method || '', render: row => saved.get(row.id)?.method || '—' },
+                  { id: 'conclusion', label: '结论摘要', flex: 1.8, minWidth: 200, sortValue: row => saved.get(row.id)?.conclusion || '', render: row => saved.get(row.id)?.conclusion ? <span title={saved.get(row.id)?.conclusion}>{saved.get(row.id)?.conclusion}</span> : saved.has(row.id) || row.parent?.kind !== 'study' ? <ObjectLink card={row}>查看结果</ObjectLink> : <span>{pendingSummary(row) === '摘要读取中' ? '—' : pendingSummary(row)}</span> },
+                  { id: "updated", label: "时间", width: 176, minWidth: 176, numeric: true, filterType: "text", sortValue: (row) => short(row.updated), filterValue: (row) => short(row.updated), render: (row) => <span title={short(row.updated)}>{short(row.updated)}</span> },
+                ]} />
+              {(studies.isError || types.isError || summaries.some(query => query.isError)) && <Button size="compact" onClick={() => { void studies.refetch(); if (types.isError) void types.refetch(); for (const query of summaries) if (query.isError) void query.refetch(); }}>重新读取摘要</Button>}
+              {runs.error ? <ErrorState description={message(runs.error)} action={<Button onClick={() => void runs.fetchNextPage()}>重新读取</Button>} />
+                : runs.hasNextPage ? <div className="list-more"><Button size="compact" disabled={runs.isFetchingNextPage} onClick={() => void runs.fetchNextPage()}>{runs.isFetchingNextPage ? "读取中" : `加载更多（已显示 ${rows.length} / ${total}）`}</Button></div> : null}
+            </>}
+        </section>
+      </ListPageLayout>
     </CatalogShell>
   );
 }
