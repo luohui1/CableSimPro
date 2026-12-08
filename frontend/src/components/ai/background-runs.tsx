@@ -2,6 +2,7 @@ import { CheckCircleIcon as CheckCircle2Icon, InfoIcon as CircleAlertIcon, Clock
 import * as React from 'react'
 
 import { Button } from '@/components/ui/button'
+import { Progress } from '@/components/ui/progress'
 import { cn } from '@/lib/cn'
 
 interface BackgroundRun {
@@ -79,13 +80,14 @@ function BackgroundRuns({ className, items, onCancel, onOpen, ...props }: Backgr
                 <span className="flex h-6 shrink-0 items-center">
                   <RunStatus status={item.status} />
                 </span>
-                <button
+                <Button
                   className={cn(
-                    'min-w-0 flex-1 rounded-ui-input text-left outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    'h-auto min-w-0 flex-1 flex-col items-stretch justify-start rounded-ui-input p-0 text-left font-normal hover:bg-transparent focus-visible:ring-2 focus-visible:ring-ring',
                     cancellable && 'pointer-coarse:pr-8',
                   )}
                   onClick={() => onOpen?.(item.id)}
                   type="button"
+                  variant="ghost"
                 >
                   <span className="flex items-baseline gap-3">
                     <span
@@ -114,7 +116,7 @@ function BackgroundRuns({ className, items, onCancel, onOpen, ...props }: Backgr
                       {item.detail}
                     </span>
                   )}
-                </button>
+                </Button>
                 <span className="absolute top-2.5 right-2.5 flex h-6 items-center">
                   {cancellable &&
                     (confirming ? (
@@ -143,7 +145,7 @@ function BackgroundRuns({ className, items, onCancel, onOpen, ...props }: Backgr
                 </span>
               </div>
               {item.status === 'running' && item.progress !== undefined && (
-                <progress className="native-progress" aria-label="运行进度" value={item.progress} max={100} />
+                <Progress className="mt-2" aria-label="运行进度" value={item.progress} />
               )}
             </li>
           )

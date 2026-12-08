@@ -50,7 +50,7 @@ export function ThreadColumn({ className, ...props }: ComponentProps<'div'>) {
 export function UserMessage({ children, attachments, className }: { children: ReactNode; attachments?: ReactNode; className?: string }) {
   return <div data-role="user" className={cn('flex flex-col items-end gap-2 pl-16', className)}>
     {attachments && <div className="flex flex-wrap justify-end gap-2">{attachments}</div>}
-    <div className="max-w-[85%] rounded-2xl bg-subtle px-4 py-2 text-prose wrap-break-word text-ink">{children}</div>
+    <div className="max-w-prose rounded-2xl bg-subtle px-4 py-2 text-prose wrap-break-word text-ink">{children}</div>
   </div>;
 }
 

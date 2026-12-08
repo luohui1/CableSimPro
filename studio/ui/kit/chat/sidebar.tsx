@@ -16,13 +16,13 @@ export function ChatSidebar({ header, children, className }: { header: ReactNode
 }
 
 export function NewChatButton(props: ComponentProps<typeof Button>) {
-  return <Button variant="outline" className="w-full justify-start bg-surface" {...props}>
+  return <Button variant="outline" className="h-9 w-full justify-start rounded-field border-line bg-surface" {...props}>
     <Icon name="action/add" data-icon="inline-start" />新对话
   </Button>;
 }
 
 export function ChatSearch({ className, ...props }: ComponentProps<'input'>) {
-  return <InputGroup className={cn('h-8 bg-transparent', className)}>
+  return <InputGroup className={cn('h-9 rounded-field border-line bg-surface', className)}>
     <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
     <InputGroupInput type="search" placeholder="搜索对话" aria-label="搜索对话" {...props} />
   </InputGroup>;

@@ -4,7 +4,9 @@ import { ApiError, message, optionalRecord, text } from '@/api/client';
 import { hpcConfiguration, saveHpcConfiguration, undoHpcConfiguration, checkHpcConnection, type HpcConfiguration, type HpcConnection, type ConnectionCheck } from '@/lib/hpc-configuration';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { Select } from '@/components/ui/select';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Field, FieldLabel, FieldDescription, FieldError } from '@/components/ui/field';
 import { ErrorState, LoadingState } from '@/components/states';
 import { StatusMark } from '@/components/status-mark';
@@ -95,33 +97,43 @@ export function HpcConnectionSettings() {
     <div className="settings-card-head"><b>超算连接</b>{data && <StatusMark kind={dirty ? 'draft' : busy ? 'running' : data.configured ? 'saved' : 'draft'} label={dirty ? '修改未保存' : busy ? '处理中' : data.configured ? '已配置' : '未配置'} />}</div>
     {query.isPending ? <LoadingState title="正在读取超算连接" /> : query.error || !data ? <ErrorState title="超算连接读取失败" description={message(query.error)} action={<Button onClick={() => void query.refetch()}>重新读取</Button>} /> :
     <form ref={element} className="hpc-connection-form" noValidate onSubmit={event => { event.preventDefault(); if (canSave && validate()) save.mutate(); }}>
-      {!data.editable && <p className="muted" role="status">管理员已指定外部配置文件，本页只读。请联系管理员修改连接参数。</p>}
-      {data.status === 'invalid' && <p className="field-error" role="alert">已有超算配置无效，请修正后保存。</p>}
+      {!data.editable && <Alert variant="info"><AlertDescription>管理员已指定外部配置文件，本页只读。请联系管理员修改连接参数。</AlertDescription></Alert>}
+      {data.status === 'invalid' && <FieldError className="field-error">已有超算配置无效，请修正后保存。</FieldError>}
       <fieldset className="settings-fields" disabled={!ready}>
         <div className="settings-form-pair">
-          <div data-hpc-field="ssh_alias"><Select label="SSH 别名" value={form.ssh_alias} disabled={!ready || !data.ssh_aliases.length} side="top" onChange={update('ssh_alias')} options={[...data.ssh_aliases.map(alias => ({ value: alias, label: alias })), ...(form.ssh_alias && !data.ssh_aliases.includes(form.ssh_alias) ? [{ value: form.ssh_alias, label: form.ssh_alias + '（已不在本机配置中）', disabled: true }] : [])]} error={issues.ssh_alias} description={!data.ssh_aliases.length ? '未在本机 SSH 配置中找到主机别名；先在 ~/.ssh/config 添加后刷新' : undefined} placeholder="选择已有主机别名" />
+          <div data-hpc-field="ssh_alias" className="flex flex-col gap-2">
+            <div className="flex items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <Select label="SSH 别名" value={form.ssh_alias} disabled={!ready || !data.ssh_aliases.length} side="top" onChange={update('ssh_alias')} options={[...data.ssh_aliases.map(alias => ({ value: alias, label: alias, group: '本机 SSH 主机' })), ...(form.ssh_alias && !data.ssh_aliases.includes(form.ssh_alias) ? [{ value: form.ssh_alias, label: form.ssh_alias + '（已不在本机配置中）', disabled: true, group: '缺失配置' }] : [])]} error={issues.ssh_alias} description={!data.ssh_aliases.length ? '未在本机 SSH 配置中找到主机别名；先在 ~/.ssh/config 添加后刷新' : undefined} placeholder="选择已有主机别名" />
+              </div>
+              <Button type="button" variant="outline" size="compact" loading={query.isFetching} disabled={busy} onClick={() => void query.refetch()}>刷新</Button>
+            </div>
           </div>
           <Field data-hpc-field="partition"><FieldLabel htmlFor="hpc-partition">分区</FieldLabel><Input id="hpc-partition" value={form.partition} onChange={event => update('partition')(event.target.value)} aria-invalid={!!issues.partition} aria-describedby={issues.partition ? 'hpc-partition-error' : undefined} autoComplete="off" spellCheck={false} />{issues.partition && <FieldError id="hpc-partition-error">{issues.partition}</FieldError>}</Field>
         </div>
         <Field data-hpc-field="remote_workdir"><FieldLabel htmlFor="hpc-directory">远程工作目录</FieldLabel><Input id="hpc-directory" value={form.remote_workdir} onChange={event => update('remote_workdir')(event.target.value)} aria-invalid={!!issues.remote_workdir} aria-describedby={issues.remote_workdir ? 'hpc-directory-error' : 'hpc-directory-help'} autoComplete="off" spellCheck={false} />{issues.remote_workdir ? <FieldError id="hpc-directory-error">{issues.remote_workdir}</FieldError> : <FieldDescription id="hpc-directory-help">填写已准备好的绝对路径；测试连接不会创建目录。</FieldDescription>}</Field>
         <div className="settings-form-pair">
-          <div data-hpc-field="environment.kind"><Select label="环境" value={!data.editable && !data.configuration?.environment ? '' : form.kind} disabled={!ready} placeholder="未登记" onChange={value => update('kind', 'environment.kind')(value)} options={[{ value: 'python', label: 'Python' }, { value: 'conda', label: 'Conda' }]} error={issues['environment.kind'] || issues.environment} /></div>
+          <div data-hpc-field="environment.kind"><Select label="环境" value={!data.editable && !data.configuration?.environment ? '' : form.kind} disabled={!ready} placeholder="未登记" onChange={value => update('kind', 'environment.kind')(value)} options={[{ value: 'python', label: 'Python', group: '运行环境' }, { value: 'conda', label: 'Conda', group: '运行环境' }]} error={issues['environment.kind'] || issues.environment} /></div>
           <Field data-hpc-field="environment.path"><FieldLabel htmlFor="hpc-environment">环境目录</FieldLabel><Input id="hpc-environment" value={form.path} onChange={event => update('path', 'environment.path')(event.target.value)} aria-invalid={!!issues['environment.path']} aria-describedby={issues['environment.path'] ? 'hpc-environment-error' : 'hpc-environment-help'} autoComplete="off" spellCheck={false} />{issues['environment.path'] ? <FieldError id="hpc-environment-error">{issues['environment.path']}</FieldError> : <FieldDescription id="hpc-environment-help" title="该目录须包含 bin/python">填写 Python 或 Conda 环境的根目录。</FieldDescription>}</Field>
         </div>
         <div className="settings-form-pair">
-          {(['budget_core_hours', 'total_budget_core_hours'] as const).map((name, i) => <Field key={name} data-hpc-field={name}><FieldLabel htmlFor={'hpc-' + name}>{i ? '累计核时预算' : '单批核时预算'}</FieldLabel><div className="settings-inline"><Input id={'hpc-' + name} type="number" min={0} max={i ? 20000 : 2000} step="any" value={form[name]} onChange={event => update(name)(event.target.value)} aria-invalid={!!issues[name]} aria-describedby={issues[name] ? 'hpc-' + name + '-error' : undefined} /><span>核时</span></div>{issues[name] && <FieldError id={'hpc-' + name + '-error'}>{issues[name]}</FieldError>}</Field>)}
+          {(['budget_core_hours', 'total_budget_core_hours'] as const).map((name, i) => <Field key={name} data-hpc-field={name}><FieldLabel htmlFor={'hpc-' + name}>{i ? '累计核时预算' : '单批核时预算'}</FieldLabel><InputGroup className="settings-inline"><InputGroupInput id={'hpc-' + name} type="number" min={0} max={i ? 20000 : 2000} step="any" value={form[name]} onChange={event => update(name)(event.target.value)} aria-invalid={!!issues[name]} aria-describedby={issues[name] ? 'hpc-' + name + '-error' : undefined} /><InputGroupAddon align="inline-end">核时</InputGroupAddon></InputGroup>{issues[name] && <FieldError id={'hpc-' + name + '-error'}>{issues[name]}</FieldError>}</Field>)}
         </div>
       </fieldset>
-      {!!data.editable && <div className="settings-actions"><Button type="submit" variant="primary" loading={save.isPending} disabled={!canSave}>保存连接</Button>
-        {dirty ? <Button type="button" variant="ghost" disabled={busy} onClick={discard}>放弃修改</Button> : data.undo_token && <Button type="button" variant="ghost" loading={undo.isPending} disabled={!canUndo} onClick={() => undo.mutate()}>撤销这次修改</Button>}
-      </div>}
-      {!!(save.error || undo.error) && <div role="alert"><p className="field-error">{message(save.error || undo.error)}</p>{(save.error instanceof ApiError && save.error.status === 409 || undo.error instanceof ApiError && undo.error.status === 409) && <Button type="button" variant="ghost" disabled={busy} onClick={async () => { const reply = await query.refetch(); if (reply.data) { queries.setQueryData(['hpc-configuration'], reply.data); setEditRevision(reply.data.revision); setBaseline(fields(reply.data.configuration)); setChecked(null); save.reset(); undo.reset(); setNotice('已重新读取；保留未保存修改，请核对后保存。'); } }}>重新读取配置</Button>}</div>}
-      {notice && <p className="hpc-notice" role="status">{notice}</p>}
-      <div className="settings-test"><Button type="button" loading={test.isPending} disabled={busy || dirty || !data.configured} onClick={() => test.mutate()}>测试连接</Button><span className="muted">{dirty ? '先保存修改，再检查连接。' : !data.configured ? '先保存完整连接配置。' : result ? '本次只检查连接条件，未提交作业。' : '尚未检查连接；已配置不代表可用。'}</span></div>
-      {test.isPending && <p role="status">正在检查连接、分区、目录和环境…</p>}
-      {test.error && <p className="field-error" role="alert">{message(test.error)}</p>}
-      {result && <div className="hpc-check-result" aria-label="连接检查结果"><ul>{checkItems.map(item => <li key={item.key}><span>{item.name}</span><StatusMark kind={result[item.key] === true ? 'current' : result[item.key] === false ? 'error' : 'draft'} label={result[item.key] === true ? '通过' : result[item.key] === false ? item.fail : '未检查'} /></li>)}</ul><p className={result.status === 'ready' ? 'muted' : 'field-error'} role={result.status === 'ready' ? 'status' : 'alert'}>{result.message}</p></div>}
-      {data.configuration_file && <Disclosure className="settings-help muted" title="配置文件位置"><code>{data.configuration_file}</code></Disclosure>}
+      <div className="settings-actions">
+        <Button type="button" variant="outline" loading={test.isPending} disabled={busy || dirty || !data.configured} onClick={() => test.mutate()}>测试连接</Button>
+        {!!data.editable && <>
+          <Button type="submit" variant="primary" loading={save.isPending} disabled={!canSave}>保存连接</Button>
+          {dirty ? <Button type="button" variant="ghost" disabled={busy} onClick={discard}>放弃修改</Button> : data.undo_token && <Button type="button" variant="ghost" loading={undo.isPending} disabled={!canUndo} onClick={() => undo.mutate()}>撤销这次修改</Button>}
+        </>}
+        <FieldDescription>{dirty ? '先保存修改，再检查连接。' : !data.configured ? '先保存完整连接配置。' : result ? '本次只检查连接条件，未提交作业。' : '尚未检查连接；已配置不代表可用。'}</FieldDescription>
+      </div>
+      {!!(save.error || undo.error) && <div role="alert"><FieldError className="field-error">{message(save.error || undo.error)}</FieldError>{(save.error instanceof ApiError && save.error.status === 409 || undo.error instanceof ApiError && undo.error.status === 409) && <Button type="button" variant="ghost" disabled={busy} onClick={async () => { const reply = await query.refetch(); if (reply.data) { queries.setQueryData(['hpc-configuration'], reply.data); setEditRevision(reply.data.revision); setBaseline(fields(reply.data.configuration)); setChecked(null); save.reset(); undo.reset(); setNotice('已重新读取；保留未保存修改，请核对后保存。'); } }}>重新读取配置</Button>}</div>}
+      {notice && <Alert variant="info" className="hpc-notice"><AlertDescription>{notice}</AlertDescription></Alert>}
+      {test.isPending && <Alert variant="info"><AlertDescription>正在检查连接、分区、目录和环境…</AlertDescription></Alert>}
+      {test.error && <FieldError className="field-error">{message(test.error)}</FieldError>}
+      {result && <div className="hpc-check-result" aria-label="连接检查结果"><ul>{checkItems.map(item => <li key={item.key}><span>{item.name}</span><StatusMark kind={result[item.key] === true ? 'current' : result[item.key] === false ? 'error' : 'draft'} label={result[item.key] === true ? '通过' : result[item.key] === false ? item.fail : '未检查'} /></li>)}</ul>{result.status === 'ready' ? <Alert variant="info"><AlertDescription>{result.message}</AlertDescription></Alert> : <FieldError className="field-error">{result.message}</FieldError>}</div>}
+      {data.configuration_file && <Disclosure className="settings-help" title="配置文件位置"><code>{data.configuration_file}</code></Disclosure>}
     </form>}
   </section>;
 }

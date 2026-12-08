@@ -263,9 +263,9 @@
 /* 设置：左侧分类，右侧内容（一次只看一类） */
 .settings-page { display: grid; grid-template-columns: calc(var(--space-12) * 4) minmax(0, 1fr); gap: var(--space-8); align-items: start; max-width: calc(var(--space-12) * 22); }
 .settings-nav { position: sticky; top: 0; display: flex; flex-direction: column; gap: var(--space-1); }
-.settings-nav button { display: flex; align-items: center; gap: var(--space-2); height: calc(var(--space-8) + var(--space-1)); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-item); background: transparent; color: var(--text-secondary); font: inherit; text-align: left; cursor: pointer; }
-.settings-nav button:hover { background: var(--hover); color: var(--text); }
-.settings-nav button[aria-current="page"] { background: var(--location); color: var(--text); font-weight: var(--weight-strong); }
+.settings-nav .settings-nav-button { justify-content: flex-start; width: 100%; height: calc(var(--space-8) + var(--space-1)); padding: 0 var(--space-3); border-radius: var(--radius-item); color: var(--text-secondary); font-weight: normal; }
+.settings-nav .settings-nav-button:hover { background: var(--hover); color: var(--text); }
+.settings-nav .settings-nav-button[aria-current="page"] { background: var(--location); color: var(--text); font-weight: var(--weight-strong); }
 .settings-nav .icon { width: var(--space-4); height: var(--space-4); }
 .settings-content { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; max-width: calc(var(--space-12) * 16); }
 .settings-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-6); padding-bottom: var(--space-4); border-bottom: 1px solid var(--line); }
@@ -852,7 +852,7 @@
 .asset-coverage { min-width: 0; max-width: 100%; color: var(--text-secondary); }
 .asset-coverage ul { padding-left: var(--space-4); margin-block: var(--space-2); }
 .asset-coverage li { display: grid; gap: var(--space-1); margin-bottom: var(--space-2); overflow-wrap: anywhere; }
-.settings-memory { margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--line); }
+.settings-memory { margin-top: var(--space-4); }
 .settings-memory p { margin-block: var(--space-2); line-height: 1.7; }
 .memory-management { margin-top: var(--space-4); }
 .memory-manager { display: grid; gap: var(--space-3); padding-top: var(--space-3); min-width: 0; }

@@ -8,14 +8,18 @@ import { preferences, savePreferences } from "@/lib/preferences";
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Switch } from "@/components/ui/switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Disclosure } from "@/components/ui/disclosure";
+import { TraceDisclosure } from "@/components/trace-disclosure";
 import { StatusMark } from "@/components/status-mark";
 import { Link, useLocation } from "@tanstack/react-router";
 import { useHpcProfile } from '@/lib/solver-location-query';
@@ -160,7 +164,7 @@ function AiSettings({ onState }: { onState: (state: AiEditState) => void }) {
         {cloud.data?.account?.ai_remaining_calls != null && <Badge variant="outline">剩余 AI 调用次数 {cloud.data.account.ai_remaining_calls}</Badge>}
         {status.data?.tools != null && <Badge variant="outline">可调用工具数 {status.data.tools}</Badge>}
         <Badge variant={usingCloud ? "success" : "outline"}>来源 · {usingCloud ? "云端账户" : data?.configured ? SOURCE[data.source] : "未配置"}</Badge>
-        {cloud.isError && <span className="muted">{message(cloud.error)}</span>}
+        {cloud.isError && <FieldError>{message(cloud.error)}</FieldError>}
       </CardContent>
     </Card>
     <Dialog open={showLogin} onOpenChange={(open) => {
@@ -188,7 +192,7 @@ function AiSettings({ onState }: { onState: (state: AiEditState) => void }) {
       </form>
     </Dialog>
     <Disclosure className="settings-help settings-custom-service" title="高级：自定义模型服务" defaultOpen={false}>
-      {settings.isPending ? <p className="muted">正在读取模型设置</p>
+      {settings.isPending ? <LoadingState title="正在读取模型设置" />
         : settings.isError || !data ? <ErrorState title="模型设置读取失败" description={message(settings.error)} action={<Button onClick={() => void settings.refetch()}>重新读取</Button>} />
         : <form ref={formElement} className="settings-ai" data-edit-state={editState} onSubmit={(event) => { event.preventDefault(); if (canSave) save.mutate(); }}>
     <fieldset className="settings-fields" disabled={busy || !loaded}>
@@ -224,7 +228,7 @@ function AiSettings({ onState }: { onState: (state: AiEditState) => void }) {
         {keyNeeded && <FieldError>服务地址已更改，请填写该服务的密钥。</FieldError>}
         <FieldDescription>
           留空保留现有密钥。
-          {data.has_key && data.key_source !== "environment" && !clearKey && <> <button type="button" className="settings-link" onClick={() => { setClearKey(true); setProbe(null); setForm((current) => ({ ...current, key: "" })); }}>清除已保存的密钥</button></>}
+          {data.has_key && data.key_source !== "environment" && !clearKey && <> <Button type="button" variant="link" size="compact" onClick={() => { setClearKey(true); setProbe(null); setForm((current) => ({ ...current, key: "" })); }}>清除已保存的密钥</Button></>}
         </FieldDescription>
       </Field>
       <div className="settings-test">
@@ -258,8 +262,11 @@ function AiSettings({ onState }: { onState: (state: AiEditState) => void }) {
       </div>
       <Field className="settings-timeout">
         <FieldLabel htmlFor="ai-timeout">单次模型请求超时</FieldLabel>
-        <div className="settings-inline"><Input id="ai-timeout" type="number" min={10} max={180} step={1} value={form.timeout} placeholder="30" aria-invalid={timeoutInvalid}
-          onChange={(event) => set("timeout")(event.target.value)} /><span>秒</span></div>
+        <InputGroup className="settings-inline">
+          <InputGroupInput id="ai-timeout" type="number" min={10} max={180} step={1} value={form.timeout} placeholder="30" aria-invalid={timeoutInvalid}
+            onChange={(event) => set("timeout")(event.target.value)} />
+          <InputGroupAddon align="inline-end">秒</InputGroupAddon>
+        </InputGroup>
         {timeoutInvalid ? <FieldError>取 10–180 之间的整数秒。</FieldError> : <FieldDescription>网络慢或模型较大时调高；新建任务起生效。留空用默认 30 秒。</FieldDescription>}
       </Field>
     </FieldGroup>
@@ -270,7 +277,7 @@ function AiSettings({ onState }: { onState: (state: AiEditState) => void }) {
       <Button type="submit" variant="primary" loading={save.isPending} disabled={!canSave}>保存</Button>
       {dirty && <Button type="button" variant="ghost" disabled={busy} onClick={() => { setLoaded(false); setProbe(null); setClearKey(false); save.reset(); reset.reset(); }}>放弃修改</Button>}
       {data.source === "settings" && <Button type="button" variant="ghost" disabled={busy} loading={reset.isPending} onClick={() => reset.mutate()}>{data.environment.api_key ? "改回环境变量配置" : "清除本页设置"}</Button>}
-      {(save.error || reset.error) && <span className="field-error">{message(save.error || reset.error)}</span>}
+      {(save.error || reset.error) && <FieldError>{message(save.error || reset.error)}</FieldError>}
     </div>
         </form>}
     </Disclosure>
@@ -320,9 +327,9 @@ export function SettingsPage() {
     <CatalogShell title="设置" status={current === 'ai' ? <StatusMark kind={aiState === 'error' ? 'error' : aiState === 'dirty' || aiState === 'unconfigured' ? 'draft' : aiState === 'saving' || aiState === 'loading' ? 'running' : aiState === 'environment' || aiState === 'cloud' ? 'current' : 'saved'} label={{ loading: '读取中', error: '读取或保存失败', dirty: '修改未保存', saving: '保存中', saved: '已保存 · 下一条消息起生效', unconfigured: '待配置', environment: '使用环境配置', cloud: '使用云端账户' }[aiState]} /> : current === 'general' ? <StatusMark kind="current" label="修改即时生效" /> : null} actions={null}>
       <div className="settings-page" data-page="settings" data-state={health.isPending ? "loading" : health.error ? "error" : "success"}>
         <nav className="settings-nav" aria-label="设置分类">
-          {SECTIONS.map((item) => <button key={item.id} type="button" aria-current={item.id === current ? "page" : undefined} onClick={() => go(item.id)}>
+          {SECTIONS.map((item) => <Button key={item.id} type="button" variant="ghost" className="settings-nav-button" aria-current={item.id === current ? "page" : undefined} onClick={() => go(item.id)}>
             <Icon name={item.icon} />{item.title}
-          </button>)}
+          </Button>)}
         </nav>
         <section className="settings-content" aria-label={SECTIONS.find((item) => item.id === current)!.title}>
           <SectionHead id={current} />
@@ -337,13 +344,13 @@ export function SettingsPage() {
               <Row label="研究上手引导" hint="首次进入尚未运行的研究时显示三步开始提示"><Switch checked={studyGuide} onCheckedChange={setGuide} aria-label="研究上手引导" /></Row>
             </div>
             <h3 className="settings-subhead">单位与数值</h3>
-            <p className="muted">保存与计算一律使用 SI；界面按物理量换算成工程单位显示，悬停可看完整精度。</p>
-            <table className="data-table settings-units">
-              <thead><tr><th>物理量</th><th>界面显示</th><th>保存（SI）</th></tr></thead>
-              <tbody>
-                {[["长度 · 尺寸", "mm / m", "m"], ["温度", "°C", "K"], ["电流", "A", "A"], ["热阻率", "K·m/W", "K·m/W"], ["损耗", "W/m", "W/m"], ["电阻", "Ω/km", "Ω/m"]].map(([q, ui, si]) => <tr key={q}><td>{q}</td><td>{ui}</td><td className="muted">{si}</td></tr>)}
-              </tbody>
-            </table>
+            <FieldDescription>保存与计算一律使用 SI；界面按物理量换算成工程单位显示，悬停可看完整精度。</FieldDescription>
+            <Table className="settings-units">
+              <TableHeader><TableRow><TableHead>物理量</TableHead><TableHead>界面显示</TableHead><TableHead>保存（SI）</TableHead></TableRow></TableHeader>
+              <TableBody>
+                {[["长度 · 尺寸", "mm / m", "m"], ["温度", "°C", "K"], ["电流", "A", "A"], ["热阻率", "K·m/W", "K·m/W"], ["损耗", "W/m", "W/m"], ["电阻", "Ω/km", "Ω/m"]].map(([q, ui, si]) => <TableRow key={q}><TableCell>{q}</TableCell><TableCell>{ui}</TableCell><TableCell className="text-muted-foreground">{si}</TableCell></TableRow>)}
+              </TableBody>
+            </Table>
           </>}
           {current === "ai" && <><AiSettings onState={setAiState} /><AgentMemorySettings /></>}
           {current === "compute" && <><HpcConnectionSettings /><div className="settings-compute">
@@ -360,23 +367,23 @@ export function SettingsPage() {
           </div></>}
           {current === "compute" && <p className="settings-link"><Link to="/runs" search={{ theme }}>超算作业在“运行与作业”中查看<Icon name="action/arrow-right" /></Link></p>}
           {current === "data" && <>
-            {restoreState === "pending_restart" && <p className="settings-banner" role="status">已安排恢复，重启宿主后生效。</p>}
+            {restoreState === "pending_restart" && <Alert variant="warning"><AlertDescription>已安排恢复，重启宿主后生效。</AlertDescription></Alert>}
             <div className="settings-actions">
               <Button variant="primary" loading={createBackup.isPending} onClick={() => createBackup.mutate()}><Icon name="action/save" />立即备份</Button>
-              <span className="muted">恢复会在下次启动时替换当前数据库，并先保留一份替换前的副本。</span>
-              {createBackup.error && <span className="field-error">{message(createBackup.error)}</span>}
+              <FieldDescription>恢复会在下次启动时替换当前数据库，并先保留一份替换前的副本。</FieldDescription>
+              {createBackup.error && <FieldError>{message(createBackup.error)}</FieldError>}
             </div>
-            {backups.isError ? <p className="field-error">{message(backups.error)}</p> : (backups.data || []).length ? (
-              <table className="data-table">
-                <thead><tr><th>时间</th><th className="numeric">大小</th><th>追溯</th><th /></tr></thead>
-                <tbody>{[...(backups.data || [])].reverse().map((b) => <tr key={b.id}>
-                  <td>{formatDateTime(b.created)}</td>
-                  <td className="numeric">{(b.size_bytes / 1048576).toFixed(1)} MB</td>
-                  <td className="muted"><details className="trace-details"><summary>追溯信息</summary><code>{b.sha256}</code></details></td>
-                  <td className="settings-row-actions"><a className="button button-ghost button-compact" href={b.download_url} download>下载</a><Button size="compact" variant="ghost" onClick={() => setRestore(b)}>恢复</Button></td>
-                </tr>)}</tbody>
-              </table>
-            ) : <p className="muted">{backups.isPending ? "正在读取备份" : "还没有备份。"}</p>}
+            {backups.isError ? <FieldError>{message(backups.error)}</FieldError> : (backups.data || []).length ? (
+              <Table>
+                <TableHeader><TableRow><TableHead>时间</TableHead><TableHead className="numeric">大小</TableHead><TableHead>追溯</TableHead><TableHead /></TableRow></TableHeader>
+                <TableBody>{[...(backups.data || [])].reverse().map((b) => <TableRow key={b.id}>
+                  <TableCell>{formatDateTime(b.created)}</TableCell>
+                  <TableCell className="numeric">{(b.size_bytes / 1048576).toFixed(1)} MB</TableCell>
+                  <TableCell><TraceDisclosure title="追溯信息" copyText={b.sha256}><code>{b.sha256}</code></TraceDisclosure></TableCell>
+                  <TableCell className="settings-row-actions"><a className="button button-ghost button-compact" href={b.download_url} download>下载</a><Button size="compact" variant="ghost" onClick={() => setRestore(b)}>恢复</Button></TableCell>
+                </TableRow>)}</TableBody>
+              </Table>
+            ) : <FieldDescription>{backups.isPending ? "正在读取备份" : "还没有备份。"}</FieldDescription>}
           </>}
           {current === "report" && <div className="settings-card">
             <Row label="当前模板" hint="封面、输入、方法与插件封签、结论">默认模板</Row>
@@ -391,8 +398,8 @@ export function SettingsPage() {
       </div>
       <Dialog open={!!restore} onOpenChange={(open) => { if (!open) setRestore(null); }} title="恢复到这个备份？"
         description={restore ? `将在下次重启宿主时，用 ${formatDateTime(restore.created)} 的备份替换当前整个工程数据库。替换前会自动保留一份当前数据。` : undefined}
-        actions={<><Button onClick={() => setRestore(null)}>取消</Button><Button variant="primary" loading={requestRestore.isPending} onClick={() => restore && requestRestore.mutate(restore)}>安排恢复</Button></>}>
-        {requestRestore.error && <p className="field-error">{message(requestRestore.error)}</p>}
+        actions={<Button variant="primary" loading={requestRestore.isPending} onClick={() => restore && requestRestore.mutate(restore)}>安排恢复</Button>}>
+        {requestRestore.error && <FieldError>{message(requestRestore.error)}</FieldError>}
       </Dialog>
     </CatalogShell>
   );

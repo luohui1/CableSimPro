@@ -3,6 +3,7 @@
 import type { CardRef, ChatStep } from '@shared/types';
 import type { SavedRunView } from '@shared/fusion-types';
 import { useEffect, useState } from 'react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { CardAction, CardFrame, FileCard, OpenInWorkbench, RatingCard, RefusalCard } from '@/kit/chat/cards';
 import { Metric } from '@/kit/metric';
@@ -89,7 +90,7 @@ function SavedFile({ card }: { card: Extract<CardRef, { kind: 'saved_file' }> })
         {/* Chromium's native PDF viewer is a plugin and cannot render inside a sandboxed frame. Only validated host PDF bytes
             use that viewer; historical HTML stays in the script-free sandbox. */}
         {file.url ? <iframe title={card.title} src={file.url} sandbox={file.pdf ? undefined : ''} className="min-h-0 w-full flex-1 rounded-lg border border-line bg-surface" />
-          : <p role="status" className="m-0 text-sm text-ink-2">{file.error || '正在打开保存的文件…'}</p>}
+          : <Alert variant={file.error ? 'destructive' : 'default'}><AlertDescription>{file.error || '正在打开保存的文件…'}</AlertDescription></Alert>}
       </DialogContent>
     </Dialog>}
   </>;

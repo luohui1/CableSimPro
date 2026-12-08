@@ -25,12 +25,6 @@ export function AgentPanel({
   onClearExplain?: () => void;
 }) {
   const { theme } = usePageTheme();
-  const dotClass = activeRun?.isHistorical
-    ? 'is-running'
-    : activeRun?.runId
-      ? 'is-ok'
-      : 'is-off';
-  const summaryText = activeSummary || context;
   return (
     <section
       className="agent-panel"
@@ -40,10 +34,7 @@ export function AgentPanel({
       data-active-module={activeRun?.module || undefined}
       data-active-historical={activeRun?.isHistorical ? 'true' : undefined}
     >
-      <header className="agent-panel-context" role="status">
-        <span className={`status-dot ${dotClass}`} aria-hidden="true" />
-        <span className="agent-panel-model">{summaryText}</span>
-      </header>
+      <span className="sr-only" role="status">{activeSummary || context}</span>
       <AgentEmbed
         key={`${workspaceId}/${studyId || ''}`}
         theme={theme}

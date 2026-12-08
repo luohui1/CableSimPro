@@ -2,6 +2,7 @@ import { WrenchIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { TimelineConnector, TimelineStatusIcon } from '@/components/ai/timeline-status'
+import { FieldDescription } from '@/components/ui/field'
 import { cn } from '@/lib/cn'
 
 interface ToolTimelineItem {
@@ -97,7 +98,7 @@ function ToolTimeline({
                   )}
                 </div>
                 {item.detail && (
-                  <p className="mt-0.5 text-ui-note leading-4 text-muted-foreground">{item.detail}</p>
+                  <FieldDescription className="mt-0.5 leading-4">{item.detail}</FieldDescription>
                 )}
               </div>
             </li>

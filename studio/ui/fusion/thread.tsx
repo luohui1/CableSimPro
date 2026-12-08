@@ -26,33 +26,30 @@ export function Thread({ notice, compact = false }: { notice?: ReactNode; compac
   const context = useSyncExternalStore(hostContextStore.subscribe, hostContextStore.getState, hostContextStore.getState);
   return <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
     {empty
-      ? <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-8">
-        <AgentEmpty compact={compact} context={context ?? {}} notice={notice}
-          composer={<Composer />}
+      ? <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-6">
+        <AgentEmpty compact={compact} context={context ?? {}}
           groups={STARTERS.map(group => ({ label: group.label, icon: group.icon,
             tasks: <Starters first={ALL_STARTERS.indexOf(group.tasks[0])} count={group.tasks.length} /> }))} />
       </div>
-      : <>
+      : <ThreadPrimitive.Viewport turnAnchor="top" scrollToBottomOnInitialize={false} scrollToBottomOnThreadSwitch={false} className={threadViewportClass}>
         {/* A new turn starts at the top of the page, and a conversation that is opened shows its latest turn from the person's words on,
             nothing cut off above. */}
-        <ThreadPrimitive.Viewport turnAnchor="top" scrollToBottomOnInitialize={false} scrollToBottomOnThreadSwitch={false} className={threadViewportClass}>
-          <OpenAtLatestTurn />
-          <ThreadColumn className="pb-6">
-            <AuiIf condition={isHistoryLoadingView}><p role="status" className="m-0 py-10 text-center text-sm text-ink-2">正在打开对话…</p></AuiIf>
-            <ThreadPrimitive.Messages>{() => <ThreadMessage />}</ThreadPrimitive.Messages>
-          </ThreadColumn>
-        </ThreadPrimitive.Viewport>
-        <div className="shrink-0 pb-4">
-          <ThreadColumn className="relative gap-3">
-            {notice}
-            <ThreadPrimitive.ScrollToBottom render={<Button variant="outline" size="icon" aria-label="回到最新"
-              className="absolute -top-12 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-menu disabled:invisible xl:top-auto xl:bottom-1 xl:left-full xl:ml-3 xl:translate-x-0" />}>
-              <Icon name="action/arrow-down" />
-            </ThreadPrimitive.ScrollToBottom>
-            <Composer placeholder="接着问，或交办下一步" />
-          </ThreadColumn>
-        </div>
-      </>}
+        <OpenAtLatestTurn />
+        <ThreadColumn className={compact ? 'px-3 pb-6' : 'pb-6'}>
+          <AuiIf condition={isHistoryLoadingView}><div role="status" className="py-10 text-center text-sm text-ink-2">正在打开对话…</div></AuiIf>
+          <ThreadPrimitive.Messages>{() => <ThreadMessage />}</ThreadPrimitive.Messages>
+        </ThreadColumn>
+      </ThreadPrimitive.Viewport>}
+    <div className="shrink-0 border-t border-line bg-surface pt-3 pb-4">
+      <ThreadColumn className={compact ? 'relative gap-3 px-3' : 'relative gap-3'}>
+        {notice}
+        {!empty && <ThreadPrimitive.ScrollToBottom render={<Button variant="outline" size="icon" aria-label="回到最新"
+          className="absolute -top-12 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-menu disabled:invisible xl:top-auto xl:bottom-1 xl:left-full xl:ml-3 xl:translate-x-0" />}>
+          <Icon name="action/arrow-down" />
+        </ThreadPrimitive.ScrollToBottom>}
+        <Composer placeholder={empty ? '问研究结论，或描述要完成的任务' : '接着问，或交办下一步'} />
+      </ThreadColumn>
+    </div>
   </ThreadPrimitive.Root>;
 }
 

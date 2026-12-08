@@ -4,7 +4,9 @@
 import type { ComponentProps, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Icon, ProductMark } from '../icon';
+import { formatContextRunLabel } from './context-chip-bar';
 
 export type AgentEmptyContext = {
   workspaceId?: string;
@@ -22,7 +24,7 @@ export type AgentEmptyContext = {
 export function AgentEmpty({ title, lead, composer, groups, notice, context, className, compact = false }: {
   title?: string;
   lead?: string;
-  composer: ReactNode;
+  composer?: ReactNode;
   groups: { label: string; icon: string; tasks: ReactNode; figure?: ReactNode; facts?: ReactNode }[];
   /** Something that stops the Agent from working (no model configured), above the composer. */
   notice?: ReactNode;
@@ -31,34 +33,39 @@ export function AgentEmpty({ title, lead, composer, groups, notice, context, cla
   compact?: boolean;
 }) {
   const bound = !!(context?.workspaceId || context?.studyId);
-  const run = context?.sequence && context.sequence > 0
-    ? `第 ${context.sequence} 次运行${context.isHistorical ? "（历史）" : ""}`
-    : context?.runId ? "运行序号未提供" : "尚无保存运行";
-  return <div className={cn('mx-auto my-auto flex w-full max-w-thread flex-col gap-4 px-6', className)}>
-    {context ? <section className="flex min-w-0 flex-col gap-3 rounded-sheet border border-line bg-surface p-4 text-left" aria-label="当前上下文">
-      <h1 className="m-0 text-base font-semibold text-ink">当前上下文</h1>
-      {bound ? <dl className={cn('m-0 grid min-w-0 gap-x-4 gap-y-2 text-sm', compact ? 'grid-cols-[5rem_minmax(0,1fr)]' : 'grid-cols-[6rem_minmax(0,1fr)]')}>
-        <dt className="text-ink-2">研究</dt><dd className="m-0 min-w-0 line-clamp-2 break-words text-ink [overflow-wrap:anywhere]" title={context.studyTitle || context.label}>{context.studyTitle || context.label || "当前研究"}</dd>
-        <dt className="text-ink-2">型号</dt><dd className="m-0 min-w-0 line-clamp-2 break-words text-ink [overflow-wrap:anywhere]" title={context.modelLabel}>{context.modelLabel || "—"}</dd>
-        <dt className="text-ink-2">运行</dt><dd className="m-0 min-w-0 text-ink">{run}</dd>
-        <dt className="text-ink-2">工况</dt><dd className="m-0 min-w-0 line-clamp-2 break-words text-ink [overflow-wrap:anywhere]" title={context.caseLabel}>{context.caseLabel || "—"}</dd>
-      </dl> : <p className="m-0 text-sm text-ink-2">未绑定研究，可从下方任务开始或在研究页打开 Agent</p>}
-      <div className="flex flex-wrap gap-2" aria-label="Agent 权限">
+  const run = formatContextRunLabel(context);
+  return <div className={cn('mx-auto my-auto flex w-full max-w-thread flex-col gap-4', compact ? 'px-3' : 'px-6', className)}>
+    {context ? (compact
+      ? <div className="flex flex-wrap items-center gap-2" aria-label="Agent 权限">
         <Badge variant="outline">只读查询：自动执行</Badge>
         <Badge variant="secondary">写入 / 重算 / 批准：需你确认</Badge>
       </div>
-    </section> : <div className={cn('flex flex-col gap-3', compact ? 'items-start text-left' : 'items-center text-center')}>
+      : <section className="flex min-w-0 flex-col gap-3 rounded-card border border-line bg-surface p-4 text-left" aria-label="当前上下文">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="m-0 text-base font-semibold text-ink">当前上下文</h1>
+          <div className="flex flex-wrap gap-2" aria-label="Agent 权限">
+            <Badge variant="outline">只读查询：自动执行</Badge>
+            <Badge variant="secondary">写入 / 重算 / 批准：需你确认</Badge>
+          </div>
+        </div>
+        {bound ? <dl className="m-0 grid min-w-0 grid-cols-label gap-x-4 gap-y-2 text-sm">
+          <dt className="text-ink-2">研究</dt><dd className="m-0 min-w-0 line-clamp-2 break-words text-ink wrap-anywhere" title={context.studyTitle || context.label}>{context.studyTitle || context.label || "当前研究"}</dd>
+          <dt className="text-ink-2">型号</dt><dd className="m-0 min-w-0 line-clamp-2 break-words text-ink wrap-anywhere" title={context.modelLabel}>{context.modelLabel || "—"}</dd>
+          <dt className="text-ink-2">运行</dt><dd className="m-0 min-w-0 text-ink">{run}</dd>
+          <dt className="text-ink-2">工况</dt><dd className="m-0 min-w-0 line-clamp-2 break-words text-ink wrap-anywhere" title={context.caseLabel}>{context.caseLabel || "—"}</dd>
+        </dl> : <p className="m-0 text-sm text-ink-2">未绑定研究，可从下方任务开始或在研究页打开 Agent</p>}
+      </section>) : <div className={cn('flex flex-col gap-3', compact ? 'items-start text-left' : 'items-center text-center')}>
       <ProductMark className="hidden size-10 2xl:block" />
       {title && <h1 className={cn('m-0 text-ink', compact ? 'text-xl font-semibold' : 'text-display')}>{title}</h1>}
       {lead && <p className="m-0 text-prose text-balance text-ink-2">{lead}</p>}
     </div>}
-    <div className="flex flex-col gap-3">
+    {(notice || composer) && <div className="flex flex-col gap-3">
       {notice}
       {composer}
-    </div>
-    <div className={cn('grid gap-4', compact ? 'grid-cols-1' : 'grid-cols-2')}>
+    </div>}
+    <div className={cn('grid gap-3', compact ? 'grid-cols-1' : 'grid-cols-2')}>
       {groups.map(group => group.figure
-        ? <section key={group.label} className="flex min-w-0 flex-col overflow-hidden rounded-sheet border border-line bg-surface" aria-label={group.label}>
+        ? <section key={group.label} className="flex min-w-0 flex-col overflow-hidden rounded-card border border-line bg-surface" aria-label={group.label}>
           <header className="relative flex h-24 items-center overflow-hidden border-b border-line bg-canvas">
             <div aria-hidden="true" className="absolute inset-y-0 right-0 w-48 fade-start">{group.figure}</div>
             <div className="relative flex min-w-0 flex-col gap-2 px-4">
@@ -68,9 +75,12 @@ export function AgentEmpty({ title, lead, composer, groups, notice, context, cla
           </header>
           <div className="flex flex-col gap-1 p-2">{group.tasks}</div>
         </section>
-        : <section key={group.label} className="flex min-w-0 flex-col gap-2" aria-label={group.label}>
-          <h2 className="m-0 flex items-center gap-2 px-3 text-xs font-medium text-ink-2"><Icon name={group.icon} />{group.label}</h2>
-          <div className="flex flex-col gap-1">{group.tasks}</div>
+        : <section key={group.label} className="flex min-w-0 flex-col overflow-hidden rounded-card border border-line bg-surface" aria-label={group.label}>
+          <header className="flex items-center gap-2 border-b border-line bg-subtle px-3 py-2">
+            <Icon name={group.icon} className="text-ink-2" />
+            <h2 className="m-0 text-xs font-semibold text-ink">{group.label}</h2>
+          </header>
+          <div className="flex flex-col gap-1 p-2">{group.tasks}</div>
         </section>)}
     </div>
   </div>;
@@ -95,9 +105,9 @@ export function TileFact({ value, before, children }: { value: ReactNode; before
 }
 
 /** One task to start from: an icon, what it asks for, and what comes back. */
-export function TaskStarter({ icon, title, result, className, ...props }: { icon: string; title: string; result: string } & ComponentProps<'button'>) {
-  return <button type="button"
-    className={cn('group flex w-full min-w-0 items-center gap-3 rounded-card px-3 py-2 text-left outline-none transition-colors duration-fast hover:bg-subtle focus-visible:ring-3 focus-visible:ring-ring', className)}
+export function TaskStarter({ icon, title, result, className, ...props }: { icon: string; title: string; result: string } & ComponentProps<typeof Button>) {
+  return <Button type="button" variant="ghost"
+    className={cn('group flex h-auto w-full min-w-0 items-center justify-start gap-3 rounded-card px-3 py-2 text-left font-normal whitespace-normal hover:bg-subtle', className)}
     {...props}>
     <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-ink-2 transition-colors duration-fast group-hover:text-ink"><Icon name={icon} /></span>
     <span className="flex min-w-0 flex-1 flex-col">
@@ -105,7 +115,7 @@ export function TaskStarter({ icon, title, result, className, ...props }: { icon
       <span className="truncate text-sm text-ink-2">{result}</span>
     </span>
     <Icon name="action/arrow-right" className="text-ink-3 opacity-0 transition-opacity duration-fast group-hover:opacity-100" />
-  </button>;
+  </Button>;
 }
 
 /** A notice in the conversation column: no model configured, a run that cannot start. */

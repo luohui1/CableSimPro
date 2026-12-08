@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { EmptyState, InlineEmpty } from '@/components/states';
 import { Button } from '@/components/ui/button';
+import { FieldDescription, FieldError } from '@/components/ui/field';
 import { AGENT_MESSAGE_SOURCE as SOURCE, readAgentMessage, refreshAgentFacts } from '@/lib/agent-cache';
 import { message as errorMessage } from '@/api/client';
 import './agent.css';
@@ -321,14 +322,14 @@ export function AgentEmbed({
             )}
           </div>
           {sendExplain.error && (
-            <span className="field-error" role="alert">
+            <FieldError className="field-error">
               {errorMessage(sendExplain.error)}
-            </span>
+            </FieldError>
           )}
           {!sidecarReady && !status.isPending && (
-            <span className="agent-explain-status">
+            <FieldDescription className="agent-explain-status">
               登录云端账户即可使用 Agent；本机计算、型号和报告不受影响。
-            </span>
+            </FieldDescription>
           )}
         </section>
       )}

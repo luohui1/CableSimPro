@@ -3,6 +3,7 @@ import { useParams } from '@tanstack/react-router';
 import { useState } from 'react';
 import type { ChatStep, Proposal } from '@shared/types';
 import { isTraceChange } from '@shared/fusion-presentation';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ProposalCard, RefusalCard, type ProposalPhase } from '@/kit/chat/cards';
 import { ChatNotice } from '@/kit/chat/empty';
 import { Disclosure } from '@/kit/disclosure';
@@ -56,7 +57,7 @@ export function ProposalBlock({ proposal, step }: { proposal: Proposal; step: Ch
       note={proposal.status === 'rejected' ? proposal.note : note} onNoteChange={setNote}
       onAccept={() => decide.mutate({ accept: true })} onReject={() => setRejecting(true)} onCancelReject={() => setRejecting(false)}
       onConfirmReject={() => decide.mutate({ accept: false, note: note.trim() || undefined })} />
-    {executing && <p role="status" className="m-0 text-sm text-ink-2">已接受，正在执行；完成后继续处理下一步。</p>}
+    {executing && <Alert><AlertDescription>已接受，正在执行；完成后继续处理下一步。</AlertDescription></Alert>}
     {decide.isError && <ChatNotice tone="error">{decide.error.message}</ChatNotice>}
   </>;
 }
