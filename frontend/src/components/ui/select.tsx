@@ -85,6 +85,7 @@ function LabeledSelect({
   collisionPadding = 12,
   trailingAction,
   placeholder = "请选择",
+  hideLabel = false,
 }: {
   label: string;
   value?: string;
@@ -104,6 +105,7 @@ function LabeledSelect({
   collisionPadding?: ComponentProps<typeof Primitive.Content>["collisionPadding"];
   trailingAction?: ReactNode;
   placeholder?: string;
+  hideLabel?: boolean;
 }) {
   const id = useId();
   const emptyChoice = id + "-empty";
@@ -154,7 +156,7 @@ function LabeledSelect({
   };
   return (
     <Field className="select-field gap-1" data-field-path={path} data-invalid={fieldError ? "true" : undefined}>
-      <FieldLabel htmlFor={id} title={label.length > 8 ? label : undefined}>{label}</FieldLabel>
+      <FieldLabel htmlFor={id} className={hideLabel ? "sr-only" : undefined} title={label.length > 8 ? label : undefined}>{label}</FieldLabel>
       <div className="select-control-row">
         {useSearch ? (
           <Popover
@@ -177,6 +179,7 @@ function LabeledSelect({
                 type="button"
                 variant="outline"
                 role="combobox"
+                aria-label={hideLabel ? label : undefined}
                 aria-haspopup="listbox"
                 aria-expanded={open}
                 aria-controls={`${id}-listbox`}
@@ -278,6 +281,7 @@ function LabeledSelect({
           >
             <Primitive.Trigger
               id={id}
+              aria-label={hideLabel ? label : undefined}
               aria-invalid={!!fieldError}
               aria-describedby={describedBy}
               aria-busy={loading || undefined}

@@ -12,6 +12,8 @@ import { LoadingState, ErrorState, EmptyState } from "@/components/states";
 import { VersionNotice } from '@/components/version-notice';
 import { PropertyPanel } from "@/components/property-panel";
 import { RelationPanel } from "@/components/relation-panel";
+import { TraceDisclosure } from "@/components/trace-disclosure";
+import { Badge } from "@/components/ui/badge";
 import { formatDateTime } from '@/lib/format';
 
 type Row = DeliverySummary & { wid: string; owner: string };
@@ -81,7 +83,7 @@ export function DeliveriesPage() {
         ? { to: `/types/${filter}/specification/content`, search: { theme } }
         : { to: "/studies", search: { theme, workspace: filter } })}>{model ? '打开型号规格书' : '打开工程研究'}</Button>} />;
   }
-  return <CatalogShell title="交付" status={<span className="muted">{pending ? "读取中" : `${rows.length} 份`} · 下载存档，不重新计算</span>}
+  return <CatalogShell title="交付" status={<Badge variant="outline">{pending ? "读取中" : `${rows.length} 份`} · 下载存档，不重新计算</Badge>}
     property={selected ? <PropertyPanel collapsed={false} title={label(selected)} onToggle={() => go(filter, "")}
       groups={[{ label: "名片", items: [
         { label: "所属", value: selected.owner },
@@ -89,17 +91,12 @@ export function DeliveriesPage() {
         { label: "来源", value: `${selected.sources.length} 个固定运行` },
       ] }]}
       extra={<>
-        <details className="trace-details">
-          <summary>追溯信息</summary>
-          <dl className="trace-list">
-            <div><dt>存档校验码</dt><dd>{selected.digest}</dd></div>
-          </dl>
-        </details>
+        <TraceDisclosure rows={[{ label: "存档校验码", value: selected.digest, mono: true }]} />
         <section aria-label="关联"><h3>关联</h3><RelationPanel kind="delivery" id={selected.id} /></section>
       </>} /> : undefined}>
     <Toolbar label="交付筛选">
       <Select label="所属" value={filter || "all"} onChange={value => go(value === "all" ? "" : value, "")}
-        options={[{ value: "all", label: "全部工程与型号" }, ...owners.map(owner => ({ value: owner.wid, label: owner.name }))]} />
+        options={[{ value: "all", label: "全部工程与型号", group: "筛选范围" }, ...owners.map(owner => ({ value: owner.wid, label: owner.name, group: "工程与型号" }))]} />
       {/* 没有交付时不显示下载版本选择 */}
       {!!rows.length && <Select label="PDF 版本" value={audience} disabled={download.isPending} onChange={value => setAudience(value as ReportAudience)} options={[{value:"customer",label:"客户版"},{value:"internal",label:"内部审核版"}]} />}
       {selected && <Button variant="secondary" size="compact" disabled={!receipt.data || receipt.isError} loading={previewRequested && document.isPending} onClick={() => setPreviewId(previewRequested ? '' : selected.id)}>{previewRequested ? '收起预览' : '预览存档'}</Button>}

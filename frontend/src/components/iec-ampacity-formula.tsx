@@ -2,6 +2,8 @@ import { useMemo } from 'react';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { buildIec60287Formula } from '@/lib/iec-formula';
+import { Alert, AlertDescription } from './ui/alert';
+import { FieldDescription } from './ui/field';
 import './iec-ampacity-formula.css';
 
 export function renderIecFormulaMarkup(latex: string): string {
@@ -46,13 +48,15 @@ export function IecAmpacityFormula({ caseRow }: { caseRow: Record<string, unknow
             className="iec-formula-math"
             dangerouslySetInnerHTML={{ __html: substitutionHtml }}
           />
-          {formula.note && <p className="iec-formula-note">{formula.note}</p>}
+          {formula.note && <FieldDescription className="iec-formula-note">{formula.note}</FieldDescription>}
         </div>
       ) : (
-        <p className="iec-formula-note" role="status">
-          {formula.note ||
-            `未显示数值代入行：保存运行输出缺少 ${formula.missingTerms.join('、')}，仅显示标准符号式。`}
-        </p>
+        <Alert role="status" className="iec-formula-note">
+          <AlertDescription>
+            {formula.note ||
+              `未显示数值代入行：保存运行输出缺少 ${formula.missingTerms.join('、')}，仅显示标准符号式。`}
+          </AlertDescription>
+        </Alert>
       )}
     </section>
   );

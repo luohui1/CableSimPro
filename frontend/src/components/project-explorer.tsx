@@ -11,6 +11,7 @@ import { rootModule, studyEntryTab } from "@/lib/study-config";
 import { Icon } from "./icon";
 import { driverViews } from "./study-workbench-config";
 import {StatusMark} from './status-mark';
+import { Button } from "./ui/button";
 import {studyPresentation, type StudyPresentation} from './study-status';
 import { pinnedSolverCapability } from '@/lib/solver-location';
 import './workbench-inspector.css';
@@ -52,7 +53,7 @@ export function headlineText(value: unknown, limit = 3): string {
 
 function Section({ icon, title, count, children, expanded, onToggle }: { icon: string; title: string; count?: number; children: ReactNode; expanded?: boolean; onToggle?: () => void }) {
   return <section className="explorer-section" aria-label={title}>
-    <h3><Icon name={icon} />{onToggle ? <button type="button" className="explorer-group-toggle" aria-expanded={expanded} onClick={onToggle} aria-label={`${expanded ? '收起' : '展开'}${title}`}>{title}</button> : title}{count !== undefined && count > 0 && <span>{count}</span>}</h3>
+    <h3><Icon name={icon} />{onToggle ? <Button type="button" size="compact" variant="ghost" className="explorer-group-toggle" aria-expanded={expanded} onClick={onToggle} aria-label={`${expanded ? '收起' : '展开'}${title}`}>{title}</Button> : title}{count !== undefined && count > 0 && <span>{count}</span>}</h3>
     <div className="explorer-items">{children}</div>
   </section>;
 }
@@ -94,7 +95,7 @@ export function ProjectExplorer({ workspaceId, projectName, document, modelLabel
     </Section>}
     <Section icon="calc/ampacity" title="研究" count={studies.data?.length} expanded={studiesExpanded} onToggle={()=>setStudiesExpanded(value=>!value)}>
       {studiesExpanded && studies.isFetching && <span role="status">正在读取本工程研究</span>}
-      {studiesExpanded && studies.error && <button type="button" onClick={()=>void studies.refetch()}>研究列表读取失败 · 重试</button>}
+      {studiesExpanded && studies.error && <Button type="button" size="compact" variant="ghost" onClick={()=>void studies.refetch()}>研究列表读取失败 · 重试</Button>}
       {rows.map((study) => {
         const module = rootModule(study.definition), kind = calculationKind(study, plugins);
         const name = head && study.title.startsWith(head + " · ") ? study.title.slice(head.length + 3) : study.title;
@@ -102,11 +103,11 @@ export function ProjectExplorer({ workspaceId, projectName, document, modelLabel
           <Icon name={kind.icon} /><span className="explorer-study-name"><b>{name}</b><small>{kind.label}{kind.hpc ? " · 超算" : ""}</small></span><RunDot study={study} state={study.id===activeStudy ? activeState : undefined} />
         </Link>;
       })}
-      <button type="button" className="explorer-item explorer-add" onClick={onCreate}><Icon name="action/add" /><span>新建研究</span></button>
+      <Button type="button" size="compact" variant="ghost" className="explorer-item explorer-add" onClick={onCreate}><Icon name="action/add" /><span>新建研究</span></Button>
     </Section>
     {current && <Section icon="object/delivery" title="交付" count={books.data?.length} expanded={booksExpanded} onToggle={()=>setBooksExpanded(value=>!value)}>
       {booksExpanded && books.isFetching && <span role="status">正在读取交付列表</span>}
-      {booksExpanded && books.error && <button type="button" onClick={()=>void books.refetch()}>交付列表读取失败 · 重试</button>}
+      {booksExpanded && books.error && <Button type="button" size="compact" variant="ghost" onClick={()=>void books.refetch()}>交付列表读取失败 · 重试</Button>}
       {(booksExpanded ? books.data || [] : []).map((book) => <Link key={book.id} className="explorer-item" {...at(current, "report", "preview", { delivery: book.id })}>
         <Icon name="result/report" /><span><b>{book.kind === "specification" ? "规格书" : "计算书"} 第 {book.version} 版</b><small>{formatDateTime(book.created)}</small></span>
       </Link>)}

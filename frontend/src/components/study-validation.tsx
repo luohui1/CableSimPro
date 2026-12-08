@@ -5,6 +5,8 @@ import { EmptyState } from './states';
 import { validationLevel } from '@/lib/plugin-labels';
 import { readableEvidence } from './study-workbench-config';
 import { StudyDetailGroup } from './study-detail-group';
+import { TraceDisclosure } from './trace-disclosure';
+import { FieldDescription } from './ui/field';
 import { formatDateTime } from '@/lib/format';
 
 type Row = Record<string, unknown>;
@@ -36,12 +38,9 @@ export function StudyValidation({ run }: { run?: Row }) {
         <b>{text(seal.status) === 'verified' ? '方法版本完整性已校验' : '版本校验状态未知'}</b>
         <span className="muted">{named(text(output.plugin_id), '').plugin} {text(output.plugin_version)}{text(seal.verified_at) ? ` · ${formatDateTime(text(seal.verified_at))}` : ''}</span>
         {text(seal.release_digest) && (
-          <details className="trace-details">
-            <summary>追溯信息</summary>
-            <dl className="trace-list">
-              <div><dt>版本校验码</dt><dd>{text(seal.release_digest)}</dd></div>
-            </dl>
-          </details>
+          <TraceDisclosure
+            rows={[{ label: '版本校验码', value: text(seal.release_digest), mono: true }]}
+          />
         )}
       </div>
     </section>
@@ -49,7 +48,7 @@ export function StudyValidation({ run }: { run?: Row }) {
     {quantities.length > 0 && <section className="validation-block" aria-label="交叉校核">
       <h2>交叉校核</h2>
       <p className="validation-lead">{quantities.length} 项同量纲结果参与比较，最大差值 {maxDiff === 0 ? '为 0' : maxDiff.toPrecision(3)}。</p>
-      <p className="muted">{text(crosscheck.statement)}</p>
+      <FieldDescription>{text(crosscheck.statement)}</FieldDescription>
     </section>}
 
     {executions.map((execution, index) => {
@@ -62,11 +61,11 @@ export function StudyValidation({ run }: { run?: Row }) {
         <div className="validation-columns">
           <div>
             <h3>参考算例 <span className="muted">{cases.length} · {validationLevel(text(validation.level))}</span></h3>
-            {cases.length ? <ul className="validation-list is-ok">{cases.map((c) => <li key={c}>{c}</li>)}</ul> : <p className="muted">插件未声明参考算例。</p>}
+            {cases.length ? <ul className="validation-list is-ok">{cases.map((c) => <li key={c}>{c}</li>)}</ul> : <FieldDescription>插件未声明参考算例。</FieldDescription>}
           </div>
           <div>
             <h3>适用范围 <span className="muted">{limits.length}</span></h3>
-            {limits.length ? <ul className="validation-list">{limits.map((c) => <li key={c}>{c}</li>)}</ul> : <p className="muted">插件未声明范围限制。</p>}
+            {limits.length ? <ul className="validation-list">{limits.map((c) => <li key={c}>{c}</li>)}</ul> : <FieldDescription>插件未声明范围限制。</FieldDescription>}
           </div>
         </div>
       </section></StudyDetailGroup>;

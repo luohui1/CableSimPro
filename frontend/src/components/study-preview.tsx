@@ -6,6 +6,8 @@ import { moduleConfiguration, commitParameters } from "@/lib/study-config";
 import { Icon } from "./icon";
 import { useStudy } from "./study-provider";
 import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
+import { Field, FieldDescription, FieldLabel } from "./ui/field";
 import { StudyErrorState } from './study-error-state';
 
 /** 宿主从插件声明的关键结论里投影出的答案（值来自已校验工件，带显示单位）。 */
@@ -91,7 +93,14 @@ export function PreviewControls({ preview }: { preview: ReturnType<typeof useStu
   if (!preview.available) return null;
   return <>
     <Button size="compact" variant="ghost" loading={preview.running} onClick={() => void preview.run()}><Icon name="result/scalar" />试算</Button>
-    <label className="command-toggle"><input type="checkbox" checked={preview.live} onChange={(event) => preview.setLive(event.target.checked)} />实时</label>
+    <Field orientation="horizontal" className="command-toggle w-auto">
+      <Checkbox
+        id="study-live-preview-toggle"
+        checked={preview.live}
+        onCheckedChange={(checked) => preview.setLive(checked === true)}
+      />
+      <FieldLabel htmlFor="study-live-preview-toggle">实时</FieldLabel>
+    </Field>
   </>;
 }
 
@@ -113,7 +122,7 @@ export function PreviewStrip({ preview, saved }: { preview: ReturnType<typeof us
           {!before && <b>{shown} {row.display_unit}</b>}
           {difference && <span className="preview-delta" title="相对已保存结果；小于 0.1 A 或 0.1 K 的差值显示为无变化">较保存值 {difference.rounded > 0 ? "+" : ""}{difference.label}{difference.rounded === 0 ? '' : row.key.includes('temperature') ? ' K' : row.display_unit ? ' ' + row.display_unit : ''}</span>}
         </span>;
-      }) : <span className="muted">{preview.result!.status === "failed" ? "插件未得出结果，见运行明细。" : "插件没有声明关键结论。"}</span>}
+      }) : <FieldDescription>{preview.result!.status === "failed" ? "插件未得出结果，见运行明细。" : "插件没有声明关键结论。"}</FieldDescription>}
     {preview.result && <span className="muted">{formatNumber(preview.result.elapsed_ms)} ms</span>}
     <span className="spacer" />
     <Button size="compact" variant="ghost" onClick={preview.clear}>清除</Button>

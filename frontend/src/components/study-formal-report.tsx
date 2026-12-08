@@ -10,9 +10,12 @@ import { selectionView } from '@/lib/selection-view';
 import { downloadBlob } from '@/lib/download';
 import { useStudy } from './study-provider';
 import { savedCaseLabel, savedRunLabel } from './study-run-label';
+import { TraceDisclosure } from './trace-disclosure';
+import { Alert, AlertDescription } from './ui/alert';
 import { Button } from './ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
+import { Field, FieldDescription, FieldLabel } from './ui/field';
 import { Input } from './ui/input';
-import { Label } from './ui/label';
 import { EmptyState, LoadingState } from './states';
 import { StudyErrorState } from './study-error-state';
 import { StatusMark } from './status-mark';
@@ -207,69 +210,76 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
         title={!ready ? '先预览并核对正式 PDF' : busy ? '等待当前读取完成' : undefined}
         disabled={!ready || !previewUrl || busy || !!sourceError} loading={phase === 'download'}>下载 PDF</Button>
     </div>
-    <form ref={form} className="input-module" aria-label="正式计算书文件信息" noValidate
-      onSubmit={event => { event.preventDefault(); void prepare(); }}>
-      <section className="input-section" aria-label="文件信息">
-        <h2>文件信息</h2>
-        <div className="formal-export-fields">
-          {fields.map(field => <div className="input-section" key={field.key}>
-            <Label htmlFor={'formal-document-' + field.key}>{field.label}</Label>
-            {field.key === 'issued_on'
-              ? <DatePickerInput id={'formal-document-' + field.key} label={field.label} value={document[field.key]} disabled={!!busy}
-                  onChange={value => update(field.key, value)} />
-              : <Input id={'formal-document-' + field.key} name={field.key}
-                  type={'type' in field ? field.type as HTMLInputTypeAttribute : 'text'}
-                  required={'required' in field && field.required}
-                  maxLength={'limit' in field ? field.limit : undefined}
-                  autoComplete="off" value={document[field.key]}
-                  aria-invalid={invalidField === field.key || undefined}
-                  onChange={event => update(field.key, event.target.value)} />}
-          </div>)}
-        </div>
-      </section>
-      <p className="muted">签发日期可留空。设计、校核、审核、批准只采用已有真实签核记录，没有记录时留空。</p>
-      {full.data && <p role="status">本文件包含保存运行的全部 {origin.count} 个工况{origin.selection ? '，不只当前候选' : ''}。
-        {origin.label && <> 当前查看：{origin.label}。</>}</p>}
-      {dirty && <p className="muted">当前修改尚未保存；本文件只包含所选保存运行，草稿保留。</p>}
-      <div className="report-toolbar">
-        <Button type="submit" variant="primary" loading={phase === 'preview' || phase === 'pdf'}
-          title={sourcePending ? '正在读取完整保存来源' : sourceError ? '先处理下方来源错误' : busy ? '等待当前文件处理完成' : undefined}
-          disabled={busy || !full.data || sourcePending || !!sourceError}>预览计算书</Button>
-        <span className="muted">文件直接下载，完整来源随文件保存。</span>
+    <div className="formal-report-split">
+      <form ref={form} className="formal-report-form" aria-label="正式计算书文件信息" noValidate
+        onSubmit={event => { event.preventDefault(); void prepare(); }}>
+        <Card aria-label="文件信息">
+          <CardHeader>
+            <CardTitle>文件信息</CardTitle>
+            <CardDescription>签发日期可留空；设计、校核、审核、批准只采用已有真实签核记录，没有记录时留空。</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <div className="formal-export-fields">
+              {fields.map(field => <Field key={field.key}>
+                <FieldLabel htmlFor={'formal-document-' + field.key}>{field.label}</FieldLabel>
+                {field.key === 'issued_on'
+                  ? <DatePickerInput id={'formal-document-' + field.key} label={field.label} value={document[field.key]} disabled={!!busy}
+                      onChange={value => update(field.key, value)} />
+                  : <Input id={'formal-document-' + field.key} name={field.key}
+                      type={'type' in field ? field.type as HTMLInputTypeAttribute : 'text'}
+                      required={'required' in field && field.required}
+                      maxLength={'limit' in field ? field.limit : undefined}
+                      autoComplete="off" value={document[field.key]}
+                      aria-invalid={invalidField === field.key || undefined}
+                      onChange={event => update(field.key, event.target.value)} />}
+              </Field>)}
+            </div>
+            {full.data && <Alert role="status"><AlertDescription>本文件包含保存运行的全部 {origin.count} 个工况{origin.selection ? '，不只当前候选' : ''}。
+              {origin.label && <> 当前查看：{origin.label}。</>}</AlertDescription></Alert>}
+            {dirty && <Alert variant="warning"><AlertDescription>当前修改尚未保存；本文件只包含所选保存运行，草稿保留。</AlertDescription></Alert>}
+            <div className="report-toolbar">
+              <Button type="submit" variant="primary" loading={phase === 'preview' || phase === 'pdf'}
+                title={sourcePending ? '正在读取完整保存来源' : sourceError ? '先处理下方来源错误' : busy ? '等待当前文件处理完成' : undefined}
+                disabled={busy || !full.data || sourcePending || !!sourceError}>预览计算书</Button>
+              <FieldDescription>文件直接下载，完整来源随文件保存。</FieldDescription>
+            </div>
+          </CardContent>
+        </Card>
+      </form>
+      <div className="formal-report-preview-pane">
+        {visibleError && <StudyErrorState title="正式计算书不可用" description={message(visibleError)}
+          action={invalidField ? undefined : <Button type="button" disabled={busy} onClick={refreshSource}>重新读取来源</Button>} />}
+        {full.isPending || workspace.isPending ? <LoadingState title="正在读取完整保存运行与当前工程修订" />
+          : phase === 'preview' || phase === 'pdf' ? <LoadingState title={phase === 'preview' ? '正在核对文件信息与完整来源' : '正在生成实际 PDF 预览'} />
+          : tab === 'sources' ? <div className="report-sources-view">
+            <dl className="report-sources">
+              <div><dt>源运行</dt><dd>{savedRunLabel({ ...optionalRecord(full.data || run), sequence: context.runOrdinals[rid], study_ordinal: context.runOrdinals[rid] })}</dd></div>
+              <div><dt>工程修订</dt><dd>{typeof revision === 'number' ? revision : '尚未读取'}</dd></div>
+            </dl>
+            <TraceDisclosure
+              rows={[
+                { label: '运行记录', value: rid, mono: true },
+                { label: '输入校验码', value: text(full.data?.input_digest) || '尚未读取', mono: true },
+                { label: '结果校验码', value: text(full.data?.output_digest) || '尚未读取', mono: true },
+                ...(ready ? [
+                  { label: '来源校验码', value: ready.file.sourceDigest, mono: true },
+                  { label: '文件模型校验码', value: ready.file.modelDigest, mono: true },
+                  { label: 'PDF 校验码', value: ready.file.artifactDigest, mono: true },
+                ] : []),
+              ]}
+            />
+          </div> : tab === 'content' ? <section className="report-sources" aria-label="正式计算书内容">
+            <h2>保存运行计算书</h2>
+            {ready ? <ol>{(Array.isArray(ready.preview.sections) ? ready.preview.sections : []).map(optionalRecord)
+              .map((section, index) => <li key={text(section.id) || index}>{text(section.heading)}</li>)}</ol>
+              : <FieldDescription>填写真实文件信息并预览后，这里显示本次正式文件的实际章节。</FieldDescription>}
+            <FieldDescription>正式文件只采用完整保存来源；签栏与原有状态按来源保留。</FieldDescription>
+          </section> : previewUrl ? <>
+            {optionalRecord(ready?.preview.state).purpose === 'demo' && <FieldDescription>文件按保存来源标为演示用途。</FieldDescription>}
+            <iframe className="report-frame" title="计算书预览" src={previewUrl} />
+          </> : ready ? <LoadingState title="正在打开 PDF 预览" />
+            : !visibleError && <EmptyState title="尚未预览正式计算书" description="填写单位名称、文件编号与版次，再预览所选保存运行。" />}
       </div>
-    </form>
-    {visibleError && <StudyErrorState title="正式计算书不可用" description={message(visibleError)}
-      action={invalidField ? undefined : <Button type="button" disabled={busy} onClick={refreshSource}>重新读取来源</Button>} />}
-    {full.isPending || workspace.isPending ? <LoadingState title="正在读取完整保存运行与当前工程修订" />
-      : phase === 'preview' || phase === 'pdf' ? <LoadingState title={phase === 'preview' ? '正在核对文件信息与完整来源' : '正在生成实际 PDF 预览'} />
-      : tab === 'sources' ? <div className="report-sources-view">
-        <dl className="report-sources">
-          <div><dt>源运行</dt><dd>{savedRunLabel({ ...optionalRecord(full.data || run), sequence: context.runOrdinals[rid], study_ordinal: context.runOrdinals[rid] })}</dd></div>
-          <div><dt>工程修订</dt><dd>{typeof revision === 'number' ? revision : '尚未读取'}</dd></div>
-        </dl>
-        <details className="trace-details">
-          <summary>追溯信息</summary>
-          <dl className="trace-list">
-            <div><dt>运行记录</dt><dd>{rid}</dd></div>
-            <div><dt>输入校验码</dt><dd>{text(full.data?.input_digest) || '尚未读取'}</dd></div>
-            <div><dt>结果校验码</dt><dd>{text(full.data?.output_digest) || '尚未读取'}</dd></div>
-            {ready && <>
-              <div><dt>来源校验码</dt><dd>{ready.file.sourceDigest}</dd></div>
-              <div><dt>文件模型校验码</dt><dd>{ready.file.modelDigest}</dd></div>
-              <div><dt>PDF 校验码</dt><dd>{ready.file.artifactDigest}</dd></div>
-            </>}
-          </dl>
-        </details>
-      </div> : tab === 'content' ? <section className="report-sources" aria-label="正式计算书内容">
-        <h2>保存运行计算书</h2>
-        {ready ? <ol>{(Array.isArray(ready.preview.sections) ? ready.preview.sections : []).map(optionalRecord)
-          .map((section, index) => <li key={text(section.id) || index}>{text(section.heading)}</li>)}</ol>
-          : <p>填写真实文件信息并预览后，这里显示本次正式文件的实际章节。</p>}
-        <p>正式文件只采用完整保存来源；签栏与原有状态按来源保留。</p>
-      </section> : previewUrl ? <>
-        {optionalRecord(ready?.preview.state).purpose === 'demo' && <p className="muted">文件按保存来源标为演示用途。</p>}
-        <iframe className="report-frame" title="计算书预览" src={previewUrl} />
-      </> : ready ? <LoadingState title="正在打开 PDF 预览" />
-        : !visibleError && <EmptyState title="尚未预览正式计算书" description="填写单位名称、文件编号与版次，再预览所选保存运行。" />}
+    </div>
   </div>;
 }

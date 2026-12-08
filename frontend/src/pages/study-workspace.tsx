@@ -8,8 +8,11 @@ import { Redirect } from "@/components/redirect";
 import { studyModuleRoute, studyRootRoute } from "@/router";
 import { useStudy } from "@/components/study-provider";
 import { AppShell } from "@/components/app-shell";
+import { Badge } from "@/components/ui/badge";
 import { Button, IconButton } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -187,13 +190,13 @@ function StudyCanvasPreview({
     : currentSaved ? "已保存" : "已修改未计算";
   if (!preview.result && !preview.error && !currentSaved && !dirty) return null;
   return <div className="study-canvas-preview-chip" role="status" aria-label="研究输入预览">
-    <span className="study-canvas-preview-status">{status}</span>
+    <Badge variant="secondary" className="study-canvas-preview-status">{status}</Badge>
     {(preview.result || currentSaved) && <>
       <strong>允许电流 {ampacity ? formatNumber(Number(ampacity.display_value), 1) : "—"} {ampacity ? text(ampacity.display_unit) || text(ampacity.unit) || "A" : "A"}</strong>
       <strong>最高导体温度 {temperature ? formatNumber(Number(temperature.display_value), 1) : "—"} {temperature ? text(temperature.display_unit) || text(temperature.unit) || "°C" : "°C"}</strong>
     </>}
-    {preview.result && !ampacity && !temperature && <span className="muted">{preview.result.status === "failed" ? "插件未得出结果，见运行明细。" : "实时试算未返回允许电流或最高导体温度；请预检并运行。"}</span>}
-    {preview.error && <span className="muted" title={preview.error}>试算未完成</span>}
+    {preview.result && !ampacity && !temperature && <FieldDescription>{preview.result.status === "failed" ? "插件未得出结果，见运行明细。" : "实时试算未返回允许电流或最高导体温度；请预检并运行。"}</FieldDescription>}
+    {preview.error && <FieldDescription title={preview.error}>试算未完成</FieldDescription>}
     {dirty && !preview.result && <Button size="compact" variant="outline" onClick={onPreflight}>预检并运行</Button>}
     {(preview.result || currentSaved) && <Button size="compact" variant="ghost" onClick={onViewResults}>查看结果</Button>}
   </div>;
@@ -743,14 +746,14 @@ export function StudyWorkspace(): ReactElement {
   // configuration read-only. An explicitly selected historical run stays so.
   const methodHistorical = viewingOldInput && (!!moduleConfiguration(study.definition,module) || !!search.run);
   const methodPanel = !methodTab ? undefined
-    : workspaceMethod ? <p className="muted">方法参数在工作区填写；修改进入草稿，确认后保存。</p>
+    : workspaceMethod ? <FieldDescription>方法参数在工作区填写；修改进入草稿，确认后保存。</FieldDescription>
     : module === "sweep" ? <StudySweep run={run} tab="settings" readOnly={methodHistorical} onSelect={inputProps.onSelect} />
       : <StudyMethodForm module={module} historical={methodHistorical}
           savedRun={methodHistorical ? run : undefined}
           definition={methodHistorical ? ((optionalRecord(run?.snapshot).study_definition || optionalRecord(run?.snapshot).definition) as StudyDefinition) : undefined} />;
   // 答案条：先回答这次计算的结论（选型推荐 / 允许电流与最热导体），切换底部页签时保持可见
   const analyses = enabled.filter(key => !moduleBehavior.input.has(key) && key !== 'report' && (key !== 'thermal-field' || calculatedModule === key))
-    .map(key => ({value:key,label:key === calculatedModule ? (capabilityEntry?.analysis==='ampacity_correction' ? text(capabilityEntry.title) : taskName(study.definition, study.task)) : moduleDefinitions[key]?.label || (key === 'method-compare' ? '方法对比' : key)}));
+    .map(key => ({value:key,group:'分析模块',label:key === calculatedModule ? (capabilityEntry?.analysis==='ampacity_correction' ? text(capabilityEntry.title) : taskName(study.definition, study.task)) : moduleDefinitions[key]?.label || (key === 'method-compare' ? '方法对比' : key)}));
   const latestRun = optionalRecord(study.raw.latest_run);
   const latestRunId = text(latestRun.id);
   const latestRunModule = activeRun.studyLatestModule;
@@ -1138,7 +1141,7 @@ export function StudyWorkspace(): ReactElement {
       methodPanel={methodPanel}
       document={inputModule ? inputDocument : canvasDocument}
       inputWorkspace={inputModule ? { module, tab } : undefined}
-      runInputSummary={studyMode === "result" ? runInputSummary ?? null : undefined}
+      runInputSummary={studyMode === "result" && run ? runInputSummary ?? null : undefined}
       onModifyInputs={() => {
         expandInspector();
         void navigate({
@@ -1305,6 +1308,24 @@ export function StudyWorkspace(): ReactElement {
               <StudyFlowBar
                 steps={flowSteps}
                 mode={studyMode}
+                onModeChange={(nextMode) => {
+                  if (nextMode === studyMode) return;
+                  if (nextMode === "input") {
+                    setCanvasExpanded(true);
+                    setDockMax(false);
+                    expandInspector();
+                    void navigate({
+                      params: { sid, module: "section", tab: "coordinates" },
+                      search: { ...currentSearch(), run: "", case: undefined, delivery: "", view: "section", inspector: "input" },
+                    });
+                  } else {
+                    const targetModule = currentAnalysis || calculatedModule;
+                    void navigate({
+                      params: { sid, module: targetModule, tab: studyEntryTab(targetModule) },
+                      search: { ...currentSearch(), delivery: "", generate: false },
+                    });
+                  }
+                }}
                 onSelectStep={handleSelectFlowStep}
                 onFocusMissing={handleMissingField}
               />
@@ -1378,11 +1399,11 @@ export function StudyWorkspace(): ReactElement {
           {mountCanvas && (
             <section className="workbench-canvas" aria-label="模型">
               <div className="workbench-views study-canvas-toolbar" role="toolbar" aria-label="视图与绘图工具">
-                <div className="study-view-switch" role="group" aria-label="模型视图">
+                <div className="study-view-switch" role="group" data-slot="toggle-group" aria-label="模型视图">
                 {([["field", "calc/thermal-field", missingTemperatureField ? "温度场 · 无数据" : fieldView?.kind === "iec" ? "土壤温度场" : "温度场"], ...modelViews.map(item => [item.id, item.icon, item.label]), ["three", "result/field", "三维"]] as ["field" | "section" | "cable" | "three", string, string][]).map(([value, icon, label]) => (
-                  <button key={value} type="button" aria-label={label} title={label} disabled={value === 'field' && missingTemperatureField} aria-pressed={canvasView === value} onClick={() => navigate({ search: { ...currentSearch(), view: value }, replace: true })}>
+                  <Button key={value} type="button" size="compact" variant="ghost" aria-label={label} title={label} disabled={value === 'field' && missingTemperatureField} aria-pressed={canvasView === value} onClick={() => navigate({ search: { ...currentSearch(), view: value }, replace: true })}>
                     <Icon name={icon} /><span className="study-view-label">{label}</span>
-                  </button>
+                  </Button>
                 ))}
                 </div>
                 <Button size="compact" variant="ghost" className="study-model-size" aria-pressed={canvasMax} onClick={() => setCanvasMax(value => !value)}>{canvasMax ? '还原模型布局' : '放大模型'}</Button>
@@ -1422,7 +1443,7 @@ export function StudyWorkspace(): ReactElement {
                   // IEC 解析场只有土壤区域，导体温限画在色标上没有意义
                   limit={conductorLimit === undefined || fieldView.kind === "iec" ? undefined : { value: conductorLimit, label: `${conductorLimit.toFixed(0)} 限值` }}
                 />
-                {fieldView.kind === "iec" && <p className="field-basis" title={`${fieldLoadLabel(fieldView.case)}的保存温度场；允许电流是温限下的能力。查看额定温升，请按允许电流另行运行。${fieldView.limitations.join("；")}`}>{fieldLoadLabel(fieldView.case)} · 额定温升需按允许电流另行运行</p>}
+                {fieldView.kind === "iec" && <FieldDescription className="field-basis" title={`${fieldLoadLabel(fieldView.case)}的保存温度场；允许电流是温限下的能力。查看额定温升，请按允许电流另行运行。${fieldView.limitations.join("；")}`}>{fieldLoadLabel(fieldView.case)} · 额定温升需按允许电流另行运行</FieldDescription>}
                 </div>
               ) : canvasView === 'field' && needsFieldProjection && fieldProjection.isPending ? <LoadingState title="正在读取保存场图" />
                 : canvasView === 'field' && fieldProjection.error ? <ErrorState title="场图读取失败" description={message(fieldProjection.error)} action={<Button onClick={() => void fieldProjection.refetch()}>重新读取</Button>} />
@@ -1515,7 +1536,7 @@ export function StudyWorkspace(): ReactElement {
             : !sectionCaseInput.data ? <LoadingState title="正在读取候选的保存输入" />
             : <div className="study-saved-candidate-input" data-run-id={text(run?.id)} data-case-id={fieldCase}
                 data-input-digest={text(optionalRecord(sectionCase?.input_ref).sha256) || undefined}>
-                <p className="muted">保存候选 · {selectedRow.name}</p>
+                <FieldDescription>保存候选 · {selectedRow.name}</FieldDescription>
                 <SectionInputs {...inputProps} />
               </div>
           ) : inputModule ? (
@@ -1776,15 +1797,16 @@ export function StudyWorkspace(): ReactElement {
           </>
         }
       >
-        <label className="text-field">
-          研究名称
-          <input
+        <Field>
+          <FieldLabel htmlFor="study-rename-input">研究名称</FieldLabel>
+          <Input
+            id="study-rename-input"
             maxLength={120}
             value={title}
             disabled={context.saving}
             onChange={(event) => context.editTitle(event.target.value)}
           />
-        </label>
+        </Field>
       </Dialog>
       <AddStudyDialog open={creating} onOpenChange={setCreating} theme={theme} workspaceId={study.workspace} projectName={projectName} sourceStudyId={study.id} />
       <StudyGeometryProposal proposal={geometryProposal} onClose={()=>setGeometryProposal(undefined)} />

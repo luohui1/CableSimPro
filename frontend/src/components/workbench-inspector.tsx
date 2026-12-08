@@ -17,7 +17,9 @@ import { StudyCrossingInputs } from './study-crossing-inputs';
 import { inspectorViews } from './study-workbench-config';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './ui/accordion';
 import { Dialog } from './ui/dialog';
+import { Disclosure } from './ui/disclosure';
 import { Button } from './ui/button';
+import { FieldDescription, FieldError } from './ui/field';
 import { LoadingState } from './states';
 import { StudyErrorState as ErrorState } from './study-error-state';
 import type { RunSnapshotSummary, SavedCaseInputState } from '@/lib/study-active-run';
@@ -33,13 +35,13 @@ function StudySolverLocation({ activeRun }: { activeRun?: Record<string, unknown
   const saved = activeRun ?? (search.run ? runs.find(run => run.id === search.run) : runs[runs.length - 1]);
   const catalog = useQuery({ ...methodCardsQuery(), enabled: !saved && !loadingRuns });
   if (loadingRuns) return <span className="muted">读取执行来源中</span>;
-  if (runError) return <span className="field-error">执行来源读取失败</span>;
+  if (runError) return <FieldError>执行来源读取失败</FieldError>;
   if (search.run && !saved) return <span className="muted">{runError ? '执行来源读取失败' : loadingRuns ? '读取执行来源中' : '执行来源未记录'}</span>;
   const configuration = moduleConfiguration(study.definition, module || rootModule(study.definition)) || study.definition;
   const pin = saved ? optionalRecord(saved.method || optionalRecord(optionalRecord(saved.snapshot).definition).method) : configuration.method;
   const plugin = catalog.data?.find(row => text(optionalRecord(row.method).plugin_id) === pin?.plugin_id);
   const capability = (Array.isArray(plugin?.capabilities) ? plugin.capabilities : []).map(optionalRecord).find(cap => cap.id === pin?.capability);
-  if (!saved && catalog.isError) return <span className="field-error">能力声明读取失败</span>;
+  if (!saved && catalog.isError) return <FieldError>能力声明读取失败</FieldError>;
   return <SolverLocation pluginId={text(pin?.plugin_id)} capability={capability as SolverCapability | undefined} savedRun={saved} prefix={false} />;
 }
 
@@ -111,7 +113,7 @@ export function WorkbenchInspector({ view = "input", onView, methodPanel, agentP
   return <aside className="workbench-inspector study-inspector" aria-label="属性">
     {(methodPanel || agentPanel) && <header className="inspector-header"><div className="inspector-switch" role="tablist" aria-label="属性分页">
       {inspectorViews.filter(item => item.id === 'input' || item.id === 'method' && methodPanel || item.id === 'agent' && agentPanel).map(item =>
-        <button key={item.id} type="button" role="tab" aria-selected={view === item.id} onClick={() => onView?.(item.id)}><Icon name={item.icon} />{item.label}</button>)}
+        <Button key={item.id} type="button" size="compact" variant="ghost" role="tab" aria-selected={view === item.id} onClick={() => onView?.(item.id)}><Icon name={item.icon} />{item.id === 'input' && runInputSummary !== undefined ? '运行快照' : item.label}</Button>)}
     </div></header>}
     {agentPanel && view === "agent" ? <div className="inspector-agent"><Suspense fallback={<LoadingState title="正在读取 Agent" />}>{agentPanel}</Suspense></div> : methodPanel && view === "method" ? <div className="inspector-method">{methodPanel}</div> : inputWorkspace ? <div className="inspector-input-workspace" aria-label="输入">
       {inputWorkspace.module === "conditions" ? <ConditionsInputs document={document} historical={historical} tab={inputWorkspace.tab} onSelect={() => {}} />
@@ -145,14 +147,14 @@ export function WorkbenchInspector({ view = "input", onView, methodPanel, agentP
             </Block>}
           </>}
     </div> : runInputSummary !== undefined ? <div className="inspector-run-input-summary">
-      <Block icon="object/conditions" title="本次输入" aside={<Button size="compact" variant="outline" onClick={onModifyInputs}>修改输入</Button>}>
+      <Block icon="object/conditions" title="本次运行输入快照" aside={<Button size="compact" variant="outline" onClick={onModifyInputs}>修改输入</Button>}>
         {runInputSummary ? <>
-          {(runInputSummary.sequence !== null || runInputSummary.caseLabel) && <span className="muted">{runInputSummary.sequence !== null ? `第 ${runInputSummary.sequence} 次运行` : "保存运行"}{runInputSummary.caseLabel ? ` · ${runInputSummary.caseLabel}` : ""}</span>}
-          {runInputSummary.inputStatus === "loading" ? <span className="muted">正在读取该工况保存输入…</span>
-            : runInputSummary.inputStatus === "unavailable" ? <span className="muted">该工况输入摘要不可用，完整快照仍可在运行记录中核对。</span>
+          {(runInputSummary.sequence !== null || runInputSummary.caseLabel) && <FieldDescription>{runInputSummary.sequence !== null ? `第 ${runInputSummary.sequence} 次运行` : "保存运行"}{runInputSummary.caseLabel ? ` · ${runInputSummary.caseLabel}` : ""}</FieldDescription>}
+          {runInputSummary.inputStatus === "loading" ? <FieldDescription>正在读取该工况保存输入…</FieldDescription>
+            : runInputSummary.inputStatus === "unavailable" ? <FieldDescription>该工况输入摘要不可用，完整快照仍可在运行记录中核对。</FieldDescription>
               : runInputSummary.items.length ? <dl className="inspector-list">{runInputSummary.items.map(item => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl>
-                : <span className="muted">本次运行未提供可摘要的输入项。</span>}
-        </> : <span className="muted">尚无保存运行输入；可先补充工况并预检。</span>}
+                : <FieldDescription>本次运行未提供可摘要的输入项。</FieldDescription>}
+        </> : <FieldDescription>尚无保存运行输入；可先补充工况并预检。</FieldDescription>}
       </Block>
     </div> : <>
     {candidate ? <Block icon="calc/selection" title={candidate.title}><Groups groups={candidate.groups} /></Block>
@@ -161,14 +163,13 @@ export function WorkbenchInspector({ view = "input", onView, methodPanel, agentP
           ? <div className="inspector-fields">{selection.fields.map((spec) => <DomainNumber key={spec.path} spec={spec} document={document} scope={scopeOf(spec.path)} readOnly={historical} />)}</div>
           : <Groups groups={selection.groups} />}
       </Block> : null}
-    <details className="inspector-calculation-meta">
-      <summary title={`${method.name} ${method.version} · ${method.run}`}>{method.kind || '本次计算'}<span className="muted">方法信息</span></summary>
+    <Disclosure className="inspector-calculation-meta" title={<span>{method.kind || '本次计算'} · 方法信息</span>}>
       <dl className="inspector-list">
         <div title={`${method.name} ${method.version} · ${method.run}`}><dt>方法</dt><dd>{method.name} {method.version}</dd></div>
         <div><dt>状态</dt><dd>{method.run}</dd></div>
         <div><dt>运行位置</dt><dd><StudySolverLocation activeRun={activeRun} /></dd></div>
       </dl>
-    </details>
+    </Disclosure>
     {document && (
       <Accordion
         type="multiple"

@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { optionalRecord, numeric, text } from '@/api/client';
 import { EmptyState } from './states';
+import { Alert, AlertDescription } from './ui/alert';
+import { Progress } from './ui/progress';
 import { Select } from './ui/select';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 import { displayName } from '@/lib/display-names';
 import { readableEvidence } from './study-workbench-config';
 import { StudyDetailGroup } from './study-detail-group';
@@ -73,10 +76,10 @@ export function StudyHeatDetail({ run, cases, initialCase, onCaseChange }: { run
 
   return <div className="heat-detail">
     <div className="heat-detail-bar">
-      {options.length > 1 && <Select label="候选" value={caseId} options={options.map(o => ({ value: o.id, label: o.label }))} onChange={value => { setCaseId(value); setCable(''); onCaseChange?.(value); }} />}
-      {cables.length > 1 && <Select label="电缆" value={focus} options={cables.map(id => ({ value: id, label: name(id) + (id === hottest ? '（最热）' : '') }))} onChange={setCable} />}
+      {options.length > 1 && <Select label="候选" value={caseId} options={options.map(o => ({ value: o.id, label: o.label, group: '候选工况' }))} onChange={value => { setCaseId(value); setCable(''); onCaseChange?.(value); }} />}
+      {cables.length > 1 && <Select label="电缆" value={focus} options={cables.map(id => ({ value: id, label: name(id) + (id === hottest ? '（最热）' : ''), group: '电缆对象' }))} onChange={setCable} />}
     </div>
-    {!cables.length && <p role="status">{text(optionalRecord(optionalRecord(trace.operating).error).message) || '该保存工况未取得运行温度；材料常数与依据仍可查看。'}</p>}
+    {!cables.length && <Alert role="status"><AlertDescription>{text(optionalRecord(optionalRecord(trace.operating).error).message) || '该保存工况未取得运行温度；材料常数与依据仍可查看。'}</AlertDescription></Alert>}
     <header className="heat-detail-head">
       <div>
         <span className="muted">{name(focus)} · 运行负荷 {fmt(v('x-cablesim.iec60287.current'))} A</span>
@@ -95,7 +98,7 @@ export function StudyHeatDetail({ run, cases, initialCase, onCaseChange }: { run
     <StudyDetailGroup id="heat:losses" title="损耗构成"><section className="heat-section" aria-label="损耗构成">
       <h3>损耗构成</h3>
       {losses.map(([label, value]) => <div key={label} className="loss-row">
-        <span>{label}</span><progress className="native-progress loss-bar" value={value ?? 0} max={total || 1} aria-label={label} /><span className="numeric">{fmt(value, 2)} W/m</span>
+        <span>{label}</span><Progress className="loss-bar" value={total && value ? Math.min(100, Math.round((value / total) * 100)) : 0} aria-label={label} /><span className="numeric">{fmt(value, 2)} W/m</span>
       </div>)}
     </section></StudyDetailGroup>
 
@@ -110,10 +113,10 @@ export function StudyHeatDetail({ run, cases, initialCase, onCaseChange }: { run
 
     {cables.length > 1 && <StudyDetailGroup id="heat:mutual" title="回路间互热温升 · K"><section className="heat-section" aria-label="回路间互热温升">
       <h3>回路间互热温升 <span className="muted">热源 → 受热，K</span></h3>
-      <div className="table-scroll"><table className="data-table heat-matrix">
-        <thead><tr><th>热源</th>{cables.map(t => <th key={t} className="numeric">{name(t)}</th>)}</tr></thead>
-        <tbody>{cables.map(s => <tr key={s}><th scope="row">{name(s)}</th>{cables.map(t => <td key={t} className={`numeric${s === t ? ' is-self' : ''}`}>{fmt(heat.get(`${s}|${t}`))}</td>)}</tr>)}</tbody>
-      </table></div>
+      <Table className="data-table heat-matrix">
+        <TableHeader><TableRow><TableHead>热源</TableHead>{cables.map(t => <TableHead key={t} className="numeric">{name(t)}</TableHead>)}</TableRow></TableHeader>
+        <TableBody>{cables.map(s => <TableRow key={s}><TableHead scope="row">{name(s)}</TableHead>{cables.map(t => <TableCell key={t} className={`numeric${s === t ? ' is-self' : ''}`}>{fmt(heat.get(`${s}|${t}`))}</TableCell>)}</TableRow>)}</TableBody>
+      </Table>
     </section></StudyDetailGroup>}
 
     <StudyMaterialBasis caseRow={current} />

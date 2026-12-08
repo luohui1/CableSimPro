@@ -14,6 +14,7 @@ import {
 } from "@/lib/domain-fields";
 import { sourceKind } from "@/lib/selection-view";
 import { useStudy } from "./study-provider";
+import { Badge } from "./ui/badge";
 import { NumberField } from "./ui/number-field";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "./ui/accordion";
 import { Tooltip } from "./ui/tooltip";
@@ -323,7 +324,7 @@ export function CableInputs({
           <Toolbar>
             <h2>电缆截面</h2>
             <div className="spacer" />
-            <span className="muted">尺寸 / mm</span>
+            <Badge variant="outline">尺寸 / mm</Badge>
           </Toolbar>
           <StudyDrawing
             document={document}
@@ -801,7 +802,7 @@ export function SectionInputs({
           <Toolbar>
             <h2>{tab === "three-dimensional" ? "三维敷设" : "敷设截面"}</h2>
             <div className="spacer" />
-            <span className="muted">坐标 / m · z 向上</span>
+            <Badge variant="outline">坐标 / m · z 向上</Badge>
           </Toolbar>
           <StudyDrawing
             document={document}

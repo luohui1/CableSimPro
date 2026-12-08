@@ -4,6 +4,8 @@ import { numeric, optionalRecord, text } from '@/api/client';
 import { useStudy } from './study-provider';
 import { NumberField } from './ui/number-field';
 import { Button } from './ui/button';
+import { Field, FieldLabel } from './ui/field';
+import { Input } from './ui/input';
 import { Tooltip } from './ui/tooltip';
 import { methodCardsQuery } from '@/lib/study-queries';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './ui/accordion';
@@ -85,7 +87,19 @@ export function StudyCrossingInputs({historical, placement='all'}: {historical:b
         return spec.type==='number' ? <NumberField key={key} label={label} value={saved===null ? null : saved*scale} unit={angular ? '°' : unit} precision={angular ? 1 : 3}
           path={`/parameters/crossing_heat_sources/${index}/${key}`} min={minimum===null ? undefined : minimum*scale}
           max={maximum===null ? undefined : maximum*scale} required minExclusive={spec.exclusiveMinimum!==undefined} locked={historical} disabled={context.saving} onCommit={value=>update(value===null ? null : value/scale)} />
-          : <label key={key} className="text-field" data-field-path={`/parameters/crossing_heat_sources/${index}/${key}`}>{label}<input value={text(row[key])} required readOnly={historical} disabled={context.saving} onChange={e=>update(e.target.value)} /></label>;
+          : (
+            <Field key={key} data-field-path={`/parameters/crossing_heat_sources/${index}/${key}`}>
+              <FieldLabel htmlFor={`crossing-${index}-${key}`}>{label}</FieldLabel>
+              <Input
+                id={`crossing-${index}-${key}`}
+                value={text(row[key])}
+                required
+                readOnly={historical}
+                disabled={context.saving}
+                onChange={e=>update(e.target.value)}
+              />
+            </Field>
+          );
       })}
       {!historical && <Button variant="ghost" onClick={()=>write(rows.filter((_,i)=>i!==index))}>移除热源 {index+1}</Button>}
     </fieldset>)}

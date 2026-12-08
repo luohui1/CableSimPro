@@ -7,8 +7,11 @@ import { StudyErrorState as ErrorState } from './study-error-state';
 import { savedDomain } from '@/lib/domain-fields';
 import { StatusMark } from './status-mark';
 import { StudyMethodForm } from './study-method-form';
+import { TraceDisclosure } from './trace-disclosure';
 import { downloadCsv } from '@/lib/download';
 import { Button } from './ui/button';
+import { Disclosure } from './ui/disclosure';
+import { FieldDescription } from './ui/field';
 import './study-hybrid.css';
 
 function number(value: unknown, digits = 3) {
@@ -58,18 +61,22 @@ export function StudyPhysicsComparison({ run, tab, readOnly }: { run?: Record<st
         <div><dt>标准条款</dt><dd>{Array.isArray(optionalRecord(payload.iec).clauses) ? (optionalRecord(payload.iec).clauses as unknown[]).map(text).filter(Boolean).join('、') : text(optionalRecord(payload.iec).clauses) || '—'}</dd></div>
         <div><dt>远场收敛</dt><dd>{text(optionalRecord(payload.domain_boundary).far_field_status) === 'not_assessed' ? '未评估' : text(optionalRecord(payload.domain_boundary).far_field_status) || '—'}</dd></div>
       </dl>
-      <details className="trace-details">
-        <summary>追溯信息</summary>
-        <dl className="trace-list">
-          {[['原输入校验码', payload.input_sha256], ['求解输入校验码', payload.prepared_input_sha256], ['参数校验码', payload.parameters_sha256], ['结果校验码', payload.raw_dataset_sha256], ['方法记录', JSON.stringify(definition.method)], ['求解环境', JSON.stringify(payload.solver)]].map(([label, value]) => <div key={String(label)}><dt>{text(label)}</dt><dd>{text(value) || '—'}</dd></div>)}
-        </dl>
-      </details>
-      <details><summary>物理范围、解析参照和固定来源</summary><pre>{JSON.stringify({ physics_scope: payload.physics_scope, source: payload.source, layered_reference: payload.layered_reference, domain_boundary: payload.domain_boundary, bonding: payload.bonding }, null, 2)}</pre></details>
+      <TraceDisclosure
+        rows={[
+          { label: '原输入校验码', value: text(payload.input_sha256) || '—', mono: true },
+          { label: '求解输入校验码', value: text(payload.prepared_input_sha256) || '—', mono: true },
+          { label: '参数校验码', value: text(payload.parameters_sha256) || '—', mono: true },
+          { label: '结果校验码', value: text(payload.raw_dataset_sha256) || '—', mono: true },
+          { label: '方法记录', value: JSON.stringify(definition.method), mono: true },
+          { label: '求解环境', value: JSON.stringify(payload.solver), mono: true },
+        ]}
+      />
+      <Disclosure title="物理范围、解析参照和固定来源"><pre>{JSON.stringify({ physics_scope: payload.physics_scope, source: payload.source, layered_reference: payload.layered_reference, domain_boundary: payload.domain_boundary, bonding: payload.bonding }, null, 2)}</pre></Disclosure>
     </div> : empty : hasResult ? <>
       <DataTable label="标准与物理场结果" columns={columns} groups={[{ id: 'methods', label: '方法', rows: methods }]} rowLabel={row => text(row.name)} showGroups={false} />
-      <div className="hybrid-toolbar"><span className="muted">{methods.some(row => row.status === 'counterfactual') ? 'IEC列为均匀土壤对照；实际分层解析参照单独列出。' : '相同保存工况；允许电流与运行温度分开比较。'}</span><span className="spacer" /><Button size="compact" onClick={() => downloadCsv([['方法', '允许电流 / A', '导体温度 / K', '电流差 / %', '温度差 / K', '输入SHA256'], ...methods.map(row => [row.name, row.ampacity_a, row.conductor_temperature_k, row.ampacity_difference_percent, row.temperature_difference_k, payload.input_sha256])], 'physics-comparison.csv')}>导出对比</Button></div>
-      <details open><summary>三网格与能量门禁</summary><DataTable label="物理对比三网格" columns={[{ id: 'scale', label: '网格倍率', numeric: true, render: row => number(row.mesh_scale, 2) }, { id: 'nodes', label: '节点', numeric: true, render: row => number(row.nodes, 0) }, { id: 'ampacity', label: '允许电流', unit: 'A', numeric: true, render: row => number(row.ampacity_a) }, { id: 'temperature', label: '最高导体温度', unit: '°C', numeric: true, render: row => number(Number(row.maximum_temperature_k) - 273.15) }, { id: 'energy', label: '能量相对残差', numeric: true, render: row => numeric(row.energy_relative_residual)?.toExponential(2) || '—' }]} groups={[{ id: 'mesh', label: '网格', rows: levels }]} rowLabel={row => text(row.id)} showGroups={false} /><p className="muted">末两网格变化：{number(convergence.ampacity_change_a)} A · {number(convergence.maximum_temperature_change_k)} K</p></details>
-      {!!losses.length && <details><summary>运行损耗对比</summary><DataTable label="物理对比运行损耗" columns={[{ id: 'entity', label: '电缆', render: row => text(row.entity) }, ...(['iec_conductor_w_m', 'fem_conductor_w_m', 'iec_sheath_w_m', 'fem_sheath_w_m'] as const).map((key, index) => ({ id: key, label: ['IEC导体', 'FEM导体', 'IEC护套', 'FEM护套'][index], unit: 'W/m', numeric: true, render: (row: typeof losses[number]) => number(row[key]) }))]} groups={[{ id: 'losses', label: '损耗', rows: losses }]} rowLabel={row => text(row.entity)} showGroups={false} /></details>}
+      <div className="hybrid-toolbar"><FieldDescription>{methods.some(row => row.status === 'counterfactual') ? 'IEC列为均匀土壤对照；实际分层解析参照单独列出。' : '相同保存工况；允许电流与运行温度分开比较。'}</FieldDescription><span className="spacer" /><Button size="compact" onClick={() => downloadCsv([['方法', '允许电流 / A', '导体温度 / K', '电流差 / %', '温度差 / K', '输入SHA256'], ...methods.map(row => [row.name, row.ampacity_a, row.conductor_temperature_k, row.ampacity_difference_percent, row.temperature_difference_k, payload.input_sha256])], 'physics-comparison.csv')}>导出对比</Button></div>
+      <Disclosure title="三网格与能量门禁" defaultOpen><DataTable label="物理对比三网格" columns={[{ id: 'scale', label: '网格倍率', numeric: true, render: row => number(row.mesh_scale, 2) }, { id: 'nodes', label: '节点', numeric: true, render: row => number(row.nodes, 0) }, { id: 'ampacity', label: '允许电流', unit: 'A', numeric: true, render: row => number(row.ampacity_a) }, { id: 'temperature', label: '最高导体温度', unit: '°C', numeric: true, render: row => number(Number(row.maximum_temperature_k) - 273.15) }, { id: 'energy', label: '能量相对残差', numeric: true, render: row => numeric(row.energy_relative_residual)?.toExponential(2) || '—' }]} groups={[{ id: 'mesh', label: '网格', rows: levels }]} rowLabel={row => text(row.id)} showGroups={false} /><FieldDescription>末两网格变化：{number(convergence.ampacity_change_a)} A · {number(convergence.maximum_temperature_change_k)} K</FieldDescription></Disclosure>
+      {!!losses.length && <Disclosure title="运行损耗对比"><DataTable label="物理对比运行损耗" columns={[{ id: 'entity', label: '电缆', render: row => text(row.entity) }, ...(['iec_conductor_w_m', 'fem_conductor_w_m', 'iec_sheath_w_m', 'fem_sheath_w_m'] as const).map((key, index) => ({ id: key, label: ['IEC导体', 'FEM导体', 'IEC护套', 'FEM护套'][index], unit: 'W/m', numeric: true, render: (row: typeof losses[number]) => number(row[key]) }))]} groups={[{ id: 'losses', label: '损耗', rows: losses }]} rowLabel={row => text(row.entity)} showGroups={false} /></Disclosure>}
     </> : empty}
   </div>;
 }

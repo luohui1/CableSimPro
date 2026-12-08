@@ -11,6 +11,9 @@ import { DataTable } from "./data-table";
 import { Toolbar } from "./toolbar";
 import { EmptyState, ErrorState, LoadingState } from "./states";
 import { SourceBadge } from "./source-badge";
+import { Badge } from "./ui/badge";
+import { Disclosure } from "./ui/disclosure";
+import { FieldDescription } from "./ui/field";
 import { Select } from "./ui/select";
 import { Button } from "./ui/button";
 import { Tooltip } from "./ui/tooltip";
@@ -189,8 +192,8 @@ export function StudyTemperature({
         { label: '保存温限', value: limit === null ? null : limit + 273.15, unit: 'K', quantity: 'temperature' },
         { label: '最大超出', value: savedLimit?.excess_k, unit: 'K', precision: 1 },
       ]} />
-    {verdict === undefined && <p className="field-state-note">最高温度不代表满足温限；请核对来源运行的保存输入与温限判定。</p>}
-    {savedLimit && limit === null && <p className="field-state-note">按各电缆保存的正常温限逐项判定。</p>}
+    {verdict === undefined && <FieldDescription className="field-state-note">最高温度不代表满足温限；请核对来源运行的保存输入与温限判定。</FieldDescription>}
+    {savedLimit && limit === null && <FieldDescription className="field-state-note">按各电缆保存的正常温限逐项判定。</FieldDescription>}
   </> : (
     <Conclusion
       title={<StatusMark kind={verdict === undefined ? 'unknown' : verdict ? 'satisfied' : 'unsatisfied'} label={verdict === undefined ? '无法判断' : verdict ? '满足温限' : '超温'} />}
@@ -219,15 +222,16 @@ export function StudyTemperature({
         {data.kind === "fem" && <SavedRunProgress run={pendingRun || run} />}
         {data.kind === "fem" && <FieldHistoryNotice run={run} />}
         {conclusion}
-        {modellingNotes.length > 0 && <details className="field-state-note">
-          <summary>建模假设：理想点接触 · 波纹等效热环</summary>
-          <dl className="field-scope">{modellingNotes.map(note => <div key={note.label}><dt>{note.label}</dt><dd>{note.statement}</dd></div>)}</dl>
-        </details>}
+        {modellingNotes.length > 0 && (
+          <Disclosure className="field-state-note" title="建模假设：理想点接触 · 波纹等效热环">
+            <dl className="field-scope">{modellingNotes.map(note => <div key={note.label}><dt>{note.label}</dt><dd>{note.statement}</dd></div>)}</dl>
+          </Disclosure>
+        )}
         <Toolbar>
           <h2>保存温度场</h2>
           {data.kind === 'fem' && <Button size="compact" onClick={() => setFullDomain(value => !value)}>{fullDomain ? '电缆区域' : '全域'}</Button>}
           {data.kind === 'fem' && <Button size="compact" role="tab" aria-selected={false} onClick={() => setResponseTab(true)}>阶跃热响应</Button>}
-          {optionalRecord(data.field.convergence).display_decimated === true && <span className="muted">显示已降采样，计算用全网格</span>}
+          {optionalRecord(data.field.convergence).display_decimated === true && <Badge variant="outline">显示已降采样，计算用全网格</Badge>}
           <div className="spacer" />
           {data.geometryError && (
             <Tooltip content={data.geometryError}>
@@ -241,13 +245,13 @@ export function StudyTemperature({
             value={zoom}
             onChange={setZoom}
             options={[
-              { value: "2", label: "电缆周围 · 外扩 1 m" },
-              { value: "1", label: "敷设全景" },
-              { value: "0", label: "原始计算域" },
-              { value: "4", label: "热点 · 4×" },
-              { value: "16", label: "热点 · 16×" },
-              { value: "64", label: "热点 · 64×" },
-              { value: "256", label: "热点 · 256×" },
+              { value: "2", label: "电缆周围 · 外扩 1 m", group: "全景与周边" },
+              { value: "1", label: "敷设全景", group: "全景与周边" },
+              { value: "0", label: "原始计算域", group: "全景与周边" },
+              { value: "4", label: "热点 · 4×", group: "热点局部放大" },
+              { value: "16", label: "热点 · 16×", group: "热点局部放大" },
+              { value: "64", label: "热点 · 64×", group: "热点局部放大" },
+              { value: "256", label: "热点 · 256×", group: "热点局部放大" },
             ]}
           />}
           <Button size="compact" onClick={() => select(data.hotspot)}>

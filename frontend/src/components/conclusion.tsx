@@ -1,5 +1,6 @@
 import { MotionValue } from "./motion";
 import { EngineeringValue } from "./engineering-value";
+import { FieldDescription } from "./ui/field";
 import type { ReactNode } from "react";
 export function Conclusion({
   title = "推荐型号",
@@ -32,7 +33,7 @@ export function Conclusion({
       <div className="conclusion-copy">
         <span className="muted">{title}</span>
         <h2>{model}</h2>
-        <p className="muted">{description}</p>
+        <FieldDescription>{description}</FieldDescription>
         {conditions}
       </div>
       <dl className="conclusion-metrics">

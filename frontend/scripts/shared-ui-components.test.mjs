@@ -20,6 +20,8 @@ const { StageHeader } = await server.ssrLoadModule("/src/components/stage-header
 const { UnitField } = await server.ssrLoadModule("/src/components/unit-field.tsx");
 const { FilterPillGroup } = await server.ssrLoadModule("/src/components/filter-pill-group.tsx");
 const { TraceDisclosure } = await server.ssrLoadModule("/src/components/trace-disclosure.tsx");
+const { IecPipelineCard } = await server.ssrLoadModule("/src/components/iec-pipeline-card.tsx");
+const { extractResultBreakdowns } = await server.ssrLoadModule("/src/lib/result-breakdowns.ts");
 
 test("StageHeader 统一呈现步骤标签、标题、职责说明与下一步出口", () => {
   const html = renderToStaticMarkup(
@@ -88,4 +90,75 @@ test("FilterPillGroup 与 TraceDisclosure 基于标准分段组件与折叠组�
   assert.match(trace, /data-slot="disclosure"/);
   assert.match(trace, /a1b2c3d4e5f6/);
   assert.match(trace, /复制摘要/);
+});
+
+test("IecPipelineCard 严格只展示已保存字段：λ1/λ2 无量纲不拼 ' 1'、缺损耗分量不捏造 Wc=I²R、缺项显示未输出并内嵌 T1–T4 比例条与 KaTeX 代入式", () => {
+  const caseRow = {
+    case_id: "case-1",
+    status: "succeeded",
+    results: [
+      { key: "thermal_resistance.insulation", entity: "cable/a", case: "rating", status: "available", value: 0.412, unit: "K·m/W" },
+      { key: "x-cablesim.iec60287.thermal_resistance.bedding", entity: "cable/a", case: "rating", status: "available", value: 0.055, unit: "K·m/W" },
+      { key: "thermal_resistance.oversheath", entity: "cable/a", case: "rating", status: "available", value: 0.089, unit: "K·m/W" },
+      { key: "thermal_resistance.external", entity: "cable/a", case: "rating", status: "available", value: 1.24, unit: "K·m/W" },
+    ],
+    artifacts: {
+      "x-cablesim.iec60287-trace": {
+        rating_components: {
+          ampacity_a: 615.4,
+          temperature_c: 90,
+          temperature_headroom_k: 70,
+          ac_resistance_ohm_m: 0.0000912,
+          dielectric_loss_w_m: 0.42,
+          lambda1: 0.207,
+          lambda2: 0,
+          t1_k_m_w: 0.412,
+          t2_k_m_w: null,
+          t3_k_m_w: 0.089,
+          t4_k_m_w: 1.24,
+        },
+      },
+    },
+  };
+  const snapshot = {
+    cases: [
+      {
+        case_id: "case-1",
+        input: {
+          sections: [{ medium: { surface_temperature: 293.15 } }],
+        },
+      },
+    ],
+  };
+  const breakdowns = extractResultBreakdowns(caseRow, "cable/a");
+  assert.equal(breakdowns.losses.available, false);
+  assert.equal(breakdowns.thermal.available, true);
+
+  const html = renderToStaticMarkup(
+    createElement(IecPipelineCard, {
+      caseRow,
+      snapshot,
+      expectedCurrent: 615.4,
+      breakdowns,
+    }),
+  );
+
+  // 1. λ1、λ2 无量纲格式化不带 " 1"
+  assert.match(html, />0\.2070</);
+  assert.match(html, />0\.0000</);
+  assert.doesNotMatch(html, /0\.2070\s+1/);
+  assert.doesNotMatch(html, /0\.0000\s+1/);
+
+  // 2. 缺失的 T2 明确显示“未输出”，θamb 显示保存输入快照来源标签
+  assert.match(html, /<dt>T2<\/dt><dd class="is-muted">未输出<\/dd>/);
+  assert.match(html, /保存工况输入快照：地表温度/);
+
+  // 3. 无保存损耗分项时不画损耗比例条、不前端反算 Wc
+  assert.doesNotMatch(html, /已保存损耗分解/);
+  assert.doesNotMatch(html, /loss-bars-list/);
+
+  // 4. 已有 T1–T4 值时内嵌比例条与第 4 步公式
+  assert.match(html, /thermal-stack-svg/);
+  assert.match(html, /I = 615\.4 A/);
+  assert.match(html, /IEC 60287 允许电流公式/);
 });

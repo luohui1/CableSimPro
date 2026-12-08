@@ -5,6 +5,10 @@ import type { ParameterDraft } from "@/lib/study-config";
 import { NumberField } from "./ui/number-field";
 import { Select } from "./ui/select";
 import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
+import { Field, FieldError, FieldLabel } from "./ui/field";
+import { Input } from "./ui/input";
+import { Textarea } from "./ui/textarea";
 import { EmptyState } from "./states";
 import { RangeField, isRangeField } from './ui/range-field';
 import {
@@ -125,7 +129,7 @@ export function ContractFields({
               disabled={readOnly}
               options={field.enum
                 .filter((item): item is string => typeof item === "string")
-                .map((item) => ({ value: item, label: displayName(item, item) }))}
+                .map((item) => ({ value: item, label: displayName(item, item), group: label }))}
               onChange={(item) => onChange(path, item)}
             />
           );
@@ -228,26 +232,27 @@ export function ContractFields({
         }
         if (field.type === "boolean")
           return (
-            <label key={path} className="run-ack" data-field-path={path}>
-              <input
-                type="checkbox"
+            <Field key={path} orientation="horizontal" className="run-ack" data-field-path={path}>
+              <Checkbox
+                id={`contract-bool-${path}`}
                 checked={value === true}
                 disabled={readOnly}
-                onChange={(event) => onChange(path, event.target.checked)}
+                onCheckedChange={(checked) => onChange(path, checked === true)}
               />
-              {label}
-            </label>
+              <FieldLabel htmlFor={`contract-bool-${path}`}>{label}</FieldLabel>
+            </Field>
           );
         if (field.type === "string" && !field.const)
           return (
-            <label key={path} className="text-field" data-field-path={path}>
-              {label}
-              <input
+            <Field key={path} data-field-path={path}>
+              <FieldLabel htmlFor={`contract-str-${path}`}>{label}</FieldLabel>
+              <Input
+                id={`contract-str-${path}`}
                 value={text(value)}
                 readOnly={readOnly}
                 onChange={(event) => onChange(path, event.target.value)}
               />
-            </label>
+            </Field>
           );
         return (
           <JsonField
@@ -298,9 +303,10 @@ function JsonField({
     }
   }
   return (
-    <label className="text-field" data-field-path={path}>
-      {label}
-      <textarea
+    <Field data-field-path={path}>
+      <FieldLabel htmlFor={`contract-json-${path}`}>{label}</FieldLabel>
+      <Textarea
+        id={`contract-json-${path}`}
         value={draft ?? JSON.stringify(value ?? null, null, 2)}
         readOnly={readOnly}
         aria-invalid={!!error}
@@ -332,10 +338,10 @@ function JsonField({
         </Button>
       )}
       {error && (
-        <span role="alert" className="field-error">
+        <FieldError className="field-error">
           {error}
-        </span>
+        </FieldError>
       )}
-    </label>
+    </Field>
   );
 }

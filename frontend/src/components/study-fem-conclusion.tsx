@@ -6,6 +6,7 @@ import { DataTable } from './data-table';
 import { InlineEmpty, LoadingState } from '@/components/states';
 import { StudyErrorState as ErrorState } from '@/components/study-error-state';
 import { Button } from './ui/button';
+import { FieldDescription } from './ui/field';
 
 export function femConclusionQuery(wid?: string,rid?: string,prepareReport=false) {
   return {queryKey:['fem-conclusion',wid || '',rid || '',prepareReport], retry:false,staleTime:30000,
@@ -59,6 +60,6 @@ export function FemSavedComparison({run}:{run:Record<string,unknown>}) {
       {id:'delta',label:'差值 K / A',numeric:true,render:row=>typeof row.delta==='number' ? row.delta.toFixed(2) : '—'},
       {id:'relative',label:'相对差 %',numeric:true,render:row=>typeof row.relative_percent==='number' ? row.relative_percent.toFixed(2) : '—'}]}
     groups={[{id:'comparison',label:'保存结果',rows}]} />
-    <p className="muted">仅比较同输入保存结果；温度相对差以 IEC 绝对温度 K 为分母，差异作为信息展示。</p>
+    <FieldDescription>仅比较同输入保存结果；温度相对差以 IEC 绝对温度 K 为分母，差异作为信息展示。</FieldDescription>
   </section>;
 }

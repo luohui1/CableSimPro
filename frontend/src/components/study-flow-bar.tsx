@@ -1,5 +1,7 @@
 import { Icon } from "./icon";
+import { TraceDisclosure } from "./trace-disclosure";
 import { Button } from "./ui/button";
+import { FieldDescription } from "./ui/field";
 import { Tooltip } from "./ui/tooltip";
 import type { RunSnapshotSummary } from "@/lib/study-active-run";
 import type { StudyFlowStep } from "@/lib/study-flow-steps";
@@ -8,11 +10,13 @@ import "./study-flow-bar.css";
 export function StudyFlowBar({
   steps,
   mode = "result",
+  onModeChange,
   onSelectStep,
   onFocusMissing,
 }: {
   steps: readonly StudyFlowStep[];
   mode?: "input" | "result";
+  onModeChange?: (mode: "input" | "result") => void;
   onSelectStep: (step: StudyFlowStep) => void;
   onFocusMissing?: (path: string, calculationModule?: string) => void;
 }) {
@@ -27,7 +31,35 @@ export function StudyFlowBar({
 
   return (
     <nav className="study-flow-bar" aria-label="研究流程步骤" data-mode={mode}>
-      <span className="study-flow-mode" aria-live="polite">{mode === "input" ? "输入" : "结果"}</span>
+      <div
+        className="study-flow-mode-switch"
+        role="group"
+        data-slot="toggle-group"
+        aria-label="研究工作模式"
+      >
+        <Button
+          type="button"
+          size="compact"
+          variant="ghost"
+          className="study-flow-mode-btn"
+          aria-pressed={mode === "input"}
+          data-active={mode === "input" || undefined}
+          onClick={() => onModeChange?.("input")}
+        >
+          <span>输入</span>
+        </Button>
+        <Button
+          type="button"
+          size="compact"
+          variant="ghost"
+          className="study-flow-mode-btn"
+          aria-pressed={mode === "result"}
+          data-active={mode === "result" || undefined}
+          onClick={() => onModeChange?.("result")}
+        >
+          <span>结果</span>
+        </Button>
+      </div>
       <ol className="study-flow-list">
         {steps.map((step, index) => {
           const detail =
@@ -39,8 +71,10 @@ export function StudyFlowBar({
               : `${step.label}：${step.statusText}`;
           return (
             <li key={step.id} className="study-flow-item">
-              <button
+              <Button
                 type="button"
+                size="compact"
+                variant="ghost"
                 className="study-flow-step"
                 data-step={step.id}
                 data-active={step.active || undefined}
@@ -59,7 +93,7 @@ export function StudyFlowBar({
                     ? `缺 ${step.missingCount} 项`
                     : step.statusText}
                 </span>
-              </button>
+              </Button>
               {index < steps.length - 1 && (
                 <Icon
                   name="action/chevron-right"
@@ -142,15 +176,9 @@ export function RunSnapshotSummaryCard({
         </span>
       )}
       {summary.inputDigest && (
-        <details className="trace-details">
-          <summary>追溯信息</summary>
-          <dl className="trace-list">
-            <div>
-              <dt>输入校验码</dt>
-              <dd>{summary.inputDigest}</dd>
-            </div>
-          </dl>
-        </details>
+        <TraceDisclosure
+          rows={[{ label: "输入校验码", value: summary.inputDigest, mono: true }]}
+        />
       )}
     </section>
   );
@@ -227,7 +255,7 @@ export function StudyStartGuide({
     return (
       <div className="state-view state-empty" role="status">
         <h2>{title}</h2>
-        <p className="muted">核对输入后点击顶栏“预检并运行”。</p>
+        <FieldDescription>核对输入后点击顶栏“预检并运行”。</FieldDescription>
       </div>
     );
   }

@@ -181,7 +181,10 @@ function installMinimalDom() {
   const makeNode = (tag) => ({
     nodeType: 1,
     tagName: String(tag).toUpperCase(),
-    style: {},
+    style: {
+      setProperty(k, v) { this[k] = String(v ?? ''); },
+      removeProperty(k) { delete this[k]; },
+    },
     dataset: {},
     attributes: new Map(),
     listeners: new Map(),
@@ -362,6 +365,8 @@ function installMinimalDom() {
   doc.documentElement.ownerDocument = doc;
   globalThis.document = doc;
   globalThis.window = globalThis;
+  globalThis.requestAnimationFrame ||= (cb) => setTimeout(() => cb(Date.now()), 0);
+  globalThis.cancelAnimationFrame ||= (id) => clearTimeout(id);
   globalThis.addEventListener = (type, fn) => {
     const list = windowListeners.get(type) || [];
     list.push(fn);

@@ -15,6 +15,8 @@ import {
   optionalRecord,
 } from "@/api/client";
 import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
+import { Field, FieldDescription, FieldLabel } from "./ui/field";
 import { EmptyState, LoadingState, StaleBanner } from '@/components/states';
 import { StudyErrorState as ErrorState } from '@/components/study-error-state';
 import { StatusMark } from "./status-mark";
@@ -349,11 +351,21 @@ function CurrentReport({
         ) : null}
       </div>
       {!did && <section aria-label="计算书附图与章节" className="report-toolbar">
-        {cadImage && <label><input type="checkbox" checked={includeImage} disabled={create.isPending} onChange={event => setIncludeImage(event.target.checked)} /> 插入三维导出图（含色标与来源）</label>}
+        {cadImage && (
+          <Field orientation="horizontal" className="w-auto">
+            <Checkbox
+              id="report-include-cad-image"
+              checked={includeImage}
+              disabled={create.isPending}
+              onCheckedChange={(checked) => setIncludeImage(checked === true)}
+            />
+            <FieldLabel htmlFor="report-include-cad-image">插入三维导出图（含色标与来源）</FieldLabel>
+          </Field>
+        )}
         {primaryFem ? <Select label="IEC 对照运行" value={selectedIec} disabled={create.isPending || related.isFetching} onChange={setIecId}
-          options={[{value:'',label:'选择保存的 IEC 运行'},...savedRuns.filter(row => methodOf(row).plugin_id === 'cablesim.iec60287').map(row => ({value:text(row.id),label:savedRunLabel(row,'保存运行',text(row.study_name) || text(optionalRecord(optionalRecord(row.snapshot).definition).title))}))]} />
+          options={[{value:'',label:'选择保存的 IEC 运行',group:'对照运行'},...savedRuns.filter(row => methodOf(row).plugin_id === 'cablesim.iec60287').map(row => ({value:text(row.id),group:'对照运行',label:savedRunLabel(row,'保存运行',text(row.study_name) || text(optionalRecord(optionalRecord(row.snapshot).definition).title))}))]} />
           : methodOf(run).plugin_id === 'cablesim.iec60287' && <Select label="有限元章节" value={femId} disabled={create.isPending || related.isFetching} onChange={setFemId}
-            options={[{value:'',label:'仅所选 IEC 运行'},...savedRuns.filter(row => methodOf(row).capability === 'iec-thermal-field').map(row => ({value:text(row.id),label:savedRunLabel(row,'保存运行',text(row.study_name) || text(optionalRecord(optionalRecord(row.snapshot).definition).title))}))]} />}
+            options={[{value:'',label:'仅所选 IEC 运行',group:'有限元章节'},...savedRuns.filter(row => methodOf(row).capability === 'iec-thermal-field').map(row => ({value:text(row.id),group:'有限元章节',label:savedRunLabel(row,'保存运行',text(row.study_name) || text(optionalRecord(optionalRecord(row.snapshot).definition).title))}))]} />}
         {(chapter.isFetching || femEvidence.isFetching) && <span role="status">正在核对保存章节与收敛证明</span>}
         {chapter.data && !chapter.isFetching && <span role="status">有限元章节已核对 · {chapterConverged ? '已收敛' : '未收敛'}</span>}
       </section>}
@@ -365,7 +377,7 @@ function CurrentReport({
           action={!boundError && create.error ? <Button disabled={create.isPending} onClick={() => create.mutate()}>重新生成</Button> : undefined}
         />
       )}
-      {create.isPending && did && <p className="muted">上一份计算书仍可查看；本次生成完成后切换到新版本。</p>}
+      {create.isPending && did && <FieldDescription>上一份计算书仍可查看；本次生成完成后切换到新版本。</FieldDescription>}
       {error || boundError ? null : create.isPending ? (did && preview ? <iframe className="report-frame" title="上一份计算书预览" src={preview} /> : <div aria-busy="true" className="report-generating-placeholder" />) : document.isFetching ? (
         <LoadingState title="正在读取计算书" />
       ) : !did ? (

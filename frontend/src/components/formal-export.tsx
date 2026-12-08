@@ -5,6 +5,10 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Dialog } from '@/components/ui/dialog';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Disclosure } from '@/components/ui/disclosure';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { TraceDisclosure } from '@/components/trace-disclosure';
 import { DatePickerInput } from '@/components/ui/date-picker-input';
 import {
   formalExport, formalFilename, formalPreview, type FormalDocument,
@@ -116,66 +120,68 @@ export function FormalExport({ kind, alternativeKinds = [], triggerLabel = '正�
     </Button>
     <Dialog open={open} onOpenChange={value => { if (!value && pending.current) return; setOpen(value); }}
       title="正式交付文件" description="从已保存且可验证的来源生成正式文件，不重算、不自动签字。预览后固定摘要，导出前再次核验来源。"
-      actions={<div className="report-toolbar">
-        <Button variant="secondary" disabled={!!busy} onClick={() => setOpen(false)}>关闭</Button>
-        <Button variant={current ? "secondary" : "primary"} loading={!!busy && !current} disabled={!!busy || !source || !!disabledReason ||
-          !organization.trim() || !number.trim() || !revision.trim()} onClick={() => void preview()}>
-          核对来源并预览
-        </Button>
-      </div>}>
+      actions={<Button variant={current ? "secondary" : "primary"} loading={!!busy && !current} disabled={!!busy || !source || !!disabledReason ||
+        !organization.trim() || !number.trim() || !revision.trim()} onClick={() => void preview()}>
+        核对来源并预览
+      </Button>}>
       <div className="formal-export-fields">
         {alternativeKinds.length > 0 && <Select label="正式交付类型" value={selectedKind} disabled={!!busy}
           onChange={value => { setSelectedKind(value as FormalKind); setVerified(null); setAck(false); setError(''); }}
-          options={offeredKinds.map(item => ({value: item, label: ({specification:'规格书',calculation:'计算书',rating_table:'载流量表',research_report:'研究报告'} as Record<FormalKind,string>)[item]}))} />}
-        <label className="formal-export-label">单位名称
-          <Input aria-label="正式文件单位名称" value={organization} maxLength={120} disabled={!!busy}
+          options={offeredKinds.map(item => ({value: item, group: '交付类型', label: ({specification:'规格书',calculation:'计算书',rating_table:'载流量表',research_report:'研究报告'} as Record<FormalKind,string>)[item]}))} />}
+        <Field className="formal-export-label">
+          <FieldLabel htmlFor="formal-export-org">单位名称</FieldLabel>
+          <Input id="formal-export-org" aria-label="正式文件单位名称" value={organization} maxLength={120} disabled={!!busy}
             onChange={event => change(setOrganization, event.target.value)} placeholder="请输入实际交付单位" />
-        </label>
-        <label className="formal-export-label">文件编号
-          <Input aria-label="正式文件编号" value={number} maxLength={80} disabled={!!busy}
+        </Field>
+        <Field className="formal-export-label">
+          <FieldLabel htmlFor="formal-export-num">文件编号</FieldLabel>
+          <Input id="formal-export-num" aria-label="正式文件编号" value={number} maxLength={80} disabled={!!busy}
             onChange={event => change(setNumber, event.target.value)} placeholder="请输入本次正式交付编号" />
-        </label>
-        <label className="formal-export-label">版次
-          <Input aria-label="正式文件版次" value={revision} maxLength={32} disabled={!!busy}
+        </Field>
+        <Field className="formal-export-label">
+          <FieldLabel htmlFor="formal-export-rev">版次</FieldLabel>
+          <Input id="formal-export-rev" aria-label="正式文件版次" value={revision} maxLength={32} disabled={!!busy}
             onChange={event => change(setRevision, event.target.value)} placeholder="例如 A 或 1.0" />
-        </label>
-        <label className="formal-export-label">签发日期（可留空）
-          <DatePickerInput label="签发日期" value={issuedOn} disabled={!!busy}
+        </Field>
+        <Field className="formal-export-label">
+          <FieldLabel htmlFor="formal-export-date">签发日期（可留空）</FieldLabel>
+          <DatePickerInput id="formal-export-date" label="签发日期" value={issuedOn} disabled={!!busy}
             onChange={value => change(setIssuedOn, value)} />
-        </label>
-        <label className="formal-export-label">页眉（可留空）
-          <Input aria-label="正式文件页眉" value={header} maxLength={160} disabled={!!busy}
+        </Field>
+        <Field className="formal-export-label">
+          <FieldLabel htmlFor="formal-export-header">页眉（可留空）</FieldLabel>
+          <Input id="formal-export-header" aria-label="正式文件页眉" value={header} maxLength={160} disabled={!!busy}
             onChange={event => change(setHeader, event.target.value)} />
-        </label>
-        <label className="formal-export-label">页脚（可留空）
-          <Input aria-label="正式文件页脚" value={footer} maxLength={160} disabled={!!busy}
+        </Field>
+        <Field className="formal-export-label">
+          <FieldLabel htmlFor="formal-export-footer">页脚（可留空）</FieldLabel>
+          <Input id="formal-export-footer" aria-label="正式文件页脚" value={footer} maxLength={160} disabled={!!busy}
             onChange={event => change(setFooter, event.target.value)} />
-        </label>
-        <p className="muted formal-export-wide">不允许在此填写设计、校核、审核或批准人；签栏只读取真实的已保存审批记录，缺记录则留空。</p>
-        {busy && <p role="status">{busy}…</p>}
-        {disabledReason && <p role="alert" className="field-error">{disabledReason}</p>}
-        {error && <p role="alert" className="field-error">{error}</p>}
+        </Field>
+        <FieldDescription className="formal-export-wide">不允许在此填写设计、校核、审核或批准人；签栏只读取真实的已保存审批记录，缺记录则留空。</FieldDescription>
+        {busy && <Alert role="status" className="formal-export-wide"><AlertDescription>{busy}…</AlertDescription></Alert>}
+        {disabledReason && <FieldError className="field-error formal-export-wide">{disabledReason}</FieldError>}
+        {error && <FieldError className="field-error formal-export-wide">{error}</FieldError>}
         {current && <section className="formal-export-wide" aria-label="正式交付预览回执">
           <h3>{current.model.title} · 已固定来源预览</h3>
-          <p>文件来源：{Object.keys(current.model.sources).length} 项 · 正文章节：{current.model.sections.filter(section => section.role === 'body').length} 项</p>
-          <details className="trace-details">
-            <summary>追溯信息</summary>
-            <dl className="trace-list">
-              <div><dt>来源校验码</dt><dd>{current.model.source_digest}</dd></div>
-              <div><dt>文件模型校验码</dt><dd>{current.model.model_digest}</dd></div>
-            </dl>
-          </details>
-          <details>
-            <summary>核对章节与签栏</summary>
+          <FieldDescription>文件来源：{Object.keys(current.model.sources).length} 项 · 正文章节：{current.model.sections.filter(section => section.role === 'body').length} 项</FieldDescription>
+          <TraceDisclosure
+            rows={[
+              { label: '来源校验码', value: current.model.source_digest, mono: true },
+              { label: '文件模型校验码', value: current.model.model_digest, mono: true },
+            ]}
+          />
+          <Disclosure title="核对章节与签栏">
             <ul>{current.model.sections.map((section, index) =>
               <li key={index}>{section.heading} · {section.table_ids.length} 张表</li>)}</ul>
             <ul>{current.model.signatures.map(signature =>
               <li key={signature.role}>{signature.label}：{signature.name || '空白（无真实签核）'}</li>)}</ul>
-          </details>
-          <label>
-            <Checkbox aria-label="已核对正式交付来源和签栏" checked={ack} disabled={!!busy}
-              onCheckedChange={value => setAck(value === true)} /> 已核对本次来源、版次和签核状态；空白签栏不代表批准
-          </label>
+          </Disclosure>
+          <Field orientation="horizontal">
+            <Checkbox id="formal-export-ack" aria-label="已核对正式交付来源和签栏" checked={ack} disabled={!!busy}
+              onCheckedChange={value => setAck(value === true)} />
+            <FieldLabel htmlFor="formal-export-ack">已核对本次来源、版次和签核状态；空白签栏不代表批准</FieldLabel>
+          </Field>
           <div className="report-toolbar">
             <Button variant="primary" disabled={!!busy || !ack} loading={busy === '正在生成正式 PDF'}
               onClick={() => void download('pdf')}>下载正式 PDF</Button>
