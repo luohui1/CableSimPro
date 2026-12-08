@@ -3,7 +3,7 @@ import { Icon } from "@/components/icon";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/cn";
 
-type DisclosureProps = Omit<ComponentProps<typeof Collapsible>, "children" | "defaultOpen"> & {
+type DisclosureProps = Omit<ComponentProps<typeof Collapsible>, "children" | "defaultOpen" | "title"> & {
   title: ReactNode;
   meta?: ReactNode;
   defaultOpen?: boolean;

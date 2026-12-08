@@ -23,7 +23,12 @@ import { Dialog } from "./ui/dialog";
 import { Button } from "./ui/button";
 import { NumberField } from "./ui/number-field";
 import { Select } from "./ui/select";
-import { CreateStudySection } from "./create-study-section";
+import { Input } from "./ui/input";
+import { Badge } from "./ui/badge";
+import { Alert } from "./ui/alert";
+import { Disclosure } from "./ui/disclosure";
+import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from "./ui/field";
+import { Separator } from "./ui/separator";
 import { Tooltip } from "./ui/tooltip";
 import { LoadingState, ErrorState, EmptyState } from "./states";
 import { SourceBadge } from "./source-badge";
@@ -56,6 +61,7 @@ export function CreateInquiryDialog({
   const projectNameInput=useRef<HTMLInputElement>(null);
   const projectNameErrorId=useId();
   const projectNameFieldId=useId();
+  const inquiryTitleFieldId=useId();
   const projects = useQuery({ queryKey: ['workspace-index'], queryFn: ({ signal }) => workspaces(signal), enabled: open });
   const types = useQuery({ queryKey: ['type-index'], queryFn: ({ signal }) => typeIndex(signal), enabled: open });
   const typeIds = new Set((types.data || []).map(item => text(item.id)));
@@ -395,7 +401,11 @@ export function CreateInquiryDialog({
         initialFocus="form"
         actions={
           <>
-            {selectionSummary && <p className="create-study-summary">{selectionSummary}</p>}
+            {selectionSummary && (
+              <Badge variant="outline" className="create-study-summary max-w-full truncate font-normal">
+                {selectionSummary}
+              </Badge>
+            )}
             <Button
               variant="primary"
               disabled={
@@ -435,92 +445,153 @@ export function CreateInquiryDialog({
               continueInquiry();
             }}
           >
-            <CreateStudySection number="①" title="工程" description="选择所属工程；没有工程时填写名称。">
-              <Select label="所属工程" value={workspaceId || 'new-project'} onChange={value => { setWorkspaceId(value === 'new-project' ? '' : value); allocated.current = null; }}
-                searchable side="bottom" avoidCollisions collisionPadding={12} options={[
-                  { value: 'new-project', label: '新建工程', group: '新建' },
-                  ...projectOptions.map(project => ({ value: text(project.id), label: text(project.name) || '未命名工程', group: '已有工程' })),
-                ]} />
-              {!workspaceId && <div className="text-field"><label htmlFor={projectNameFieldId}>工程名称</label><input id={projectNameFieldId} ref={projectNameInput} value={projectName} onChange={event=>{setProjectName(event.target.value);if(projectNameError)setFailure('');}} maxLength={120} required aria-invalid={projectNameError || undefined} aria-describedby={projectNameError ? projectNameErrorId : undefined} placeholder="填写客户与项目名称" />{projectNameError && <span id={projectNameErrorId} className="field-error" role="alert">{failure}</span>}</div>}
-            </CreateStudySection>
-            <CreateStudySection number="②" title="任务与型号" description="设置目标电流并筛选已保存的候选型号。">
-              <Select
-                label="研究任务"
-                value="selection"
-                onChange={onOtherTask}
-                options={[
-                  { value: "selection", label: "客户问询选型" },
-                  { value: "rating", label: "额定载流量" },
-                  { value: "operating", label: "运行温度" },
-                  { value: "hybrid", label: "混合载流量参考研究" },
-                  { value: "transient-temperature", label: "暂态温升" },
-                  { value: "sheath-losses", label: "护套损耗" },
-                  { value: "electrothermal-steady", label: "电热耦合" },
-                ]}
-              />
-            <NumberField
-              inputRef={targetInput}
-              submitOnEnter
-              label="目标电流"
-              value={target}
-              onCommit={setTarget}
-              unit="A"
-              min={0}
-              minExclusive
-              required
-              source="user"
-            />
-            <button type="submit" className="visually-hidden" tabIndex={-1} aria-hidden="true">建立研究</button>
-            <label className="text-field">
-              研究名称
-              <input
-                value={formTitle}
-                onChange={(event) => setTitle(event.target.value)}
-                maxLength={120}
-              />
-            </label>
-            <fieldset className="inquiry-range">
-              <legend className="visually-hidden">候选型号范围 · 型号库已保存规格</legend>
-              <h4 className="inquiry-range-title">候选型号范围 · 型号库已保存规格</h4>
-              {[...ranges].map(([key, items]) => (
-                <label key={key}>
-                  <input
-                    type="radio"
-                    name="candidate-range"
-                    checked={range === key}
-                    onChange={() => {
-                      setRange(key);
-                      setValues({});
-                      allocated.current = null;
-                    }}
-                  />
-                  {text(
-                    optionalRecord(
-                      optionalRecord(items[0].payload).specification,
-                    ).designation,
-                  )}{" "}
-                  · {formatNumber(numeric(optionalRecord(optionalRecord(items[0].payload).specification).u0_v)! / 1000, 1)}/{formatNumber(numeric(optionalRecord(optionalRecord(items[0].payload).specification).voltage_v)! / 1000, 1)} kV · {numeric(optionalRecord(optionalRecord(items[0].payload).specification).cores)} 芯 · {items.length} 个型号 · {areaRange(items)}
-                  <SourceBadge kind="document" detail={text(items[0].source)} />
-                </label>
-              ))}
-            </fieldset>
-            {!ranges.size && (
-              <EmptyState
-                title="没有此范围的厂家候选"
-                description="请先导入有来源的厂家候选规格。"
-              />
-            )}
-            <p className="muted">{candidates.length ? `已选 ${candidates.length} 个候选；建立后在“输入”核对埋深、土壤和负荷，再运行。${workspaceId ? '沿用所选工程的敷设工况。' : '新建工程先采用单回直埋参考敷设。'}` : '请选择一个候选系列，再建立研究并补录结构参数。'}</p>
-            </CreateStudySection>
-            <CreateStudySection number="③" title="计算方法" description="沿用该载流量方法与保存版本。">
-              <SourceBadge kind="library" detail={rating
-                ? rating.method.plugin_id + " · " + rating.method.capability + " · " + rating.method.version
-                : "缺少方法"} />
-            </CreateStudySection>
+            <FieldSet className="gap-3">
+              <FieldLegend variant="label" className="mb-0 text-muted-foreground">① 所属工程</FieldLegend>
+              <div className={!workspaceId ? "create-study-grid" : "flex flex-col gap-3"}>
+                <Select
+                  label="所属工程"
+                  value={workspaceId || "new-project"}
+                  onChange={(value) => {
+                    setWorkspaceId(value === "new-project" ? "" : value);
+                    allocated.current = null;
+                  }}
+                  searchable
+                  side="bottom"
+                  avoidCollisions
+                  collisionPadding={12}
+                  options={[
+                    { value: "new-project", label: "新建工程", group: "新建" },
+                    ...projectOptions.map((project) => ({
+                      value: text(project.id),
+                      label: text(project.name) || "未命名工程",
+                      group: "已有工程",
+                    })),
+                  ]}
+                />
+                {!workspaceId && (
+                  <Field className="gap-1" data-invalid={projectNameError ? "true" : undefined}>
+                    <FieldLabel htmlFor={projectNameFieldId}>工程名称</FieldLabel>
+                    <Input
+                      id={projectNameFieldId}
+                      ref={projectNameInput}
+                      value={projectName}
+                      onChange={(event) => {
+                        setProjectName(event.target.value);
+                        if (projectNameError) setFailure("");
+                      }}
+                      maxLength={120}
+                      required
+                      aria-invalid={projectNameError || undefined}
+                      aria-describedby={projectNameError ? projectNameErrorId : undefined}
+                      placeholder="填写客户与项目名称"
+                    />
+                    {projectNameError && (
+                      <FieldError id={projectNameErrorId} className="field-error">
+                        {failure}
+                      </FieldError>
+                    )}
+                  </Field>
+                )}
+              </div>
+            </FieldSet>
+
+            <Separator />
+
+            <FieldSet className="gap-3">
+              <FieldLegend variant="label" className="mb-0 text-muted-foreground">② 任务目标与候选系列</FieldLegend>
+              <div className="create-study-grid">
+                <Select
+                  label="研究任务"
+                  value="selection"
+                  onChange={onOtherTask}
+                  options={[
+                    { value: "selection", label: "客户问询选型", group: "选型与稳态分析" },
+                    { value: "rating", label: "额定载流量", group: "选型与稳态分析" },
+                    { value: "operating", label: "运行温度", group: "选型与稳态分析" },
+                    { value: "transient-temperature", label: "暂态温升", group: "有限元数值仿真" },
+                    { value: "sheath-losses", label: "护套损耗", group: "有限元数值仿真" },
+                    { value: "electrothermal-steady", label: "电热耦合", group: "有限元数值仿真" },
+                    { value: "hybrid", label: "混合载流量参考研究", group: "混合代理参考" },
+                  ]}
+                />
+                <NumberField
+                  inputRef={targetInput}
+                  submitOnEnter
+                  label="目标电流"
+                  value={target}
+                  onCommit={setTarget}
+                  unit="A"
+                  min={0}
+                  minExclusive
+                  required
+                  source="user"
+                />
+              </div>
+              <Button type="submit" variant="ghost" className="visually-hidden" tabIndex={-1} aria-hidden="true">建立研究</Button>
+              <Field className="gap-1">
+                <FieldLabel htmlFor={inquiryTitleFieldId}>研究名称</FieldLabel>
+                <Input
+                  id={inquiryTitleFieldId}
+                  value={formTitle}
+                  onChange={(event) => setTitle(event.target.value)}
+                  maxLength={120}
+                />
+              </Field>
+              <fieldset className="inquiry-range">
+                <legend className="visually-hidden">候选型号范围 · 型号库已保存规格</legend>
+                <h4 className="inquiry-range-title">候选型号范围 · 型号库已保存规格</h4>
+                {[...ranges].map(([key, items]) => (
+                  <FieldLabel key={key}>
+                    <input
+                      type="radio"
+                      name="candidate-range"
+                      checked={range === key}
+                      onChange={() => {
+                        setRange(key);
+                        setValues({});
+                        allocated.current = null;
+                      }}
+                    />
+                    {text(
+                      optionalRecord(
+                        optionalRecord(items[0].payload).specification,
+                      ).designation,
+                    )}{" "}
+                    · {formatNumber(numeric(optionalRecord(optionalRecord(items[0].payload).specification).u0_v)! / 1000, 1)}/{formatNumber(numeric(optionalRecord(optionalRecord(items[0].payload).specification).voltage_v)! / 1000, 1)} kV · {numeric(optionalRecord(optionalRecord(items[0].payload).specification).cores)} 芯 · {items.length} 个型号 · {areaRange(items)}
+                    <SourceBadge kind="document" detail={text(items[0].source)} />
+                  </FieldLabel>
+                ))}
+              </fieldset>
+              {!ranges.size && (
+                <EmptyState
+                  title="没有此范围的厂家候选"
+                  description="请先导入有来源的厂家候选规格。"
+                />
+              )}
+              <FieldDescription>
+                {candidates.length
+                  ? `已选 ${candidates.length} 个候选；建立后在“输入”核对埋深、土壤和负荷，再运行。${workspaceId ? "沿用所选工程的敷设工况。" : "新建工程先采用单回直埋参考敷设。"}`
+                  : "请选择一个候选系列，再建立研究并补录结构参数。"}
+              </FieldDescription>
+            </FieldSet>
+
+            <Separator />
+
+            <FieldSet className="gap-2">
+              <FieldLegend variant="label" className="mb-0 text-muted-foreground">③ 锁定计算方法</FieldLegend>
+              <div className="flex items-center gap-2 rounded-ui-item border border-border bg-fill px-3 py-2 text-ui-note">
+                <SourceBadge
+                  kind="library"
+                  detail={
+                    rating
+                      ? rating.method.plugin_id + " · " + rating.method.capability + " · " + rating.method.version
+                      : "缺少方法"
+                  }
+                />
+              </div>
+            </FieldSet>
             {failure && !projectNameError && (
-              <p className="field-error" role="alert">
-                {failure}
-              </p>
+              <FieldError className="field-error">{failure}</FieldError>
             )}
           </form>
         )}
@@ -543,7 +614,14 @@ export function CreateInquiryDialog({
           </Button>
         }
       >
-        <p className="muted">所属工程：{workspaceId ? text(projectOptions.find(project => project.id === workspaceId)?.name) || '所选工程' : '新建工程'}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <FieldDescription>
+            所属工程：{workspaceId ? text(projectOptions.find(project => project.id === workspaceId)?.name) || "所选工程" : "新建工程"}
+          </FieldDescription>
+          <Badge variant="outline" className="font-normal">
+            目标 {formatNumber(target)} A · {candidates.length} 个候选 · 尚缺 {fields.filter(field => !values[text(field.key)]?.value.trim()).length} 项
+          </Badge>
+        </div>
         <div className="demo-row">
           <Button
             size="compact"
@@ -571,8 +649,7 @@ export function CreateInquiryDialog({
             detail={`来源：保存研究「${reference.data?.title || '尚未读取'}」。参考参数是工程假设，非厂家实测；须按客户工况核对，逐项出处可在下方展开。`}
           />
         </div>
-        {reference.error && <p className="field-error" role="alert">参考参数读取失败；可逐项填写，或重新读取。</p>}
-        <p className="muted">目标 {formatNumber(target)} A · {candidates.length} 个候选 · 尚缺 {fields.filter(field => !values[text(field.key)]?.value.trim()).length} 项</p>
+        {reference.error && <Alert variant="destructive">参考参数读取失败；可逐项填写，或重新读取。</Alert>}
         <div className="engineering-completion" ref={completionForm}>
           {fields.map((field) => {
             const key = text(field.key),
@@ -597,9 +674,12 @@ export function CreateInquiryDialog({
             const minimum = numeric(field.min), maximum = numeric(field.max);
             const bound = (value:number) => formatNumber(value * scale, 3).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
             const bounds = [minimum === null ? '' : `${field.minExclusive ? '>' : '≥'} ${bound(minimum)} ${unit}`, maximum === null ? '' : `≤ ${bound(maximum)} ${unit}`].filter(Boolean).join('；');
+            const helpText = [bounds ? `范围：${bounds}` : '', text(field.hint)].filter(Boolean).join('。');
             return (
               <section className="input-section" key={key} data-completion-key={key} data-field-path={'/parameters/values/'+key}>
-                <Tooltip content={[bounds ? `范围：${bounds}` : '', text(field.hint)].filter(Boolean).join('。')}><button type="button" className="completion-help" aria-label={text(field.title)+'填写说明'}>?</button></Tooltip>
+                <Tooltip content={helpText}>
+                  <Button type="button" variant="ghost" size="compact" className="completion-help" aria-label={text(field.title)+'填写说明'}>?</Button>
+                </Tooltip>
                 {choices ? (
                   <Select
                     label={label}
@@ -608,6 +688,7 @@ export function CreateInquiryDialog({
                     options={choices.map((value) => ({
                       value: String(value[0]),
                       label: String(value[1]),
+                      group: "工程参数选项",
                     }))}
                     onChange={(value) => edit(key, { value })}
                     disabled={create.isPending}
@@ -647,25 +728,34 @@ export function CreateInquiryDialog({
               </section>
             );
           })}
-          <details className="completion-sources">
-            <summary>查看与修改逐项出处</summary>
-            {fields.map(field => {
-              const key=text(field.key), entry=values[key] || {value:'',source:'user' as const,reference:''};
-              return <section className="input-section" key={key} data-source-key={key}>
-                <Select label={text(field.title)+'来源'} value={entry.source} disabled={create.isPending}
-                  options={[{value:'user',label:'工程师给定'},{value:'manufacturer',label:'厂家'},{value:'measurement',label:'实测'},{value:'standard',label:'标准'},{value:'demo',label:'参考输入（需核对）'}]}
-                  onChange={value=>edit(key,{source:value as Source['kind']})} />
-                <label className="text-field">出处<input aria-label={text(field.title)+'出处'} value={entry.reference} disabled={create.isPending}
-                  onChange={event=>edit(key,{reference:event.target.value})} /></label>
-                {fieldError?.key===key && fieldError.source && <p className="field-error" role="alert">{fieldError.message}</p>}
-              </section>;
-            })}
-          </details>
+          <Disclosure title="查看与修改逐项出处" className="completion-sources">
+            <div className="flex flex-col gap-3">
+              {fields.map(field => {
+                const key=text(field.key), entry=values[key] || {value:'',source:'user' as const,reference:''};
+                const refInputId = `${projectNameFieldId}-ref-${key}`;
+                return <section className="input-section" key={key} data-source-key={key}>
+                  <Select label={text(field.title)+'来源'} value={entry.source} disabled={create.isPending}
+                    options={[
+                      {value:'user',label:'工程师给定',group:'现场与实测依据'},
+                      {value:'manufacturer',label:'厂家',group:'现场与实测依据'},
+                      {value:'measurement',label:'实测',group:'现场与实测依据'},
+                      {value:'standard',label:'标准',group:'标准与参考假设'},
+                      {value:'demo',label:'参考输入（需核对）',group:'标准与参考假设'},
+                    ]}
+                    onChange={value=>edit(key,{source:value as Source['kind']})} />
+                  <Field className="gap-1">
+                    <FieldLabel htmlFor={refInputId}>出处</FieldLabel>
+                    <Input id={refInputId} aria-label={text(field.title)+'出处'} value={entry.reference} disabled={create.isPending}
+                      onChange={event=>edit(key,{reference:event.target.value})} />
+                  </Field>
+                  {fieldError?.key===key && fieldError.source && <FieldError className="field-error">{fieldError.message}</FieldError>}
+                </section>;
+              })}
+            </div>
+          </Disclosure>
         </div>
         {failure && (
-          <p className="field-error" role="alert">
-            {failure}
-          </p>
+          <FieldError className="field-error">{failure}</FieldError>
         )}
       </Dialog>
     </>

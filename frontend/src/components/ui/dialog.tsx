@@ -78,7 +78,7 @@ function AppDialog({
                 ?.querySelectorAll<HTMLElement>(
                   initialFocus === "form"
                     ? 'input, textarea, select, [role="combobox"], .data-row button, .dialog-actions button'
-                    : ".dialog-actions button:not([disabled])",
+                    : ".dialog-actions .button-primary:not([disabled]), .dialog-actions .button-run:not([disabled]), .dialog-actions button:not([disabled])",
                 );
               const first = [...(candidates || [])].find(node => node.tabIndex >= 0 && availableFocus(node));
               (first || content.current?.querySelector<HTMLElement>('.drawer-close') || content.current)?.focus();
@@ -98,10 +98,10 @@ function AppDialog({
             </DialogPrimitive.Description>}
             {children}
             <div className="dialog-actions">
-              {actions}
               {variant !== 'drawer' && <DialogPrimitive.Close asChild>
-                <Button variant="ghost">关闭</Button>
+                <Button variant="outline">关闭</Button>
               </DialogPrimitive.Close>}
+              {actions}
             </div>
           </DialogPrimitive.Content>
         </MotionReveal>

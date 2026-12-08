@@ -4,6 +4,8 @@ import {
   formatNumber,
   parameterUnit,
   engineeringQuantity,
+  isDimensionlessUnit,
+  formatValueWithUnit,
 } from "../src/lib/format.ts";
 import { inspectStyles } from "./check-styles.mjs";
 
@@ -103,4 +105,15 @@ test("绝对温度与温差分离，缺项不转换为零", () => {
     engineeringQuantity("conductor_temperature", null, "K").text,
     "—",
   );
+});
+
+test("无量纲量不拼接数字 1 作为伪单位，物理单位正常保留", () => {
+  for (const unit of ["", "1", "—", "-", "dimensionless", "Dimensionless", null, undefined]) {
+    assert.equal(isDimensionlessUnit(unit), true);
+    assert.equal(formatValueWithUnit("0.2070", unit), "0.2070");
+  }
+  assert.equal(isDimensionlessUnit("K·m/W"), false);
+  assert.equal(formatValueWithUnit("0.192", "K·m/W"), "0.192 K·m/W");
+  assert.equal(formatValueWithUnit("未输出", "W/m"), "未输出");
+  assert.equal(formatValueWithUnit("—", "A"), "—");
 });

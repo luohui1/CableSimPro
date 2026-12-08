@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -18,6 +18,11 @@ import { Dialog } from "./ui/dialog";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 import { NumberField } from "./ui/number-field";
+import { Input } from "./ui/input";
+import { Badge } from "./ui/badge";
+import { Alert } from "./ui/alert";
+import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from "./ui/field";
+import { Separator } from "./ui/separator";
 import { LoadingState, ErrorState, EmptyState } from "./states";
 import { SourceBadge } from "./source-badge";
 import { sourceKind } from "@/lib/selection-view";
@@ -25,7 +30,6 @@ import { modelArtifacts } from "@/api/model-artifacts";
 import { capabilityInputContracts, inputContractQuery, exactContract } from "@/api/input-contracts";
 import { CreateInquiryDialog } from "./create-inquiry-dialog";
 import { AddStudyDialog } from './add-study-dialog';
-import { CreateStudySection } from './create-study-section';
 import { MethodParameterFields } from './method-parameter-fields';
 import { SolverLocation } from './solver-location';
 import type { SolverCapability } from '@/lib/solver-location';
@@ -98,8 +102,9 @@ function GenericCreateStudyDialog({
   const [modelId, setModelId] = useState(initialModelId || '');
   useEffect(()=>{if(open && initialModelId)setModelId(initialModelId);},[open,initialModelId]);
   const [methodId, setMethodId] = useState("");
-  const [methodSelectOpen, setMethodSelectOpen] = useState(false);
   const [trainedModelId, setTrainedModelId] = useState("");
+  const projectNameId = useId();
+  const studyTitleId = useId();
   const trainedModels = useQuery({
     queryKey: ["model-artifacts"],
     queryFn: ({ signal }) => modelArtifacts(signal),
@@ -476,7 +481,11 @@ function GenericCreateStudyDialog({
       initialFocus="form"
       actions={
         <>
-          {selectionSummary && <p className="create-study-summary">{selectionSummary}</p>}
+          {selectionSummary && (
+            <Badge variant="outline" className="create-study-summary max-w-full truncate font-normal">
+              {selectionSummary}
+            </Badge>
+          )}
           <Button
             variant="primary"
             loading={mutation.isPending || allocateNative.isPending}
@@ -519,96 +528,124 @@ function GenericCreateStudyDialog({
       ) : (
         <form
           ref={form}
-          className={`create-study-form${methodSelectOpen ? " create-study-method-open" : ""}`}
+          className="create-study-form"
           onSubmit={(event) => {
             event.preventDefault();
             submit();
           }}
         >
-          <CreateStudySection number="①" title="工程" description="选择所属工程；没有工程时填写名称。">
-            {workspacePicker}
-            {!!allocated.current && <p className="muted">工程已建立，工程名称、型号与任务已固定{nativeWorkspace ? '，计算方法也已固定' : ''}；重试会在同一工程继续创建研究。</p>}
-            {task !== 'hybrid' && <label className="text-field">
-              工程名称
-              <input value={projectName} maxLength={120} required disabled={!!allocated.current}
-                aria-invalid={!!error && !projectName.trim()}
-                onChange={event => { setProjectName(event.target.value); setError(''); }} />
-            </label>}
-          </CreateStudySection>
-          <CreateStudySection number="②" title="任务与型号" description="确定研究问题及引用的型号版本。">
-          <Select
-            label="研究任务"
-            value={task || undefined}
-            onChange={(value) => {
-              if (value === "selection") {
-                onInquiry();
-                return;
-              }
-              setTask(value);
-              setMethodId("");
-              setNativeParameters({});setNativeDraftFields({});setNativeErrors({});
-              setError("");
-            }}
-            disabled={!!allocated.current}
-            options={[
-              { value: "selection", label: "客户问询选型" },
-              { value: "rating", label: "额定载流量" },
-              { value: "operating", label: "运行温度" },
-              { value: "hybrid", label: "混合载流量参考研究" },
-              ...[
-                { value: "transient-temperature", label: "暂态温升" },
-                { value: "sheath-losses", label: "护套损耗" },
-                { value: "electrothermal-steady", label: "电热耦合" },
-              ].map((item) => ({
-                ...item,
-                label:
-                  text(
-                    tasks.data?.find((value) => value.task === item.value)
-                      ?.label,
-                  ) || item.label,
-              })),
-            ]}
-          />
-          {task !== "hybrid" && task && !choices.length && (
-            <ErrorState
-              title="所选任务没有可用方法"
-              description={
-                nativeRequested && !nativeTask
-                  ? "正式宿主尚未提供所选仿真任务。"
-                  : "请检查已安装方法的声明范围。"
-              }
-            />
-          )}
-          <label className="text-field">
-            研究名称
-            <input
-              value={title}
-              maxLength={120}
-              aria-invalid={!!error && !title.trim()}
-              onChange={(event) => setTitle(event.target.value)}
-            />
-          </label>
-          {task === "hybrid" ? (
-            trainedModels.isPending ? (
-              <LoadingState title="正在读取模型版本" />
-            ) : trainedModels.error ? (
+          <FieldSet className="gap-3">
+            <FieldLegend variant="label" className="mb-0 text-muted-foreground">① 所属工程</FieldLegend>
+            <div className={workspacePicker && task !== "hybrid" ? "create-study-grid" : "flex flex-col gap-3"}>
+              {workspacePicker}
+              {task !== "hybrid" && (
+                <Field className="gap-1" data-invalid={!!error && !projectName.trim() ? "true" : undefined}>
+                  <FieldLabel htmlFor={projectNameId}>工程名称</FieldLabel>
+                  <Input
+                    id={projectNameId}
+                    value={projectName}
+                    maxLength={120}
+                    required
+                    disabled={!!allocated.current}
+                    placeholder="填写客户或工程项目名称"
+                    aria-invalid={!!error && !projectName.trim()}
+                    onChange={(event) => {
+                      setProjectName(event.target.value);
+                      setError("");
+                    }}
+                  />
+                </Field>
+              )}
+            </div>
+            {!!allocated.current && (
+              <Alert variant="info">
+                工程已建立，工程名称、型号与任务已固定{nativeWorkspace ? "，计算方法也已固定" : ""}；重试会在同一工程继续创建研究。
+              </Alert>
+            )}
+          </FieldSet>
+
+          <Separator />
+
+          <FieldSet className="gap-3">
+            <FieldLegend variant="label" className="mb-0 text-muted-foreground">② 研究任务与型号版本</FieldLegend>
+            <div className="create-study-grid">
+              <Select
+                label="研究任务"
+                value={task || undefined}
+                onChange={(value) => {
+                  if (value === "selection") {
+                    onInquiry();
+                    return;
+                  }
+                  setTask(value);
+                  setMethodId("");
+                  setNativeParameters({});
+                  setNativeDraftFields({});
+                  setNativeErrors({});
+                  setError("");
+                }}
+                disabled={!!allocated.current}
+                options={[
+                  { value: "selection", label: "客户问询选型", group: "选型与稳态分析" },
+                  { value: "rating", label: "额定载流量", group: "选型与稳态分析" },
+                  { value: "operating", label: "运行温度", group: "选型与稳态分析" },
+                  ...[
+                    { value: "transient-temperature", label: "暂态温升" },
+                    { value: "sheath-losses", label: "护套损耗" },
+                    { value: "electrothermal-steady", label: "电热耦合" },
+                  ].map((item) => ({
+                    ...item,
+                    group: "有限元数值仿真",
+                    label:
+                      text(
+                        tasks.data?.find((value) => value.task === item.value)?.label,
+                      ) || item.label,
+                  })),
+                  { value: "hybrid", label: "混合载流量参考研究", group: "混合代理参考" },
+                ]}
+              />
+              <Field className="gap-1" data-invalid={!!error && !title.trim() ? "true" : undefined}>
+                <FieldLabel htmlFor={studyTitleId}>研究名称</FieldLabel>
+                <Input
+                  id={studyTitleId}
+                  value={title}
+                  maxLength={120}
+                  placeholder="如：直埋标准段 · 稳态载流量"
+                  aria-invalid={!!error && !title.trim()}
+                  onChange={(event) => setTitle(event.target.value)}
+                />
+              </Field>
+            </div>
+            {task !== "hybrid" && task && !choices.length && (
               <ErrorState
-                description={message(trainedModels.error)}
-                action={
-                  <Button onClick={() => trainedModels.refetch()}>
-                    重新读取
-                  </Button>
+                title="所选任务没有可用方法"
+                description={
+                  nativeRequested && !nativeTask
+                    ? "正式宿主尚未提供所选仿真任务。"
+                    : "请检查已安装方法的声明范围。"
                 }
               />
-            ) : !trainedModels.data?.some(
-                (item) => item.availability === "available",
-              ) ? (
-              <EmptyState
-                title="尚无已安装模型"
-                description="生成并验证训练模型后，可在此建立参考研究。"
-              />
-            ) : (
-              <>
+            )}
+            {task === "hybrid" ? (
+              trainedModels.isPending ? (
+                <LoadingState title="正在读取模型版本" />
+              ) : trainedModels.error ? (
+                <ErrorState
+                  description={message(trainedModels.error)}
+                  action={
+                    <Button onClick={() => trainedModels.refetch()}>
+                      重新读取
+                    </Button>
+                  }
+                />
+              ) : !trainedModels.data?.some(
+                  (item) => item.availability === "available",
+                ) ? (
+                <EmptyState
+                  title="尚无已安装模型"
+                  description="生成并验证训练模型后，可在此建立参考研究。"
+                />
+              ) : (
                 <Select
                   label="引用训练模型"
                   value={trainedModelId || undefined}
@@ -620,15 +657,12 @@ function GenericCreateStudyDialog({
                     .map((item) => ({
                       value: item.id,
                       label: `${item.name} · ${item.version}`,
+                      group: "已验证训练模型",
                     }))}
+                  description="研究结构与训练适用域绑定，仅用于参考。"
                 />
-                <p className="muted">
-                  研究结构与训练适用域绑定，仅用于参考。
-                </p>
-              </>
-            )
-          ) : (
-            <>
+              )
+            ) : (
               <Select
                 label="引用型号版本"
                 value={modelId || undefined}
@@ -641,89 +675,184 @@ function GenericCreateStudyDialog({
                 side="bottom"
                 avoidCollisions
                 collisionPadding={12}
-                trailingAction={<Button type="button" size="compact" variant="outline" disabled={!!allocated.current || !!initialModelId} title={initialModelId ? '本入口已明确引用固定型号版本；关闭后可从型号库新建型号' : allocated.current ? '工程已建立，正在使用已选型号继续创建研究' : undefined} onClick={() => {
-                  onOpenChange(false);
-                  void navigate({to:'/types',search:{theme,create:true}});
-                }}>新建型号</Button>}
+                trailingAction={
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="outline"
+                    disabled={!!allocated.current || !!initialModelId}
+                    title={
+                      initialModelId
+                        ? "本入口已明确引用固定型号版本；关闭后可从型号库新建型号"
+                        : allocated.current
+                          ? "工程已建立，正在使用已选型号继续创建研究"
+                          : undefined
+                    }
+                    onClick={() => {
+                      onOpenChange(false);
+                      void navigate({ to: "/types", search: { theme, create: true } });
+                    }}
+                  >
+                    新建型号
+                  </Button>
+                }
                 options={(models.data || []).map((item) => ({
                   value: text(item.id),
                   label: `${text(item.name)} · ${text(item.version)}${item.state === "incomplete" ? " · 工程参数缺项" : ""}`,
                   tooltip: `${text(item.name)} · ${text(item.version)}${item.state === "incomplete" ? " · 工程参数缺项" : ""}`,
+                  group:
+                    item.state === "demo"
+                      ? "系统结构模板"
+                      : item.state === "incomplete"
+                        ? "待补工程参数型号"
+                        : "已就绪型号版本",
                 }))}
-                description={<>
-                  {model && sourceKind(optionalRecord(optionalRecord(model.payload).sources).factory) && <SourceBadge
-                    kind={sourceKind(optionalRecord(optionalRecord(model.payload).sources).factory)!}
-                    detail={text(model.source)}
-                  />}
-                  {model && <span className="muted">{model.state === "demo" ? "结构模板，尚未形成厂家工程型号。" : model.state === "incomplete" ? "型号规格已引用，工程参数尚未补齐。" : "固定型号版本。"}</span>}
-                  <span className="muted">保存型号后，可在型号工作区“建立研究”。</span>
-                </>}
+                description={
+                  <span className="source-line">
+                    {model &&
+                      sourceKind(
+                        optionalRecord(optionalRecord(model.payload).sources).factory,
+                      ) && (
+                        <SourceBadge
+                          kind={
+                            sourceKind(
+                              optionalRecord(optionalRecord(model.payload).sources)
+                                .factory,
+                            )!
+                          }
+                          detail={text(model.source)}
+                        />
+                      )}
+                    {model && (
+                      <Badge variant="outline" className="font-normal">
+                        {model.state === "demo"
+                          ? "结构模板，尚未形成厂家工程型号"
+                          : model.state === "incomplete"
+                            ? "型号规格已引用，工程参数尚未补齐"
+                            : "固定型号版本"}
+                      </Badge>
+                    )}
+                    <Badge variant="secondary" className="font-normal">
+                      保存型号后可在型号工作区建立研究
+                    </Badge>
+                  </span>
+                }
               />
+            )}
+          </FieldSet>
+
+          {task !== "hybrid" && (
+            <>
+              <Separator />
+              <FieldSet className="gap-3">
+                <FieldLegend variant="label" className="mb-0 text-muted-foreground">③ 计算方法与参数</FieldLegend>
+                <Select
+                  label="计算方法"
+                  value={methodId || undefined}
+                  onChange={setMethodId}
+                  disabled={!!nativeWorkspace}
+                  searchable
+                  side="bottom"
+                  avoidCollisions
+                  collisionPadding={12}
+                  options={choices.map((item) => ({
+                    value: item.id,
+                    label: item.label,
+                    description: item.description,
+                    tooltip: item.label,
+                    group: item.method.plugin_id.includes("simulation")
+                      ? "有限元数值仿真"
+                      : item.method.plugin_id.includes("iec")
+                        ? "IEC 标准解析方法"
+                        : "工程校核与参考方法",
+                  }))}
+                />
+                {task === "selection" && (
+                  <NumberField
+                    label="目标电流"
+                    value={target}
+                    onCommit={setTarget}
+                    unit="A"
+                    min={0.001}
+                    required
+                    source="user"
+                  />
+                )}
+                {nativeRequested && methodId && (
+                  <div className="parameter-form">
+                    {contracts.isPending ? (
+                      <LoadingState title="正在读取方法参数契约" />
+                    ) : contracts.error ? (
+                      <ErrorState description={message(contracts.error)} />
+                    ) : !nativeContract ? (
+                      <ErrorState description="所选方法版本没有匹配的参数契约。" />
+                    ) : (
+                      <>
+                        {chosen && (
+                          <SolverLocation
+                            pluginId={chosen.method.plugin_id}
+                            capability={chosen.capability}
+                          />
+                        )}
+                        {!nativeWorkspace ? (
+                          <FieldDescription>
+                            先建立工程，再从真实敷设截面、负荷和电缆中选择对象。仅采用插件明确声明的默认值，其余物理输入由工程师填写。
+                          </FieldDescription>
+                        ) : (
+                          <>
+                            <Alert variant="info">
+                              工程已建立。请逐项填写方法输入；缺项会指出位置。关闭后，工程仍可从工程列表继续使用。
+                            </Alert>
+                            <MethodParameterFields
+                              method={chosen!.method}
+                              namespace="new-simulation"
+                              values={nativeParameters}
+                              references={references}
+                              fieldErrors={nativeErrors}
+                              draftFields={nativeDraftFields}
+                              readOnly={mutation.isPending}
+                              onDraftChange={(field, key) =>
+                                setNativeDraftFields((current) => {
+                                  const next = { ...current };
+                                  if (field) next[key] = field;
+                                  else delete next[key];
+                                  return next;
+                                })
+                              }
+                              onChange={(path, value) => {
+                                setNativeParameters((current) =>
+                                  setParameterValue(current, path, value),
+                                );
+                                setNativeErrors((current) =>
+                                  Object.fromEntries(
+                                    Object.entries(current).filter(
+                                      ([key]) =>
+                                        key !== path && !key.startsWith(path + "/"),
+                                    ),
+                                  ),
+                                );
+                                setError("");
+                              }}
+                            />
+                          </>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </FieldSet>
             </>
           )}
-          </CreateStudySection>
-          <CreateStudySection number="③" title="计算方法" description="选择方法声明的版本与适用能力。">
-            {task !== "hybrid" && <Select
-              label="计算方法"
-              value={methodId || undefined}
-              onChange={setMethodId}
-              disabled={!!nativeWorkspace}
-              searchable
-              side="bottom"
-              avoidCollisions
-              collisionPadding={12}
-              onOpenChange={setMethodSelectOpen}
-              contentClassName="create-study-method-options w-[var(--radix-select-trigger-width)]"
-              options={choices.map((item) => ({
-                value: item.id,
-                label: item.label,
-                description: item.description,
-                tooltip: item.label,
-              }))}
-            />}
-          {task === "selection" && (
-            <NumberField
-              label="目标电流"
-              value={target}
-              onCommit={setTarget}
-              unit="A"
-              min={0.001}
-              required
-              source="user"
-            />
-          )}
-          {nativeRequested && methodId && (
-            <div className="parameter-form">
-              {contracts.isPending ? (
-                <LoadingState title="正在读取方法参数契约" />
-              ) : contracts.error ? (
-                <ErrorState description={message(contracts.error)} />
-              ) : !nativeContract ? (
-                <ErrorState description="所选方法版本没有匹配的参数契约。" />
-              ) : (
-                <>{chosen && <SolverLocation pluginId={chosen.method.plugin_id} capability={chosen.capability} />}
-                  {!nativeWorkspace ? <p className="muted">先建立工程，再从真实敷设截面、负荷和电缆中选择对象。仅采用插件明确声明的默认值，其余物理输入由工程师填写。</p>
-                    : <><p className="muted">工程已建立。请逐项填写方法输入；缺项会指出位置。关闭后，工程仍可从工程列表继续使用。</p><MethodParameterFields method={chosen!.method} namespace="new-simulation" values={nativeParameters} references={references} fieldErrors={nativeErrors} draftFields={nativeDraftFields} readOnly={mutation.isPending}
-                      onDraftChange={(field,key)=>setNativeDraftFields(current=>{const next={...current};if(field)next[key]=field;else delete next[key];return next;})}
-                      onChange={(path,value)=>{setNativeParameters(current=>setParameterValue(current,path,value));setNativeErrors(current=>Object.fromEntries(Object.entries(current).filter(([key])=>key!==path && !key.startsWith(path+'/'))));setError('');}} /></>}
-                </>
-              )}
-            </div>
-          )}
-          {error && (
-            <p className="field-error" role="alert">
-              {error}
-            </p>
-          )}
-          </CreateStudySection>
-          <button
+          {error && <FieldError className="field-error">{error}</FieldError>}
+          <Button
             type="submit"
+            variant="ghost"
             className="visually-hidden"
             tabIndex={-1}
             aria-hidden="true"
           >
             建立研究
-          </button>
+          </Button>
         </form>
       )}
     </Dialog>

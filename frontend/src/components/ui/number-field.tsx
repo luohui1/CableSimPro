@@ -1,8 +1,16 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { cn } from "@/lib/cn";
+import { isDimensionlessUnit } from "@/lib/format";
 import { SourceBadge, type SourceKind } from "@/components/source-badge";
+import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
-import { FieldDescription } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
+} from "@/components/ui/input-group";
 import { Icon } from "@/components/icon";
 
 export function NumberField({
@@ -111,15 +119,32 @@ export function NumberField({
       onDraftChange?.(preserveDraftOnCommit && (blank ? value !== null : number !== value) ? draft : undefined);
     }
   }
+  const shownUnit = isDimensionlessUnit(unit) ? "" : unit.trim();
   return (
-    <div className="number-field" data-field-path={path}>
+    <Field
+      className="number-field gap-1"
+      data-field-path={path}
+      data-invalid={problem ? "true" : undefined}
+    >
       <div className="number-field-label">
-        <label htmlFor={id}>{label}</label>
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
         {source && <SourceBadge kind={source} detail={sourceDetail} />}
-        {help && <Tooltip content={help}><button type="button" className="number-field-help" aria-label={`${label}说明`}><Icon name="status/info" width={14} height={14} /></button></Tooltip>}
+        {help && (
+          <Tooltip content={help}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              className="number-field-help h-5 w-5 p-0"
+              aria-label={`${label}说明`}
+            >
+              <Icon name="status/info" width={14} height={14} />
+            </Button>
+          </Tooltip>
+        )}
       </div>
       <div className="field-value-line">
-        <div
+        <InputGroup
           className={cn(
             "number-input",
             problem && "has-error",
@@ -128,7 +153,7 @@ export function NumberField({
             disabled && "is-disabled",
           )}
         >
-          <input
+          <InputGroupInput
             ref={inputRef}
             id={id}
             type="text"
@@ -139,11 +164,12 @@ export function NumberField({
             aria-required={required}
             aria-invalid={!!problem}
             aria-describedby={describedBy}
+            className="h-full px-2 py-0 text-right tabular-nums"
             title={
               fullPrecision ||
               (value === null
                 ? "未提供"
-                : `完整精度：${value.toString()} ${unit}`)
+                : `完整精度：${value.toString()}${shownUnit ? ` ${shownUnit}` : ""}`)
             }
             onInput={(event) => {
               touched.current = true;
@@ -168,15 +194,19 @@ export function NumberField({
               }
             }}
           />
-          <span className="unit">{unit}</span>
-        </div>
+          {shownUnit && (
+            <InputGroupAddon align="inline-end" className="pr-2">
+              <InputGroupText className="unit">{shownUnit}</InputGroupText>
+            </InputGroupAddon>
+          )}
+        </InputGroup>
       </div>
       {description && <FieldDescription id={`${id}-description`}>{description}</FieldDescription>}
       {problem && (
-        <p id={`${id}-error`} className="field-error" role="alert">
+        <FieldError id={`${id}-error`} className="field-error">
           {problem}
-        </p>
+        </FieldError>
       )}
-    </div>
+    </Field>
   );
 }

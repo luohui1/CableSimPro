@@ -2,7 +2,8 @@ import * as Primitive from "@radix-ui/react-select";
 import { useId, useState, type ComponentProps, type ReactNode, type KeyboardEvent } from "react";
 import { Icon } from "@/components/icon";
 import { displayText } from "@/lib/display-names";
-import { FieldDescription } from "@/components/ui/field";
+import { Button } from "@/components/ui/button";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -24,6 +25,45 @@ function OptionTitle({ option }: { option: Option }) {
   return option.tooltip
     ? <Tooltip content={option.tooltip}><span title={option.tooltip}>{label}</span></Tooltip>
     : <span title={label}>{label}</span>;
+}
+
+function SearchOptionItem({
+  id,
+  itemIndex,
+  option,
+  isSelected,
+  isHighlighted,
+  onHighlight,
+  onChoose,
+}: {
+  id: string;
+  itemIndex: number;
+  option: Option;
+  isSelected: boolean;
+  isHighlighted: boolean;
+  onHighlight: () => void;
+  onChoose: () => void;
+}) {
+  return (
+    <Button
+      id={`${id}-option-${itemIndex}`}
+      type="button"
+      variant="ghost"
+      role="option"
+      aria-selected={isSelected}
+      disabled={option.disabled}
+      data-highlighted={isHighlighted || undefined}
+      className="select-search-option"
+      onMouseEnter={onHighlight}
+      onClick={onChoose}
+    >
+      <span className="select-item-copy">
+        <OptionTitle option={option} />
+        {option.description && <span className="select-item-description">{displayText(option.description)}</span>}
+      </span>
+      {isSelected && <Icon name="action/check" aria-hidden="true" />}
+    </Button>
+  );
 }
 
 function LabeledSelect({
@@ -113,8 +153,8 @@ function LabeledSelect({
     }
   };
   return (
-    <div className="select-field" data-field-path={path}>
-      <label htmlFor={id} title={label.length > 8 ? label : undefined}>{label}</label>
+    <Field className="select-field gap-1" data-field-path={path} data-invalid={fieldError ? "true" : undefined}>
+      <FieldLabel htmlFor={id} title={label.length > 8 ? label : undefined}>{label}</FieldLabel>
       <div className="select-control-row">
         {useSearch ? (
           <Popover
@@ -132,9 +172,10 @@ function LabeledSelect({
             }}
           >
             <PopoverTrigger asChild>
-              <button
+              <Button
                 id={id}
                 type="button"
+                variant="outline"
                 role="combobox"
                 aria-haspopup="listbox"
                 aria-expanded={open}
@@ -148,7 +189,7 @@ function LabeledSelect({
               >
                 <span className={selected ? "" : "text-muted-foreground"}>{displayText(selected?.label ?? "") || (loading ? "加载中" : placeholder)}</span>
                 <Icon name="action/chevron-down" data-select-arrow />
-              </button>
+              </Button>
             </PopoverTrigger>
             <PopoverContent
               align="start"
@@ -193,51 +234,33 @@ function LabeledSelect({
                       <div className="select-search-label">{displayText(group.label)}</div>
                       {group.options.map((option, index) => {
                         const itemIndex = offset + index;
-                        const isSelected = option.value === value;
                         return (
-                          <button
+                          <SearchOptionItem
                             key={option.value}
-                            id={`${id}-option-${itemIndex}`}
-                            type="button"
-                            role="option"
-                            aria-selected={isSelected}
-                            disabled={option.disabled}
-                            data-highlighted={activeIndex === itemIndex || undefined}
-                            className="select-search-option"
-                            onMouseEnter={() => setActiveIndex(itemIndex)}
-                            onClick={() => choose(option)}
-                          >
-                            <span className="select-item-copy">
-                              <OptionTitle option={option} />
-                              {option.description && <span className="select-item-description">{displayText(option.description)}</span>}
-                            </span>
-                            {isSelected && <Icon name="action/check" aria-hidden="true" />}
-                          </button>
+                            id={id}
+                            itemIndex={itemIndex}
+                            option={option}
+                            isSelected={option.value === value}
+                            isHighlighted={activeIndex === itemIndex}
+                            onHighlight={() => setActiveIndex(itemIndex)}
+                            onChoose={() => choose(option)}
+                          />
                         );
                       })}
                     </div>
                   ) : group.options.map((option, index) => {
                     const itemIndex = offset + index;
-                    const isSelected = option.value === value;
                     return (
-                      <button
+                      <SearchOptionItem
                         key={option.value}
-                        id={`${id}-option-${itemIndex}`}
-                        type="button"
-                        role="option"
-                        aria-selected={isSelected}
-                        disabled={option.disabled}
-                        data-highlighted={activeIndex === itemIndex || undefined}
-                        className="select-search-option"
-                        onMouseEnter={() => setActiveIndex(itemIndex)}
-                        onClick={() => choose(option)}
-                      >
-                        <span className="select-item-copy">
-                          <OptionTitle option={option} />
-                          {option.description && <span className="select-item-description">{displayText(option.description)}</span>}
-                        </span>
-                        {isSelected && <Icon name="action/check" aria-hidden="true" />}
-                      </button>
+                        id={id}
+                        itemIndex={itemIndex}
+                        option={option}
+                        isSelected={option.value === value}
+                        isHighlighted={activeIndex === itemIndex}
+                        onHighlight={() => setActiveIndex(itemIndex)}
+                        onChoose={() => choose(option)}
+                      />
                     );
                   });
                 }) : <span className="select-empty">没有匹配项</span>}
@@ -308,11 +331,11 @@ function LabeledSelect({
       </div>
       {description && <FieldDescription id={`${id}-description`}>{description}</FieldDescription>}
       {fieldError && (
-        <p id={`${id}-error`} className="field-error" role="alert">
+        <FieldError id={`${id}-error`} className="field-error">
           {fieldError}
-        </p>
+        </FieldError>
       )}
-    </div>
+    </Field>
   );
 }
 

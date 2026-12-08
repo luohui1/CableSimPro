@@ -277,12 +277,13 @@ export function NumberField() {
             align="inline-end"
             className="p-0 pr-0 h-full self-stretch"
           >
-            <div className="flex flex-col h-full border-l border-input -mr-px overflow-hidden rounded-r-md">
-              <button
-                type="button"
+            <div className="flex flex-col h-full border-l border-input -mr-px overflow-hidden rounded-ui-flat">
+              <InputGroupButton
+                variant="ghost"
+                size="icon-xs"
                 onClick={() => handleAdjust(step)}
                 disabled={isDisabled || isReadOnly}
-                className="flex-1 w-7 flex items-center justify-center border-b border-input text-muted-foreground hover:bg-accent hover:text-foreground transition-colors disabled:pointer-events-none disabled:opacity-50"
+                className="flex-1 w-7 h-auto rounded-ui-flat border-b border-input text-muted-foreground hover:bg-accent hover:text-foreground"
                 aria-label="增加"
               >
                 <IconPlaceholder
@@ -293,12 +294,13 @@ export function NumberField() {
                   remixicon="RiAddLine"
                   className="size-3"
                 />
-              </button>
-              <button
-                type="button"
+              </InputGroupButton>
+              <InputGroupButton
+                variant="ghost"
+                size="icon-xs"
                 onClick={() => handleAdjust(-step)}
                 disabled={isDisabled || isReadOnly}
-                className="flex-1 w-7 flex items-center justify-center text-muted-foreground hover:bg-accent hover:text-foreground transition-colors disabled:pointer-events-none disabled:opacity-50"
+                className="flex-1 w-7 h-auto rounded-ui-flat text-muted-foreground hover:bg-accent hover:text-foreground"
                 aria-label="减少"
               >
                 <IconPlaceholder
@@ -309,7 +311,7 @@ export function NumberField() {
                   remixicon="RiSubtractLine"
                   className="size-3"
                 />
-              </button>
+              </InputGroupButton>
             </div>
           </InputGroupAddon>
         </InputGroup>

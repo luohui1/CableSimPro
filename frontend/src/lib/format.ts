@@ -169,3 +169,26 @@ export function engineeringInputPrecision(
     Math.max(0, digits - 1 - Math.floor(Math.log10(Math.abs(display.value)))),
   );
 }
+
+export function isDimensionlessUnit(unit?: string | null): boolean {
+  const trimmed = (unit ?? "").trim();
+  return (
+    !trimmed ||
+    trimmed === "1" ||
+    trimmed === "—" ||
+    trimmed === "-" ||
+    trimmed.toLowerCase() === "dimensionless"
+  );
+}
+
+export function formatValueWithUnit(
+  formattedValue: string,
+  unit?: string | null,
+): string {
+  if (!formattedValue || formattedValue === "—" || formattedValue === "未输出") {
+    return formattedValue;
+  }
+  return isDimensionlessUnit(unit)
+    ? formattedValue
+    : `${formattedValue} ${unit!.trim()}`;
+}
