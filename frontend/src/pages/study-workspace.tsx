@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { isSectionInputTable, methodCardsQuery, savedFieldViewQuery } from '@/lib/study-queries';
 import { studySweep } from '@/lib/heavy-components';
@@ -597,6 +597,11 @@ export function StudyWorkspace(): ReactElement {
   });
   const [explorerCollapsed, setExplorerCollapsed] = useState(() => panelLayout.defaultLayout?.explorer === 0);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(() => panelLayout.defaultLayout?.inspector === 0);
+  useLayoutEffect(() => {
+    if (panelLayout.defaultLayout?.explorer !== undefined) return;
+    const panel = explorerRef.current;
+    if (panel && !panel.isCollapsed() && panel.getSize().inPixels < 240) panel.resize(240);
+  }, [explorerRef, panelLayout.defaultLayout]);
   useEffect(() => {
     const panel = inspectorRef.current;
     if (hasInspector && (inputModule || search.inspector === "method" || search.inspector === "agent" || inspectorSelection) && panel?.isCollapsed()) {

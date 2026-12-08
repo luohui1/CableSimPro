@@ -208,7 +208,7 @@ export function TypeWorkspace() {
     {groups.map(([label, ids]) => <WorkspaceSidebarGroup key={label} title={label}>
         {label === '结构' && document ? document.cable_types.map(item => {
           const detail = `${item.cores.length} 芯 · ${item.common_layers.length + item.cores.reduce((n, core) => n + core.layers.length + 1, 0)} 层`;
-          return <WorkspaceSidebarRow key={item.id} className="explorer-item type-module-item" title={`结构 · ${detail}`} aria-current={location.module === 'structure' && cable?.id === item.id ? 'page' : undefined} onClick={() => { setCableId(item.id); choose(null); go('structure', 'table'); }}>
+          return <WorkspaceSidebarRow key={item.id} twoLine className="explorer-item type-module-item" title={`结构 · ${detail}`} aria-current={location.module === 'structure' && cable?.id === item.id ? 'page' : undefined} onClick={() => { setCableId(item.id); choose(null); go('structure', 'table'); }}>
             <WorkspaceSidebarRowContent icon="object/cable" title="结构" subtitle={detail} status={resultMark('structure')} />
           </WorkspaceSidebarRow>;
         }) : ids.map(id => {

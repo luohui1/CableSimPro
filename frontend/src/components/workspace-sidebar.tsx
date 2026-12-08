@@ -2,7 +2,7 @@ import { useId, type ComponentProps, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 import { Icon } from './icon';
 import { StatusMark, type StatusKind } from './status-mark';
-import { Button, IconButton } from './ui/button';
+import { Button } from './ui/button';
 import { Tooltip } from './ui/tooltip';
 
 export type WorkspaceSidebarStatusKind = StatusKind | 'stale' | 'idle';
@@ -18,18 +18,22 @@ export function WorkspaceSidebarStatus({ kind, label, reason }: { kind: Workspac
   return reason ? <Tooltip content={reason}>{mark}</Tooltip> : mark;
 }
 
-export function WorkspaceSidebarRow({ className, children, asChild, type, ...props }: Omit<ComponentProps<typeof Button>, 'size' | 'variant'>) {
-  return <Button {...props} asChild={asChild} type={asChild ? undefined : type || 'button'} size="compact" variant="ghost" className={cn('workspace-sidebar-row', className)}>{children}</Button>;
+type WorkspaceSidebarRowProps = Omit<ComponentProps<typeof Button>, 'size' | 'variant'> & {
+  noStatus?: boolean;
+  twoLine?: boolean;
+};
+
+export function WorkspaceSidebarRow({ className, children, asChild, type, noStatus, twoLine, ...props }: WorkspaceSidebarRowProps) {
+  return <Button {...props} asChild={asChild} type={asChild ? undefined : type || 'button'} size="compact" variant="ghost" className={cn('workspace-sidebar-row', noStatus && 'workspace-sidebar-row-no-status', twoLine && 'workspace-sidebar-row-two-line', className)}>{children}</Button>;
 }
 
 export function WorkspaceSidebarRowContent({ icon, title, subtitle, status }: { icon?: string; title: string; subtitle?: string; status?: ReactNode }) {
+  const hasStatus = status !== undefined && status !== null && status !== false;
   return <>
     {icon ? <Icon name={icon} className="workspace-sidebar-row-icon" /> : <span className="workspace-sidebar-row-icon-placeholder" aria-hidden="true" />}
-    <span className="workspace-sidebar-row-copy">
-      <b className="workspace-sidebar-row-title" title={title}>{title}</b>
-      {subtitle && <span className="workspace-sidebar-row-subtitle" title={subtitle}>{subtitle}</span>}
-    </span>
-    <span className="workspace-sidebar-row-status">{status}</span>
+    <b className="workspace-sidebar-row-title" title={title}>{title}</b>
+    {hasStatus && <span className="workspace-sidebar-row-status">{status}</span>}
+    {subtitle && <span className="workspace-sidebar-row-subtitle" title={subtitle}>{subtitle}</span>}
   </>;
 }
 
@@ -53,7 +57,7 @@ export function WorkspaceSidebarGroup({ title, count, children, expanded, onTogg
         {count !== undefined && count > 0 && <span className="workspace-sidebar-group-count">{count}</span>}
       </h3>
       <span className="workspace-sidebar-group-action">
-        {action && <IconButton icon="action/add" label={action.label} onClick={action.onClick} />}
+        {action && <Tooltip content={action.label}><Button type="button" size="compact" variant="ghost" className="workspace-sidebar-group-add" aria-label={action.label} onClick={action.onClick}><Icon name="action/add" /></Button></Tooltip>}
       </span>
     </div>
     <div id={contentId} className="workspace-sidebar-items">{children}</div>

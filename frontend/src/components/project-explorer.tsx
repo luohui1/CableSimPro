@@ -79,19 +79,19 @@ export function ProjectExplorer({ workspaceId, projectName, document, modelLabel
       <strong title={projectName}>{projectName}</strong>
     </header>
     {current && document && <WorkspaceSidebarGroup title={modelLabel}>
-      {document.sections.map((section) => <WorkspaceSidebarRow key={section.id} asChild className="explorer-item" aria-current={view === "section" ? "true" : undefined} title={section.label || "敷设截面"}>
+      {document.sections.map((section) => <WorkspaceSidebarRow key={section.id} asChild noStatus className="explorer-item" aria-current={view === "section" ? "true" : undefined} title={section.label || "敷设截面"}>
         <Link {...at(current, calc, studyEntryTab(calc), { view: "section", ...(modelSearch ? { run: modelSearch.run, ...(modelSearch.case ? { case: modelSearch.case } : {}) } : {}) })}>
           <WorkspaceSidebarRowContent icon="object/section" title={section.label || "敷设截面"} />
         </Link>
       </WorkspaceSidebarRow>)}
-      {document.cable_types.map((cable) => <WorkspaceSidebarRow key={cable.id} asChild className="explorer-item" aria-current={view === "cable" ? "true" : undefined} title={cable.label}>
+      {document.cable_types.map((cable) => <WorkspaceSidebarRow key={cable.id} asChild noStatus className="explorer-item" aria-current={view === "cable" ? "true" : undefined} title={cable.label}>
         <Link {...at(current, calc, studyEntryTab(calc), { view: "cable", ...(modelSearch ? { run: modelSearch.run, ...(modelSearch.case ? { case: modelSearch.case } : {}) } : {}) })}>
           <WorkspaceSidebarRowContent icon="object/cable" title={cable.label} />
         </Link>
       </WorkspaceSidebarRow>)}
       {document.load_cases.map((load) => {
         const label = entityLabel(document, load.id);
-        return <WorkspaceSidebarRow key={load.id} asChild className="explorer-item" title={label}>
+        return <WorkspaceSidebarRow key={load.id} asChild noStatus className="explorer-item" title={label}>
           <a href="#inspector-conditions"><WorkspaceSidebarRowContent icon="object/conditions" title={label} /></a>
         </WorkspaceSidebarRow>;
       })}
@@ -102,7 +102,7 @@ export function ProjectExplorer({ workspaceId, projectName, document, modelLabel
       {rows.map((study) => {
         const module = rootModule(study.definition), kind = calculationKind(study, plugins);
         const name = head && study.title.startsWith(head + " · ") ? study.title.slice(head.length + 3) : study.title;
-        return <WorkspaceSidebarRow key={study.id} asChild className="explorer-item explorer-calc" aria-current={study.id === activeStudy ? "page" : undefined} title={study.title}>
+        return <WorkspaceSidebarRow key={study.id} asChild twoLine className="explorer-item explorer-calc" aria-current={study.id === activeStudy ? "page" : undefined} title={study.title}>
           <Link {...at(study, module, studyEntryTab(module))}>
             <WorkspaceSidebarRowContent icon={kind.icon} title={name} subtitle={`${kind.label}${kind.hpc ? " · 超算" : ""}`} status={<RunDot study={study} state={study.id===activeStudy ? activeState : undefined} />} />
           </Link>
@@ -115,7 +115,7 @@ export function ProjectExplorer({ workspaceId, projectName, document, modelLabel
       {booksExpanded && books.error && <p className="workspace-sidebar-notice">交付列表读取失败 <Button type="button" size="compact" variant="ghost" onClick={()=>void books.refetch()}>重试</Button></p>}
       {(booksExpanded ? books.data || [] : []).map((book) => {
         const title = `${book.kind === "specification" ? "规格书" : "计算书"} 第 ${book.version} 版`;
-        return <WorkspaceSidebarRow key={book.id} asChild className="explorer-item" title={title}>
+        return <WorkspaceSidebarRow key={book.id} asChild noStatus twoLine className="explorer-item" title={title}>
           <Link {...at(current, "report", "preview", { delivery: book.id })}>
             <WorkspaceSidebarRowContent icon="result/report" title={title} subtitle={formatDateTime(book.created)} />
           </Link>
