@@ -84,9 +84,17 @@ export function TypeSpecification({ tab }: { tab: string }) {
   const markers = ['cover', 'standards', 'structure', 'electrical', 'rating', 'short-circuit', 'checks', 'revisions'];
   const chapterLabels=['封面','标准','结构','电气','载流','短路','核对','修订'];
   let iframeHtml = spec?.html || '';
-  if (spec && tab === 'content') {
+  if (spec) {
     const document = new DOMParser().parseFromString(spec.html, 'text/html');
-    const style=document.createElement('style');style.textContent='@media screen {html,body{width:auto;min-width:0;max-width:100%;margin:0}body{box-sizing:border-box;padding:var(--space-4)}table{max-width:100%;table-layout:fixed}th,td{overflow-wrap:anywhere}.page,.specification{width:auto;max-width:100%;min-width:0}}';document.head.append(style);
+    document.querySelectorAll('link[href*="@fontsource"]').forEach(link => link.remove());
+    document.querySelectorAll('style').forEach(style => {
+      style.textContent = style.textContent
+        ?.replace(/@import[^;]*@fontsource[^;]*;/giu, '')
+        .replace(/url\([^)]*@fontsource[^)]*\)\s*;?/giu, '') || '';
+    });
+    if (tab === 'content') {
+      const style=document.createElement('style');style.textContent='@media screen {html,body{width:auto;min-width:0;max-width:100%;margin:0}body{box-sizing:border-box;padding:var(--space-4)}table{max-width:100%;table-layout:fixed}th,td{overflow-wrap:anywhere}.page,.specification{width:auto;max-width:100%;min-width:0}}';document.head.append(style);
+    }
     iframeHtml = '<!doctype html>' + document.documentElement.outerHTML;
   }
   const revisionRows = spec ? array(spec.payload.revisions, '文档修订记录').map((value, index) => ({ ...optionalRecord(value), id: String(index) }) as Record<string, unknown> & { id: string }) : [];

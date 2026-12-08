@@ -1,3 +1,5 @@
+.study-batch-sample-summary { display: flex; flex-direction: column; gap: var(--space-1); }
+.study-batch-sample-summary small { color: var(--text-secondary); font-size: var(--text-caption); }
 .study-batch,
 .study-batch .input-section,
 .study-batch .input-form-grid > * {

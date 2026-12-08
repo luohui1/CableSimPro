@@ -18,19 +18,19 @@ export function cableGroupBounds(section: Section, geometry: SectionGeometry) {
     bottom: Math.min(...points.map(p => p.z - p.height / 2)), top: Math.max(...points.map(p => p.z + p.height / 2)) } : geometry.bounds;
 }
 export function sectionComposition(section: Section, geometry: SectionGeometry, size: PixelSize, top = 56) {
-  const group = cableGroupBounds(section, geometry), overview = { ...group, top: section.kind === 'ground' ? Math.max(0, group.top) : group.top };
+  const group = cableGroupBounds(section, geometry);
+  const focus = cableGroupBounds({ ...section, backfill: null }, geometry);
   if (size.height < 220) {
-    const focus=cableGroupBounds({...section,backfill:null},geometry);
     return {main:fitPlot(focus,size,{x:0,y:top,width:size.width,height:Math.max(40,size.height-top)},4),group,compact:true};
   }
-  const whole = fitPlot(overview, size, { x: 0, y: top, width: size.width, height: Math.max(1, size.height - top - 8) });
+  const whole = fitPlot(focus, size, { x: 0, y: top, width: size.width, height: Math.max(1, size.height - top - 8) }, 40);
   const minimum = Math.min(...geometry.cables.map(c => c.shape.radiusM * 2 * size.width / whole.widthM));
   const deep = section.kind === 'ground' && -group.top > Math.max(.2, (group.top - group.bottom) * 2);
   if (size.width < 500 || !geometry.cables.length || !(minimum < 48 || deep)) return { main: whole, group };
   const mainWidth = Math.max(176, size.width * .29);
   const rect = { x: mainWidth + 16, y: top + 8, width: size.width - mainWidth - 28, height: Math.max(1, size.height - top - 24) };
-  const main = fitPlot(overview, size, { x: 0, y: top, width: mainWidth, height: Math.max(1, size.height - top - 16) }, 40);
+  const main = fitPlot(focus, size, { x: 0, y: top, width: mainWidth, height: Math.max(1, size.height - top - 16) }, 24);
   const plot = { x: rect.x + 12, y: rect.y + 36, width: rect.width - 24, height: Math.max(1, rect.height - 48) };
-  const detail = fitPlot(group, size, plot, Math.min(64, plot.height / 4));
+  const detail = fitPlot(focus, size, plot, Math.min(64, plot.height / 4));
   return { main, group, detail: { rect, plot, view: detail, factor: main.widthM / detail.widthM } };
 }

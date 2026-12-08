@@ -166,6 +166,7 @@ export function StudyBatch({
         : false,
   });
   const editor = (staged?.value || inputFrom(meta.data || {})) as BatchInput;
+  const hasSavedConfiguration = Object.keys(optionalRecord(meta.data?.configuration)).length > 0;
   const baseInput = optionalRecord(optionalRecord(meta.data?.base_case).input);
   const fields = [
     ...(Array.isArray(meta.data?.fields) ? meta.data.fields : []).map(
@@ -526,12 +527,13 @@ export function StudyBatch({
               </div>
               <div className="flex flex-col gap-1">
                 <Badge variant="outline">② 采样规模</Badge>
-                <FieldDescription>
+                <FieldDescription className="study-batch-sample-summary">
                   {editor.sampling === "grid"
                     ? editor.axes.length
                       ? `N = ${editor.axes.map((axis) => Number(axis.levels || 2)).join(" × ")} = ${editor.axes.reduce((count, axis) => count * Number(axis.levels || 2), 1)} 个独立样本`
                       : "添加变化轴后按网格点数乘积计算样本总数"
                     : `N = ${Number(editor.sampleCount) || 0} 个独立样本（${editor.sampling === "latin_hypercube" ? "拉丁超立方" : "随机"}）`}
+                  <small>{staged ? "草稿 · 未保存" : hasSavedConfiguration ? "来自已保存配置" : "默认值 · 未保存"}</small>
                 </FieldDescription>
               </div>
               <div className="flex flex-col gap-1">

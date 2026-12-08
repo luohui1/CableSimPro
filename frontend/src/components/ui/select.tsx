@@ -68,6 +68,7 @@ function SearchOptionItem({
 
 function LabeledSelect({
   label,
+  title,
   value,
   onChange,
   options,
@@ -88,6 +89,7 @@ function LabeledSelect({
   hideLabel = false,
 }: {
   label: string;
+  title?: string;
   value?: string;
   onChange: (value: string) => void;
   options: Option[];
@@ -176,6 +178,7 @@ function LabeledSelect({
             <PopoverTrigger asChild>
               <Button
                 id={id}
+                title={title || selected?.tooltip || selected?.label}
                 type="button"
                 variant="outline"
                 role="combobox"
@@ -281,6 +284,7 @@ function LabeledSelect({
           >
             <Primitive.Trigger
               id={id}
+              title={title || selected?.tooltip || selected?.label}
               aria-label={hideLabel ? label : undefined}
               aria-invalid={!!fieldError}
               aria-describedby={describedBy}

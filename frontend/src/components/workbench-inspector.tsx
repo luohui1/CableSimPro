@@ -66,7 +66,7 @@ function Groups({ groups }: { groups: PropertyGroup[] }) {
  * 工作窗口右侧检查器：所选对象（截面中的电缆、排管、介质，或结果表中的候选）在上，
  * 工况始终可改，计算方法在最下。字段直接编辑，进入同一份模型草稿。
  */
-export function WorkbenchInspector({ view = "input", onView, methodPanel, agentPanel, relationPanel, document, historical, inputStatus = "ready", onRetryInput, selection, candidate, method, activeRun, inputWorkspace, runInputSummary, onModifyInputs }: {
+export function WorkbenchInspector({ view = "input", onView, methodPanel, agentPanel, relationPanel, document, historical, inputStatus = "ready", onRetryInput, selection, candidate, method, activeRun, inputWorkspace, runInputSummary, runInputSummaryTitle = "本次运行输入快照", runInputSummaryActionLabel = "修改输入", onModifyInputs }: {
   /** 右侧“改输入”分两页：输入（所选对象、工况）与方法（方法参数、问询条件、扫描设置）。 */
   view?: "input" | "method" | "agent";
   onView?: (view: "input" | "method" | "agent") => void;
@@ -85,6 +85,8 @@ export function WorkbenchInspector({ view = "input", onView, methodPanel, agentP
   activeRun?: Record<string, unknown>;
   inputWorkspace?: { module: string; tab: string };
   runInputSummary?: RunSnapshotSummary | null;
+  runInputSummaryTitle?: string;
+  runInputSummaryActionLabel?: string;
   onModifyInputs?: () => void;
 }) {
   const [layers, setLayers] = useState(false);
@@ -147,7 +149,7 @@ export function WorkbenchInspector({ view = "input", onView, methodPanel, agentP
             </Block>}
           </>}
     </div> : runInputSummary !== undefined ? <div className="inspector-run-input-summary">
-      <Block icon="object/conditions" title="本次运行输入快照" aside={<Button size="compact" variant="outline" onClick={onModifyInputs}>修改输入</Button>}>
+      <Block icon="object/conditions" title={runInputSummaryTitle} aside={<Button size="compact" variant="outline" onClick={onModifyInputs}>{runInputSummaryActionLabel}</Button>}>
         {runInputSummary ? <>
           {(runInputSummary.sequence !== null || runInputSummary.caseLabel) && <FieldDescription>{runInputSummary.sequence !== null ? `第 ${runInputSummary.sequence} 次运行` : "保存运行"}{runInputSummary.caseLabel ? ` · ${runInputSummary.caseLabel}` : ""}</FieldDescription>}
           {runInputSummary.inputStatus === "loading" ? <FieldDescription>正在读取该工况保存输入…</FieldDescription>

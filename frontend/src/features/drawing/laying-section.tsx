@@ -159,7 +159,7 @@ export function LayingSection(input: LayingSectionProps) {
     {trial.enabled && section && <div className="what-if-dimension-slot"><WhatIfDimensions section={section} selected={selected} commit={(next, edit) => trial.commit(next, edit, input.isLocked)} /></div>}
     {problem && <div className="drawing-error" role="alert">{problem}</div>}
     <ContextMenu><ContextMenuTrigger asChild><div ref={host} className="drawing-stage" data-tool={tool} data-dragging={gesture.dragging} onContextMenuCapture={event=>{const target=(event.target as Element).closest('[data-section-object]');const identity=target?.getAttribute('data-section-object');if(identity){const slash=identity.indexOf('/');props.onSelectionChange?.({kind:identity.slice(0,slash) as NonNullable<typeof selected>['kind'],id:identity.slice(slash+1)});}}}>
-      {thermal && !detail && <TemperatureSlice thermal={thermal} controller={projector} projectionKey={objectCamera} width={size.width} height={size.height} visible={!gesture.dragging} showHotspot={false} showLegend={!composition?.compact} legendSide="left" onSelect={id => props.onSelectionChange?.({ kind: 'cable', id })} />}
+      {thermal && !detail && <TemperatureSlice thermal={thermal} controller={projector} projectionKey={objectCamera} width={size.width} height={size.height} visible={!gesture.dragging} showHotspot={false} showLegend={false} legendSide="left" onSelect={id => props.onSelectionChange?.({ kind: 'cable', id })} />}
       {state === 'loading' && !currentGeometry ? <LoadingState title="正在读取敷设截面" />
         : state === 'empty' || !section ? <EmptyState title="尚无敷设截面" description="选择敷设区段后查看和编辑。" />
           : error || !currentGeometry || !displayed ? <ErrorState title="敷设截面不可用" description={error || '输入缺少可绘制结构。'}
@@ -220,15 +220,17 @@ export function LayingSection(input: LayingSectionProps) {
               </svg>
             </>}
     </div></ContextMenuTrigger><ContextMenuContent><ContextMenuItem onSelect={()=>setView(null)}>适配敷设截面</ContextMenuItem><ContextMenuItem disabled={!selected||!editable} onSelect={()=>editSelected()}>编辑所选对象尺寸</ContextMenuItem><ContextMenuItem disabled={!selected} onSelect={()=>props.onSelectionChange?.(null)}>清除选择</ContextMenuItem>{selected&&props.onObjectCommand&&props.objectCommands?.includes('delete')&&<ContextMenuItem disabled={!editable} onSelect={()=>props.onObjectCommand?.('delete',selected)}>删除所选对象</ContextMenuItem>}</ContextMenuContent></ContextMenu>
-    {detail && thermal && <TemperatureReference thermal={thermal} cables={currentGeometry?.cables || []} compact={false} showMissingFieldStatus />}
-    {composition?.compact&&section?.kind==='ground'&&currentGeometry?.cables[0]&&<div className="drawing-compact-reference">局部截面 · 地表 ±0.000 m · 中心埋深 {formatNumber(-(currentGeometry.cables.find(c=>c.id===selected?.id)||currentGeometry.cables[0]).z,3)} m{thermal&&!thermal.triangles.length&&<span role="status" title="保存运行未提供土壤温度场工件；已标出导体温度。">尚无土壤温度场</span>}{dimensions.filter(d=>d.selection.id===selected?.id&&d.field!=='depth').map(d=><span key={d.field}> · {d.label} {formatNumber(d.valueM,3)} m</span>)}</div>}
-    {composition?.compact && thermal && <TemperatureReference thermal={thermal} cables={currentGeometry?.cables || []} compact showMissingFieldStatus={false} />}
     {!composition?.compact && dimensions.some(dimension => dimension.outside) && <div className="drawing-overflow-dimensions" aria-label="图外尺寸标注">{dimensions.filter(dimension => dimension.outside).map(dimension => <Button key={`${dimension.selection.kind}/${dimension.selection.id}/${dimension.field}`} size="compact" variant="ghost" disabled={!editable}
       onClick={() => setEditing(dimension)}>{currentGeometry?.cables.find(cable => cable.id === dimension.selection.id)?.label || dimension.selection.id} · {dimension.label} {formatNumber(dimension.valueM, 3)} m</Button>)}</div>}
-    {!detail && !composition?.compact && !error && state !== 'empty' && currentGeometry && displayed && <SectionOverview section={displayed}
-      geometry={currentGeometry} view={camera} size={size} onView={setView} />}
     {composition?.compact && editing && editable && <Dialog open title={`编辑${editing.label}`} onOpenChange={open=>{if(!open)dismiss();}}><DimensionInput label={editing.label} value={editing.valueM} unit="m" onCommit={commitDimension} onCancel={dismiss} /></Dialog>}
-    <div className="drawing-status"><span>{section?.label || '敷设截面'} · m</span>{thermal&&!thermal.triangles.length&&!detail&&(!composition?.compact||section?.kind!=='ground')&&<span role="status">尚无土壤温度场</span>}<span>{state === 'loading' || busy ? '正在更新' : editable ? '可编辑' : '只读'}</span>
+    {!error && state !== 'empty' && currentGeometry && displayed && <div className="drawing-result-legend" aria-label="敷设预览图例">
+      <SectionOverview section={displayed} geometry={currentGeometry} view={camera} size={size} onView={setView} />
+      {section?.kind === 'ground' && currentGeometry.cables[0] && <span className="drawing-result-context">
+        地表 ±0.000 m · 中心埋深 {formatNumber(-(currentGeometry.cables.find(cable => cable.id === selected?.id) || currentGeometry.cables[0]).z, 3)} m
+      </span>}
+      {thermal && <TemperatureReference thermal={thermal} cables={currentGeometry.cables} compact showMissingFieldStatus />}
+    </div>}
+    <div className="drawing-status"><span>{section?.label || '敷设截面'} · m</span><span>{state === 'loading' || busy ? '正在更新' : editable ? '可编辑' : '只读'}</span>
       <span>{snap ? `捕捉 ${(props.snapStepM ?? .001) * 1000} mm` : '捕捉关闭'}</span><span>{selected ? selectedName : '选择对象查看尺寸'}</span></div>
     {!!section?.enclosures?.length && <div className="drawing-enclosure-legend" aria-label="排管编号图例">{section.enclosures.map((e,i)=><span key={e.id}>{enclosureNumber(i)} {displayName(e.id)}</span>)}</div>}
   </div>;

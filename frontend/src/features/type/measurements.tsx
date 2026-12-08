@@ -10,6 +10,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { useTypeWorkspace } from './provider';
 import { formatNumber } from '@/lib/format';
+import { focusRequestField } from '@/features/documents/request-fields';
 
 type Entry = { key: string; core: string | null; role: string; quantity: string; title: string; unit: string; criterion: string };
 const units: Record<string, string> = { r20: 'ohm/km', screen_area: 'mm2', minimum_overlap: '%' };
@@ -18,7 +19,7 @@ export function measuredEntries(checks: Record<string, unknown>[]) {
   const entries = new Map<string, Entry>();
   for (const check of checks) {
     const row = optionalRecord(check.result), target = optionalRecord(row.target);
-    if (row.basis !== 'measurement' || row.verdict === 'uncovered' || row.source_status === 'input-missing') continue;
+    if (row.basis !== 'measurement' || row.verdict === 'uncovered' || row.source_status === 'input-missing' && row.verdict !== 'missing') continue;
     const quantity = text(row.id).split(':').pop() === 'insulation-uniformity' ? 'maximum_thickness' : text(row.path).split('.').pop() || '';
     const quantities = quantity === 'maximum_thickness' ? ['minimum_thickness', 'maximum_thickness'] : [quantity];
     if (!['r20', 'screen_area', 'minimum_thickness', 'maximum_thickness', 'mean_thickness', 'minimum_tape_thickness', 'mean_wire_diameter', 'minimum_overlap'].includes(quantity)) continue;
@@ -45,7 +46,7 @@ export function measurementSource(value: unknown) {
   return reference || '未记录';
 }
 
-export function MeasurementEntry({ checks }: { checks: Record<string, unknown>[] }) {
+export function MeasurementEntry({ checks, focusField, label = '录入实测值' }: { checks: Record<string, unknown>[]; focusField?: string; label?: string }) {
   const state = useTypeWorkspace(), entries = measuredEntries(checks);
   const [open, setOpen] = useState(false), [origin, setOrigin] = useState('manufacturer');
   const [sample, setSample] = useState(''), [date, setDate] = useState(''), [method, setMethod] = useState(''), [reference, setReference] = useState('');
@@ -55,6 +56,7 @@ export function MeasurementEntry({ checks }: { checks: Record<string, unknown>[]
   const fileInput = useRef<HTMLInputElement>(null), attempt = useRef<{ id: string; serialized: string } | null>(null), pending = useRef(false);
   const opener=useRef<HTMLButtonElement>(null), wasOpen=useRef(false);
   useEffect(()=>{const closing=wasOpen.current&&!open;wasOpen.current=open;if(closing){const frame=requestAnimationFrame(()=>opener.current?.focus());return()=>cancelAnimationFrame(frame);}},[open]);
+  useEffect(()=>{if(!open||!focusField)return;const frame=requestAnimationFrame(()=>focusRequestField(focusField));return()=>cancelAnimationFrame(frame);},[open,focusField]);
   const disabled = state.busy || state.readOnly || state.dirty, provided = entries.filter(e => values[e.key] != null);
   async function save() {
     if (pending.current || disabled || !ack || !provided.length) return;
@@ -84,7 +86,7 @@ export function MeasurementEntry({ checks }: { checks: Record<string, unknown>[]
     finally { pending.current = false; }
   }
   return <>
-    <Button ref={opener} size="compact" variant="outline" disabled={disabled || !entries.length} title={state.dirty ? '请先保存设计修改' : '实测值与设计尺寸分开保存'} onClick={() => { setValues({}); setDrafts({}); setFieldErrors({}); setAck(false); setError(''); setReport(null); setOpen(true); }}>录入实测值</Button>
+    <Button ref={opener} size="compact" variant="outline" disabled={disabled || !entries.length} title={state.dirty ? '请先保存设计修改' : '实测值与设计尺寸分开保存'} onClick={() => { setValues({}); setDrafts({}); setFieldErrors({}); setAck(false); setError(''); setReport(null); setOpen(true); }}>{label}</Button>
     <Dialog open={open} onOpenChange={value => { if (!pending.current) setOpen(value); }} title="录入实测值" description="实测值独立保存，不替换设计尺寸；留空项保持缺项。" actions={<Button variant="primary" loading={state.busy} disabled={disabled || !ack || !provided.length || !sample.trim() || !method.trim() || !reference.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(date) || Object.values(drafts).some(v => v !== undefined)} onClick={() => void save()}>保存实测记录</Button>}>
       <div className="type-measurements">
         <div className="type-measurement-sample">
@@ -97,7 +99,7 @@ export function MeasurementEntry({ checks }: { checks: Record<string, unknown>[]
         {origin === 'teaching' && <Alert variant="warning" className="type-notice"><AlertDescription>教学示例实测，仅供演示，不能作为厂家检验或客户交付依据。</AlertDescription></Alert>}
         <Button size="compact" variant="outline" onClick={() => fileInput.current?.click()}>{report ? '报告：' + report.filename : '附测量报告（可选）'}</Button>
         <input ref={fileInput} type="file" hidden accept=".pdf,.png,.jpg,.jpeg" aria-label="测量报告文件" onChange={async e => { const file = e.target.files?.[0]; if (!file) return; if (file.size > 8 * 1024 * 1024) { setError('报告不能超过 8 MB，请选择 PDF 或图片。'); return; } try { const bytes = new Uint8Array(await file.arrayBuffer()); let binary = ''; for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768)); setReport({ filename: file.name, content_base64: btoa(binary) }); setError(''); } catch { setError('报告文件未能读取，请重新选择。'); } }} />
-        <div className="type-measured-values" aria-label="实测字段">{entries.map(entry => <div key={entry.key} data-measured-quantity={entry.quantity} data-measured-key={entry.key}>
+        <div className="type-measured-values" aria-label="实测字段">{entries.map(entry => <div key={entry.key} data-measured-quantity={entry.quantity} data-measured-key={entry.key} data-request-path={focusField && entry.quantity === focusField.split(/[/.]/u).at(-1) ? focusField : undefined}>
           <NumberField label={entry.title} error={fieldErrors[entry.key]} value={values[entry.key] ?? null} unit={unitLabel[entry.unit]} precision={entry.quantity === 'r20' ? 4 : 3} min={0} minExclusive={entry.quantity !== 'minimum_overlap'} max={entry.unit === '%' ? 100 : entry.unit === 'mm2' ? 10000 : entry.unit === 'ohm/km' ? 1000 : 500} draftText={drafts[entry.key]} onDraftChange={v => {setDrafts(old => ({ ...old, [entry.key]: v }));setFieldErrors({});}} onCommit={v => setValues(old => ({ ...old, [entry.key]: v }))} />
           <FieldDescription title="此处仅展示判据，不能作为实测值">判据：{entry.criterion}</FieldDescription>
         </div>)}</div>

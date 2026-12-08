@@ -27,9 +27,10 @@ import { studyPresentation, StudyRecalculate, useMethodPresentationNotice } from
 import { CommandBar, type CommandAction } from '@/components/command-bar';
 import { taskName, STATUS_WORDS } from '@/lib/status-vocabulary';
 import { deliveries } from '@/api/delivery';
+import { batchConfiguration } from '@/api/batch';
 import { inputContractQuery } from '@/api/input-contracts';
 import { preferences, savePreferences } from '@/lib/preferences';
-import { extractRunSnapshotSummary, resolveSavedCaseDomain, resolveStudyActiveRun, formatAgentActiveContext } from '@/lib/study-active-run';
+import { extractRunSnapshotSummary, resolveSavedCaseDomain, resolveStudyActiveRun, formatAgentActiveContext, type RunSnapshotSummary } from '@/lib/study-active-run';
 import { deriveStudyFlowSteps, type StudyFlowStep } from '@/lib/study-flow-steps';
 import { StudyFlowBar, RunSnapshotSummaryCard, StudyNextSteps, StudyStartGuide } from '@/components/study-flow-bar';
 import { savedCaseLabel } from '@/components/study-run-label';
@@ -77,6 +78,7 @@ import {
 import { StudyMethodForm } from "@/components/study-method-form";
 import { StudyResults } from "@/components/study-results";
 import { filterStudyPreviewHeadlines } from "@/lib/study-preview-headlines";
+import { restoreStudyResultSelection, type StudyResultSelection } from "@/lib/study-result-selection";
 import { SimulationSetup } from "@/components/simulation-setup";
 import { StudyRunControl } from "@/components/study-run-control";
 import { StudyPhysicsComparison } from "@/components/study-physics-comparison";
@@ -103,6 +105,62 @@ const StudySimulation = lazy(() => import('@/components/study-simulation').then(
 export { moduleDefinitions } from "./study-modules";
 function hasSavedViewIntent(search: { view?: string; delivery?: string; generate?: boolean; inspector?: string }) {
   return !!search.view || !!search.delivery || !!search.generate || ['method', 'agent'].includes(search.inspector || '');
+}
+function createBatchSnapshotSummary(
+  data: Record<string, unknown> | undefined,
+  run: Record<string, unknown> | undefined,
+  sequence: number | null,
+  isLoading: boolean,
+  hasError: boolean,
+): RunSnapshotSummary {
+  const configuration = optionalRecord(data?.configuration);
+  const definition = optionalRecord(configuration.definition);
+  const space = optionalRecord(definition.parameter_space);
+  const axes = Array.isArray(space.axes) ? space.axes.map(optionalRecord) : [];
+  const sourceModule = text(definition.source_module);
+  const moduleTitle = (Array.isArray(data?.source_modules) ? data.source_modules : [])
+    .map(optionalRecord)
+    .find((item) => text(item.id) === sourceModule);
+  const saved = Object.keys(configuration).length > 0;
+  const sampling = text(space.sampling);
+  const savedCount = numeric(space.sample_count);
+  const gridCount = sampling === "grid" && axes.length && axes.every((axis) => numeric(axis.levels) !== null)
+    ? axes.reduce((count, axis) => count * Number(axis.levels), 1)
+    : null;
+  const sampleCount = savedCount ?? gridCount;
+  const sampleSummary = sampleCount !== null
+    ? `N = ${sampleCount} 个独立样本${sampling ? `（${sampling === "grid" ? "网格" : sampling === "latin_hypercube" ? "拉丁超立方" : "随机"}）` : ""}`
+    : saved ? "样本数未声明" : "N = 2 个独立样本（默认值 · 未保存）";
+  const baseCase = optionalRecord(data?.base_case);
+  const fields = (Array.isArray(data?.fields) ? data.fields : [])
+    .map(optionalRecord)
+    .filter((field) => text(field.label) && field.value !== null && field.value !== undefined)
+    .slice(0, 5)
+    .map((field) => ({
+      label: text(field.label),
+      value: `${String(field.value)}${text(field.unit) ? ` ${text(field.unit)}` : ""}`,
+    }));
+  const method = optionalRecord(data?.method);
+  const items = data ? [
+    { label: "批量配置", value: saved ? `第 ${numeric(configuration.revision) ?? "—"} 版 · 已保存` : "默认参数 · 未保存" },
+    { label: "采样规模", value: sampleSummary },
+    { label: "基准模块", value: text(moduleTitle?.title) || displayName(sourceModule) || sourceModule || "未选择" },
+    { label: "基准工况", value: text(baseCase.case_id) || "保存快照" },
+    ...fields,
+  ] : [];
+  return {
+    runId: text(run?.id),
+    caseId: text(baseCase.case_id),
+    caseLabel: "批量基准快照",
+    sequence,
+    createdText: "",
+    methodName: text(method.name) || text(method.plugin_id),
+    methodVersion: text(method.version),
+    items,
+    inputDigest: text(data?.lock_digest),
+    caseInputDigest: "",
+    inputStatus: isLoading ? "loading" : hasError ? "unavailable" : "ready",
+  };
 }
 /** Resolve only an exact saved archive; pending/invalid evidence never guesses a result page. */
 function savedRunEntry(context: ReturnType<typeof useStudy>, search: { run: string; theme: 'light' | 'dark' }, onTheme: () => void): ReactElement | null {
@@ -228,6 +286,7 @@ export function StudyWorkspace(): ReactElement {
   const [records, setRecords] = useState(false);
   const [guideEnabled, setGuideEnabled] = useState(() => preferences().studyGuide !== false);
   const [preflightSnapshot, setPreflightSnapshot] = useState<Record<string, unknown> | undefined>();
+  const lastResultSelection = useRef<{ studyId: string; selection: StudyResultSelection } | null>(null);
   const [agentExplain, setAgentExplain] = useState<AgentExplainRequest | null>(null);
   const [reportImage, setReportImage] = useState<{runId: string; image: CadImage}>();
   const [geometryProposal, setGeometryProposal] = useState<GeometryProposal>();
@@ -263,6 +322,24 @@ export function StudyWorkspace(): ReactElement {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
   const calculatedModule = rootModule(study.definition);
+  const resultModules = [...new Set([calculatedModule, ...Object.keys(study.definition.modules || {})])]
+    .filter((value) => value !== "report" && !moduleBehavior.input.has(value));
+  useEffect(() => {
+    if (lastResultSelection.current?.studyId !== sid) {
+      lastResultSelection.current = null;
+    }
+    if (!moduleBehavior.input.has(module) && module !== "report") {
+      lastResultSelection.current = {
+        studyId: sid,
+        selection: {
+          module,
+          run: search.run,
+          case: search.case || "",
+          view: search.view,
+        },
+      };
+    }
+  }, [sid, module, search.run, search.case, search.view]);
   const configuredModule = study.definition.modules?.[module] ? module : "";
   const activeRun = useMemo(
     () =>
@@ -359,8 +436,14 @@ export function StudyWorkspace(): ReactElement {
     staleTime: 15000,
     queryFn: ({ signal }) => deliveries(study.workspace, signal),
   });
+  const batchSnapshotQuery = useQuery({
+    queryKey: ["batch-configuration", study.workspace, sid, null],
+    enabled: module === "batch" && !!study.workspace,
+    staleTime: 15000,
+    queryFn: ({ signal }) => batchConfiguration(study.workspace, sid, undefined, signal),
+  });
   const inputModule = moduleBehavior.input.has(module);
-  const studyMode = inputModule ? "input" : "result";
+  const studyMode = module === "report" ? "report" : inputModule ? "input" : "result";
   useEffect(() => {
     if (inputModule && search.inspector !== "input") {
       void navigate({ search: { ...search, inspector: "input" }, replace: true });
@@ -830,14 +913,16 @@ export function StudyWorkspace(): ReactElement {
         },
       )
     : null;
-  const runInputSummary = studyMode === "result" && run
-    ? extractRunSnapshotSummary(run, activeRun.sequence, effectiveCaseId, (catalog.data || []).map(optionalRecord), {
+  const runInputSummary = module === "batch"
+    ? createBatchSnapshotSummary(batchSnapshotQuery.data, run, activeRun.sequence, batchSnapshotQuery.isPending, Boolean(batchSnapshotQuery.error))
+    : studyMode === "result" && run
+      ? extractRunSnapshotSummary(run, activeRun.sequence, effectiveCaseId, (catalog.data || []).map(optionalRecord), {
         hydratedRun: historicalCaseInput.data,
         inputLoading: historicalCaseInputEnabled && historicalCaseInput.isPending,
         inputError: Boolean(historicalCaseInput.error),
         caseLabel: effectiveCaseLabel || undefined,
       })
-    : undefined;
+      : undefined;
   const activeModuleLabel =
     analyses.find((item) => item.value === currentAnalysis)?.label ||
     definition?.label ||
@@ -1141,9 +1226,18 @@ export function StudyWorkspace(): ReactElement {
       methodPanel={methodPanel}
       document={inputModule ? inputDocument : canvasDocument}
       inputWorkspace={inputModule ? { module, tab } : undefined}
-      runInputSummary={studyMode === "result" && run ? runInputSummary ?? null : undefined}
+      runInputSummary={studyMode === "result" && (run || module === "batch") ? runInputSummary ?? null : undefined}
+      runInputSummaryTitle={module === "batch" ? "批量配置与基准快照" : undefined}
+      runInputSummaryActionLabel={module === "batch" ? "修改批量配置" : undefined}
       onModifyInputs={() => {
         expandInspector();
+        if (module === "batch") {
+          void navigate({
+            params: { sid, module: "batch", tab: "space" },
+            search: { ...currentSearch(), run: "", case: undefined, dataset: "", inspector: "method" },
+          });
+          return;
+        }
         void navigate({
           params: { sid, module: "conditions", tab: "inputs" },
           search: { ...currentSearch(), run: "", case: undefined, delivery: "", inspector: "input" },
@@ -1308,9 +1402,28 @@ export function StudyWorkspace(): ReactElement {
               <StudyFlowBar
                 steps={flowSteps}
                 mode={studyMode}
+                reportDisabledReason={reportReason}
                 onModeChange={(nextMode) => {
                   if (nextMode === studyMode) return;
+                  if (nextMode === "report") {
+                    void navigate({
+                      params: { sid, module: "report", tab: "preview" },
+                      search: { ...currentSearch(), run: activeRun.runId, delivery: "", generate: true },
+                    });
+                    return;
+                  }
                   if (nextMode === "input") {
+                    if (!moduleBehavior.input.has(module) && module !== "report") {
+                      lastResultSelection.current = {
+                        studyId: sid,
+                        selection: {
+                          module,
+                          run: search.run,
+                          case: search.case || "",
+                          view: search.view,
+                        },
+                      };
+                    }
                     setCanvasExpanded(true);
                     setDockMax(false);
                     expandInspector();
@@ -1319,10 +1432,23 @@ export function StudyWorkspace(): ReactElement {
                       search: { ...currentSearch(), run: "", case: undefined, delivery: "", view: "section", inspector: "input" },
                     });
                   } else {
-                    const targetModule = currentAnalysis || calculatedModule;
+                    const restored = restoreStudyResultSelection(
+                      lastResultSelection.current?.studyId === sid
+                        ? lastResultSelection.current.selection
+                        : null,
+                      { calculatedModule, resultModules, runs },
+                    );
+                    lastResultSelection.current = { studyId: sid, selection: restored };
                     void navigate({
-                      params: { sid, module: targetModule, tab: studyEntryTab(targetModule) },
-                      search: { ...currentSearch(), delivery: "", generate: false },
+                      params: { sid, module: restored.module, tab: studyEntryTab(restored.module) },
+                      search: {
+                        ...currentSearch(),
+                        run: restored.run,
+                        case: restored.case || undefined,
+                        view: restored.view,
+                        delivery: "",
+                        generate: false,
+                      },
                     });
                   }
                 }}

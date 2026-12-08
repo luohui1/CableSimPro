@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
+import { iecRunBasis } from '@/lib/iec-run-basis';
 import { buildIec60287Formula } from '@/lib/iec-formula';
 import { Alert, AlertDescription } from './ui/alert';
 import { FieldDescription } from './ui/field';
@@ -25,12 +26,13 @@ export function IecAmpacityFormula({ caseRow }: { caseRow: Record<string, unknow
     () => (formula.substitutionLatex ? renderIecFormulaMarkup(formula.substitutionLatex) : null),
     [formula.substitutionLatex],
   );
+  const basis = iecRunBasis(caseRow);
 
   return (
     <section className="iec-formula-card" aria-label="IEC 60287 允许电流公式">
       <header className="iec-formula-header">
         <h3>IEC 60287 允许电流公式</h3>
-        <span className="iec-formula-clause">IEC 60287-1-1:2023 · 4.2.1 式 (1)（交流稳态）</span>
+        <span className="iec-formula-clause">{basis.label} · 允许电流基本式（交流稳态）</span>
       </header>
 
       <div className="iec-formula-row">

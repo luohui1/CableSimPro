@@ -65,12 +65,6 @@ function formatPhasePrefix(phase: string, cableLabel: string): string {
   return cableLabel === '三芯' ? '三芯' : PHASE_LABELS[phase] || PHASE_LABELS[cableLabel] || cableLabel;
 }
 
-function formatCapsuleTemperature(phase: string, cableLabel: string, rawText: string): string {
-  const prefix = formatPhasePrefix(phase, cableLabel);
-  if (!prefix || rawText.startsWith(prefix)) return rawText;
-  return `${prefix} · ${rawText}`;
-}
-
 function leaderAttachment(
   point: { x: number; y: number },
   radius: number,
@@ -155,15 +149,15 @@ export function SectionLabels({ document, section, geometry, view, size, rect, a
     const annotation = annotations?.[c.id];
     if (annotation) {
       const parsed = annotationValue(annotation);
-      const capsuleText = formatCapsuleTemperature(c.phase, c.label, parsed.text);
+      const phaseText = formatPhasePrefix(c.phase, c.label);
       return {
         id: `${c.id}/result`,
         sourceId: c.id,
         kind: 'cable',
         isResult: true,
         limiting: parsed.limiting === true,
-        text: capsuleText,
-        title: circuitPrefix ? `${circuitPrefix} · ${capsuleText}` : capsuleText,
+        text: parsed.text,
+        title: [circuitPrefix, phaseText, parsed.text].filter(Boolean).join(' · '),
         phase: c.phase,
         point,
         radius: c.shape.radiusM * scale,

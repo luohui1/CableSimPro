@@ -88,7 +88,9 @@
 :root { --motion-result: 420ms; --rail-width: calc(var(--space-12) + var(--space-2)); --sidebar-width: calc(var(--space-12) * 3 + var(--space-8)); --property-width: calc(var(--space-12) * 6 + var(--space-4)); --table-compact: calc(var(--space-8) + var(--space-2)); --table-standard: calc(var(--space-8) + var(--space-3)); --card-outline: var(--line); --card-shadow: var(--shadow-float); --linear-surface-shadow: var(--shadow-float); --grid-pin-shadow: var(--line); }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--ground); color: var(--text); font-family: var(--font-ui); font-size: var(--text-body); font-weight: var(--weight-normal); line-height: 1.6; font-variant-numeric: tabular-nums; }
-button, input, select { font: inherit; color: inherit; }
+@layer base {
+  button, input, select { font: inherit; color: inherit; }
+}
 button { cursor: pointer; }
 button, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 button, a { text-decoration: none; }
@@ -292,7 +294,10 @@ input { caret-color: var(--text); }
 .dialog-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--line); }
 .dialog-content.create-study-dialog { width: min(680px, calc(100vw - var(--space-8))); overflow: hidden; gap: var(--space-3); padding: var(--space-4) var(--space-6); }
 .dialog-content.create-study-dialog .create-study-form { min-height: 0; max-height: calc(100dvh - calc(var(--space-12) * 4.5)); overflow: auto; padding-right: var(--space-1); gap: var(--space-3); }
-.dialog-actions .create-study-summary { order: -1; margin-right: auto; min-width: 0; max-width: 100%; }
+.dialog-actions .create-study-summary { order: -1; margin-right: auto; min-width: 0; max-width: 100%; white-space: normal; }
+.create-study-model-hint { color: var(--text-secondary); font-size: var(--text-caption); }
+.select-content.create-study-method-options { max-height: min(calc(var(--space-12) * 5), var(--radix-select-content-available-height)); }
+.select-search-content.create-study-method-options { max-height: min(calc(var(--space-12) * 5), var(--radix-popover-content-available-height)); }
 .create-study-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); align-items: start; }
 @media (max-width: 640px) { .create-study-grid { grid-template-columns: minmax(0, 1fr); } }
 .report-preview { display: flex; flex-direction: column; gap: var(--space-3); border-top: 1px solid var(--line); padding-top: var(--space-4); }

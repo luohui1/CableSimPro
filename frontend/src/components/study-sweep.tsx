@@ -8,7 +8,7 @@ import {
 import { optionalRecord, numeric, text, message } from "@/api/client";
 import { engineeringQuantity } from "@/lib/format";
 import { displayName, displayText, displayUnit } from "@/lib/display-names";
-import { sweepSummary } from "@/lib/sweep-summary";
+import { sweepSummary, sweepSummarySourceLabel } from "@/lib/sweep-summary";
 import { savedDomain, entityLabel } from "@/lib/domain-fields";
 import type { DomainDocument } from "@/lib/domain-fields";
 import { domainInputChoices } from "@/lib/domain-input-choices";
@@ -360,6 +360,13 @@ export function StudySweep({
   const critical = transitions.length ? `插件判定改变的临界区间：${transitions.join('、')}（仅采样区间）`
     : rows.length && rows.every(row => row.verdict === 'satisfied') ? '所有已采样点均满足；临界值不在已采样点中'
       : rows.length && rows.every(row => row.verdict === 'not_satisfied') ? '所有已采样点均不满足；请调整负荷或扩展扫描范围' : '';
+  const summary = sweepSummary(
+    rows,
+    variableLabel,
+    variable?.unit || variableUnit,
+    selected?.key || "",
+    selected?.unit || "",
+  );
   return (
     <div
       className="input-module study-sweep-results"
@@ -368,15 +375,12 @@ export function StudySweep({
       }
     >
       <section className="evidence-summary">
-        <h2>
-          {sweepSummary(
-            rows,
-            variableLabel,
-            variable?.unit || variableUnit,
-            selected?.key || "",
-            selected?.unit || "",
+        <div className="sweep-summary-heading">
+          <h2>{summary}</h2>
+          {sweepSummarySourceLabel(summary) && (
+            <small className="derived-source-label">{sweepSummarySourceLabel(summary)}</small>
           )}
-        </h2>
+        </div>
         <StatusMark
           kind={valid.length === rows.length ? "success" : "unknown"}
           label={`${valid.length} / ${rows.length} 点有效`}

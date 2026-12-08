@@ -30,10 +30,13 @@ export function ContextChipBar({
   action?: ReactNode;
   className?: string;
 }) {
-  const bound = Boolean(context?.workspaceId || context?.studyId);
-  const primaryLabel = bound
+  const hasStudy = Boolean(context?.studyId);
+  const hasWorkspace = Boolean(context?.workspaceId);
+  const primaryLabel = hasStudy
     ? context?.studyTitle || context?.label || '当前研究'
-    : '未绑定研究';
+    : hasWorkspace
+      ? `型号工作区：${context?.modelLabel || context?.label || '当前型号'}`
+      : '未绑定研究';
   const runLabel = formatContextRunLabel(context ?? undefined);
 
   return (
@@ -71,7 +74,7 @@ export function ContextChipBar({
           <span className="min-w-0 truncate font-medium text-ink" title={primaryLabel}>
             {primaryLabel}
           </span>
-          {bound && (
+          {hasStudy && (
             <Badge variant={context?.isHistorical ? 'attention' : 'secondary'}>
               {runLabel}
             </Badge>
@@ -82,10 +85,14 @@ export function ContextChipBar({
           <PopoverHeader>
             <PopoverTitle>当前上下文</PopoverTitle>
             <PopoverDescription>
-              {bound ? '对话自动关联当前工作台对象与选中运行。' : '未绑定研究，可直接在工作台研究页打开 Agent。'}
+              {hasStudy
+                ? '对话自动关联当前研究与选中运行。'
+                : hasWorkspace
+                  ? '对话关联当前型号工作区；研究与运行上下文尚未指定。'
+                  : '未绑定研究，可直接在工作台研究页打开 Agent。'}
             </PopoverDescription>
           </PopoverHeader>
-          {bound && (
+          {hasStudy ? (
             <dl className="m-0 grid grid-cols-label gap-x-3 gap-y-2 text-xs">
               <dt className="text-ink-2">研究</dt>
               <dd className="m-0 min-w-0 break-words text-ink">
@@ -98,7 +105,12 @@ export function ContextChipBar({
               <dt className="text-ink-2">工况</dt>
               <dd className="m-0 min-w-0 break-words text-ink">{context?.caseLabel || '—'}</dd>
             </dl>
-          )}
+          ) : hasWorkspace ? (
+            <dl className="m-0 grid grid-cols-label gap-x-3 gap-y-2 text-xs">
+              <dt className="text-ink-2">型号工作区</dt>
+              <dd className="m-0 min-w-0 break-words text-ink">{context?.modelLabel || context?.label || '当前型号'}</dd>
+            </dl>
+          ) : null}
           <div className="flex flex-wrap gap-1 border-t border-line pt-2" aria-label="Agent 权限">
             <Badge variant="outline">只读查询：自动执行</Badge>
             <Badge variant="secondary">写入 / 重算 / 批准：需你确认</Badge>

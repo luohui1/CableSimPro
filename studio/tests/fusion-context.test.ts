@@ -81,4 +81,27 @@ test('ContextChipBar renders single-line study and run summary while compact Age
   assert.doesNotMatch(compactEmptyHtml, /aria-label="当前上下文"/);
   assert.match(compactEmptyHtml, /data-slot="button"/);
   assert.match(compactEmptyHtml, /解释当前允许电流/);
+
+  const workspaceOnly = {
+    workspaceId: 'workspace-1',
+    label: '型号工作区',
+    modelLabel: 'YJQ02-64/110 kV',
+    runId: 'run-2',
+    sequence: 2,
+    caseLabel: '直埋单回',
+  };
+  const workspaceChipHtml = renderToStaticMarkup(
+    createElement(ContextChipBar, { context: workspaceOnly }),
+  );
+  assert.match(workspaceChipHtml, /型号工作区：YJQ02-64\/110 kV/);
+  assert.doesNotMatch(workspaceChipHtml, /第 2 次运行|当前研究|直埋单回/);
+  const workspaceEmptyHtml = renderToStaticMarkup(
+    createElement(AgentEmpty, {
+      context: workspaceOnly,
+      groups: [],
+    }),
+  );
+  assert.match(workspaceEmptyHtml, /型号工作区/);
+  assert.match(workspaceEmptyHtml, /YJQ02-64\/110 kV/);
+  assert.doesNotMatch(workspaceEmptyHtml, /第 2 次运行|直埋单回|当前研究/);
 });

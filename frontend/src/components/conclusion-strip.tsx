@@ -13,6 +13,7 @@ export type ConclusionStripMetric = {
   sublabelLines?: readonly string[];
   /** Kept non-truncating at the trailing end of the subtitle (e.g. load ratio at 1366px). */
   sublabelTail?: string;
+  sourceLabel?: string;
   unit?: string;
   /** Use the same saved-value quantity and unit as EngineeringValue. */
   quantity?: string;
@@ -122,6 +123,9 @@ export function ConclusionStrip({
                     )}
                     </>}
                   </span>
+                )}
+                {metric.sourceLabel && (
+                  <small className="conclusion-kpi-source">{metric.sourceLabel}</small>
                 )}
               </div>
             );

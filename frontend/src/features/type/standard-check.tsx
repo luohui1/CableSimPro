@@ -8,7 +8,6 @@ import { InlineEmpty, ErrorState, LoadingState, StaleBanner } from '@/components
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
-import { FieldDescription } from '@/components/ui/field';
 import { Progress } from '@/components/ui/progress';
 import { Tooltip } from '@/components/ui/tooltip';
 import { formatNumber } from '@/lib/format';
@@ -24,6 +23,7 @@ import { issuePresentation } from './result-presentation';
 import { ResultTrace } from './result-detail';
 import { MeasurementEntry, measurementSource } from './measurements';
 import { EngineeringInputEntry } from './engineering-inputs';
+import { BasisInputRepair } from './basis-input-repair';
 
 const verdicts: Record<string, { variant: 'success' | 'destructive' | 'warning' | 'outline'; label: string }> = {
   passed: { variant: 'success', label: '满足' },
@@ -56,50 +56,168 @@ function requirement(row: StandardRow) {
   return numeric(row.limit) === null ? text(row.rule_requirement) || '未确定' : (sign || '') + ' ' + resultValue(row.limit, row);
 }
 
-/**
- * 仅从标准核对工件已保存的缺项声明（basis_missing_fields / engineering_inputs /
- * missing_input_fields / missing_parameters / issuePresentation）提取“缺：字段名”，不推断未声明字段。
- */
+type DeclaredMissingField = { field: string; label: string };
+
+function fieldLabel(field: string) {
+  return displayName(field.split('/').filter(Boolean).at(-1) || field, field);
+}
+
+export function standardMissingFields(
+  row: Record<string, unknown>,
+): DeclaredMissingField[] {
+  const fields: DeclaredMissingField[] = [];
+  const add = (field: string, label: string) => {
+    if (!field && !label) return;
+    const resolvedLabel = label || fieldLabel(field);
+    if (!fields.some((item) => (field && item.field === field) || item.label === resolvedLabel)) {
+      fields.push({ field, label: resolvedLabel });
+    }
+  };
+  const declared = (value: unknown) =>
+    typeof value === 'string'
+      ? { field: value, label: fieldLabel(value) }
+      : {
+          field: text(optionalRecord(value).field) || text(optionalRecord(value).path),
+          label: text(optionalRecord(value).label) || text(optionalRecord(value).name),
+        };
+
+  if (Array.isArray(row.missing_input_fields)) {
+    row.missing_input_fields.forEach((value) => {
+      const item = declared(value);
+      add(item.field, item.label);
+    });
+  }
+  if (Array.isArray(row.basis_missing_fields)) {
+    row.basis_missing_fields.forEach((value) => {
+      const item = declared(value);
+      add(item.field, item.label);
+    });
+  }
+
+  const verdict = text(row.verdict) || text(row.status);
+  const reason = verdict === 'missing'
+    ? text(row.verdict_reason) || text(row.reason) || text(row.basis_reason)
+    : '';
+  const reasonMatch =
+    /(?:缺字段|缺少|未提供|待补齐|请填写)[：:\s]*([^；。\n]+)/u.exec(reason);
+  reasonMatch?.[1]
+    .split(/[、，,]/u)
+    .map((label) => label.trim())
+    .filter(Boolean)
+    .forEach((label) => add(label.startsWith('/') ? label : '', label.startsWith('/') ? fieldLabel(label) : label));
+  return fields;
+}
+
 export function extractStandardMissingField(
   row: Record<string, unknown>,
-  cableId: string,
 ): { shortText: string; detailText: string } | null {
-  if (row.verdict !== 'missing' && row.source_status !== 'input-missing') return null;
+  const missing = standardMissingFields(row);
+  if (missing.length > 0) {
+    const joined = missing.map((field) => field.label).join('、');
+    return {
+      shortText: `缺：${joined}`,
+      detailText: text(row.reason) || text(row.verdict_reason) || text(row.basis_reason)
+        ? displayText(text(row.reason) || text(row.verdict_reason) || text(row.basis_reason))
+        : `待补齐：${joined}`,
+    };
+  }
+  return null;
+}
 
-  const basisFields = Array.isArray(row.basis_missing_fields)
-    ? row.basis_missing_fields.map(item => text(optionalRecord(item).label)).filter(Boolean)
-    : [];
-  if (basisFields.length > 0) {
-    const joined = basisFields.join('、');
-    return { shortText: `缺：${joined}`, detailText: `待补齐标准依据字段：${joined}` };
+export type StandardCheckAction =
+  | { kind: 'engineering'; field: string; label: string }
+  | { kind: 'measurement'; field: string; label: string }
+  | { kind: 'basis'; field: string; label: string }
+  | { kind: 'structure'; layer: string; field: string; label: string }
+  | { kind: 'route'; module: string; tab: string; field: string; label: string };
+
+export function standardCheckAction(
+  row: Record<string, unknown>,
+  cableId: string,
+): StandardCheckAction | null {
+  const missing = standardMissingFields(row);
+  if (missing.length) {
+    const definitions = Array.isArray(row.engineering_inputs)
+      ? row.engineering_inputs.map(optionalRecord)
+      : [];
+    const engineering = missing
+      .map((field) =>
+        definitions.find(
+          (definition) =>
+            (field.field && text(definition.field) === field.field) ||
+            text(definition.label) === field.label,
+        ),
+      )
+      .find(Boolean);
+    if (engineering) {
+      return {
+        kind: 'engineering',
+        field: text(engineering.field),
+        label: text(engineering.label),
+      };
+    }
+
+    const basis = missing.find((field) =>
+      /\/(?:standard_kind|conductor_class)$/u.test(field.field),
+    );
+    if (basis) return { kind: 'basis', ...basis };
+
+  if (row.basis === 'measurement') {
+      return {
+        kind: 'measurement',
+        field: missing[0].field || text(row.path) || text(row.id),
+        label: missing[0].label,
+      };
+    }
+
+    if (Array.isArray(row.basis_missing_fields) && row.basis_missing_fields.length) {
+      return {
+        kind: 'route',
+        module: 'requirements',
+        tab: 'list',
+        field: missing[0].field,
+        label: '查看依据输入',
+      };
+    }
   }
 
-  const engFields = Array.isArray(row.engineering_inputs)
-    ? row.engineering_inputs.map(item => text(optionalRecord(item).label)).filter(Boolean)
-    : [];
-  if (engFields.length > 0) {
-    const joined = engFields.join('、');
-    return { shortText: `缺：${joined}`, detailText: text(row.reason) ? displayText(text(row.reason)) : `待录入工程输入：${joined}` };
-  }
-
-  const missingInputs = Array.isArray(row.missing_input_fields)
-    ? row.missing_input_fields
-        .map(item => (typeof item === 'string' ? displayName(item.split('/').pop() || item, item) : text(optionalRecord(item).label)))
-        .filter(Boolean)
-    : [];
-  if (missingInputs.length > 0) {
-    const joined = missingInputs.join('、');
-    return { shortText: `缺：${joined}`, detailText: text(row.reason) ? displayText(text(row.reason)) : `待补齐输入字段：${joined}` };
+  const target = optionalRecord(row.target);
+  const layer = text(target.role)
+    ? target.scope === 'core'
+      ? `${text(target.core_id)}/${text(target.role)}`
+      : `common/${text(target.role)}`
+    : '';
+  if (layer && !missing.length) {
+    return { kind: 'structure', layer, field: '', label: '定位结构层' };
   }
 
   const issue = issuePresentation(row, 'standard-check', cableId);
-  const cleaned = issue.reason
-    .replace(/^(?:缺字段|缺少|未提供|待补齐?|请填写)[：:\s]*/u, '')
-    .split(/[；。]/u)[0]
-    .trim();
-  if (cleaned) {
-    const concise = cleaned.length > 18 ? `${cleaned.slice(0, 18)}…` : cleaned;
-    return { shortText: `缺：${concise}`, detailText: issue.reason };
+  if (missing.length && issue.module === 'structure') {
+    return {
+      kind: 'route',
+      module: 'requirements',
+      tab: 'list',
+      field: missing[0].field,
+      label: '查看缺项依据',
+    };
+  }
+  if (issue.module === 'standard-check' && issue.tab === 'parameters') {
+    return {
+      kind: 'route',
+      module: 'requirements',
+      tab: 'list',
+      field: issue.field,
+      label: issue.action,
+    };
+  }
+  if (issue.module && issue.tab) {
+    return {
+      kind: 'route',
+      module: issue.module,
+      tab: issue.tab,
+      field: issue.field,
+      label: issue.action,
+    };
   }
   return null;
 }
@@ -179,7 +297,6 @@ export function TypeStandardCheck() {
   }).filter((group): group is NonNullable<typeof group> => group !== null);
 
   const totalRequirements = rows.length, passedCount = numeric(counts.passed) || 0;
-  const missingCount = numeric(counts.missing) || 0;
   const command = <CommandAction><TypeRunControl channel="standard-check" label="执行标准核对" definition={definition} onBusy={setRunning} /></CommandAction>;
 
   return (
@@ -215,14 +332,6 @@ export function TypeStandardCheck() {
             <CardContent className="type-standard-check-content">
               <section className="type-check-summary" aria-label="核对摘要">
                 <div className="type-check-summary-copy">
-                  <strong>按已声明标准逐条比对本型号结构尺寸与电气参数</strong>
-                  <FieldDescription>
-                    {missingCount > 0
-                      ? `补齐 ${missingCount} 项实测/工程输入后重新执行核对。`
-                      : (numeric(counts.uncovered) ?? 0) > 0
-                        ? '完善未覆盖项的依据或适用范围后重新执行核对。'
-                        : '判定来自所选保存运行的标准工件。'}
-                  </FieldDescription>
                   <div className="type-check-summary-actions">
                     <MeasurementEntry checks={rows.map(result => ({ result }))} />
                     <EngineeringInputEntry checks={rows.map(result => ({ result }))} />
@@ -230,10 +339,11 @@ export function TypeStandardCheck() {
                 </div>
                 <div className="type-check-summary-status">
                   <div className="type-check-progress">
-                    <span>{passedCount} / {totalRequirements} 项满足</span>
+                    <strong>核对结果 {passedCount}/{totalRequirements} 满足</strong>
                     <Progress value={totalRequirements ? (passedCount / totalRequirements) * 100 : 0} aria-label="满足要求比例" />
                   </div>
                   <FilterPillGroup
+                    className="type-check-filter-pills"
                     label="按判定筛选"
                     value={filter}
                     onValueChange={setFilter}
@@ -264,12 +374,18 @@ export function TypeStandardCheck() {
                       const group = groupFor(row);
                       const title = stripScopePrefix(text(row.title), group.label);
                       const citation = text(row.citation)?.replace(/（PDF.*$/, '') || [text(row.standard), text(row.clause)].filter(Boolean).join(' · ') || '本库暂未收录';
+                      const missingInfo = extractStandardMissingField(row);
                       return (
                         <div className="type-requirement">
                           <strong title={title}>{title}</strong>
                           <Tooltip content={text(row.citation) || citation}>
                             <small tabIndex={0} title={text(row.citation) || citation}>{citation}</small>
                           </Tooltip>
+                          {missingInfo && (
+                            <Tooltip content={missingInfo.detailText}>
+                              <small className="type-requirement-missing" tabIndex={0}>{missingInfo.shortText}</small>
+                            </Tooltip>
+                          )}
                         </div>
                       );
                     },
@@ -297,15 +413,9 @@ export function TypeStandardCheck() {
                     numeric: true,
                     render: row => {
                       const hasActual = row.actual !== null && row.actual !== undefined || Boolean(text(row.rule_actual));
-                      const missingInfo = !hasActual ? extractStandardMissingField(row, cableId) : null;
-                      if (missingInfo) {
-                        return (
-                          <Tooltip content={missingInfo.detailText}>
-                            <Badge variant="warning" tabIndex={0}>{missingInfo.shortText}</Badge>
-                          </Tooltip>
-                        );
-                      }
-                      const actualText = text(row.rule_actual) || resultValue(row.actual, row);
+                      const actualText = hasActual
+                        ? text(row.rule_actual) || resultValue(row.actual, row)
+                        : '—';
                       const basisTag = basisLabels[text(row.basis)];
                       return (
                         <span className="type-standard-actual-cell">
@@ -330,13 +440,18 @@ export function TypeStandardCheck() {
                     id: 'action',
                     label: '处理',
                     render: row => {
-                      const target = optionalRecord(row.target);
-                      const located = text(target.role)
-                        ? target.scope === 'core'
-                          ? `${text(target.core_id)}/${text(target.role)}`
-                          : `common/${text(target.role)}`
-                        : '';
-                      if (located) {
+                      const action = standardCheckAction(row, cableId);
+                      if (!action) return <span className="muted">—</span>;
+                      if (action.kind === 'engineering') {
+                        return <EngineeringInputEntry checks={[{ result: row }]} label="录入工程输入" focusField={action.field} />;
+                      }
+                      if (action.kind === 'measurement') {
+                        return <MeasurementEntry checks={[{ result: row }]} label="录入实测值" focusField={action.field} />;
+                      }
+                      if (action.kind === 'basis') {
+                        return <BasisInputRepair field={action} focusOnOpen onResolved={() => {}} />;
+                      }
+                      if (action.kind === 'structure') {
                         return (
                           <Button
                             variant="ghost"
@@ -344,33 +459,29 @@ export function TypeStandardCheck() {
                             className="type-standard-locate"
                             onClick={event => {
                               event.stopPropagation();
-                              navigation.navigate(typePath(state.workspace!.id, 'structure', 'table', navigation.location.theme) + '&layer=' + encodeURIComponent(located));
+                              navigation.navigate(typePath(state.workspace!.id, 'structure', 'table', navigation.location.theme) + '&layer=' + encodeURIComponent(action.layer));
                             }}
                           >
-                            定位结构层
+                            {action.label}
                           </Button>
                         );
                       }
-                      if (row.verdict !== 'passed') {
-                        const issue = issuePresentation(row, 'standard-check', cableId);
-                        return (
-                          <Button
-                            variant="ghost"
-                            size="compact"
-                            className="type-standard-locate"
-                            onClick={event => {
-                              event.stopPropagation();
-                              navigation.navigate(
-                                typePath(state.workspace!.id, issue.module, issue.tab, navigation.location.theme)
-                                  + (issue.field ? '&field=' + encodeURIComponent(issue.field) : ''),
-                              );
-                            }}
-                          >
-                            {issue.action}
-                          </Button>
-                        );
-                      }
-                      return <span className="muted">—</span>;
+                      return (
+                        <Button
+                          variant="ghost"
+                          size="compact"
+                          className="type-standard-locate"
+                          onClick={event => {
+                            event.stopPropagation();
+                            navigation.navigate(
+                              typePath(state.workspace!.id, action.module, action.tab, navigation.location.theme)
+                                + (action.field ? '&field=' + encodeURIComponent(action.field) : ''),
+                            );
+                          }}
+                        >
+                          {action.label}
+                        </Button>
+                      );
                     },
                   },
                 ]}

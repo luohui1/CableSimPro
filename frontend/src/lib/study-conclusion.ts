@@ -1,6 +1,6 @@
 import { displayName } from './display-names.ts';
 import { engineeringQuantity, formatNumber } from './format.ts';
-import { extractResultBreakdowns, type LossBreakdown, type ThermalBreakdown } from './result-breakdowns.ts';
+import { extractResultBreakdowns, RESULT_SOURCE_LABELS, resultBreakdownSourceLabel, type LossBreakdown, type ThermalBreakdown } from './result-breakdowns.ts';
 
 function optionalRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -41,6 +41,7 @@ export type StudyKpiMetric = {
   sublabel?: string;
   sublabelLines?: readonly string[];
   sublabelTail?: string;
+  sourceLabel?: string;
 };
 
 export type DerivedStudyConclusion = {
@@ -585,6 +586,7 @@ export function deriveStudyConclusion({
       sublabel: currentSublabel,
       sublabelTail: currentSublabelTail,
       sublabelLines: !crossing && !(noRating && !simultaneous) ? currentSublabelLines.slice(0, 2) : undefined,
+      sourceLabel: loadRatioPct !== null ? RESULT_SOURCE_LABELS.savedLoadAndAmpacity : undefined,
     },
     {
       id: 'conductor_temperature',
@@ -611,6 +613,9 @@ export function deriveStudyConclusion({
       textValue: lossCardValue === null ? '未输出' : undefined,
       unit: lossCardUnit,
       precision: 2,
+      sourceLabel: breakdowns.losses.available
+        ? resultBreakdownSourceLabel('loss', breakdowns.losses.savedTotal)
+        : undefined,
     },
   ];
 

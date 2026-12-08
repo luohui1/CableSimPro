@@ -32,7 +32,8 @@ export function AgentEmpty({ title, lead, composer, groups, notice, context, cla
   className?: string;
   compact?: boolean;
 }) {
-  const bound = !!(context?.workspaceId || context?.studyId);
+  const hasStudy = !!context?.studyId;
+  const hasWorkspace = !!context?.workspaceId;
   const run = formatContextRunLabel(context);
   return <div className={cn('mx-auto my-auto flex w-full max-w-thread flex-col gap-4', compact ? 'px-3' : 'px-6', className)}>
     {context ? (compact
@@ -48,11 +49,13 @@ export function AgentEmpty({ title, lead, composer, groups, notice, context, cla
             <Badge variant="secondary">写入 / 重算 / 批准：需你确认</Badge>
           </div>
         </div>
-        {bound ? <dl className="m-0 grid min-w-0 grid-cols-label gap-x-4 gap-y-2 text-sm">
+        {hasStudy ? <dl className="m-0 grid min-w-0 grid-cols-label gap-x-4 gap-y-2 text-sm">
           <dt className="text-ink-2">研究</dt><dd className="m-0 min-w-0 line-clamp-2 break-words text-ink wrap-anywhere" title={context.studyTitle || context.label}>{context.studyTitle || context.label || "当前研究"}</dd>
           <dt className="text-ink-2">型号</dt><dd className="m-0 min-w-0 line-clamp-2 break-words text-ink wrap-anywhere" title={context.modelLabel}>{context.modelLabel || "—"}</dd>
           <dt className="text-ink-2">运行</dt><dd className="m-0 min-w-0 text-ink">{run}</dd>
           <dt className="text-ink-2">工况</dt><dd className="m-0 min-w-0 line-clamp-2 break-words text-ink wrap-anywhere" title={context.caseLabel}>{context.caseLabel || "—"}</dd>
+        </dl> : hasWorkspace ? <dl className="m-0 grid min-w-0 grid-cols-label gap-x-4 gap-y-2 text-sm">
+          <dt className="text-ink-2">型号工作区</dt><dd className="m-0 min-w-0 line-clamp-2 break-words text-ink wrap-anywhere" title={context.modelLabel}>{context.modelLabel || context.label || "当前型号"}</dd>
         </dl> : <p className="m-0 text-sm text-ink-2">未绑定研究，可从下方任务开始或在研究页打开 Agent</p>}
       </section>) : <div className={cn('flex flex-col gap-3', compact ? 'items-start text-left' : 'items-center text-center')}>
       <ProductMark className="hidden size-10 2xl:block" />
@@ -112,7 +115,7 @@ export function TaskStarter({ icon, title, result, className, ...props }: { icon
     <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-ink-2 transition-colors duration-fast group-hover:text-ink"><Icon name={icon} /></span>
     <span className="flex min-w-0 flex-1 flex-col">
       <span className="truncate text-sm font-medium text-ink">{title}</span>
-      <span className="truncate text-sm text-ink-2">{result}</span>
+      <span className="line-clamp-2 whitespace-normal break-words text-sm text-ink-2" title={result}>{result}</span>
     </span>
     <Icon name="action/arrow-right" className="text-ink-3 opacity-0 transition-opacity duration-fast group-hover:opacity-100" />
   </Button>;

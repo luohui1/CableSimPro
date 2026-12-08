@@ -21,8 +21,7 @@ import { NumberField } from "./ui/number-field";
 import { Input } from "./ui/input";
 import { Badge } from "./ui/badge";
 import { Alert } from "./ui/alert";
-import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from "./ui/field";
-import { Separator } from "./ui/separator";
+import { Field, FieldDescription, FieldError, FieldLabel } from "./ui/field";
 import { LoadingState, ErrorState, EmptyState } from "./states";
 import { SourceBadge } from "./source-badge";
 import { sourceKind } from "@/lib/selection-view";
@@ -30,6 +29,7 @@ import { modelArtifacts } from "@/api/model-artifacts";
 import { capabilityInputContracts, inputContractQuery, exactContract } from "@/api/input-contracts";
 import { CreateInquiryDialog } from "./create-inquiry-dialog";
 import { AddStudyDialog } from './add-study-dialog';
+import { CreateStudySection } from './create-study-section';
 import { MethodParameterFields } from './method-parameter-fields';
 import { SolverLocation } from './solver-location';
 import type { SolverCapability } from '@/lib/solver-location';
@@ -482,8 +482,8 @@ function GenericCreateStudyDialog({
       actions={
         <>
           {selectionSummary && (
-            <Badge variant="outline" className="create-study-summary max-w-full truncate font-normal">
-              {selectionSummary}
+            <Badge variant="outline" title={selectionSummary} className="create-study-summary max-w-full font-normal">
+              <span className="line-clamp-2 whitespace-normal break-words">{selectionSummary}</span>
             </Badge>
           )}
           <Button
@@ -534,8 +534,7 @@ function GenericCreateStudyDialog({
             submit();
           }}
         >
-          <FieldSet className="gap-3">
-            <FieldLegend variant="label" className="mb-0 text-muted-foreground">① 所属工程</FieldLegend>
+          <CreateStudySection step="1" title="工程" description="明确研究归属与工程名称。">
             <div className={workspacePicker && task !== "hybrid" ? "create-study-grid" : "flex flex-col gap-3"}>
               {workspacePicker}
               {task !== "hybrid" && (
@@ -562,12 +561,9 @@ function GenericCreateStudyDialog({
                 工程已建立，工程名称、型号与任务已固定{nativeWorkspace ? "，计算方法也已固定" : ""}；重试会在同一工程继续创建研究。
               </Alert>
             )}
-          </FieldSet>
+          </CreateStudySection>
 
-          <Separator />
-
-          <FieldSet className="gap-3">
-            <FieldLegend variant="label" className="mb-0 text-muted-foreground">② 研究任务与型号版本</FieldLegend>
+          <CreateStudySection step="2" title="任务与型号版本" description="选择工程问题并固定输入型号版本。">
             <div className="create-study-grid">
               <Select
                 label="研究任务"
@@ -732,20 +728,18 @@ function GenericCreateStudyDialog({
                             : "固定型号版本"}
                       </Badge>
                     )}
-                    <Badge variant="secondary" className="font-normal">
+                    <span className="create-study-model-hint">
                       保存型号后可在型号工作区建立研究
-                    </Badge>
+                    </span>
                   </span>
                 }
               />
             )}
-          </FieldSet>
+          </CreateStudySection>
 
           {task !== "hybrid" && (
             <>
-              <Separator />
-              <FieldSet className="gap-3">
-                <FieldLegend variant="label" className="mb-0 text-muted-foreground">③ 计算方法与参数</FieldLegend>
+              <CreateStudySection step="3" title="参数设置" description="选择适用方法，并按契约补齐必要参数。">
                 <Select
                   label="计算方法"
                   value={methodId || undefined}
@@ -755,6 +749,7 @@ function GenericCreateStudyDialog({
                   side="bottom"
                   avoidCollisions
                   collisionPadding={12}
+                  contentClassName="create-study-method-options"
                   options={choices.map((item) => ({
                     value: item.id,
                     label: item.label,
@@ -840,7 +835,7 @@ function GenericCreateStudyDialog({
                     )}
                   </div>
                 )}
-              </FieldSet>
+              </CreateStudySection>
             </>
           )}
           {error && <FieldError className="field-error">{error}</FieldError>}

@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import katex from "katex";
 import { niceAxis, tickPrecision } from "../src/lib/chart-axis.ts";
-import { sweepSummary } from "../src/lib/sweep-summary.ts";
+import { sweepSummary, sweepSummarySourceLabel } from "../src/lib/sweep-summary.ts";
 import { extractResultBreakdowns } from "../src/lib/result-breakdowns.ts";
 import { deriveStudyConclusion } from "../src/lib/study-conclusion.ts";
 import {
@@ -136,6 +136,10 @@ test("端点差与手算一致，缺点或转折不编造趋势", () => {
   assert.match(
     sweepSummary(points, "土壤热阻率", "K*m/W", "ampacity", "A"),
     /0.1 K·m\/W 约降 29 A/,
+  );
+  assert.equal(
+    sweepSummarySourceLabel(sweepSummary(points, "土壤热阻率", "K*m/W", "ampacity", "A")),
+    "由扫描点估算",
   );
   assert.doesNotMatch(
     sweepSummary(
@@ -310,6 +314,7 @@ test("阻断 1：负荷率按所选回路最大相电流与额定方式取值，
   assert.equal(targetMiss.kpiCards[0].alertText, "未达研究目标");
   assert.match(targetMiss.kpiCards[0].sublabel ?? "", /研究目标 700 A/);
   assert.equal(targetMiss.kpiCards[0].sublabelTail, "负荷率 83%");
+  assert.equal(targetMiss.kpiCards[0].sourceLabel, "由保存负荷与载流量计算");
 
   // 1c. Scalar steady_rating with saved domain load 500 A, ampacity 600 A, study target 700 A
   const scalarTargetMiss = deriveStudyConclusion({
@@ -527,6 +532,7 @@ test("阻断 2：损耗分解严格按 entity + case + key 取值，不跨实体
   const partialLossCard = partialSummary.kpiCards.find((c) => c.id === "total_loss");
   assert.equal(partialLossCard?.label, "已知分项小计");
   assert.equal(partialLossCard?.value, 13);
+  assert.equal(partialLossCard?.sourceLabel, "由保存分项合计");
 
   // When same-entity, same-case losses.total is saved, prioritize losses.total
   const withSavedTotal = deriveStudyConclusion({
@@ -540,6 +546,7 @@ test("阻断 2：损耗分解严格按 entity + case + key 取值，不跨实体
   const savedTotalCard = withSavedTotal.kpiCards.find((c) => c.id === "total_loss");
   assert.equal(savedTotalCard?.label, "总损耗");
   assert.equal(savedTotalCard?.value, 16.5);
+  assert.equal(savedTotalCard?.sourceLabel, undefined);
   assert.equal(
     withSavedTotal.breakdowns.losses.available && withSavedTotal.breakdowns.losses.total,
     16.5,

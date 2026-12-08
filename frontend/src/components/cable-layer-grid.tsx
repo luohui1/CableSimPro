@@ -35,14 +35,14 @@ export default function CableLayerGrid({rows, document, historical, onSelect}: {
     return result;
   }), [rows, document, context.workspace.locks]);
   const columns = useMemo(() => defineColumns<Row>()([
-    {id:'label',header:'分层',accessorKey:'label',readOnly:true,width:230},
-    {id:'material',header:'材料',accessorKey:'material',readOnly:true,width:125},
-    ...quantities.map(quantity => ({id:quantity.id,header:quantity.label,accessorKey:quantity.id,type:'number' as const,width:155,
+    {id:'label',header:'分层',accessorKey:'label',readOnly:true,width:170,renderCell:({value})=><span className="layer-grid-value" title={text(value)}>{text(value)||'—'}</span>},
+    {id:'material',header:'材料',accessorKey:'material',readOnly:true,width:150,renderCell:({value})=><span className="layer-grid-value" title={text(value)}>{text(value)||'—'}</span>},
+    ...quantities.map(quantity => ({id:quantity.id,header:quantity.label,accessorKey:quantity.id,type:'number' as const,width:115,
       readOnly:(row:Row) => !row.specs[quantity.id] || !!row.locked[quantity.id],
       validate:(value:unknown,row:Row) => { const spec=row.specs[quantity.id]; if(!spec)return '此分层没有该输入'; try{parseInput(spec,value===null||value===undefined?'':String(value));return null;}catch(error){return message(error);}},
       cellClassName:'numeric',headerClassName:'numeric',
     })),
-    {id:'source',header:'来源',accessorKey:'source',readOnly:true,width:155},
+    {id:'source',header:'来源',accessorKey:'source',readOnly:true,width:130,renderCell:({value})=><span className="layer-grid-value" title={text(value)}>{text(value)||'—'}</span>},
   ]), []);
   const disabled = historical || context.saving;
   const fill = useDataGridFill({disabled});

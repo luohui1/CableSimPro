@@ -13,12 +13,12 @@ import { Icon } from "./icon";
 import { ErrorState, LoadingState } from "./states";
 import { Button } from "./ui/button";
 import { Dialog } from "./ui/dialog";
+import { CreateStudySection } from "./create-study-section";
 import { Select } from "./ui/select";
 import { Input } from "./ui/input";
 import { Badge } from "./ui/badge";
 import { Alert } from "./ui/alert";
-import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from "./ui/field";
-import { Separator } from "./ui/separator";
+import { Field, FieldDescription, FieldError, FieldLabel } from "./ui/field";
 import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
 import { hostTasks } from './study-workbench-config';
 import { MethodParameterFields } from './method-parameter-fields';
@@ -191,8 +191,8 @@ export function AddStudyDialog({ open, onOpenChange, theme, workspaceId, project
     actions={
       <>
         {selectionSummary && (
-          <Badge variant="outline" className="create-study-summary max-w-full truncate font-normal">
-            {selectionSummary}
+          <Badge variant="outline" title={selectionSummary} className="create-study-summary max-w-full font-normal">
+            <span className="line-clamp-2 whitespace-normal break-words">{selectionSummary}</span>
           </Badge>
         )}
         <Button variant="primary" loading={create.isPending} disabled={loading || !!failure || !chosen || contract.isPending || !!contract.error} title={contract.isPending ? '正在读取所选方法的输入契约' : contract.error ? '输入契约读取失败，请重新读取' : undefined} onClick={() => { setError(""); firstError.current=undefined; create.mutate(); }}>建立研究</Button>
@@ -201,25 +201,22 @@ export function AddStudyDialog({ open, onOpenChange, theme, workspaceId, project
     {loading ? <LoadingState title="正在读取工程与方法" />
       : failure ? <ErrorState description={message(failure)} />
         : <form ref={form} className="create-study-form add-study-form" onSubmit={(event) => { event.preventDefault(); setError(""); firstError.current=undefined; create.mutate(); }}>
-          <FieldSet className="gap-3">
-            <FieldLegend variant="label" className="mb-0 text-muted-foreground">① 所属工程与引用型号</FieldLegend>
+          <CreateStudySection step="1" title="工程与型号" description="研究固定到当前工程与引用型号版本。">
             <div className="create-study-grid">
               {workspacePicker || <FieldDescription>所属工程：{projectName}</FieldDescription>}
               <Select
                 label="引用型号版本"
                 value={referenceValue}
                 disabled
+                title={referenceLabel}
                 options={[{ value: referenceValue, label: referenceLabel, tooltip: referenceLabel, group: "当前工程锁定版本" }]}
                 trailingAction={<Button type="button" size="compact" variant="outline" onClick={() => { onOpenChange(false); void navigate({ to: '/types', search: { theme, create: true } }); }}>新建型号</Button>}
                 description="保存型号后，可在型号工作区“建立研究”。"
               />
             </div>
-          </FieldSet>
+          </CreateStudySection>
 
-          <Separator />
-
-          <FieldSet className="gap-3">
-            <FieldLegend variant="label" className="mb-0 text-muted-foreground">② 研究任务与名称</FieldLegend>
+          <CreateStudySection step="2" title="任务与名称" description="选择要回答的工程问题，并给研究命名。">
             <ToggleGroup
               type="single"
               spacing={1}
@@ -258,12 +255,9 @@ export function AddStudyDialog({ open, onOpenChange, theme, workspaceId, project
                 onChange={(event) => setTitle(event.target.value)}
               />
             </Field>
-          </FieldSet>
+          </CreateStudySection>
 
-          <Separator />
-
-          <FieldSet className="gap-3">
-            <FieldLegend variant="label" className="mb-0 text-muted-foreground">③ 计算方法与参数契约</FieldLegend>
+          <CreateStudySection step="3" title="参数契约" description="选择适用方法，核对默认值并补齐必要参数。">
             {options.length > 1 && (
               <Select
                 label="计算方法"
@@ -272,6 +266,7 @@ export function AddStudyDialog({ open, onOpenChange, theme, workspaceId, project
                 side="bottom"
                 avoidCollisions
                 collisionPadding={12}
+                contentClassName="create-study-method-options"
                 options={options.map((choice) => ({
                   value: choice.id,
                   label: choice.label,
@@ -285,12 +280,11 @@ export function AddStudyDialog({ open, onOpenChange, theme, workspaceId, project
                 }))}
               />
             )}
-            {chosen && (
-              <div className="add-study-method flex flex-wrap items-center gap-2 rounded-ui-item border border-border bg-fill px-3 py-2 text-ui-note">
-                <Badge variant="outline">计算方法</Badge>
-                <strong className="font-medium">{chosen.label}</strong>
+            {chosen && options.length === 1 && (
+              <FieldDescription className="add-study-method-summary">
+                唯一适用方法：{chosen.label}
                 <SolverLocation pluginId={chosen.method.plugin_id} capability={chosen.capability} />
-              </div>
+              </FieldDescription>
             )}
             {chosen && (
               <>
@@ -320,7 +314,7 @@ export function AddStudyDialog({ open, onOpenChange, theme, workspaceId, project
             {chosen && <MethodParameterFields key={chosenKey + ':' + parameterSource} method={chosen.method} namespace="create-study" values={parameters} references={references} fieldErrors={fieldErrors} draftFields={draftFields} readOnly={create.isPending}
               onDraftChange={(field, key) => setDraftFields(current => { const next = { ...current }; if (field) next[key] = field; else delete next[key]; return next; })}
               onChange={(path, value) => { setParameters(current => setParameterValue(current, path, value)); setEditedPaths(current => current.includes(path) ? current : [...current, path]); setFieldErrors(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== path && !key.startsWith(path + '/')))); setError(''); }} />}
-          </FieldSet>
+          </CreateStudySection>
           {error && <FieldError className="field-error">{error}</FieldError>}
           <Button type="submit" variant="ghost" className="visually-hidden" tabIndex={-1} aria-hidden="true">建立研究</Button>
         </form>}

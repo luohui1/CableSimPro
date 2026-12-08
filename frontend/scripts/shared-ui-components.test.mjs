@@ -21,8 +21,11 @@ const { UnitField } = await server.ssrLoadModule("/src/components/unit-field.tsx
 const { FilterPillGroup } = await server.ssrLoadModule("/src/components/filter-pill-group.tsx");
 const { TraceDisclosure } = await server.ssrLoadModule("/src/components/trace-disclosure.tsx");
 const { IecPipelineCard } = await server.ssrLoadModule("/src/components/iec-pipeline-card.tsx");
-const { extractResultBreakdowns } = await server.ssrLoadModule("/src/lib/result-breakdowns.ts");
-const { extractStandardMissingField } = await server.ssrLoadModule("/src/features/type/standard-check.tsx");
+const { extractResultBreakdowns, resultBreakdownSourceLabel } = await server.ssrLoadModule("/src/lib/result-breakdowns.ts");
+const { iecRunBasis } = await server.ssrLoadModule("/src/lib/iec-run-basis.ts");
+const { restoreStudyResultSelection } = await server.ssrLoadModule("/src/lib/study-result-selection.ts");
+const { extractStandardMissingField, standardMissingFields, standardCheckAction } = await server.ssrLoadModule("/src/features/type/standard-check.tsx");
+const { sweepSummarySourceLabel } = await server.ssrLoadModule("/src/lib/sweep-summary.ts");
 const { ResourceSourceReference } = await server.ssrLoadModule("/src/features/resources/source-reference.tsx");
 const { focusRequestField } = await server.ssrLoadModule("/src/features/documents/request-fields.ts");
 
@@ -168,11 +171,15 @@ test("IecPipelineCard 严格只展示已保存字段：λ1/λ2 无量纲不拼 '
 
 test("extractStandardMissingField 严格从标准核对工件已保存缺项声明读取“缺：字段名”，已满足或未覆盖项不捏造缺项", () => {
   assert.equal(
-    extractStandardMissingField({ verdict: "passed", actual: 4.6, limit: 4.5 }, "cable"),
+    extractStandardMissingField({ verdict: "passed", actual: 4.6, limit: 4.5 }),
     null,
   );
   assert.equal(
-    extractStandardMissingField({ verdict: "uncovered", reason: "标准未覆盖该结构" }, "cable"),
+    extractStandardMissingField({ verdict: "uncovered", reason: "标准未覆盖该结构" }),
+    null,
+  );
+  assert.equal(
+    extractStandardMissingField({ verdict: "passed", reason: "缺少不影响本项的说明" }),
     null,
   );
 
@@ -182,32 +189,117 @@ test("extractStandardMissingField 严格从标准核对工件已保存缺项声�
       source_status: "input-missing",
       basis_missing_fields: [{ field: "/armour_material", label: "铠装材料" }],
     },
-    "cable",
   );
   assert.deepEqual(fromBasis, {
     shortText: "缺：铠装材料",
-    detailText: "待补齐标准依据字段：铠装材料",
+    detailText: "待补齐：铠装材料",
   });
 
-  const fromEngineering = extractStandardMissingField(
+  const definitionsAreNotMissing = extractStandardMissingField(
     {
       verdict: "missing",
       engineering_inputs: [{ field: "screen_short_circuit_ka", label: "金属屏蔽短路电流" }],
       reason: "待录入金属屏蔽短路容量与工程依据",
     },
-    "cable",
   );
-  assert.equal(fromEngineering?.shortText, "缺：金属屏蔽短路电流");
-  assert.match(fromEngineering?.detailText || "", /金属屏蔽短路容量/);
+  assert.equal(definitionsAreNotMissing, null);
 
   const fromMissingInputs = extractStandardMissingField(
     {
       verdict: "missing",
-      missing_input_fields: ["/cable_types/cable/cores/core/conductor/r20"],
+      actual: 5.1,
+      missing_input_fields: [{ field: "/cable_types/cable/cores/core/conductor/r20", label: "导体电阻" }],
     },
-    "cable",
   );
-  assert.match(fromMissingInputs?.shortText || "", /^缺：/);
+  assert.deepEqual(fromMissingInputs, {
+    shortText: "缺：导体电阻",
+    detailText: "待补齐：导体电阻",
+  });
+});
+
+test("IEC 保存运行依据仅来自所选 trace 声明", () => {
+  const caseRow = trace => ({ artifacts: { "x-cablesim.iec60287-trace": trace } });
+  assert.deepEqual(iecRunBasis(caseRow({
+    reference_basis: "tb880_reference",
+    result_scope: "旧版 TB880 参考复现，不能作为 IEC 2023 工程结论",
+  })), { label: "CIGRE TB 880 参考复现", referenceOnly: true });
+  assert.deepEqual(iecRunBasis(caseRow({
+    reference_basis: "iec2023",
+    electrical_basis: "IEC 60287-1-1:2023",
+    sources: ["IEC 60287-2-1:2023"],
+  })), { label: "IEC 60287-1-1:2023 · IEC 60287-2-1:2023", referenceOnly: false });
+  assert.deepEqual(iecRunBasis({}), { label: "依据未声明", referenceOnly: false });
+});
+
+test("结果模式往返只恢复仍存在的模块、保存运行、工况与预览", () => {
+  const runs = [{
+    id: "run-1",
+    snapshot: { module: "", cases: [{ case_id: "case-1" }] },
+    output: { cases: [{ case_id: "case-1" }] },
+  }];
+  const selection = { module: "ampacity", run: "run-1", case: "case-1", view: "three" };
+  assert.deepEqual(
+    restoreStudyResultSelection(selection, { calculatedModule: "ampacity", resultModules: ["ampacity"], runs }),
+    selection,
+  );
+  assert.deepEqual(
+    restoreStudyResultSelection({ ...selection, case: "removed" }, { calculatedModule: "ampacity", resultModules: ["ampacity"], runs }),
+    { ...selection, case: "" },
+  );
+  assert.deepEqual(
+    restoreStudyResultSelection(selection, { calculatedModule: "ampacity", resultModules: ["ampacity"], runs: [] }),
+    { module: "ampacity", run: "", case: "", view: "three" },
+  );
+  assert.deepEqual(
+    restoreStudyResultSelection({ ...selection, module: "removed" }, { calculatedModule: "ampacity", resultModules: ["ampacity"], runs }),
+    { module: "ampacity", run: "", case: "", view: "three" },
+  );
+});
+
+test("标准核对处理入口优先聚焦声明字段，并避开不存在的 parameters 路由", () => {
+  const engineering = standardCheckAction({
+    verdict: "missing",
+    missing_input_fields: [{ field: "/engineering/screen_current_ka", label: "屏蔽短路电流" }],
+    engineering_inputs: [{ field: "/engineering/screen_current_ka", label: "屏蔽短路电流" }],
+  }, "cable");
+  assert.deepEqual(engineering, {
+    kind: "engineering",
+    field: "/engineering/screen_current_ka",
+    label: "屏蔽短路电流",
+  });
+  assert.deepEqual(standardCheckAction({
+    verdict: "missing",
+    basis: "measurement",
+    missing_input_fields: [{ field: "/layers/common/screen/r20", label: "屏蔽电阻" }],
+    path: "/layers/common/screen/r20",
+  }, "cable"), {
+    kind: "measurement",
+    field: "/layers/common/screen/r20",
+    label: "屏蔽电阻",
+  });
+  assert.deepEqual(standardCheckAction({
+    verdict: "missing",
+    basis_missing_fields: [{ field: "/cable_types/cable/cores/core/conductor/standard_kind", label: "导体材料标准类别" }],
+  }, "cable"), {
+    kind: "basis",
+    field: "/cable_types/cable/cores/core/conductor/standard_kind",
+    label: "导体材料标准类别",
+  });
+  const parameterAction = standardCheckAction({
+    status: "missing",
+    missing_parameters: ["temperature_k"],
+  }, "cable");
+  assert.equal(parameterAction?.kind, "route");
+  assert.equal(parameterAction?.module, "requirements");
+  assert.equal(parameterAction?.tab, "list");
+});
+
+test("派生值来源标签仅标注前端合计与扫描估算", () => {
+  assert.equal(resultBreakdownSourceLabel("thermal"), "由保存分项合计");
+  assert.equal(resultBreakdownSourceLabel("loss", null), "由保存分项合计");
+  assert.equal(resultBreakdownSourceLabel("loss", 4.7), undefined);
+  assert.equal(sweepSummarySourceLabel("区间平均每增加 0.1 K·m/W 约降 22 A"), "由扫描点估算");
+  assert.equal(sweepSummarySourceLabel("尚不足两个有效采样点"), undefined);
 });
 
 test("ResourceSourceReference 与 focusRequestField 兼容标准 Disclosure 折叠容器与深层请求字段聚焦", () => {

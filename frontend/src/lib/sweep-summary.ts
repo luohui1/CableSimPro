@@ -1,6 +1,12 @@
 import { engineeringQuantity, formatNumber } from "./format.ts";
 import { displayName, displayUnit } from "./display-names.ts";
+import { RESULT_SOURCE_LABELS } from "./result-breakdowns.ts";
 type Point = { x: number | null; value: number | null };
+export function sweepSummarySourceLabel(summary: string): string | undefined {
+  return summary.includes("区间平均每增加")
+    ? RESULT_SOURCE_LABELS.sweepPoints
+    : undefined;
+}
 /** Descriptive endpoint difference; incomplete, turning or abrupt samples never imply a smooth trend. */
 export function sweepSummary(
   points: Point[],

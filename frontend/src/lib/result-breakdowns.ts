@@ -10,6 +10,21 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
+export const RESULT_SOURCE_LABELS = {
+  savedParts: '由保存分项合计',
+  savedLoadAndAmpacity: '由保存负荷与载流量计算',
+  sweepPoints: '由扫描点估算',
+} as const;
+
+export function resultBreakdownSourceLabel(
+  kind: 'thermal' | 'loss',
+  savedTotal?: number | null,
+): string | undefined {
+  return kind === 'thermal' || savedTotal == null
+    ? RESULT_SOURCE_LABELS.savedParts
+    : undefined;
+}
+
 export type ThermalSegment = {
   id: 't1' | 't2' | 't3' | 't4';
   label: string;

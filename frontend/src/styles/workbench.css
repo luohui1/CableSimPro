@@ -113,6 +113,8 @@
 .native-progress::-webkit-progress-value { background: var(--text); }
 .native-progress::-moz-progress-bar { background: var(--text); }
 .layer-grid { height: calc(var(--space-12) * 9); min-height: calc(var(--space-12) * 5); max-width: 100%; }
+.layer-grid [role=columnheader] > .truncate { display: block; min-width: 0; line-height: 1.2; white-space: normal; overflow-wrap: anywhere; }
+.layer-grid [role=gridcell] .layer-grid-value { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .layer-grid-module .toolbar { flex-wrap: wrap; }
 .run-records-content { display: flex; flex-direction: column; gap: var(--space-4); }
 .data-table.table-history td { color: var(--text-secondary); }
@@ -306,6 +308,11 @@
 .settings-ai { display: flex; flex-direction: column; gap: var(--space-6); }
 .settings-fields { margin: 0; padding: 0; border: 0; min-width: 0; }
 .hpc-connection-form { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4); min-width: 0; }
+.hpc-connection-profiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); padding: 0 var(--space-4); }
+.hpc-connection-profiles > div { display: grid; min-width: 0; gap: var(--space-1); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-item); background: var(--panel); }
+.hpc-connection-profiles span,
+.hpc-connection-profiles small { color: var(--text-secondary); font-size: var(--text-caption); }
+.hpc-connection-profiles strong { min-width: 0; overflow-wrap: anywhere; font-size: var(--text-note); }
 .hpc-connection-form > .settings-fields { display: flex; flex-direction: column; gap: var(--space-4); }
 .hpc-connection-form [data-slot="field"], .hpc-connection-form .select-field { gap: var(--space-2); }
 .hpc-connection-form [data-slot="field-label"], .hpc-connection-form .select-field > label { color: var(--text-secondary); font-size: var(--text-note); font-weight: var(--weight-normal); line-height: 1.5; }

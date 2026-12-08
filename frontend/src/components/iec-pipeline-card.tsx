@@ -1,5 +1,7 @@
 import { text } from "@/api/client";
 import { formatNumber, formatValueWithUnit } from "@/lib/format";
+import { iecRunBasis } from "@/lib/iec-run-basis";
+import { resultBreakdownSourceLabel } from "@/lib/result-breakdowns";
 import { extractIec60287CalculationSteps, type Iec60287CalculationSteps } from "@/lib/iec-formula";
 import type { DerivedStudyConclusion } from "@/lib/study-conclusion";
 import { savedEntityLabel } from "./study-run-label";
@@ -48,6 +50,7 @@ export function IecPipelineCard({
   const values = resolveIecPipelineSteps(caseRow, snapshot, expectedCurrent);
   if (!values) return null;
 
+  const runBasis = iecRunBasis(caseRow);
   const caseId = text(caseRow.case_id);
   const thermal = breakdowns?.thermal;
   const losses = breakdowns?.losses;
@@ -123,7 +126,8 @@ export function IecPipelineCard({
       <CardHeader className="iec-pipeline-header">
         <div className="iec-pipeline-title-row">
           <CardTitle>IEC 60287 载流量计算链</CardTitle>
-          <Badge variant="outline">IEC 60287-1-1:2023</Badge>
+          <Badge variant="outline">{runBasis.label}</Badge>
+          {runBasis.referenceOnly && <Badge variant="warning">仅供参考</Badge>}
         </div>
         <CardDescription>
           分项均读取当前所选保存工况输出；θamb 仅取保存输入快照，不从温差反推，不补算未输出分量。
@@ -157,7 +161,12 @@ export function IecPipelineCard({
                 <div className="iec-pipeline-visual" aria-label="已保存损耗分解">
                   <div className="iec-pipeline-visual-head">
                     <span>{lossEntity ? `${lossEntity} · ${losses.basis}` : losses.basis}</span>
-                    <strong>{lossTotalLabel}</strong>
+                    <span className="iec-pipeline-derived-total">
+                      <strong>{lossTotalLabel}</strong>
+                      {resultBreakdownSourceLabel("loss", losses.savedTotal) && (
+                        <small>{resultBreakdownSourceLabel("loss", losses.savedTotal)}</small>
+                      )}
+                    </span>
                   </div>
                   <ul className="loss-bars-list">
                     {losses.items.map((item) => {
@@ -200,7 +209,10 @@ export function IecPipelineCard({
                     <span title={thermalEntity ? `${thermalEntity} · ${thermal.basis}` : thermal.basis}>
                       {thermalEntity ? `${thermalEntity} · ${thermal.basis}` : thermal.basis}
                     </span>
-                    <strong>{thermalTotalLabel}</strong>
+                    <span className="iec-pipeline-derived-total">
+                      <strong>{thermalTotalLabel}</strong>
+                      <small>{resultBreakdownSourceLabel("thermal")}</small>
+                    </span>
                   </div>
                   <svg
                     className="thermal-stack-svg"
@@ -275,6 +287,7 @@ export function IecPipelineCard({
                 : `I = ${formatNumber(values.ampacityA, 1)} A`}
             </Badge>
           </div>
+          <div className="iec-calculation-step-equation">代入下方公式得到</div>
           <IecAmpacityFormula caseRow={caseRow} />
         </div>
       </CardContent>

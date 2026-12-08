@@ -241,7 +241,6 @@ export function BuzzformContractFields(props: Props) {
     if (prefix !== '') {
       return items.map(item => (
         <section key={item.group} className="parameter-group" aria-label={item.group}>
-          <h4>{item.group}</h4>
           {groupBody(item)}
         </section>
       ));

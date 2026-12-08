@@ -11,6 +11,7 @@ import { Field, FieldLabel, FieldDescription, FieldError } from '@/components/ui
 import { ErrorState, LoadingState } from '@/components/states';
 import { StatusMark } from '@/components/status-mark';
 import { Disclosure } from '@/components/ui/disclosure';
+import { useHpcProfile } from '@/lib/solver-location-query';
 
 type Form = { ssh_alias: string; partition: string; remote_workdir: string; kind: 'python' | 'conda'; path: string; budget_core_hours: string; total_budget_core_hours: string };
 const fields = (data: HpcConnection | null): Form => ({ ssh_alias: data?.ssh_alias || '', partition: data?.partition || '', remote_workdir: data?.remote_workdir || '', kind: data?.environment?.kind || 'python', path: data?.environment?.path || '', budget_core_hours: data?.budget_core_hours == null ? '' : String(data.budget_core_hours), total_budget_core_hours: data?.total_budget_core_hours == null ? '' : String(data.total_budget_core_hours) });
@@ -25,6 +26,7 @@ const checkItems = [
 export function HpcConnectionSettings() {
   const queries = useQueryClient(), element = useRef<HTMLFormElement>(null);
   const query = useQuery({ queryKey: ['hpc-configuration'], queryFn: ({ signal }) => hpcConfiguration(signal), retry: false });
+  const effectiveProfile = useHpcProfile();
   const [form, setForm] = useState<Form>(() => fields(null)), [baseline, setBaseline] = useState<Form>(() => fields(null));
   const [loaded, setLoaded] = useState(false), [notice, setNotice] = useState('');
   const [editRevision, setEditRevision] = useState('');
@@ -94,7 +96,19 @@ export function HpcConnectionSettings() {
   const result = checked?.revision === data?.revision ? checked?.result : undefined;
   const state = query.isPending ? 'loading' : query.error || save.error || undo.error || test.error || result && result.status !== 'ready' ? 'error' : busy ? 'loading' : !data?.configured ? 'empty' : notice.startsWith('已撤销') ? 'historical' : 'success';
   return <section className="settings-card hpc-connection" aria-label="超算连接" data-state={state} data-editable={data?.editable}>
-    <div className="settings-card-head"><b>超算连接</b>{data && <StatusMark kind={dirty ? 'draft' : busy ? 'running' : data.configured ? 'saved' : 'draft'} label={dirty ? '修改未保存' : busy ? '处理中' : data.configured ? '已配置' : '未配置'} />}</div>
+    <div className="settings-card-head"><b>超算连接</b><StatusMark kind={dirty ? 'draft' : busy ? 'running' : effectiveProfile.data?.configured ? 'saved' : 'draft'} label={dirty ? '修改未保存' : busy ? '处理中' : effectiveProfile.error ? '生效配置读取失败' : effectiveProfile.isPending ? '读取生效配置' : effectiveProfile.data?.configured ? '生效配置已配置' : '生效配置未配置'} /></div>
+    <div className="hpc-connection-profiles" aria-label="超算配置来源">
+      <div>
+        <span>当前生效配置</span>
+        <strong>{effectiveProfile.error ? '读取失败' : effectiveProfile.isPending ? '读取中' : effectiveProfile.data?.status === 'invalid' ? '配置无效' : effectiveProfile.data?.configured ? '已配置' : '未配置'}</strong>
+        <small>{effectiveProfile.data?.configuration_note || effectiveProfile.data?.configuration_file || '能力列表按此配置判定求解位置。'}</small>
+      </div>
+      <div>
+        <span>本机可编辑配置</span>
+        <strong>{query.error ? '读取失败' : query.isPending ? '读取中' : data?.status === 'invalid' ? '配置无效' : data?.configured ? '已配置' : '未配置'}</strong>
+        <small>{data?.editable ? '来自本机配置，可在下方编辑。' : data ? '由管理员指定配置，本机只读。' : '来自本机配置接口。'}</small>
+      </div>
+    </div>
     {query.isPending ? <LoadingState title="正在读取超算连接" /> : query.error || !data ? <ErrorState title="超算连接读取失败" description={message(query.error)} action={<Button onClick={() => void query.refetch()}>重新读取</Button>} /> :
     <form ref={element} className="hpc-connection-form" noValidate onSubmit={event => { event.preventDefault(); if (canSave && validate()) save.mutate(); }}>
       {!data.editable && <Alert variant="info"><AlertDescription>管理员已指定外部配置文件，本页只读。请联系管理员修改连接参数。</AlertDescription></Alert>}

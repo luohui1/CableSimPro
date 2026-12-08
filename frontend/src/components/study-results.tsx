@@ -26,7 +26,10 @@ import { EngineeringValue } from "./engineering-value";
 import { Button } from "./ui/button";
 import { Icon } from "./icon";
 import { Alert, AlertDescription } from "./ui/alert";
+import { Badge } from "./ui/badge";
 import { IecPipelineCard, resolveIecPipelineSteps } from "./iec-pipeline-card";
+import { iecRunBasis } from "@/lib/iec-run-basis";
+import { resultBreakdownSourceLabel } from "@/lib/result-breakdowns";
 import type { InputSelection } from "./study-inputs";
 import "./study-results.css";
 
@@ -83,6 +86,7 @@ function ResultBreakdownsView({
                 {thermalSubtitle}
               </span>
               <span className="result-breakdown-total">{thermalTotal}</span>
+              <small className="result-breakdown-source">{resultBreakdownSourceLabel("thermal")}</small>
             </span>
           )}
         </header>
@@ -174,6 +178,9 @@ function ResultBreakdownsView({
                 {lossSubtitle}
               </span>
               <span className="result-breakdown-total">{lossTotal}</span>
+              {resultBreakdownSourceLabel("loss", losses.savedTotal) && (
+                <small className="result-breakdown-source">{resultBreakdownSourceLabel("loss", losses.savedTotal)}</small>
+              )}
             </span>
           )}
         </header>
@@ -362,10 +369,23 @@ export function StudyResults({
   });
   const { rows, ratings, rating, hottest, focusEntity, kpiCards, breakdowns } = derived;
   const hasIec60287Trace = module === "ampacity" && Object.hasOwn(optionalRecord(selected.artifacts), "x-cablesim.iec60287-trace");
+  const runBasis = hasIec60287Trace ? iecRunBasis(selected) : null;
   const operatingTask = optionalRecord(snapshot.definition).task === "operating";
 
   const isHistorical = run.freshness === "historical" || isVersionStale(run);
-  const conclusion = (
+  const conclusion = runBasis?.referenceOnly ? (
+    <div className="flex flex-wrap items-start gap-2" aria-label="参考运行结果">
+      <Badge variant="warning" className="mt-2 shrink-0">仅供参考</Badge>
+      <div className="min-w-0 flex-1">
+        <ConclusionStrip
+          variant="cards"
+          label={operatingTask ? "负荷校核结论" : rating ? "载流量结论" : "保存结果结论"}
+          historical={isHistorical}
+          metrics={kpiCards}
+        />
+      </div>
+    </div>
+  ) : (
     <ConclusionStrip
       variant="cards"
       label={operatingTask ? "负荷校核结论" : rating ? "载流量结论" : "保存结果结论"}

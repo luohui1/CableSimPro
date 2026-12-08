@@ -11,12 +11,14 @@ export function StudyFlowBar({
   steps,
   mode = "result",
   onModeChange,
+  reportDisabledReason,
   onSelectStep,
   onFocusMissing,
 }: {
   steps: readonly StudyFlowStep[];
-  mode?: "input" | "result";
-  onModeChange?: (mode: "input" | "result") => void;
+  mode?: "input" | "result" | "report";
+  onModeChange?: (mode: "input" | "result" | "report") => void;
+  reportDisabledReason?: string;
   onSelectStep: (step: StudyFlowStep) => void;
   onFocusMissing?: (path: string, calculationModule?: string) => void;
 }) {
@@ -46,7 +48,7 @@ export function StudyFlowBar({
           data-active={mode === "input" || undefined}
           onClick={() => onModeChange?.("input")}
         >
-          <span>输入</span>
+          <span>输入建模</span>
         </Button>
         <Button
           type="button"
@@ -57,7 +59,20 @@ export function StudyFlowBar({
           data-active={mode === "result" || undefined}
           onClick={() => onModeChange?.("result")}
         >
-          <span>结果</span>
+          <span>计算结果</span>
+        </Button>
+        <Button
+          type="button"
+          size="compact"
+          variant="ghost"
+          className="study-flow-mode-btn"
+          aria-pressed={mode === "report"}
+          data-active={mode === "report" || undefined}
+          disabled={!!reportDisabledReason}
+          title={reportDisabledReason}
+          onClick={() => onModeChange?.("report")}
+        >
+          <span>正式计算书</span>
         </Button>
       </div>
       <ol className="study-flow-list">
