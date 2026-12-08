@@ -1507,7 +1507,7 @@ export function StudyWorkspace(): ReactElement {
             action={<Button onClick={() => void navigate({ params: { sid, module: 'selection', tab: 'results' }, search: { ...currentSearch(), case: undefined } })}>返回候选结果</Button>} />
           : workspaceMethod ? <div className="study-method-workspace" aria-label="有限元方法参数">
             <h3 className="study-parameters-heading">本次计算参数</h3>
-            <p className="muted">先核对网格、计算域、材料来源和热边界；数值求解选项在“高级参数”。</p>
+            <FieldDescription>先核对网格、计算域、材料来源和热边界；数值求解选项在“高级参数”。</FieldDescription>
             <StudyMethodForm module={module} historical={methodHistorical} savedRun={methodHistorical ? run : undefined}
               definition={methodHistorical ? ((optionalRecord(run?.snapshot).study_definition || optionalRecord(run?.snapshot).definition) as StudyDefinition) : undefined} />
           </div> : inputModule && !snapshotInput ? (

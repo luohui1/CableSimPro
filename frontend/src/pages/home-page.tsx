@@ -13,7 +13,9 @@ import { Icon } from "@/components/icon";
 import { KIND_LABELS, ObjectLink, statusMark } from "@/components/object-link";
 import { StatusMark } from "@/components/status-mark";
 import { ErrorState, InlineEmpty, LoadingState } from "@/components/states";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { VersionNotice } from "@/components/version-notice";
 import { isVersionStale } from "@/lib/version-status";
 import { formatDateTime } from '@/lib/format';
@@ -89,18 +91,20 @@ export function HomePage() {
       onTheme={() => void navigate({ to: "/", search: { theme: theme === "light" ? "dark" : "light" }, replace: true })}
       actions={<Button variant="primary" size="compact" onClick={() => createTask('rating')}>新建研究</Button>}>
       <div className="home-page" data-page="home">
-        <label className="home-search">
-          <Icon name="action/search" />
-          <input ref={searchBox} value={q} onChange={(event) => { setQ(event.target.value); setActive(0); }} placeholder="搜索工程、研究、型号、电缆型号版本、资源或插件（Ctrl+K）" aria-label="搜索"
-            aria-controls="home-search-results" aria-activedescendant={needle ? `home-result-${active}` : undefined}
-            onKeyDown={(event) => {
-              // ↓↑ 在结果里移动，回车打开，Esc 清空
-              const links = [...(resultsBox.current?.querySelectorAll<HTMLAnchorElement>("[data-result] a") || [])];
-              if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); if (links.length) setActive((value) => (value + (event.key === "ArrowDown" ? 1 : -1) + links.length) % links.length); }
-              else if (event.key === "Enter" && links[active]) { event.preventDefault(); links[active].click(); }
-              else if (event.key === "Escape") setQ("");
-            }} />
-        </label>
+        <div className="home-search">
+          <InputGroup>
+            <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
+            <InputGroupInput ref={searchBox} value={q} onChange={(event) => { setQ(event.target.value); setActive(0); }} placeholder="搜索工程、研究、型号、电缆型号版本、资源或插件（Ctrl+K）" aria-label="搜索"
+              aria-controls="home-search-results" aria-activedescendant={needle ? `home-result-${active}` : undefined}
+              onKeyDown={(event) => {
+                // ↓↑ 在结果里移动，回车打开，Esc 清空
+                const links = [...(resultsBox.current?.querySelectorAll<HTMLAnchorElement>("[data-result] a") || [])];
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); if (links.length) setActive((value) => (value + (event.key === "ArrowDown" ? 1 : -1) + links.length) % links.length); }
+                else if (event.key === "Enter" && links[active]) { event.preventDefault(); links[active].click(); }
+                else if (event.key === "Escape") setQ("");
+              }} />
+          </InputGroup>
+        </div>
         {needle ? <section ref={resultsBox} id="home-search-results" className="home-section" aria-label="搜索结果">
           {found.isPending && !found.data ? <LoadingState title="正在搜索" description="" />
             : found.error ? <ErrorState description={message(found.error)} />
@@ -109,7 +113,7 @@ export function HomePage() {
               let index = -1;
               return SEARCH_KINDS.map((kind) => {
                 const items = found.data.items.filter((item) => item.kind === kind).slice(0, 6);
-                return items.length ? <div key={kind} className="home-results"><h2>{KIND_LABELS[kind]}</h2><ul>{items.map((item) => { index += 1; return <li key={item.id} id={`home-result-${index}`} data-result aria-selected={index === active} className={index === active ? "is-active" : undefined}><ObjectLink card={item} />{item.parent && <span className="muted"> · {item.parent.name}</span>}</li>; })}</ul></div> : null;
+                return items.length ? <div key={kind} className="home-results"><h2>{KIND_LABELS[kind]}</h2><ul>{items.map((item) => { index += 1; return <li key={item.id} id={`home-result-${index}`} data-result aria-selected={index === active} className={index === active ? "is-active" : undefined}><ObjectLink card={item} />{item.parent && <Badge variant="outline">{item.parent.name}</Badge>}</li>; })}</ul></div> : null;
               });
             })()}
         </section> : <>

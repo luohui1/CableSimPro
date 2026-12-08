@@ -9,6 +9,8 @@ import {
   type ChartPointInput,
 } from "@/lib/uplot-series";
 import { EmptyState } from "./states";
+import { Checkbox } from "./ui/checkbox";
+import { Field, FieldLabel } from "./ui/field";
 import "./series-chart.css";
 
 export type ChartSeries = {
@@ -334,20 +336,20 @@ export function SeriesChart({
                 {!hasAny ? (
                   <span className="muted">{item.label}（无数据）</span>
                 ) : controls ? (
-                  <label>
-                    <input
-                      type="checkbox"
+                  <Field orientation="horizontal" className="inline-flex w-auto items-center gap-1.5">
+                    <Checkbox
+                      id={`series-toggle-${item.id}`}
                       checked={!hidden.includes(item.id)}
-                      onChange={() =>
+                      onCheckedChange={() =>
                         setHidden((current) =>
                           current.includes(item.id)
                             ? current.filter((id) => id !== item.id)
                             : [...current, item.id],
                         )
                       }
-                    />{" "}
-                    {item.label}
-                  </label>
+                    />
+                    <FieldLabel htmlFor={`series-toggle-${item.id}`}>{item.label}</FieldLabel>
+                  </Field>
                 ) : (
                   item.label
                 )}

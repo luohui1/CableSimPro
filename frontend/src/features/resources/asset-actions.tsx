@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { ApiError, message, optionalRecord, text } from '@/api/client';
+import { TraceDisclosure } from '@/components/trace-disclosure';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { SourceBadge } from '@/components/source-badge';
 import { publishedTypes } from '@/features/type/api';
@@ -16,7 +19,7 @@ export function AssetEvidence({ asset }: { asset: Asset }) {
   const references = referenceData(asset.release.sources);
   return <div className="resource-action-evidence">
     <p>{assetKinds[asset.kind]} · {asset.name} · {asset.version} · {assetStatuses[asset.status]} · 第 {asset.revision} 次修订</p>
-    <details><summary>参数、来源与固定版本依据</summary>
+    <TraceDisclosure title="参数、来源与固定版本依据" copyText={asset.content_sha256} rows={[{ label: '版本内容摘要', value: asset.content_sha256, mono: true }]}>
       <dl>{(asset.release.parameters || []).map(parameter => <div key={parameter.name}><dt>{propertyLabel(parameter.name)}</dt><dd>{referenceNumber(parameter.quantity.value)} {assetUnit(parameter.quantity.unit)}{parameter.overridable ? ' · 允许显式覆盖' : ''}</dd></div>)}</dl>
       {!asset.release.parameters?.length && <p>没有登记计算参数；来源摘录不自动填成计算输入。</p>}
       <ul>{references.values.map((value, i) => <li key={`value-${i}`}>{propertyLabel(value.property)}：{referenceNumber(value.value)} {assetUnit(value.unit)} · {referenceCitation(value)}{value.condition ? ` · ${value.condition}` : ''}</li>)}
@@ -24,9 +27,8 @@ export function AssetEvidence({ asset }: { asset: Asset }) {
         {references.gaps.map((gap, i) => <li key={`gap-${i}`}>{gap.properties.map(propertyLabel).join('、')}：{gap.reason}</li>)}
         {references.other.map((source, i) => { const kind = sourceKinds[source.kind as keyof typeof sourceKinds]; return <li key={`source-${i}`}>{kind ? <SourceBadge kind={kind.badge} /> : <span>未登记来源类别</span>} {source.reference}</li>; })}</ul>
       <p>来源核对只记录本地操作者的检查，不会改变厂家、标准或工程师输入的原始来源类别。</p>
-      <p>版本内容摘要：{asset.content_sha256}</p>
       {!!asset.release.dependencies?.length && <p>固定版本依赖：{asset.release.dependencies.length} 项；发布前会检查依赖状态与摘要。</p>}
-    </details>
+    </TraceDisclosure>
     {!!asset.issues.length && <ul role="status">{asset.issues.map((issue, index) => <li key={index}>{issue.message}</li>)}</ul>}
   </div>;
 }
@@ -117,21 +119,21 @@ export function DeriveAssetDialog({ open, onClose, onSaved, asset, resume }: {
     actions={receipt ? <><Button variant="primary" loading={busy} onClick={() => void verify()}>核实派生结果</Button>{retryAllowed && <Button disabled={busy} onClick={() => void execute(receipt)}>按原版本号重试</Button>}</>
       : needsTypeWorkflow ? <Button variant="primary" disabled={typeOrigin.isPending} title={typeOrigin.isPending ? '正在核对来源型号，请稍候。' : undefined} onClick={openTypeWorkflow}>{managedType ? '打开型号并建立方案' : '打开型号列表'}</Button>
       : <Button variant="primary" loading={busy} disabled={checkingType || !validVersion(version.trim()) || version.trim() === source.current.version} title={checkingType ? '正在核对来源型号，请稍候。' : undefined} onClick={() => void execute()}>建立新版本草稿</Button>}>
-    {error && <p className="field-error" role="alert">{error}</p>}
-    {busy && <p className="muted">正在处理当前请求。关闭后保留目标版本号，可从资源页核实结果。</p>}
-    {checkingType && !needsTypeWorkflow && <p role="status" className="muted">正在核对结构版本是否由型号方案管理，请稍候。</p>}
-    {typeOrigin.error && !needsTypeWorkflow && <p role="status" className="muted">暂未读到来源型号目录。普通资源仍可派生；型号版本须从原方案继续。<Button size="compact" onClick={() => void typeOrigin.refetch()}>重新核对来源型号</Button></p>}
+    {error && <FieldError>{error}</FieldError>}
+    {busy && <FieldDescription>正在处理当前请求。关闭后保留目标版本号，可从资源页核实结果。</FieldDescription>}
+    {checkingType && !needsTypeWorkflow && <Alert role="status">正在核对结构版本是否由型号方案管理，请稍候。</Alert>}
+    {typeOrigin.error && !needsTypeWorkflow && <Alert role="status">暂未读到来源型号目录。普通资源仍可派生；型号版本须从原方案继续。<Button size="compact" onClick={() => void typeOrigin.refetch()}>重新核对来源型号</Button></Alert>}
     {needsTypeWorkflow && <section aria-label="型号改版路径" className="resource-action-body">
       <p>此资源版本由型号方案管理。请从原型号的方案对比页建立新方案，核对后再按型号流程审核与发布。</p>
-      {typeOrigin.isPending ? <p role="status">正在核对来源型号，请稍候。</p> : managedType ? <p>来源型号：{text(managedType.name)} · {text(managedType.version)}。打开后选择“建立方案”。</p>
+      {typeOrigin.isPending ? <Alert role="status">正在核对来源型号，请稍候。</Alert> : managedType ? <p>来源型号：{text(managedType.name)} · {text(managedType.version)}。打开后选择“建立方案”。</p>
         : <p>当前已发布型号目录未能定位该资源的来源型号。请打开型号列表，核对原设计后建立方案。</p>}
-      {typeOrigin.error && <p role="alert">来源型号读取失败：{message(typeOrigin.error)} <Button size="compact" onClick={() => void typeOrigin.refetch()}>重新核对来源型号</Button></p>}
+      {typeOrigin.error && <FieldError>来源型号读取失败：{message(typeOrigin.error)} <Button size="compact" onClick={() => void typeOrigin.refetch()}>重新核对来源型号</Button></FieldError>}
       {receipt && <Button disabled={typeOrigin.isPending} onClick={openTypeWorkflow}>{managedType ? '打开型号并建立方案' : '打开型号列表'}</Button>}
     </section>}
     <div className="resource-action-body"><AssetEvidence asset={source.current} />
-      {!needsTypeWorkflow && <><label className="text-field">新版本号<Input aria-label="新版本号" value={version} maxLength={64} disabled={busy || !!receipt || checkingType} placeholder="例如 1.1.0" onChange={event => setVersion(event.target.value)} /></label>
-        <p className="muted">填写尚未存在的三段版本号。派生草稿需要单独编辑、核对和发布；不会自动升级研究中的旧引用。</p></>}
-      {receipt && <p className="muted">正在核实同一个版本号，暂不可更改。关闭后可从资源页恢复本次派生。</p>}
+      {!needsTypeWorkflow && <><Field><FieldLabel>新版本号</FieldLabel><Input aria-label="新版本号" value={version} maxLength={64} disabled={busy || !!receipt || checkingType} placeholder="例如 1.1.0" onChange={event => setVersion(event.target.value)} /></Field>
+        <FieldDescription>填写尚未存在的三段版本号。派生草稿需要单独编辑、核对和发布；不会自动升级研究中的旧引用。</FieldDescription></>}
+      {receipt && <FieldDescription>正在核实同一个版本号，暂不可更改。关闭后可从资源页恢复本次派生。</FieldDescription>}
     </div>
   </Dialog>;
 }

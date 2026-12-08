@@ -8,7 +8,10 @@ import { ObjectChip, ObjectLink, statusMark } from "@/components/object-link";
 import { StatusMark } from "@/components/status-mark";
 import { ErrorState, InlineEmpty, LoadingState } from "@/components/states";
 import { Toolbar } from "@/components/toolbar";
+import { Icon } from "@/components/icon";
 import { Button } from "@/components/ui/button";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { HpcJobList } from "@/features/field/hpc-job-list";
 import { formatDateTime } from '@/lib/format';
 import { statusLabel } from '@/lib/status-vocabulary';
@@ -81,15 +84,18 @@ export function RunsPage() {
     return studies.isError || query?.isError ? '摘要读取失败' : studies.data && !studies.data.some(study => study.id === row.parent?.id) ? '所属研究未找到' : '摘要读取中';
   };
   return (
-    <CatalogShell title="运行与作业" status={<span className="muted">{total === undefined ? "读取中" : `${total} 次运行`} · 单次运行在所属研究或型号里查看</span>}>
+    <CatalogShell title="运行与作业" status={<FieldDescription>{total === undefined ? "读取中" : `${total} 次运行`} · 单次运行在所属研究或型号里查看</FieldDescription>}>
       <section className="object-section run-record-list" aria-label="运行">
         <header><h2>运行</h2></header>
         {!!rows.length && readingSummaries && <span className="muted" role="status">正在读取方法与结论</span>}
         {(total || query) ? <Toolbar label="运行筛选">
-          <label className="search-field">
-            检索
-            <input value={q} onChange={(event) => setQ(event.target.value)} placeholder="研究、型号或方法" />
-          </label>
+          <Field className="search-field">
+            <FieldLabel>检索</FieldLabel>
+            <InputGroup>
+              <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
+              <InputGroupInput aria-label="检索" value={q} onChange={(event) => setQ(event.target.value)} placeholder="研究、型号或方法" />
+            </InputGroup>
+          </Field>
         </Toolbar> : null}
         {runs.isPending ? <LoadingState title="正在读取运行" />
           : runs.error && !rows.length ? <ErrorState description={message(runs.error)} action={<Button onClick={() => void runs.refetch()}>重新读取</Button>} />

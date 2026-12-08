@@ -13,8 +13,18 @@ import {
   text,
 } from "@/api/client";
 import { CatalogShell, usePageTheme } from "@/components/catalog-shell";
+import { StageHeader } from "@/components/stage-header";
+import { TraceDisclosure } from "@/components/trace-disclosure";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog } from "@/components/ui/dialog";
+import { Disclosure } from "@/components/ui/disclosure";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
+import { Select } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { StatusMark } from "@/components/status-mark";
 import { displayName, displayText, displayUnit } from "@/lib/display-names";
@@ -98,15 +108,7 @@ export function DocumentsPage() {
         </>
       }
     >
-      <input
-        className="visually-hidden"
-        tabIndex={-1}
-        ref={fileInput}
-        type="file"
-        accept="application/pdf,.pdf"
-        aria-label="上传 PDF 文件"
-        onChange={(event) => void upload(event.target.files?.[0])}
-      />
+      <input className="visually-hidden" tabIndex={-1} ref={fileInput} type="file" accept="application/pdf,.pdf" aria-label="上传 PDF 文件" onChange={(event) => void upload(event.target.files?.[0])} />
       {!!uploadError && (
         <ErrorState title="上传未完成" description={message(uploadError)} />
       )}
@@ -141,33 +143,33 @@ export function DocumentsPage() {
               description="电缆型号版本里标为“厂家资料”的数值来自随附的公开规格摘录，厂家原件不随软件分发；出处在各型号版本的“来源”里。导入原件后可在这里逐项核对、生成型号草稿。"
             />
           ) : (
-            <table className="document-catalog">
-              <thead>
-                <tr>
-                  <th>资料名称</th>
-                  <th>页数</th>
-                  <th>大小</th>
-                  <th>上传时间</th>
-                </tr>
-              </thead>
-              <tbody>
+            <Table className="document-catalog">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>资料名称</TableHead>
+                  <TableHead>页数</TableHead>
+                  <TableHead>大小</TableHead>
+                  <TableHead>上传时间</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {catalog.data.map((item) => (
-                  <tr key={item.id}>
-                    <td>
+                  <TableRow key={item.id}>
+                    <TableCell>
                       <Link
                         to="/resources/cables/imports"
                         search={{ theme, document: item.id }}
                       >
                         {item.name}
                       </Link>
-                    </td>
-                    <td>{item.page_count}</td>
-                    <td>{(item.size_bytes / 1024 / 1024).toFixed(2)} MiB</td>
-                    <td>{formatDateTime(item.created)}</td>
-                  </tr>
+                    </TableCell>
+                    <TableCell>{item.page_count}</TableCell>
+                    <TableCell>{(item.size_bytes / 1024 / 1024).toFixed(2)} MiB</TableCell>
+                    <TableCell>{formatDateTime(item.created)}</TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           )}
         </div>
       )}
@@ -407,34 +409,36 @@ function DocumentWorkspace({ did }: { did: string }) {
       !!items.length && (
         <section className="document-candidates">
           <h2>
-            {title} <span className="muted">{items.length}</span>
+            {title} <Badge variant="outline">{items.length}</Badge>
           </h2>
-          <table>
-            <thead>
-              <tr>
-                <th>参数</th>
-                <th>原始值</th>
-                <th>核对</th>
-              </tr>
-            </thead>
-            <tbody>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>参数</TableHead>
+                <TableHead>原始值</TableHead>
+                <TableHead>核对</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {items.map((item) => (
-                <tr key={item.id} data-selected={candidate?.id === item.id}>
-                  <td>
-                    <button
+                <TableRow key={item.id} data-selected={candidate?.id === item.id}>
+                  <TableCell>
+                    <Button
                       type="button"
+                      variant="link"
+                      size="compact"
                       className="text-button"
                       data-candidate-id={item.id}
                       aria-pressed={candidate?.id === item.id}
                       onClick={() => choose(item)}
                     >
                       {displayName(item.field)}
-                    </button>
-                  </td>
-                  <td>
+                    </Button>
+                  </TableCell>
+                  <TableCell>
                     {printedValue(item)} {displayUnit(item.raw_unit)}
-                  </td>
-                  <td>
+                  </TableCell>
+                  <TableCell>
                     {reviewed.has(item.id)
                       ? reviewed.get(item.id)?.action === "accept"
                         ? "已接受"
@@ -442,11 +446,11 @@ function DocumentWorkspace({ did }: { did: string }) {
                           ? "已修改"
                           : "已拒绝"
                       : "待核对"}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </section>
       )
     );
@@ -469,51 +473,70 @@ function DocumentWorkspace({ did }: { did: string }) {
       data-state={state}
       onKeyDown={reviewKey}
     >
-      <div className="document-toolbar">
-        <Link to="/resources/cables/imports" search={{ theme }}>
-          资料目录
-        </Link>
-        <strong>{doc.data?.name || "读取原件"}</strong>
-        {run && (
-          <StatusMark
-            kind={
-              historical
-                ? "historical"
-                : run.status === "succeeded"
-                  ? "current"
-                  : isRunning(run)
-                    ? "running"
-                    : "error"
-            }
-            label={historical ? "历史提取" : statusLabels[run.status]}
-          />
-        )}
-        <Button size="compact" onClick={() => void refresh()} disabled={!!busy}>
-          刷新
-        </Button>
-        {run?.status === "succeeded" && !historical && !proposal.data && !showProposal && (
-          <Button
-            variant="primary"
-            size="compact"
-            disabled={!reviewComplete || !!busy}
-            onClick={() => setShowProposal((value) => !value)}
-          >
-            准备提案
-          </Button>
-        )}
-        {proposal.data?.status === "proposed" && (
-          <Button
-            variant="primary"
-            size="compact"
-            onClick={() => {
-              setApprovalOpen(true);
-              setApprovalAck(false);
-            }}
-          >
-            核对并批准
-          </Button>
-        )}
-      </div>
+      <StageHeader
+        className="document-toolbar"
+        step={
+          proposal.data || showProposal
+            ? "步骤 3 / 3 · 提案与批准"
+            : run
+              ? "步骤 2 / 3 · 逐项核对"
+              : "步骤 1 / 3 · 提取配置"
+        }
+        title={doc.data?.name || "读取原件"}
+        description={
+          proposal.data || showProposal
+            ? "核对提取变更提案，人工确认无误后批准生成型号草稿。"
+            : run
+              ? "对照左侧原件逐项核对候选参数与歧义项（J/K 切换，Enter 接受，X 拒绝）。"
+              : "填写目标型号系列、规格行与原文页码或框选范围，发起离线或云端补充提取。"
+        }
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Link to="/resources/cables/imports" search={{ theme }}>
+              资料目录
+            </Link>
+            {run && (
+              <StatusMark
+                kind={
+                  historical
+                    ? "historical"
+                    : run.status === "succeeded"
+                      ? "current"
+                      : isRunning(run)
+                        ? "running"
+                        : "error"
+                }
+                label={historical ? "历史提取" : statusLabels[run.status]}
+              />
+            )}
+            <Button size="compact" onClick={() => void refresh()} disabled={!!busy}>
+              刷新
+            </Button>
+            {run?.status === "succeeded" && !historical && !proposal.data && !showProposal && (
+              <Button
+                variant="primary"
+                size="compact"
+                disabled={!reviewComplete || !!busy}
+                onClick={() => setShowProposal((value) => !value)}
+              >
+                准备提案
+              </Button>
+            )}
+            {proposal.data?.status === "proposed" && (
+              <Button
+                variant="primary"
+                size="compact"
+                onClick={() => {
+                  setApprovalOpen(true);
+                  setApprovalAck(false);
+                }}
+              >
+                核对并批准
+              </Button>
+            )}
+          </div>
+        }
+      />
       {!!problem && (
         <div className="document-error" role="alert">
           <span>{problemDescription}</span>
@@ -542,8 +565,13 @@ function DocumentWorkspace({ did }: { did: string }) {
         <LoadingState title="正在读取原件" />
       ) : !doc.data ? null : (
         <>
-          <details className="document-extraction-config" open={!run}>
-            <summary>提取范围与方法</summary>
+          <Disclosure
+            key={run ? "has-run" : "no-run"}
+            className="document-extraction-config"
+            title="提取范围与方法"
+            defaultOpen={!run}
+            forceMount
+          >
             <form
               onSubmit={(event) => {
                 event.preventDefault();
@@ -562,9 +590,9 @@ function DocumentWorkspace({ did }: { did: string }) {
             >
               <fieldset disabled={!!busy || isRunning(run)}>
                 <div className="document-form-grid">
-                  <label>
-                    型号系列
-                    <input
+                  <Field>
+                    <FieldLabel>型号系列</FieldLabel>
+                    <Input
                       name="designation"
                       data-request-path="/model/designation"
                       value={designation}
@@ -573,10 +601,10 @@ function DocumentWorkspace({ did }: { did: string }) {
                       placeholder="如 YJLW03"
                       onChange={(event) => setDesignation(event.target.value)}
                     />
-                  </label>
-                  <label>
-                    规格行／列
-                    <input
+                  </Field>
+                  <Field>
+                    <FieldLabel>规格行／列</FieldLabel>
+                    <Input
                       name="specification"
                       data-request-path="/model/specification"
                       value={specification}
@@ -585,30 +613,26 @@ function DocumentWorkspace({ did }: { did: string }) {
                       placeholder="如 800 或 3×300"
                       onChange={(event) => setSpecification(event.target.value)}
                     />
-                  </label>
-                  <label>
-                    识别方法
-                    <select
-                      name="method"
-                      data-request-path="/method"
-                      aria-label="识别方法"
+                  </Field>
+                  <div data-request-path="/method">
+                    <input type="hidden" name="method" value={method} />
+                    <Select
+                      label="识别方法"
                       value={method}
-                      onChange={(event) =>
-                        setMethod(
-                          event.target.value as documents.Scope["method"],
-                        )
+                      disabled={!!busy || isRunning(run)}
+                      options={Object.entries(methodLabels).map(([key, label]) => ({
+                        value: key,
+                        label,
+                        group: "提取方式",
+                      }))}
+                      onChange={(val) =>
+                        setMethod(val as documents.Scope["method"])
                       }
-                    >
-                      {Object.entries(methodLabels).map(([key, label]) => (
-                        <option key={key} value={key}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    厂家、电压、导体与护套分支
-                    <input
+                    />
+                  </div>
+                  <Field>
+                    <FieldLabel>厂家、电压、导体与护套分支</FieldLabel>
+                    <Input
                       name="identity_note"
                       data-request-path="/model/identity_note"
                       value={identity}
@@ -616,12 +640,12 @@ function DocumentWorkspace({ did }: { did: string }) {
                       maxLength={300}
                       onChange={(event) => setIdentity(event.target.value)}
                     />
-                  </label>
+                  </Field>
                 </div>
                 <div className="document-selections" data-request-path="/selections" tabIndex={-1}>
-                  <label>
-                    原文页码
-                    <input
+                  <Field>
+                    <FieldLabel>原文页码</FieldLabel>
+                    <Input
                       aria-label="原文页码"
                       type="number"
                       min={1}
@@ -637,7 +661,7 @@ function DocumentWorkspace({ did }: { did: string }) {
                           setPage(value);
                       }}
                     />
-                  </label>
+                  </Field>
                   <Button
                     disabled={
                       selections.length >= 4 ||
@@ -651,9 +675,9 @@ function DocumentWorkspace({ did }: { did: string }) {
                   >
                     加入整页
                   </Button>
-                  <span className="muted">
+                  <FieldDescription>
                     已选 {selections.length}/4 · 也可在原文上框选
-                  </span>
+                  </FieldDescription>
                   {selections.map((selection, index) => (
                     <Button
                       key={index}
@@ -680,45 +704,60 @@ function DocumentWorkspace({ did }: { did: string }) {
                 </Button>
               </fieldset>
             </form>
-          </details>
+          </Disclosure>
           <div className="document-history">
-            {!!latestSpecs.length && <label>规格<select aria-label="规格" value={run ? specificationKey(run) : ''} disabled={!!busy} onChange={event => {
-              const next = latestSpecs.find(item=>specificationKey(item)===event.target.value); if (!next) return;
-              setSelected(''); setCommand(undefined); setShowProposal(false);
-              void navigate({to:'/resources/cables/imports',search:{...search,theme,document:did,extraction:next.id,proposal:''}});
-            }}>{latestSpecs.map(item=><option key={item.id} value={specificationKey(item)}>{specificationLabel(item)} · {item.reviews.length}/{item.result?.candidates.length || 0}</option>)}</select></label>}
-            <label>
-              提取记录
-              <select
-                aria-label="提取记录"
-                value={runId}
+            {!!latestSpecs.length && (
+              <Select
+                label="规格"
+                value={run ? specificationKey(run) : ""}
                 disabled={!!busy}
-                onChange={(event) => {
+                options={latestSpecs.map((item) => ({
+                  value: specificationKey(item),
+                  label: `${specificationLabel(item)} · ${item.reviews.length}/${item.result?.candidates.length || 0}`,
+                  group: "已提取规格",
+                }))}
+                onChange={(val) => {
+                  const next = latestSpecs.find((item) => specificationKey(item) === val);
+                  if (!next) return;
                   setSelected("");
+                  setCommand(undefined);
                   setShowProposal(false);
                   void navigate({
                     to: "/resources/cables/imports",
-                    search: {
-                      theme,
-                      document: did,
-                      extraction: event.target.value,
-                    },
+                    search: { ...search, theme, document: did, extraction: next.id, proposal: "" },
                   });
                 }}
-              >
-                <option value="">尚无提取</option>
-                {sameSpecHistory?.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {formatDateTime(item.created)} ·{" "}
-                    {statusLabels[item.status]}
-                  </option>
-                ))}
-              </select>
-            </label>
+              />
+            )}
+            <Select
+              label="提取记录"
+              value={runId}
+              disabled={!!busy}
+              options={[
+                { value: "", label: "尚无提取", group: "记录状态" },
+                ...(sameSpecHistory || []).map((item) => ({
+                  value: item.id,
+                  label: `${formatDateTime(item.created)} · ${statusLabels[item.status]}`,
+                  group: "历史提取",
+                })),
+              ]}
+              onChange={(val) => {
+                setSelected("");
+                setShowProposal(false);
+                void navigate({
+                  to: "/resources/cables/imports",
+                  search: {
+                    theme,
+                    document: did,
+                    extraction: val,
+                  },
+                });
+              }}
+            />
             {run && (
-              <span className="muted">
+              <Badge variant="outline">
                 已核对 {reviewed.size}/{candidates.length}
-              </span>
+              </Badge>
             )}
             <Button
               size="compact"
@@ -755,7 +794,7 @@ function DocumentWorkspace({ did }: { did: string }) {
           <BatchProposals did={did} batchId={text(search.batch)} items={queued} onRemove={id=>setQueued(items=>items.filter(item=>item.extraction_id!==id))} onCreated={batch=>void navigate({to:'/resources/cables/imports',search:{...search,theme,document:did,batch}})}/>
           {isRunning(run) && (
             <div role="status" className="document-progress">
-              <progress aria-label="资料提取进度" />
+              <Progress aria-label="资料提取进度" />
               <span>
                 {source.data?.requires_ocr || method === "offline_ocr"
                   ? "正在识别并提取所选页面"
@@ -813,43 +852,47 @@ function DocumentWorkspace({ did }: { did: string }) {
                         : "等待人工批准"
                     }
                   />
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>参数</th>
-                        <th>原值</th>
-                        <th>提案值</th>
-                      </tr>
-                    </thead>
-                    <tbody>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>参数</TableHead>
+                        <TableHead>原值</TableHead>
+                        <TableHead>提案值</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
                       {proposal.data.changes.map((change, index) => {
                         const before = optionalRecord(change.before),
                           after = optionalRecord(change.after);
                         const from = engineeringQuantity(text(change.field), typeof before.value === 'number' ? before.value : null, text(before.unit));
                         const to = engineeringQuantity(text(change.field), typeof after.value === 'number' ? after.value : null, text(after.unit));
                         return (
-                          <tr key={index}>
-                            <td>{displayName(text(change.field))}</td>
-                            <td>
+                          <TableRow key={index}>
+                            <TableCell>{displayName(text(change.field))}</TableCell>
+                            <TableCell>
                               {before.value === undefined
                                 ? "未填写"
                                 : from.text + ' ' + from.unit}
-                            </td>
-                            <td>
+                            </TableCell>
+                            <TableCell>
                               <span title={to.complete}>{to.text} {to.unit}</span>
-                            </td>
-                          </tr>
+                            </TableCell>
+                          </TableRow>
                         );
                       })}
-                    </tbody>
-                  </table>
-                  <details>
-                    <summary>提案摘要与来源</summary>
-                    <p className="digest">{proposal.data.sha256}</p>
-                    <p>
-                      基准型号：{proposal.data.draft.name} ·{" "}
-                      {proposal.data.draft.version}
-                    </p>
+                    </TableBody>
+                  </Table>
+                  <TraceDisclosure
+                    title="提案摘要与来源"
+                    copyText={proposal.data.sha256}
+                    rows={[
+                      { label: "提案摘要", value: proposal.data.sha256, mono: true },
+                      {
+                        label: "基准型号",
+                        value: `${proposal.data.draft.name} · ${proposal.data.draft.version}`,
+                      },
+                    ]}
+                  >
                     <Button
                       onClick={() =>
                         downloadJson(proposal.data, "资料核对提案.json")
@@ -857,7 +900,7 @@ function DocumentWorkspace({ did }: { did: string }) {
                     >
                       下载完整提案
                     </Button>
-                  </details>
+                  </TraceDisclosure>
                   {proposal.data.status === "approved" && (
                     <div className="report-toolbar">
                       {/* 批准的资料提案直接建成型号设计（§4.2 第 3 个起点），来源固定为本提案与资料页码 */}
@@ -869,7 +912,7 @@ function DocumentWorkspace({ did }: { did: string }) {
                       </Button>
                     </div>
                   )}
-                  {createDesign.error && <p role="alert" className="field-error">{message(createDesign.error)}</p>}
+                  {createDesign.error && <FieldError role="alert">{message(createDesign.error)}</FieldError>}
                 </section>
               ) : showProposal && run ? (
                 models.isPending ? (
@@ -916,7 +959,7 @@ function DocumentWorkspace({ did }: { did: string }) {
                   {!!candidates.length && <div className="document-batch-controls">
                     <Button size="compact" disabled={!evidenceReady || readOnly || !!busy || !eligible.length} onClick={acceptEligible}>{evidence.some(item=>item.isPending) ? '正在核验跨页原文' : `确认本规格 ${eligible.length} 项（A）`}</Button>
                     {evidence.some(item=>item.isError) && <Button size="compact" onClick={()=>void Promise.all(evidence.filter(item=>item.isError).map(item=>item.refetch()))}>重试批量原文核验</Button>}
-                    <span className="muted" title="J、K 切换；Enter 接受；X 拒绝。逐项操作需填写核对人与理由。A 仅接受原件高亮文字一致、无歧义、尚未核对的项；OCR 与重复字段保留逐项核对。">J、K 切换 · Enter 确认 · X 拒绝</span>
+                    <FieldDescription title="J、K 切换；Enter 接受；X 拒绝。逐项操作需填写核对人与理由。A 仅接受原件高亮文字一致、无歧义、尚未核对的项；OCR 与重复字段保留逐项核对。">J、K 切换 · Enter 确认 · X 拒绝</FieldDescription>
                   </div>}
                   {run?.error && (
                     <ErrorState
@@ -965,8 +1008,7 @@ function DocumentWorkspace({ did }: { did: string }) {
                     />
                   )}
                   {!!run?.result?.issues.length && (
-                    <details>
-                      <summary>提取诊断 · {run.result.issues.length}</summary>
+                    <Disclosure title={`提取诊断 · ${run.result.issues.length}`}>
                       <ul>
                         {run.result.issues.map((issue, index) => (
                           <li key={index}>
@@ -976,13 +1018,12 @@ function DocumentWorkspace({ did }: { did: string }) {
                           </li>
                         ))}
                       </ul>
-                    </details>
+                    </Disclosure>
                   )}
                   {!!run?.result?.ocr_evidence?.length && (
-                    <details>
-                      <summary>
-                        识别证据 · {run.result.ocr_evidence.length} 页／片段
-                      </summary>
+                    <Disclosure
+                      title={`识别证据 · ${run.result.ocr_evidence.length} 页／片段`}
+                    >
                       <p>识别结果独立保存，原件文字层保持原样。</p>
                       <Button
                         onClick={() =>
@@ -994,7 +1035,7 @@ function DocumentWorkspace({ did }: { did: string }) {
                       >
                         下载识别证据
                       </Button>
-                    </details>
+                    </Disclosure>
                   )}
                 </>
               )}
@@ -1026,7 +1067,7 @@ function DocumentWorkspace({ did }: { did: string }) {
           </Button>
         }
       >
-        {!!error && <p className="field-error" role="alert">{message(error)}</p>}
+        {!!error && <FieldError role="alert">{message(error)}</FieldError>}
         {disclosure && (
           <>
             <dl className="document-evidence">
@@ -1063,19 +1104,21 @@ function DocumentWorkspace({ did }: { did: string }) {
               <dd className="digest">{disclosure.payload_sha256}</dd>
             </dl>
             {!disclosure.available && (
-              <p className="field-error">
+              <FieldError>
                 服务尚未配置，不能外发。可关闭后选择离线方式。
-              </p>
+              </FieldError>
             )}
-            <label className="document-checkbox">
-              <input
-                type="checkbox"
+            <Field orientation="horizontal" className="document-checkbox">
+              <Checkbox
+                id="document-outbound-confirmed"
                 checked={confirmed}
-                onChange={(event) => setConfirmed(event.target.checked)}
+                onCheckedChange={(checked) => setConfirmed(checked === true)}
                 disabled={!!busy}
               />
-              我已核对目的地址、模型与范围，同意外发所选内容
-            </label>
+              <FieldLabel htmlFor="document-outbound-confirmed">
+                我已核对目的地址、模型与范围，同意外发所选内容
+              </FieldLabel>
+            </Field>
           </>
         )}
       </Dialog>
@@ -1110,29 +1153,30 @@ function DocumentWorkspace({ did }: { did: string }) {
           </Button>
         }
       >
-        {!!error && <p className="field-error" role="alert">{message(error)}</p>}
+        {!!error && <FieldError role="alert">{message(error)}</FieldError>}
         <p>
           {proposal.data?.draft.name} · {proposal.data?.draft.version}
         </p>
         <p className="digest">{proposal.data?.sha256}</p>
-        <label>
-          批准人
-          <input
+        <Field>
+          <FieldLabel>批准人</FieldLabel>
+          <Input
             value={approver}
             data-request-path="/approver"
             onChange={(event) => setApprover(event.target.value)}
             maxLength={100}
           />
-        </label>
-        <label className="document-checkbox">
-          <input
-            type="checkbox"
+        </Field>
+        <Field orientation="horizontal" className="document-checkbox" data-request-path="/human_approved">
+          <Checkbox
+            id="document-approval-ack"
             checked={approvalAck}
-            data-request-path="/human_approved"
-            onChange={(event) => setApprovalAck(event.target.checked)}
+            onCheckedChange={(checked) => setApprovalAck(checked === true)}
           />
-          我已核对本提案的逐项变更，批准生成新版本草稿
-        </label>
+          <FieldLabel htmlFor="document-approval-ack">
+            我已核对本提案的逐项变更，批准生成新版本草稿
+          </FieldLabel>
+        </Field>
       </Dialog>
     </div>
   );

@@ -16,7 +16,10 @@ import { deferredView } from '@/components/deferred-view';
 const SeriesChart = deferredView(() => import('@/components/series-chart').then(m => ({ default: m.SeriesChart })));
 import { EmptyState, StaleBanner } from "@/components/states";
 import { StatusMark } from "@/components/status-mark";
+import { Icon } from "@/components/icon";
 import { Button } from "@/components/ui/button";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -252,7 +255,7 @@ export function ReproductionPage() {
               // 链接固定的是当前快照时，显示为“当前记录”
               value={snapshot && snapshot === text(history[0]?.id) ? "" : snapshot}
               onChange={changeSnapshot}
-              options={options}
+              options={options.map((item) => ({ ...item, group: item.value ? "历史快照" : "当前快照" }))}
             />
           </Toolbar>
           <QueryState
@@ -272,23 +275,28 @@ export function ReproductionPage() {
               <>
                 <p className="validation-purpose-note">验证目标包含公开算例、方法参考和解析基准。复现状态仅说明列明范围内的保存对拍，不代表未覆盖工况已验证。</p>
                 <Toolbar label="复现检索">
-                  <label className="search-field">
-                    检索
-                    <input
-                      value={filter}
-                      onChange={(event) => setFilter(event.target.value)}
-                      placeholder="目标、来源或编号"
-                    />
-                  </label>
+                  <Field className="search-field">
+                    <FieldLabel>检索</FieldLabel>
+                    <InputGroup>
+                      <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
+                      <InputGroupInput
+                        aria-label="检索"
+                        value={filter}
+                        onChange={(event) => setFilter(event.target.value)}
+                        placeholder="目标、来源或编号"
+                      />
+                    </InputGroup>
+                  </Field>
                   <Select
                     label="来源类型"
                     value={kind}
                     onChange={setKind}
                     options={[
-                      { value: "all", label: "全部" },
+                      { value: "all", label: "全部", group: "筛选范围" },
                       ...Object.entries(kinds).map(([value, label]) => ({
                         value,
                         label,
+                        group: "来源类型",
                       })),
                     ]}
                   />
@@ -297,10 +305,11 @@ export function ReproductionPage() {
                     value={status}
                     onChange={setStatus}
                     options={[
-                      { value: "all", label: "全部" },
+                      { value: "all", label: "全部", group: "筛选范围" },
                       ...Object.entries(VALIDATION_STATES).map(([value, label]) => ({
                         value,
                         label,
+                        group: "覆盖状态",
                       })),
                     ]}
                   />
@@ -467,7 +476,7 @@ export function ReproductionPage() {
                               : groups.keys().next().value
                           }
                           onChange={setMetric}
-                          options={[...groups.keys()].map((value) => ({ value, label: groupNames.get(value) || value }))}
+                          options={[...groups.keys()].map((value) => ({ value, label: groupNames.get(value) || value, group: "比较物理量" }))}
                         />
                         {activeTab === "overlay" ? (
                           <ComparisonDots
@@ -526,7 +535,7 @@ export function ReproductionPage() {
                                 )
                           }
                         />}
-                        {activeTab === "convergence" && <p className="muted">{text(detail.data?.mesh_note)}</p>}
+                        {activeTab === "convergence" && <FieldDescription>{text(detail.data?.mesh_note)}</FieldDescription>}
                       </>
                     ) : (
                       <EmptyState
@@ -543,9 +552,9 @@ export function ReproductionPage() {
                       <section className="input-section">
                         <h2>原始文献与定位</h2>
                         <p>{text(detail.data?.citation)}</p>
-                        <p className="muted">
+                        <FieldDescription>
                           {text(detail.data?.reference_location)}
-                        </p>
+                        </FieldDescription>
                         {text(detail.data?.url) && (
                           <a
                             className="object-link"

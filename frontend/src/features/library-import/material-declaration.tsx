@@ -1,5 +1,7 @@
 import { useId, useRef, useState } from 'react';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
@@ -64,26 +66,26 @@ export function MaterialDeclarations({ value, onChange }: { value: Properties; o
   }
   return <section className="library-import-stack" aria-label="明示材料物性">
     <h2>明示材料物性</h2>
-    <p className="muted">仅填写本次明确采用的值、SI 单位、完整出处与适用条件。参考值与厂家实测分开，缺项保留为空；同一用途不得重复声明同一物性。</p>
-    <p className="library-import-source">保存为参考、未人工审核，使用明示材料物性映射 1.0.0。共有材料按实际用途分开；与已有构造值不同的声明会拒绝，需按新物性重新构造。</p>
-    {!rows.length && <p role="status">尚未声明材料物性；不会自动填入参考值。</p>}
+    <FieldDescription>仅填写本次明确采用的值、SI 单位、完整出处与适用条件。参考值与厂家实测分开，缺项保留为空；同一用途不得重复声明同一物性。</FieldDescription>
+    <Alert className="library-import-source">保存为参考、未人工审核，使用明示材料物性映射 1.0.0。共有材料按实际用途分开；与已有构造值不同的声明会拒绝，需按新物性重新构造。</Alert>
+    {!rows.length && <Alert role="status">尚未声明材料物性；不会自动填入参考值。</Alert>}
     {rows.map((row, index) => {
       const problem = issue(row);
       const validity = problem || (!row.saved ? '请先保存此项声明，或删除此项后再预览。' : '');
       return <section key={row.id} className="library-import-stack" aria-label={`材料物性第 ${index + 1} 项`}>
         <h3>材料物性第 {index + 1} 项</h3>
         <div className="library-import-fields library-import-fields-pair">
-          <Select label={`第 ${index + 1} 项材料用途`} value={row.role} options={[{ value: '', label: '选择实际材料用途' }, ...ROLES.map(([key, label]) => ({ value: key, label }))]} onChange={role => edit(row.id, { role })} />
-          <Select label={`第 ${index + 1} 项材料物性`} value={row.property} options={[{ value: '', label: '选择材料物性' }, ...PROPERTIES.map(([key, label]) => ({ value: key, label }))]} onChange={property => edit(row.id, { property, unit: PROPERTIES.find(([key]) => key === property)?.[2] ?? '' })} />
-          <label className="text-field">物性数值<Input ref={node => {
+          <Select label={`第 ${index + 1} 项材料用途`} value={row.role} options={[{ value: '', label: '选择实际材料用途', group: '默认' }, ...ROLES.map(([key, label]) => ({ value: key, label, group: '材料用途' }))]} onChange={role => edit(row.id, { role })} />
+          <Select label={`第 ${index + 1} 项材料物性`} value={row.property} options={[{ value: '', label: '选择材料物性', group: '默认' }, ...PROPERTIES.map(([key, label]) => ({ value: key, label, group: '物理属性' }))]} onChange={property => edit(row.id, { property, unit: PROPERTIES.find(([key]) => key === property)?.[2] ?? '' })} />
+          <Field><FieldLabel>物性数值</FieldLabel><Input ref={node => {
             if (node) { inputs.current.set(row.id, node); node.setCustomValidity(validity); }
             else inputs.current.delete(row.id);
-          }} aria-label="物性数值" type="number" step="any" required placeholder="未提供" value={row.number} onChange={event => edit(row.id, { number: event.target.value })} /></label>
-          <label className="text-field">物性单位<Input aria-label="物性单位" required value={row.unit} onChange={event => edit(row.id, { unit: event.target.value })} /></label>
+          }} aria-label="物性数值" type="number" step="any" required placeholder="未提供" value={row.number} onChange={event => edit(row.id, { number: event.target.value })} /></Field>
+          <Field><FieldLabel>物性单位</FieldLabel><Input aria-label="物性单位" required value={row.unit} onChange={event => edit(row.id, { unit: event.target.value })} /></Field>
         </div>
-        <label className="text-field">物性出处与适用条件<Textarea aria-label="物性出处与适用条件" required maxLength={2000} rows={4} placeholder="原件名称、表页/记录、原件摘要、方法版本、适用材料与条件；文献参考须明确注明，不能作为厂家实测。" value={row.reference} onChange={event => edit(row.id, { reference: event.target.value })} /></label>
-        {problem && <p className="field-error" role="alert">{problem}</p>}
-        <p role="status">{row.saved ? '已保存到本次系列声明 · 参考，未人工审核。' : '编辑尚未保存；请先保存此项，未保存的编辑不能用于预览。'}</p>
+        <Field><FieldLabel>物性出处与适用条件</FieldLabel><Textarea aria-label="物性出处与适用条件" required maxLength={2000} rows={4} placeholder="原件名称、表页/记录、原件摘要、方法版本、适用材料与条件；文献参考须明确注明，不能作为厂家实测。" value={row.reference} onChange={event => edit(row.id, { reference: event.target.value })} /></Field>
+        {problem && <FieldError>{problem}</FieldError>}
+        <Alert role="status">{row.saved ? '已保存到本次系列声明 · 参考，未人工审核。' : '编辑尚未保存；请先保存此项，未保存的编辑不能用于预览。'}</Alert>
         <div className="library-import-actions"><Button type="button" disabled={row.saved || !!problem} onClick={() => save(row)}>保存此项声明</Button><Button type="button" onClick={() => remove(row)}>删除此项声明</Button></div>
       </section>;
     })}

@@ -4,8 +4,12 @@ import { ApiError, message } from '@/api/client';
 import { indexObjects } from '@/api/object-index';
 import { DataTable } from '@/components/data-table';
 import { ErrorState, LoadingState } from '@/components/states';
+import { TraceDisclosure } from '@/components/trace-disclosure';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Disclosure } from '@/components/ui/disclosure';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
@@ -19,9 +23,9 @@ export function ResourceExchange() {
   const [operation, setOperation] = useState('export');
   return <section className="library-import-stack" aria-label="材料环境与工程交换">
     <div className="library-import-fields library-import-fields-pair"><Select label="交换操作" value={operation} onChange={setOperation}
-      options={[{ value: 'export', label: '导出本机数据' }, { value: 'import', label: '导入交换文件' }]} /></div>
+      options={[{ value: 'export', label: '导出本机数据', group: '交换操作' }, { value: 'import', label: '导入交换文件', group: '交换操作' }]} /></div>
     <p>资料完整保留数值、原始来源和固定查询回执。工程搬运已保存输入，在目标机器建立独立副本。</p>
-    <p className="muted">新资料须在本机重新核对、发布；导入不采用参数。工程固定的发布证明仅作为外部来源，不继承本机运行或审批。完整运行、审核、原始文件和交付历史请使用整库备份恢复。</p>
+    <FieldDescription>新资料须在本机重新核对、发布；导入不采用参数。工程固定的发布证明仅作为外部来源，不继承本机运行或审批。完整运行、审核、原始文件和交付历史请使用整库备份恢复。</FieldDescription>
     {operation === 'export' ? <ResourceExport /> : <ResourceImport />}
   </section>;
 }
@@ -69,10 +73,10 @@ function ResourceExport() {
     <h2>选择要带走的资料与工程</h2>
     <div className="library-import-fields library-import-fields-pair">
       <Select label="导出内容类别" value={kind} disabled={busy} onChange={value => { setKind(value); setOffset(0); setFilter(''); }}
-        options={[{ value: 'material', label: '材料资料' }, { value: 'installation', label: '敷设与环境' }, { value: 'project', label: '工程输入' }]} />
-      <label className="text-field">按名称查找交换内容<Input aria-label="按名称查找交换内容" disabled={busy} value={filter} onChange={event => { setFilter(event.target.value); setOffset(0); }} /></label>
+        options={[{ value: 'material', label: '材料资料', group: '导出类别' }, { value: 'installation', label: '敷设与环境', group: '导出类别' }, { value: 'project', label: '工程输入', group: '导出类别' }]} />
+      <Field><FieldLabel>按名称查找交换内容</FieldLabel><Input aria-label="按名称查找交换内容" disabled={busy} value={filter} onChange={event => { setFilter(event.target.value); setOffset(0); }} /></Field>
     </div>
-    {kind === 'project' && <p className="muted">按现有工程索引选择已保存输入。固定已发布型号的工程会携带该版本的完整发布证明及准确依赖；目标工程绑定独立草稿，不关联目标库同名型号。独立型号请使用型号系列交换。</p>}
+    {kind === 'project' && <FieldDescription>按现有工程索引选择已保存输入。固定已发布型号的工程会携带该版本的完整发布证明及准确依赖；目标工程绑定独立草稿，不关联目标库同名型号。独立型号请使用型号系列交换。</FieldDescription>}
     {kind === 'project' ? projects.isPending ? <LoadingState title="正在读取已保存工程" /> : projects.error ? <ErrorState description={message(projects.error)} action={<Button onClick={() => void projects.refetch()}>重新读取工程</Button>} /> : <DataTable label="可导出的工程输入" showGroups={false}
       groups={[{ id: 'projects', label: '工程输入', rows: projects.data?.items ?? [] }]} rowLabel={row => row.name} columns={[
         { id: 'select', label: '选择', render: row => <Checkbox aria-label={`选择工程 ${row.name}`} checked={!!selectedProjects[row.id]} disabled={busy || (!selectedProjects[row.id] && projectCount >= 20)} onCheckedChange={value => chooseProject(row, value === true)} /> },
@@ -88,7 +92,7 @@ function ResourceExport() {
         { id: 'status', label: '本机状态', wrap: true, render: row => assetStatusNames[row.status] ?? '状态未识别' },
         { id: 'source', label: '来源', render: row => <Button size="compact" disabled={busy} onClick={() => setInspecting(row.id)}>核对资料来源</Button> },
       ]} />}
-    <div className="library-import-series-heading"><span className="muted">共 {total} 项 · 已选择 {assetCount} 个资料版本、{projectCount} 个工程</span><div className="library-import-series-actions">
+    <div className="library-import-series-heading"><FieldDescription>共 {total} 项 · 已选择 {assetCount} 个资料版本、{projectCount} 个工程</FieldDescription><div className="library-import-series-actions">
       <Button disabled={busy || !offset} onClick={() => setOffset(Math.max(0, offset - 20))}>上一页</Button>
       <Button disabled={busy || offset + 20 >= total} onClick={() => setOffset(offset + 20)}>下一页</Button>
     </div></div>
@@ -99,13 +103,21 @@ function ResourceExport() {
       { id: 'remove', label: '移出本次范围', render: row => <Button size="compact" disabled={busy} aria-label={`移出交换范围 ${row.name}`} onClick={() => row.project ? chooseProject(selectedProjects[row.id], false) : chooseAsset(selectedAssets[row.id], false)}>移出</Button> },
     ]} />}
     {!!selected.length && <div><Button disabled={busy} onClick={() => { setSelectedAssets({}); setSelectedProjects({}); setDownloaded(null); }}>清空本次选择</Button></div>}
-    <p className="muted">单次最多 100 个资料版本及 20 个工程，完整依赖计入资料数量。每个工程的普通输入限 1 MiB、4096 条锁定记录；经完整校验的固定发布证明单独限 8 MiB，完整交换包和文件仍各限 8 MiB。超限时拒绝整包，不删减来源或锁；单工程超限请使用整库备份，多个对象合计超限可减少本次选择。</p>
+    <FieldDescription>单次最多 100 个资料版本及 20 个工程，完整依赖计入资料数量。每个工程的普通输入限 1 MiB、4096 条锁定记录；经完整校验的固定发布证明单独限 8 MiB，完整交换包和文件仍各限 8 MiB。超限时拒绝整包，不删减来源或锁；单工程超限请使用整库备份，多个对象合计超限可减少本次选择。</FieldDescription>
     <div className="library-import-fields library-import-fields-pair"><Select label="交换文件格式" value={format} disabled={busy} onChange={value => { setFormat(value as ExchangeFormat); setDownloaded(null); }}
-      options={[{ value: 'xlsx', label: 'Excel 交换文件' }, { value: 'json', label: 'JSON 交换文件' }]} /></div>
+      options={[{ value: 'xlsx', label: 'Excel 交换文件', group: '文件格式' }, { value: 'json', label: 'JSON 交换文件', group: '文件格式' }]} /></div>
     <div><Button variant="primary" loading={busy} disabled={!selected.length} onClick={() => void download()}>导出已选资料与工程</Button></div>
-    {error && <p role="alert" className="field-error">{error}</p>}
-    {downloaded && <div className="library-import-stack"><p role="status">已下载 {downloaded.filename}。请在目标机器的数据交换页上传并核对。</p>
-      <details className="library-import-details"><summary>本次下载完整性</summary><p className="library-import-digest">文件 SHA-256：{downloaded.file_sha256 ?? '服务器未返回'}</p><p className="library-import-digest">内容 SHA-256：{downloaded.bundle_sha256 ?? '服务器未返回'}</p></details>
+    {error && <FieldError>{error}</FieldError>}
+    {downloaded && <div className="library-import-stack"><Alert role="status">已下载 {downloaded.filename}。请在目标机器的数据交换页上传并核对。</Alert>
+      <TraceDisclosure
+        className="library-import-details"
+        title="本次下载完整性"
+        copyText={downloaded.file_sha256 ?? undefined}
+        rows={[
+          { label: '文件 SHA-256', value: downloaded.file_sha256 ?? '服务器未返回', mono: true },
+          { label: '内容 SHA-256', value: downloaded.bundle_sha256 ?? '服务器未返回', mono: true },
+        ]}
+      />
     </div>}
     {inspecting && <ExchangeAssetDetail id={inspecting} onClose={() => setInspecting('')} />}
   </div>;
@@ -159,12 +171,12 @@ function ResourceImport() {
     <div><Button variant={preview ? 'secondary' : 'primary'} disabled={!!busy} onClick={() => picker.current?.click()}>选择资料与工程交换文件</Button></div>
     <Input ref={picker} type="file" hidden tabIndex={-1} aria-label="资料与工程交换文件" accept=".json,.xlsx" disabled={!!busy} onChange={event => { const next = event.target.files?.[0]; event.target.value = ''; if (next) void upload(next); }} />
     {file && <p className="library-import-file">{file.name}</p>}
-    {busy && <p role="status">{busy}…</p>}
-    {error && <p role="alert" className="field-error">{error}</p>}
+    {busy && <Alert role="status">{busy}…</Alert>}
+    {error && <FieldError>{error}</FieldError>}
     {receipt && preview ? <div className="library-import-stack">
       <h2>资料与工程已导入</h2>
       <p>新建 {receipt.assets.filter(item => item.action === 'create_draft').length} 个资料草稿，复用 {receipt.assets.filter(item => item.action === 'reuse').length} 个本机资料版本，建立 {receipt.projects.length} 个独立工程输入副本。</p>
-      <p className="muted">未继承来源方审批。复用资料保持本机已有状态；新增草稿的来源分档保持原样，使用前仍须核对适用条件。</p>
+      <FieldDescription>未继承来源方审批。复用资料保持本机已有状态；新增草稿的来源分档保持原样，使用前仍须核对适用条件。</FieldDescription>
       {!!receipt.assets.length && <DataTable label="资料交换结果" showGroups={false} groups={[{ id: 'assets', label: '资料', rows: receipt.assets.map(item => ({ ...item, name: preview.assets.find(source => source.origin_id === item.origin_id)?.name ?? '资料' })) }]} rowLabel={row => row.name} columns={[
         { id: 'name', label: '资料名称', wrap: true, render: row => row.name },
         { id: 'result', label: '本机处理', wrap: true, render: row => row.action === 'create_draft' ? '新建草稿，须本机核对' : '复用相同内容，保持本机状态' },
@@ -200,13 +212,15 @@ function PublishedProjectEvidence({ name, value }: { name: string; value: Publis
     <p>完整证明 {value.proof_bytes.toLocaleString('zh-CN')} 字节；准确依赖 {value.dependency_count} 个；来源运行记录 {value.source_run_count} 条。</p>
     <p>本次交换不创建本机运行记录；来源运行仅按外部声明保存。原批准回执作为来源保存，目标型号绑定为草稿，不构成本机批准。</p>
     <p>来源记录的核对人：{value.source_approval.reviewer}；原确认时间：{formatDateTime(value.source_approval.approved_at)}。导入不会提升来源可信分档。</p>
-    <details className="library-import-details">
-      <summary>固定发布来源完整性</summary>
-      <div className="library-import-issues">
-        <span className="library-import-digest">发行内容 SHA-256：{value.asset_sha256}</span>
-        <span className="library-import-digest">冻结规格书 SHA-256：{value.specification_sha256}</span>
-      </div>
-    </details>
+    <TraceDisclosure
+      className="library-import-details"
+      title="固定发布来源完整性"
+      copyText={value.asset_sha256}
+      rows={[
+        { label: '发行内容 SHA-256', value: value.asset_sha256, mono: true },
+        { label: '冻结规格书 SHA-256', value: value.specification_sha256, mono: true },
+      ]}
+    />
   </section>;
 }
 
@@ -220,16 +234,16 @@ function ExchangeAssetDetail({ id, onClose }: { id: string; onClose: () => void 
       {evidence ? <><div><Button onClick={() => setEvidence(null)}>返回资料参数</Button></div><ReferenceSource record={evidence.receipt.record} method={evidence.receipt.method} quantity={evidence.quantity}
         actualConditions={evidence.selection.conditions} receipt={evidence.receipt} selection={evidence.selection} /></> : (asset.data.release.reference_evidence ?? []).length ? <>
         <EvidenceTable evidence={asset.data.release.reference_evidence ?? []} onInspect={setEvidence} />
-        <p className="muted">选择一项查看原文条件、页码、方法版本和完整来源。来源可信分档不会因交换而提升。</p>
+        <FieldDescription>选择一项查看原文条件、页码、方法版本和完整来源。来源可信分档不会因交换而提升。</FieldDescription>
       </> : <>
-        <p className="muted">此资料沿用原有参数和出处，没有逐项资料查询回执；交换不会补造回执。</p>
+        <FieldDescription>此资料沿用原有参数和出处，没有逐项资料查询回执；交换不会补造回执。</FieldDescription>
         <DataTable label="交换资料原有参数" showGroups={false} groups={[{ id: 'parameters', label: '参数', rows: asset.data.release.parameters.map(item => ({ ...item, id: item.name })) }]} rowLabel={row => parameterNames[row.name] ?? row.name}
           columns={[{ id: 'name', label: '参数', wrap: true, render: row => parameterNames[row.name] ?? row.name }, { id: 'value', label: '保存值与单位', wrap: true, render: row => quantityText(row.quantity) }]} />
         <ul>{asset.data.release.sources.map((item, index) => <li key={index}>{/^[\s]*[\[{]/.test(item.reference)
-          ? <details><summary>查看此条原始出处（只读）</summary><Textarea aria-label={`交换资料原有出处 ${index + 1}`} readOnly value={item.reference} /></details>
+          ? <Disclosure title="查看此条原始出处（只读）"><Textarea aria-label={`交换资料原有出处 ${index + 1}`} readOnly value={item.reference} /></Disclosure>
           : item.reference}</li>)}</ul>
       </>}
-      <details className="library-import-details"><summary>固定资料内容完整性</summary><p className="library-import-digest">{asset.data.content_sha256}</p></details>
+      <TraceDisclosure className="library-import-details" title="固定资料内容完整性" copyText={asset.data.content_sha256} rows={[{ label: 'SHA-256', value: asset.data.content_sha256, mono: true }]} />
     </div>}
   </LibraryDialog>;
 }

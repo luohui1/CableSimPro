@@ -1,4 +1,7 @@
 import { DataTable } from '@/components/data-table';
+import { TraceDisclosure } from '@/components/trace-disclosure';
+import { Alert } from '@/components/ui/alert';
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
@@ -100,12 +103,12 @@ export function ConditionFields({ schema, values, onChange, label, disabled = fa
     {Object.entries(schema).map(([key, expected]) => {
       const field = fieldKind(expected), name = fieldNames[key] ?? conditionName(key), title = `${label} · ${name}`;
       return <div key={key} className="reference-condition">
-        {field.kind === 'number' ? <label className="text-field">{name}<Input aria-label={title} type="number" step="any" value={values[key] ?? ''} disabled={disabled} onChange={event => onChange({ ...values, [key]: event.target.value })} /></label>
+        {field.kind === 'number' ? <Field><FieldLabel>{name}</FieldLabel><Input aria-label={title} type="number" step="any" value={values[key] ?? ''} disabled={disabled} onChange={event => onChange({ ...values, [key]: event.target.value })} /></Field>
           : field.kind === 'choice' ? <Select label={title} value={values[key] ?? ''} disabled={disabled}
-            options={[{ value: '', label: '请按实际条件选择' }, ...field.options.map(item => ({ value: String(item), label: referenceValue(item) }))]}
+            options={[{ value: '', label: '请按实际条件选择', group: '默认' }, ...field.options.map(item => ({ value: String(item), label: referenceValue(item), group: '可选条件' }))]}
             onChange={value => onChange({ ...values, [key]: value })} />
-            : <p role="status">{conditionName(key)}：尚无可用的逐字段输入方式，不能采用。</p>}
-        <p className="muted">原文条件：{referenceValue(expected)}{field.kind === 'number' && typeof expected === 'object' ? '；请填写实际数值' : ''}</p>
+            : <Alert role="status">{conditionName(key)}：尚无可用的逐字段输入方式，不能采用。</Alert>}
+        <FieldDescription>原文条件：{referenceValue(expected)}{field.kind === 'number' && typeof expected === 'object' ? '；请填写实际数值' : ''}</FieldDescription>
       </div>;
     })}
   </div>;
@@ -132,25 +135,34 @@ export function ReferenceSource({ record, method, quantity, actualConditions, re
       <div><dt>可信分档</dt><dd>{record.trust?.label ?? '参考'} · 仅用于明确条件下的参考，不代表工程批准</dd></div>
     </dl>
     <div><h3>原文限制</h3>{record.limitations.length ? <ul className="reference-limitations">{record.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul> : <p>本记录未另列限制；仍需核对来源适用范围。</p>}</div>
-    <details className="library-import-details"><summary>来源完整性与技术核对</summary><dl className="reference-facts">
-      <div><dt>原文文件</dt><dd>{record.source_file}</dd></div>
-      <div><dt>原文字节 SHA-256</dt><dd className="library-import-digest">{record.source_sha256}</dd></div>
-      <div><dt>摘录记录 SHA-256</dt><dd className="library-import-digest">{record.record_sha256}</dd></div>
-      {receipt && <>
-        <div><dt>资料发行摘要</dt><dd className="library-import-digest">{receipt.release_digest}</dd></div>
-        <div><dt>数据集 SHA-256</dt><dd className="library-import-digest">{receipt.data_sha256}</dd></div>
-        <div><dt>查询请求 SHA-256</dt><dd className="library-import-digest">{receipt.request_sha256}</dd></div>
-        <div><dt>方法工件 SHA-256</dt><dd className="library-import-digest">{receipt.artifact_sha256}</dd></div>
-      </>}
-      {selection && <>
-        <div><dt>查询定位</dt><dd>{selection.standard}—{selection.edition} · {selection.locator}</dd></div>
-        <div><dt>原表项目</dt><dd>{recordTitle(record)}</dd></div>
-        <div><dt>原文物理量</dt><dd>{record.quantity.name} / {referenceUnit(record.quantity.unit)}</dd></div>
-      </>}
-    </dl>
+    <TraceDisclosure
+      className="library-import-details"
+      title="来源完整性与技术核对"
+      copyText={record.record_sha256}
+      rows={[
+        { label: '原文文件', value: record.source_file },
+        { label: '原文字节 SHA-256', value: record.source_sha256, mono: true },
+        { label: '摘录记录 SHA-256', value: record.record_sha256, mono: true },
+        ...(receipt
+          ? [
+              { label: '资料发行摘要', value: receipt.release_digest, mono: true },
+              { label: '数据集 SHA-256', value: receipt.data_sha256, mono: true },
+              { label: '查询请求 SHA-256', value: receipt.request_sha256, mono: true },
+              { label: '方法工件 SHA-256', value: receipt.artifact_sha256, mono: true },
+            ]
+          : []),
+        ...(selection
+          ? [
+              { label: '查询定位', value: `${selection.standard}—${selection.edition} · ${selection.locator}` },
+              { label: '原表项目', value: recordTitle(record) },
+              { label: '原文物理量', value: `${record.quantity.name} / ${referenceUnit(record.quantity.unit)}` },
+            ]
+          : []),
+      ]}
+    >
       {record.verification?.methods?.map((item, index) => <p key={index}>{item.description || item.id}{item.independent === true ? ' · 独立核验' : ''}</p>)}
-      {receipt && selection && <><p className="muted">完整记录身份、查询条件和原始回执一同保存在下载文件中。</p><Button onClick={download}>下载该条固定回执</Button></>}
-    </details>
+      {receipt && selection && <><FieldDescription>完整记录身份、查询条件和原始回执一同保存在下载文件中。</FieldDescription><Button onClick={download}>下载该条固定回执</Button></>}
+    </TraceDisclosure>
   </div>;
 }
 

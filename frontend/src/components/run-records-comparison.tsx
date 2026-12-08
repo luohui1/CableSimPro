@@ -4,6 +4,7 @@ import { message, optionalRecord, text } from '@/api/client';
 import { displayName, displayNames } from '@/lib/display-names';
 import { entityLabel } from '@/lib/domain-fields';
 import { DataTable, type Column } from './data-table';
+import { Alert } from './ui/alert';
 import { Button } from './ui/button';
 import { EmptyState, ErrorState, LoadingState } from './states';
 import { domainFieldUnits, snapshotFieldLabels } from './study-workbench-config';
@@ -132,6 +133,6 @@ export function RunRecordsComparison({ workspace, ids, ordinals }: { workspace: 
       { id: 'results', label: '结果差异', rows: headlines },
       { id: 'limits', label: '限制对象', rows: limiting },
     ]} rowLabel={row => row.name} />
-    {!inputs.length && <p role="status">输入相同</p>}
+    {!inputs.length && <Alert role="status">输入相同</Alert>}
   </section>;
 }

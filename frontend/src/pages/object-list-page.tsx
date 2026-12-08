@@ -11,8 +11,11 @@ import { message, optionalRecord, text } from "@/api/client";
 import { AppShell } from "@/components/app-shell";
 import { LazyCreateStudyDialog as CreateStudyDialog } from "@/components/lazy-create-study-dialog";
 import { DataTable, type Column } from "@/components/data-table";
+import { Icon } from "@/components/icon";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { StatusMark } from "@/components/status-mark";
 import {
   EmptyState,
@@ -189,15 +192,19 @@ export function ObjectListPage() {
         <section className="object-section">
           {(
             <Toolbar label="研究检索">
-              <label className="search-field">
-                检索
-                <input
-                  value={filter}
-                  onChange={(event) => setFilter(event.target.value)}
-                  placeholder="名称、任务或型号"
-                />
-              </label>
-              <span className="muted">{tableGroups.length} 个工程 · {rows.length} 项研究</span>
+              <Field className="search-field">
+                <FieldLabel>检索</FieldLabel>
+                <InputGroup>
+                  <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
+                  <InputGroupInput
+                    aria-label="检索"
+                    value={filter}
+                    onChange={(event) => setFilter(event.target.value)}
+                    placeholder="名称、任务或型号"
+                  />
+                </InputGroup>
+              </Field>
+              <FieldDescription>{tableGroups.length} 个工程 · {rows.length} 项研究</FieldDescription>
             </Toolbar>
           )}
           {studies.isPending ? (

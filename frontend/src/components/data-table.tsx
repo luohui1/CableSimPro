@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from './ui/table';
+import { Button } from './ui/button';
 import { Icon } from "./icon";
 import { cn } from "@/lib/cn";
 import { displayText, displayUnit } from "@/lib/display-names";
@@ -120,8 +121,10 @@ export function DataTable<T extends { id: string }>({
                 {showGroups && (
                   <TableRow className="group-row">
                     <TableHead colSpan={columns.length} scope="rowgroup">
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="compact"
                         aria-label={`${collapsed.has(group.id) ? "展开" : "收起"}${group.label}`}
                         aria-expanded={!collapsed.has(group.id)}
                         onClick={() =>
@@ -142,7 +145,7 @@ export function DataTable<T extends { id: string }>({
                         />
                         <strong>{displayText(group.label)}</strong>
                         <span className="muted">{group.rows.length} 项</span>
-                      </button>
+                      </Button>
                     </TableHead>
                   </TableRow>
                 )}

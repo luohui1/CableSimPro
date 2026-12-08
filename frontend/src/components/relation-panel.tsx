@@ -6,8 +6,8 @@ import { KIND_LABELS, ObjectChip } from "./object-link";
 import { StatusMark } from "./status-mark";
 import { ErrorState, InlineEmpty, LoadingState } from "./states";
 import { useInView } from "@/lib/use-deferred-start";
-import { Icon } from './icon';
 import { Button } from './ui/button';
+import { Disclosure } from './ui/disclosure';
 
 const ROLES: Record<string, string> = {
   workspace: "所属工程", method: "方法", cable_version: "型号版本", study: "研究", input_snapshot: "输入快照", delivery: "交付",
@@ -39,9 +39,9 @@ function Uses({ rows }: { rows: Relation[] }) {
     return <li key={role} className="relation-group">
       <span className="relation-role">{ROLES[role] || role} {group.length}{changed ? ` · ${changed} 个需注意` : ""}</span>
       <ul className="relation-list">{(all ? group : group.slice(0, SHOWN)).map((row, index) => <Row key={row.target.id + index} row={row} />)}</ul>
-      {group.length > SHOWN && <button type="button" className="relation-more" aria-expanded={all}
+      {group.length > SHOWN && <Button type="button" variant="link" size="compact" className="relation-more" aria-expanded={all}
         onClick={() => setOpen((current) => { const next = new Set(current); if (all) next.delete(role); else next.add(role); return next; })}>
-        {all ? "收起" : `另有 ${group.length - SHOWN} 个，展开`}</button>}
+        {all ? "收起" : `另有 ${group.length - SHOWN} 个，展开`}</Button>}
     </li>;
   })}</ul>;
 }
@@ -57,9 +57,9 @@ function UsedBy({ rows }: { rows: Relation[] }) {
     return <li key={kind} className="relation-group">
       <span className="relation-role">{KIND_LABELS[kind] || kind} {group.length}{changed ? ` · ${changed} 个已变化` : ""}</span>
       <ul className="relation-list">{(all ? group : group.slice(0, SHOWN)).map((row, index) => <li key={row.target.id + index} className="relation-row is-plain"><span className="relation-target"><ObjectChip card={row.target} status={false} /></span></li>)}</ul>
-      {group.length > SHOWN && <button type="button" className="relation-more" aria-expanded={all}
+      {group.length > SHOWN && <Button type="button" variant="link" size="compact" className="relation-more" aria-expanded={all}
         onClick={() => setOpen((current) => { const next = new Set(current); if (all) next.delete(kind); else next.add(kind); return next; })}>
-        {all ? "收起" : `另有 ${group.length - SHOWN} 个，展开`}</button>}
+        {all ? "收起" : `另有 ${group.length - SHOWN} 个，展开`}</Button>}
     </li>;
   })}</ul>;
 }
@@ -78,12 +78,11 @@ export function RelationPanel({ kind, id, hideRoles = [] }: { kind: ObjectKind; 
   const uses = relations.data.uses.filter((row) => !hideRoles.includes(row.role));
   const unresolved = relations.data.unresolved.filter((row) => !hideRoles.includes(row.role));
   const usedBy = relations.data.used_by;
-  return <details key={`${kind}:${id}`} className="relation-panel">
-    <summary className="relation-summary">用到了 {uses.length} · 被用于 {usedBy.length}{unresolved.length ? ` · 未建立 ${unresolved.length}` : ''}<Icon name="action/chevron-down" /></summary>
+  return <Disclosure key={`${kind}:${id}`} className="relation-panel" title={`用到了 ${uses.length} · 被用于 ${usedBy.length}${unresolved.length ? ` · 未建立 ${unresolved.length}` : ''}`}>
     <div className="relation-body">
     <section aria-label="用到了"><h3>用到了</h3>{uses.length ? <Uses rows={uses} /> : <InlineEmpty title="没有引用其他对象" />}</section>
     <section aria-label="被用于"><h3>被用于</h3>{usedBy.length ? <UsedBy rows={usedBy} /> : <InlineEmpty title="还没有被引用" />}</section>
     {!!unresolved.length && <section aria-label="未建立的关联"><h3>未建立</h3><ul className="relation-list">{unresolved.map((row, index) => <li key={row.role + index} className="relation-row"><span className="relation-role">{ROLES[row.role] || row.role}</span><small className="relation-note">{row.reason}</small></li>)}</ul></section>}
     </div>
-  </details>;
+  </Disclosure>;
 }

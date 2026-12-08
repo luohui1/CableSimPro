@@ -8,7 +8,9 @@ import type { components } from "@/api/generated/schema";
 import { useStudy } from "./study-provider";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Tooltip } from "./ui/tooltip";
+import { Alert, AlertDescription } from "./ui/alert";
 import { Button } from "./ui/button";
+import { FieldDescription } from "./ui/field";
 import { LoadingState, EmptyState, StaleBanner } from '@/components/states';
 import { StudyErrorState as ErrorState } from '@/components/study-error-state';
 import { SourceBadge } from "./source-badge";
@@ -130,8 +132,8 @@ export function StudyMethodForm({
     if (historical) return <EmptyState title="该保存运行未配置此模块" description="历史运行保持只读；返回当前研究可建立新配置。" />;
     if (methods.error || contracts.error) return <ErrorState title="方法清单读取失败" description={message(methods.error || contracts.error)} />;
     return <div className="parameter-form"><p>此模块尚未配置方法。建立配置并填写必填项后保存研究。</p>
-      {chosen ? <><Select label="模块方法" value={chosen.value} options={choices} disabled={context.saving} onChange={setInitialMethod} />
-      <p className="muted">参数默认值来自当前方法版本；没有默认值的必填项需工程师填写。</p>
+      {chosen ? <><Select label="模块方法" value={chosen.value} options={choices.map(item => ({ ...item, group: '适用计算方法' }))} disabled={context.saving} onChange={setInitialMethod} />
+      <FieldDescription>参数默认值来自当前方法版本；没有默认值的必填项需工程师填写。</FieldDescription>
       <Button disabled={context.saving} onClick={()=>{
         const schema=exactContract(contracts.data!,chosen.method).parameter_schema;
         const parameters=Object.fromEntries(Object.entries(optionalRecord(expand(schema,schema).properties)).flatMap(([key,raw])=>{
@@ -252,7 +254,7 @@ export function StudyMethodForm({
           {Array.isArray(optionalRecord(root).required) && (optionalRecord(root).required as string[]).map(key=>{
             const field=expand(optionalRecord(optionalRecord(root).properties)[key],root);
             return field.type==='object' && !Object.keys(optionalRecord(parameters[key])).length ? <div key={key} className="method-required-group" data-field-path={'/'+key}>
-              <p role="alert">{text(field.title) || displayName(key)}必填；请填写下方参数。</p>
+              <Alert variant="warning"><AlertDescription>{text(field.title) || displayName(key)}必填；请填写下方参数。</AlertDescription></Alert>
               {Object.keys(requiredDefaults(field,root)).length>0 && <Button size="compact" onClick={()=>update({...configuration,parameters:{...configuration.parameters,[key]:requiredDefaults(field,root)},input_sources:{...configuration.input_sources,['/parameters/'+key]:{kind:'derived',reference:'采用方法默认值，需工程师确认',reviewed:false}}})}>采用此组默认参数</Button>}
             </div> : null;
           })}
@@ -298,7 +300,7 @@ export function StudyMethodForm({
                         value={text(parameters[key] ?? field.default ?? field.const)}
                         placeholder="请选择"
                         disabled={context.saving || optionalRecord(field['x-bind']).read_only === true}
-                        options={[{value: '', label: '请选择'}, ...choices]}
+                        options={[{value: '', label: '请选择', group: resolved.group}, ...choices.map(item => ({ ...item, group: resolved.group }))]}
                         onChange={value => {
                           const next: Record<string, unknown> = {...optionalRecord(configuration.parameters)};
                           if (value) next[key] = value;
@@ -330,7 +332,7 @@ export function StudyMethodForm({
       {!contract && historical && <dl className="report-sources" aria-label="保存运行实际方法参数">{savedParameterRows({properties:Object.fromEntries(Object.keys(parameters).map(key=>[key,{title:displayName(key)}]))},parameters,references || {}).map(([label,value],index)=><div key={index}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
       {!contract && (
         <div className="source-line">
-          <span className="muted">参数已保存；方法参数定义恢复后可查看单位与范围。</span>
+          <FieldDescription>参数已保存；方法参数定义恢复后可查看单位与范围。</FieldDescription>
           <Button size="compact" variant="ghost" onClick={() => downloadJson({method:configuration.method, parameters:configuration.parameters || {}, input_sources:configuration.input_sources || {}}, 'saved-method-parameters.json')}>导出已保存参数</Button>
         </div>
       )}

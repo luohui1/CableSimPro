@@ -10,9 +10,14 @@ import { PropertyPanel, type PropertyGroup } from "@/components/property-panel";
 import { RelationPanel } from "@/components/relation-panel";
 import { StatusMark } from "@/components/status-mark";
 import { Toolbar } from "@/components/toolbar";
+import { Icon } from "@/components/icon";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select } from "@/components/ui/select";
 import { Dialog } from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ErrorState, InlineEmpty, LoadingState } from "@/components/states";
 import { propertyLabel, referenceCitation, referenceData, referenceNumber, rightsLabel } from "@/lib/reference-data";
@@ -313,7 +318,7 @@ export function AssetsPage() {
   return (
     <CatalogShell
       title={group.title}
-      status={<span className="muted">{browsingBasis ? '只读依据 · 按版本引用' : `${total} 项 · 固定资源版本`}</span>}
+      status={<FieldDescription>{browsingBasis ? '只读依据 · 按版本引用' : `${total} 项 · 固定资源版本`}</FieldDescription>}
       actions={browsingBasis ? undefined : <><Button variant={modalOpen || selectedCount || unresolved ? 'outline' : 'primary'} size="compact" disabled={unresolved} onClick={() => openEditor()}>新建资源</Button><Button size="compact" disabled={unresolved} onClick={openImport}>导入资源草稿</Button></>}
       tabs={groupId === 'standards' ? <Tabs value={activeStandardsTab} onValueChange={changeStandardsTab}><TabsList aria-label="标准与规则视图"><TabsTrigger value="basis">依据浏览</TabsTrigger><TabsTrigger value="resources">资源版本</TabsTrigger></TabsList></Tabs> : undefined}
       property={
@@ -334,7 +339,7 @@ export function AssetsPage() {
                 ] : []} />}
             extra={<>{detail.data && <AssetActionButtons asset={detail.data} disabled={modalOpen || unresolved} onEdit={() => openEditor(detail.data)}
               onAction={action => openOperation(action, [{ id: detail.data.id, name: detail.data.name }])} onDerive={() => openDerivation(detail.data)} />}
-              {detail.data && <details className="resource-scope"><summary>完整版本记录 · {detail.data.events.length} 项</summary><ol>{detail.data.events.map(event => <li key={event.revision}>第 {event.revision} 次修订 · {ACTIONS[event.action] || event.action} · {time(event.created)}<p>{eventNote(detail.data, event.note)}</p></li>)}</ol></details>}
+              {detail.data && <Disclosure className="resource-scope" title={`完整版本记录 · ${detail.data.events.length} 项`}><ol>{detail.data.events.map(event => <li key={event.revision}>第 {event.revision} 次修订 · {ACTIONS[event.action] || event.action} · {time(event.created)}<p>{eventNote(detail.data, event.note)}</p></li>)}</ol></Disclosure>}
               <section aria-label="关联"><h3>关联</h3><RelationPanel kind="asset" id={selected} /></section></>}
             onToggle={() => setSelected("")}
           />
@@ -345,8 +350,8 @@ export function AssetsPage() {
         <span>从已保存输入捕获部件与研究模板；进入“部件与研究模板”后核对并应用固定版本。</span>
         <Button asChild variant="outline" size="compact"><Link to="/resources/cables/structure-import" search={(previous) => ({ theme: previous.theme === 'dark' ? 'dark' : 'light' })}>从保存输入建立与应用资源</Link></Button>
       </div>}
-      {groupId === 'templates' && <details className="resource-scope"><summary>模板作用域 · 适用对象与修改影响</summary><p>本页可建立、编辑、核对和发布普通组织模板版本。这些定义不含从保存输入捕获的应用内容，不能直接应用到工程布置或研究参数。</p><p>需应用已保存输入时，使用上方入口进入“部件与研究模板”，从真实保存输入捕获、核对和发布固定版本后再应用。研究内置布置模板仍是独立的局部入口；资源发布不会自动替换既有引用，已有运行与历史交付保留原版本。</p></details>}
-      {groupId === 'materials' && <details className="resource-scope"><summary>物性覆盖口径 · 已登记项</summary><p>比例统计本资源登记的数值物性与明确缺项，按物性名称去重；参考摘录不等于计算参数。未登记项不纳入分母，不代表满足所有计算方法。适用条件和来源在详情中核对。</p></details>}
+      {groupId === 'templates' && <Disclosure className="resource-scope" title="模板作用域 · 适用对象与修改影响"><p>本页可建立、编辑、核对和发布普通组织模板版本。这些定义不含从保存输入捕获的应用内容，不能直接应用到工程布置或研究参数。</p><p>需应用已保存输入时，使用上方入口进入“部件与研究模板”，从真实保存输入捕获、核对和发布固定版本后再应用。研究内置布置模板仍是独立的局部入口；资源发布不会自动替换既有引用，已有运行与历史交付保留原版本。</p></Disclosure>}
+      {groupId === 'materials' && <Disclosure className="resource-scope" title="物性覆盖口径 · 已登记项"><p>比例统计本资源登记的数值物性与明确缺项，按物性名称去重；参考摘录不等于计算参数。未登记项不纳入分母，不代表满足所有计算方法。适用条件和来源在详情中核对。</p></Disclosure>}
       {browsingBasis ? <StandardsBrowser /> : (
         <>
           {(editReceipt || deriveReceipt || operationReceipt) && <div className="resource-batch-toolbar" role="status"><span>保留了尚待确认的资源操作，请先恢复原记录。</span>
@@ -359,30 +364,33 @@ export function AssetsPage() {
             <Button variant="ghost" onClick={() => setSavedElsewhere(null)}>关闭保存提示</Button>
           </div>}
           <Toolbar label="资源筛选">
-            <label className="search-field">
-              检索
-              <input id="resource-search" value={q} onChange={(event) => changeFilter(() => setQ(event.target.value))} placeholder="资源名称或标识" maxLength={128} />
-            </label>
+            <Field className="search-field">
+              <FieldLabel htmlFor="resource-search">检索</FieldLabel>
+              <InputGroup>
+                <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
+                <InputGroupInput id="resource-search" value={q} onChange={(event) => changeFilter(() => setQ(event.target.value))} placeholder="资源名称或标识" maxLength={128} />
+              </InputGroup>
+            </Field>
             {group.kinds.length > 1 && (
               <Select
                 label="类别"
                 value={kind}
                 onChange={value => changeFilter(() => setKind(value))}
-                options={[{ value: "all", label: "全部" }, ...group.kinds.map((value) => ({ value, label: kinds[value] }))]}
+                options={[{ value: "all", label: "全部", group: "筛选范围" }, ...group.kinds.map((value) => ({ value, label: kinds[value], group: "资源类别" }))]}
               />
             )}
             <Select
               label="状态"
               value={status}
               onChange={value => changeFilter(() => setStatus(value))}
-              options={[{ value: "all", label: "全部" }, ...Object.entries(statuses).map(([value, label]) => ({ value, label }))]}
+              options={[{ value: "all", label: "全部", group: "筛选范围" }, ...Object.entries(statuses).map(([value, label]) => ({ value, label, group: "发布状态" }))]}
             />
             {filtered && <Button size="compact" onClick={clearFilters}>清除筛选</Button>}
           </Toolbar>
           {(!!rows.length || selectedCount > 0) && <div className="resource-batch-toolbar"><label><Checkbox aria-label="选择本页资源" disabled={!rows.length} title={!rows.length ? '当前筛选没有资源，可清除筛选后选择' : undefined} checked={rows.length && rows.every(row => !!chosen[row.id]) ? true : rows.some(row => !!chosen[row.id]) ? 'indeterminate' : false}
             onCheckedChange={value => setChosen(previous => { const next = { ...previous }; for (const row of rows) { if (value === true && Object.keys(next).length < 50) next[row.id] = text(row.name); else if (value !== true) delete next[row.id]; } return next; })} /> 选择本页</label>
             <span>已选 {selectedCount} 项{selectedCount > rows.filter(row => chosen[row.id]).length ? `（含本页以外 ${selectedCount - rows.filter(row => chosen[row.id]).length} 项）` : ''}</span>
-            {selectedCount > 0 && <><Select label="批量操作" value={batchAction} onChange={value => setBatchAction(value as ResourceOperation)} options={[{ value: 'export', label: '导出固定版本定义' }, ...Object.entries(assetActions).map(([value, label]) => ({ value, label }))]} />
+            {selectedCount > 0 && <><Select label="批量操作" value={batchAction} onChange={value => setBatchAction(value as ResourceOperation)} options={[{ value: 'export', label: '导出固定版本定义', group: '导出' }, ...Object.entries(assetActions).map(([value, label]) => ({ value, label, group: '生命周期操作' }))]} />
               <Button variant={modalOpen || unresolved ? 'outline' : 'primary'} disabled={unresolved} onClick={() => openOperation(batchAction, Object.entries(chosen).map(([id, name]) => ({ id, name })))}>预检批量操作</Button>
               <Button onClick={() => setChosen({})}>清除所选</Button></>}
             {selectedCount >= 50 && <span>每批最多 50 项；完成后可继续选择下一批。</span>}
@@ -414,9 +422,9 @@ export function AssetsPage() {
                     const query = inspections.get(row.id);
                     if (query?.isPending) return <span aria-busy="true">正在读取版本</span>;
                     const changed = query?.data && (query.data.revision !== row.revision || query.data.content_sha256 !== row.content_sha256);
-                    if (!query?.data || query.isError || changed) return <button className="settings-link" onClick={event => {
+                    if (!query?.data || query.isError || changed) return <Button type="button" variant="link" size="compact" className="settings-link" onClick={event => {
                       event.stopPropagation(); void Promise.all([query?.refetch(), ...pages.map(page => page.refetch())]);
-                    }}>{changed ? '版本已变化 · 重读目录' : '版本读取失败 · 重试'}</button>;
+                    }}>{changed ? '版本已变化 · 重读目录' : '版本读取失败 · 重试'}</Button>;
                     // The source supplies the standard edition. The resource's
                     // immutable version stays available for exact identification;
                     // a local derived version does not become a new standard edition.
@@ -431,10 +439,59 @@ export function AssetsPage() {
                       if (groupId !== 'materials' || row.kind !== 'material') return <StatusMark kind={row.status === "published" ? "saved" : row.status === "deprecated" ? "historical" : "draft"} label={statuses[text(row.status)] || text(row.status)} />;
                       const query = inspections.get(row.id);
                       const values = query?.data ? assetCoverage(optionalRecord(query.data.release)) : undefined;
-                      return <div className="asset-state"><StatusMark
-                        kind={row.status === "published" ? "saved" : row.status === "deprecated" ? "historical" : "draft"}
-                        label={statuses[text(row.status)] || text(row.status)}
-                      />{groupId === 'materials' && row.kind === 'material' && <><span aria-hidden="true"> · </span>{values ? <details className="asset-coverage" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}><summary aria-label={`${text(row.name)}物性覆盖`}>{values.total ? `物性 ${values.covered}/${values.total}` : '物性未登记'}{values.missing.length ? ` · 缺 ${values.missing.length} 项` : ''}</summary>{values.missing.length ? <ul>{values.missing.map(gap => <li key={gap.property}><b>{propertyLabel(gap.property)}</b><span>{gap.reason}</span></li>)}</ul> : <p>{values.total ? '已登记项未列出缺项；适用条件与未登记项仍须核对。' : '没有物性数值或缺项登记，请核对资源定义。'}</p>}</details> : query?.isError ? <button className="settings-link" onClick={event => { event.stopPropagation(); void query.refetch(); }}>物性读取失败 · 重试</button> : <span className="muted">物性读取中</span>}</>}</div>;
+                      const coverageTitle = values
+                        ? `${values.total ? `物性 ${values.covered}/${values.total}` : '物性未登记'}${values.missing.length ? ` · 缺 ${values.missing.length} 项` : ''}`
+                        : '';
+                      return (
+                        <div className="asset-state">
+                          <StatusMark
+                            kind={row.status === "published" ? "saved" : row.status === "deprecated" ? "historical" : "draft"}
+                            label={statuses[text(row.status)] || text(row.status)}
+                          />
+                          {groupId === 'materials' && row.kind === 'material' && (
+                            <>
+                              <span aria-hidden="true"> · </span>
+                              {values ? (
+                                <Disclosure
+                                  className="asset-coverage"
+                                  aria-label={`${text(row.name)}物性覆盖`}
+                                  onClick={event => event.stopPropagation()}
+                                  onKeyDown={event => event.stopPropagation()}
+                                  title={coverageTitle}
+                                >
+                                  {values.missing.length ? (
+                                    <ul>
+                                      {values.missing.map(gap => (
+                                        <li key={gap.property}>
+                                          <b>{propertyLabel(gap.property)}</b>
+                                          <span>{gap.reason}</span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  ) : (
+                                    <p>{values.total ? '已登记项未列出缺项；适用条件与未登记项仍须核对。' : '没有物性数值或缺项登记，请核对资源定义。'}</p>
+                                  )}
+                                </Disclosure>
+                              ) : query?.isError ? (
+                                <Button
+                                  type="button"
+                                  variant="link"
+                                  size="compact"
+                                  className="settings-link"
+                                  onClick={event => {
+                                    event.stopPropagation();
+                                    void query.refetch();
+                                  }}
+                                >
+                                  物性读取失败 · 重试
+                                </Button>
+                              ) : (
+                                <span className="muted">物性读取中</span>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      );
                     },
                   },
                   { id: "updated", label: "更新日期", render: (row) => <time dateTime={text(row.updated)} title={time(row.updated)}>{text(row.updated) ? new Date(text(row.updated)).toLocaleDateString('zh-CN') : '—'}</time> },
@@ -465,20 +522,15 @@ export function AssetsPage() {
           </Button>
         }
       >
-        {importing.isPending && <p className="muted">导入请求已发送。关闭后仍可从资源库核实结果，原定义已保留。</p>}
+        {importing.isPending && <FieldDescription>导入请求已发送。关闭后仍可从资源库核实结果，原定义已保留。</FieldDescription>}
         <div className="text-field">
           资源 JSON
           {/* 原生文件控件显示英文且样式不统一：隐藏它，用统一按钮触发，并写出已选文件名 */}
           <span className="file-pick">
             <Button size="compact" disabled={importing.isPending} onClick={() => filePicker.current?.click()}>选择 JSON 文件</Button>
-            <span className="muted">{fileName || "未选择文件；也可以直接粘贴到下方"}</span>
+            <FieldDescription>{fileName || "未选择文件；也可以直接粘贴到下方"}</FieldDescription>
           </span>
-          <input
-            ref={filePicker}
-            type="file"
-            hidden
-            accept=".json,application/json"
-            onChange={async (event) => {
+          <input ref={filePicker} type="file" hidden accept=".json,application/json" onChange={async (event) => {
               const file = event.target.files?.[0];
               if (!file) return;
               setFileName(file.name);
@@ -489,12 +541,11 @@ export function AssetsPage() {
               setFileError("");
               setRaw(await file.text());
               importing.reset();
-            }}
-          />
+            }} />
         </div>
-        <label className="text-field">
-          定义内容
-          <textarea
+        <Field>
+          <FieldLabel>定义内容</FieldLabel>
+          <Textarea
             value={raw}
             disabled={importing.isPending}
             onChange={(event) => {
@@ -503,11 +554,11 @@ export function AssetsPage() {
               importing.reset();
             }}
           />
-        </label>
+        </Field>
         {(fileError || importing.error) && (
-          <p role="alert" className="field-error">
+          <FieldError>
             {fileError || message(importing.error)}
-          </p>
+          </FieldError>
         )}
       </Dialog>
     </CatalogShell>

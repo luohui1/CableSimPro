@@ -3,8 +3,12 @@ import { useQuery } from '@tanstack/react-query';
 import { message } from '@/api/client';
 import { DataTable } from '@/components/data-table';
 import { ErrorState, LoadingState } from '@/components/states';
+import { TraceDisclosure } from '@/components/trace-disclosure';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Disclosure } from '@/components/ui/disclosure';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { LibraryDialog } from './dialog';
 import { ConditionFields, conditionSummary, conditionsReady, EvidenceTable, quantityText, readConditions, recordTitle, ReferenceSource, referenceUnit, referenceValue } from './reference-evidence';
@@ -23,7 +27,7 @@ export function ReferenceCatalogueBrowser({ category, choices, onChoices, onCrea
   const filtered = (table.data?.rows ?? []).filter(row => `${recordTitle(row)} ${row.quantity.name} ${conditionSummary(row.conditions)}`.toLowerCase().includes(filter.toLowerCase()));
   const add = (choice: ReferenceChoice) => { onChoices([...choices.filter(item => item.parameter !== choice.parameter), choice]); setRecord(null); };
   return <div className="library-import-stack">
-    <div className="reference-toolbar"><div><h2>资料目录</h2><p className="muted">原表摘录保留缺项和范围。只有唯一数值、单位与适用条件均明确时才能选择。</p></div>
+    <div className="reference-toolbar"><div><h2>资料目录</h2><FieldDescription>原表摘录保留缺项和范围。只有唯一数值、单位与适用条件均明确时才能选择。</FieldDescription></div>
       {tableId && <Button onClick={() => { setTableId(''); setRecord(null); setFilter(''); }}>返回资料目录</Button>}
     </div>
     {catalogue.isPending ? <LoadingState title="正在读取资料目录" /> : catalogue.error ? <ErrorState description={message(catalogue.error)} action={<Button onClick={() => void catalogue.refetch()}>重新读取目录</Button>} /> : !tableId && catalogue.data && <>
@@ -36,13 +40,13 @@ export function ReferenceCatalogueBrowser({ category, choices, onChoices, onCrea
           { id: 'count', label: '记录数', numeric: true, render: row => row.record_count },
           { id: 'open', label: '查看', render: row => <Button size="compact" onClick={() => { setTableId(row.id); setFilter(''); }}>查看资料表</Button> },
         ]} rowLabel={row => `${row.standard} ${row.table} ${row.title}`} onActivate={row => setTableId(row.id)} />
-      <details className="library-import-details"><summary>覆盖范围与缺项</summary>
+      <Disclosure className="library-import-details" title="覆盖范围与缺项">
         {catalogue.data.limitations.map(item => <p key={item}>{item}</p>)}<p>{referenceValue(catalogue.data.not_covered)}</p>
-      </details>
+      </Disclosure>
     </>}
     {tableId && (table.isPending ? <LoadingState title="正在读取原表记录" /> : table.error ? <ErrorState description={message(table.error)} action={<Button onClick={() => void table.refetch()}>重新读取资料表</Button>} /> : table.data && <>
       <h3>{table.data.table.title} · {table.data.table.standard}—{table.data.table.edition} {table.data.table.table}</h3>
-      <label className="text-field">筛选原文项目或条件<Input aria-label="筛选原文项目或条件" value={filter} onChange={event => setFilter(event.target.value)} /></label>
+      <Field><FieldLabel>筛选原文项目或条件</FieldLabel><Input aria-label="筛选原文项目或条件" value={filter} onChange={event => setFilter(event.target.value)} /></Field>
       <DataTable label="原表逐条记录" showGroups={false} groups={[{ id: 'records', label: '原表记录', rows: filtered }]}
         columns={[
           { id: 'row', label: '原文项目', wrap: true, render: row => recordTitle(row) },
@@ -52,8 +56,8 @@ export function ReferenceCatalogueBrowser({ category, choices, onChoices, onCrea
           { id: 'trust', label: '可信分档', wrap: true, render: row => row.trust?.label ?? '未标明' },
           { id: 'open', label: '操作', render: row => <Button size="compact" onClick={() => setRecord(row)}>{row.selectable ? '核对条件与 SI 值' : '查看缺项与范围'}</Button> },
         ]} rowLabel={row => `${recordTitle(row)}，${row.quantity.name}，${referenceValue(row.value)}`} onActivate={setRecord} />
-      {!filtered.length && <p role="status">没有匹配的原文记录，请调整筛选条件。</p>}
-      <p className="muted">SI 值由服务端在核对条件后换算；点开一条记录查看原值、换算值、方法版本与来源限制。</p>
+      {!filtered.length && <Alert role="status">没有匹配的原文记录，请调整筛选条件。</Alert>}
+      <FieldDescription>SI 值由服务端在核对条件后换算；点开一条记录查看原值、换算值、方法版本与来源限制。</FieldDescription>
     </>)}
     <section className="reference-section library-import-stack" aria-label="待创建的参考资料">
       <div className="reference-toolbar"><h2>本次参考资料 · {choices.length} 项</h2><Button variant="primary" disabled={!choices.length} onClick={() => setCreating(true)}>预览参考草稿</Button></div>
@@ -64,7 +68,7 @@ export function ReferenceCatalogueBrowser({ category, choices, onChoices, onCrea
           { id: 'si', label: 'SI 值', wrap: true, render: row => quantityText(row.receipt.quantity) },
           { id: 'conditions', label: '明确条件与来源', wrap: true, render: row => <span>{conditionSummary(row.selection.conditions)}<br />{row.receipt.record.citation}</span> },
           { id: 'remove', label: '操作', render: row => <Button variant="ghost" size="compact" onClick={() => onChoices(choices.filter(item => item.id !== row.id))}>移除</Button> },
-        ]} rowLabel={row => parameterNames[row.parameter]} /> : <p className="muted">从原表逐条核对并加入。一个参数保留一条明确依据，不自动合并或平均。</p>}
+        ]} rowLabel={row => parameterNames[row.parameter]} /> : <FieldDescription>从原表逐条核对并加入。一个参数保留一条明确依据，不自动合并或平均。</FieldDescription>}
     </section>
     {record && table.data && <SelectReference key={`${record.id}:${table.data.release_digest}`} record={record} table={table.data} category={category} existing={choices.some(item => item.parameter === referenceTarget(category, record))} onClose={() => setRecord(null)} onAdd={add} />}
     {creating && <CreateReferenceDraft category={category} choices={choices} onClose={() => setCreating(false)} onCreated={asset => { onChoices([]); setCreating(false); onCreated(asset); }} />}
@@ -98,14 +102,14 @@ function SelectReference({ record, table, category, existing, onClose, onAdd }: 
       : <Button variant="primary" disabled={!record.selectable || !confirmed || !conditionsReady(record.conditions, values) || busy} loading={busy} onClick={() => void check()}>核对并读取 SI 值</Button>}>
     <div className="library-import-stack">
       <ReferenceSource record={record} method={table.method} quantity={receipt?.quantity} actualConditions={selection?.conditions} receipt={receipt ?? undefined} selection={selection ?? undefined} />
-      {!record.selectable ? <p role="status">{record.trust?.reason ?? '本记录没有唯一可采用数值。'} 不生成参考草稿。</p> : <>
+      {!record.selectable ? <Alert role="status">{record.trust?.reason ?? '本记录没有唯一可采用数值。'} 不生成参考草稿。</Alert> : <>
         <h3>本次实际条件</h3><ConditionFields schema={record.conditions} values={values} onChange={update} label="选值条件" disabled={busy} fieldNames={category === 'environment' ? { u_v: '实际运行线电压 U / V' } : undefined} />
         <label className="library-import-confirm"><Checkbox checked={confirmed} onCheckedChange={value => setConfirmed(value === true)} disabled={busy} />我已按实际材料或工况核对条件，未将范围自动取为定值。</label>
       </>}
-      {receipt && <p role="status">服务端已核对：{quantityText(receipt.quantity)}。{receipt.quantity_reason} 可信分档：{receipt.trust.label}。</p>}
-      {!parameter && <p className="muted">本条可查阅原文及单位；当前资料采用接口未覆盖此物理量，不自动映射到其他参数。</p>}
-      {existing && parameter && <p className="muted">本次已选择{parameterNames[parameter]}的依据。加入时将明确替换该项，其他参数保持原有选择。</p>}
-      {error && <p role="alert">{error}</p>}
+      {receipt && <Alert role="status">服务端已核对：{quantityText(receipt.quantity)}。{receipt.quantity_reason} 可信分档：{receipt.trust.label}。</Alert>}
+      {!parameter && <FieldDescription>本条可查阅原文及单位；当前资料采用接口未覆盖此物理量，不自动映射到其他参数。</FieldDescription>}
+      {existing && parameter && <FieldDescription>本次已选择{parameterNames[parameter]}的依据。加入时将明确替换该项，其他参数保持原有选择。</FieldDescription>}
+      {error && <FieldError>{error}</FieldError>}
     </div>
   </LibraryDialog>;
 }
@@ -136,16 +140,16 @@ function CreateReferenceDraft({ category, choices, onClose, onCreated }: {
     actions={<Button variant="primary" loading={busy} disabled={!name.trim() || !version.trim() || (preview !== null && !confirmed)} onClick={() => void run(!!preview)}>{preview ? '确认创建参考草稿' : '读取草稿预览'}</Button>}>
     <div className="library-import-stack">
       <div className="library-import-fields library-import-fields-pair">
-        <label className="text-field">资料名称<Input aria-label="参考资料名称" disabled={busy} value={name} onChange={event => { setName(event.target.value); invalidate(); }} /></label>
-        <label className="text-field">资料版本<Input aria-label="参考资料版本" disabled={busy} value={version} onChange={event => { setVersion(event.target.value); invalidate(); }} /></label>
+        <Field><FieldLabel>资料名称</FieldLabel><Input aria-label="参考资料名称" disabled={busy} value={name} onChange={event => { setName(event.target.value); invalidate(); }} /></Field>
+        <Field><FieldLabel>资料版本</FieldLabel><Input aria-label="参考资料版本" disabled={busy} value={version} onChange={event => { setVersion(event.target.value); invalidate(); }} /></Field>
       </div>
       {preview && <>
         <EvidenceTable evidence={preview.release.reference_evidence ?? []} label="待创建草稿的原值与 SI 值" />
         <p>所有记录保留“参考”分档。创建草稿不改变型号材料或计算工况。</p>
         <label className="library-import-confirm"><Checkbox checked={confirmed} disabled={busy} onCheckedChange={value => setConfirmed(value === true)} />我已查看上述逐项来源，确认以此版本创建参考草稿。</label>
-        <details className="library-import-details"><summary>固定内容摘要</summary><p className="library-import-digest">{preview.content_sha256}</p></details>
+        <TraceDisclosure className="library-import-details" title="固定内容摘要" copyText={preview.content_sha256} rows={[{ label: 'SHA-256', value: preview.content_sha256, mono: true }]} />
       </>}
-      {error && <p role="alert">{error}</p>}
+      {error && <FieldError>{error}</FieldError>}
     </div>
   </LibraryDialog>;
 }

@@ -1,8 +1,12 @@
 import { useRef, useState } from 'react';
 import { message, optionalRecord, text } from '@/api/client';
 import { DataTable } from '@/components/data-table';
+import { Alert } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Disclosure } from '@/components/ui/disclosure';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Select } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
@@ -49,10 +53,9 @@ function Explanation({ metric }: { metric: CatalogueMetric }) {
   const method = [metric.method ? methodText(metric.method) : '', metric.tier ? `方法覆盖分档：${confidenceText(metric.tier)}` : ''].filter(Boolean).join('；');
   return <div className="library-import-explanation">
     {metric.reason && <p>{displayLibraryText(metric.reason)}</p>}
-    {!!missing.length && <details>
-      <summary>各项缺失原因（{missing.length} 项）</summary>
+    {!!missing.length && <Disclosure title={`各项缺失原因（${missing.length} 项）`}>
       <ul>{missing.map(field => <li key={field.field}>{field.label}：{displayLibraryText(field.reason)}</li>)}</ul>
-    </details>}
+    </Disclosure>}
     {method && <p>{method}</p>}
   </div>;
 }
@@ -99,17 +102,17 @@ export function CatalogueComparison() {
   const shown = isReference ? report!.reference_calculation! : report;
   return <section className="library-import-stack" aria-label="公开样本偏差对照">
     <h2>公开样本偏差对照</h2>
-    <p className="muted">逐规格保留厂家原表值、独立结果、偏差与缺项原因。厂家未公布的工况与构造不补入假设；研究参考情景须另行查看、人工确认后运行。</p>
+    <FieldDescription>逐规格保留厂家原表值、独立结果、偏差与缺项原因。厂家未公布的工况与构造不补入假设；研究参考情景须另行查看、人工确认后运行。</FieldDescription>
     <div className="library-import-series-toolbar">
-      <Select label="公开样本手册" value={sample} disabled={!!busy} onChange={next => { setSample(next); setReport(null); setError(''); setMode('manufacturer'); setScenarioConfirmed(false); setScenarioOpen(false); }} options={[{ value: 'people-mv', label: '人民电器集团 · 8.7/15 kV 公开样本' }, { value: 'bahra-mv', label: 'Bahra · 3.6/6 kV 单芯公开样本' }]} />
+      <Select label="公开样本手册" value={sample} disabled={!!busy} onChange={next => { setSample(next); setReport(null); setError(''); setMode('manufacturer'); setScenarioConfirmed(false); setScenarioOpen(false); }} options={[{ value: 'people-mv', label: '人民电器集团 · 8.7/15 kV 公开样本', group: '公开样本' }, { value: 'bahra-mv', label: 'Bahra · 3.6/6 kV 单芯公开样本', group: '公开样本' }]} />
       <Button variant="primary" loading={busy === 'manufacturer'} disabled={!!busy} onClick={() => void compare()}>核对厂家样本</Button>
     </div>
-    {busy && <p role="status">{busy === 'reference' ? '正在按已确认的研究假设运行参考情景，厂家缺项仍然保留…' : '正在检查厂家公开数据与所需条件…'}</p>}
-    {error && !scenarioOpen && <p className="field-error" role="alert">{error}</p>}
+    {busy && <Alert role="status">{busy === 'reference' ? '正在按已确认的研究假设运行参考情景，厂家缺项仍然保留…' : '正在检查厂家公开数据与所需条件…'}</Alert>}
+    {error && !scenarioOpen && <FieldError>{error}</FieldError>}
     {report && shown && <>
-      <p className="library-import-source" aria-label="厂家样本来源">来源：{text(source.title) || '厂家公开手册'}{text(source.location) && `；${sourceLocationText(text(source.location))}`}{/^https?:\/\//.test(url) && <> · <a className="object-link" href={url} target="_blank" rel="noreferrer">查看公开原文</a></>}</p>
+      <Alert className="library-import-source" aria-label="厂家样本来源">来源：{text(source.title) || '厂家公开手册'}{text(source.location) && `；${sourceLocationText(text(source.location))}`}{/^https?:\/\//.test(url) && <> · <a className="object-link" href={url} target="_blank" rel="noreferrer">查看公开原文</a></>}</Alert>
       <p aria-label="厂家独立核验总览">厂家独立核验：{report.summary.specifications} 个规格；载流量可对照 {report.summary.ampacity_compared} 个，拒算 {report.summary.ampacity_refused} 个；四项独立核验全部通过 {report.summary.four_metric_passed} 个。可信分档：参考，未人工审核。</p>
-      <p className="muted">{displayLibraryText(report.scope)}</p>
+      <FieldDescription>{displayLibraryText(report.scope)}</FieldDescription>
       <PublishedGuidance value={report.published_guidance} />
       <div className="library-import-series-actions">
         <Button disabled={!!busy} onClick={() => { setScenarioConfirmed(false); setScenarioOpen(true); }}>查看研究参考情景</Button>
@@ -122,7 +125,7 @@ export function CatalogueComparison() {
         <h2>研究参考情景结果</h2>
         <p>研究假设经本次确认后执行，不是厂家工况，也不计入厂家独立核验通过数。厂家缺项与拒算原因不变，可切换到“厂家数据与缺项”逐项查看。</p>
         <p>{shown.summary.specifications} 个规格；参考情景得到载流量 {shown.summary.ampacity_compared} 个，方法拒绝 {shown.summary.ampacity_refused} 个。与样本值的参考差异：平均绝对相对差异 {percent(shown.summary.ampacity_mean_absolute_relative_difference)}，最大 {percent(shown.summary.ampacity_max_absolute_relative_difference)}。</p>
-        <p className="muted">{displayLibraryText(shown.scope)} {methodText(report.reference_calculation!.method)}；可信分档：参考，尚未人工审核结果。</p>
+        <FieldDescription>{displayLibraryText(shown.scope)} {methodText(report.reference_calculation!.method)}；可信分档：参考，尚未人工审核结果。</FieldDescription>
       </div>}
       <Tabs value={metric} onValueChange={setMetric}>
         <TabsList aria-label="对照指标">{METRICS.map(item => <TabsTrigger key={item.key} value={item.key}>{item.label}</TabsTrigger>)}</TabsList>
@@ -163,16 +166,16 @@ export function CatalogueComparison() {
             { id: 'parameter', label: '研究假设或参数', wrap: true, render: row => row.label },
             { id: 'value', label: '声明值', wrap: true, render: row => <AssumptionValue assumption={row} /> },
             { id: 'unit', label: '单位', wrap: true, render: row => row.unit === '1' ? typeof row.value === 'number' ? '无量纲' : '不适用' : row.unit ?? '不适用' },
-            { id: 'source', label: '原始出处与版本', wrap: true, render: row => <div className="library-import-issues"><span>{REFERENCE_EXPLANATIONS.get(row.source.reference) ?? row.source.reference}</span><span>版本：{row.source.version}</span>{row.source.file_sha256 && <span className="library-import-digest">资料 SHA-256：{row.source.file_sha256}</span>}<span className="muted">研究参考声明，非厂家数据</span></div> },
+            { id: 'source', label: '原始出处与版本', wrap: true, render: row => <div className="library-import-issues"><span>{REFERENCE_EXPLANATIONS.get(row.source.reference) ?? row.source.reference}</span><span>版本：{row.source.version}</span>{row.source.file_sha256 && <span className="library-import-digest">资料 SHA-256：{row.source.file_sha256}</span>}<Badge variant="outline">研究参考声明，非厂家数据</Badge></div> },
           ]} />
-          <details className="library-import-details">
-            <summary>展开完整原始声明</summary>
-            <label className="text-field">完整原始声明（只读，可复制）
+          <Disclosure className="library-import-details" title="展开完整原始声明">
+            <Field>
+              <FieldLabel>完整原始声明（只读，可复制）</FieldLabel>
               <Textarea className="library-import-raw-declaration" aria-label="完整原始研究声明 JSON" readOnly rows={12} spellCheck={false} value={JSON.stringify(report.reference_scenario.raw_assumptions, null, 2)} />
-            </label>
-          </details>
+            </Field>
+          </Disclosure>
           <label className="library-import-confirm"><Checkbox aria-label="确认研究参考假设" checked={scenarioConfirmed} disabled={!!busy} onCheckedChange={checked => setScenarioConfirmed(checked === true)} /><span>我已查看全部假设、原值及出处，确认它们是研究参考条件；所得数值与差异不得作为厂家真实工况的独立核验。</span></label>
-          {error && <p className="field-error" role="alert">{error}</p>}
+          {error && <FieldError>{error}</FieldError>}
         </div>
       </LibraryDialog>
     </>}

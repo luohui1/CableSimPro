@@ -1,8 +1,12 @@
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { message, numeric, optionalRecord, text } from '@/api/client';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
+import { Field, FieldError, FieldLabel } from '@/components/ui/field';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
+import { Select } from '@/components/ui/select';
 import { DataTable } from '@/components/data-table';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
 import { ConvergenceChart } from './convergence-chart';
@@ -85,8 +89,8 @@ export function AdaptiveConvergence({ run }: { run: Record<string, unknown> }) {
         <div><dt>核时</dt><dd>{(numeric(item.live_core_hours) ?? numeric(item.actual_core_hours))?.toFixed(5)} / {numeric(optionalRecord(item.request).max_core_hours)} 核时</dd></div>
         <div><dt>后续一级预算</dt><dd>预检与求解上限 {numeric(item.per_step_upper_core_hours)?.toFixed(3)} 核时</dd></div>
       </dl>
-      {verdict.status !== 'converged' && <p role="status">尚未收敛：{verdict.mesh_passed ? '扩域' : verdict.domain_passed ? '网格' : '网格与扩域'}未达到连续两级门槛{item.reason ? `；${text(item.reason)}` : '。'}</p>}
-      {item.status === 'failed' && verdict.status === 'converged' && <p role="status">温度收敛已达标；最终允许电流运行失败：{text(item.reason)}</p>}
+      {verdict.status !== 'converged' && <Alert variant="warning"><AlertDescription>尚未收敛：{verdict.mesh_passed ? '扩域' : verdict.domain_passed ? '网格' : '网格与扩域'}未达到连续两级门槛{item.reason ? `；${text(item.reason)}` : '。'}</AlertDescription></Alert>}
+      {item.status === 'failed' && verdict.status === 'converged' && <Alert variant="destructive"><AlertDescription>温度收敛已达标；最终允许电流运行失败：{text(item.reason)}</AlertDescription></Alert>}
       {records(item.attempts).filter(row => row.status === 'preflight_failed').map((row, index) => <p key={index}>{row.kind === 'mesh' ? '网格加密' : '计算域扩展'}：{records(row.errors).map(error => error.path === '/parameters/mesh/max_nodes' ? text(error.message).split('；')[0] + '；请增大起始网格尺寸并重新验证，保留原场阶次与收敛门槛。' : text(error.message)).join('；')}</p>)}
     </>}
     {rows.length > 0 && <>
@@ -106,12 +110,18 @@ export function AdaptiveConvergence({ run }: { run: Record<string, unknown> }) {
     </>}
     <Dialog open={open} onOpenChange={setOpen} title="确认收敛研究预算" description="逐级提交 dg83；达到门槛即停，资源不足或预算耗尽时保留已有结果。" initialFocus="form"
       actions={<Button variant="primary" disabled={busy} onClick={() => void perform('start')}>{busy ? '提交中…' : '确认预算并开始'}</Button>}>
-      <label className="hpc-budget">累计核时预算<input type="number" min="0.001" max="2000" step="0.1" value={budget} onChange={event => setBudget(event.target.value)} aria-invalid={!!error} aria-describedby={error ? 'convergence-budget-error' : undefined} /></label>
-      {continuation && verifiedDomains.length > 0 && <label className="hpc-budget">已验证计算域<select value={selectedDomainLevels} onChange={event => setRetainDomains(event.target.value)}>{verifiedDomains.map(({ row, levels }) => <option key={levels} value={levels}>深 {Array.isArray(row.bounds_m) ? Number(row.bounds_m[3]) - Number(row.bounds_m[1]) : '—'} m · 两类门槛已通过</option>)}</select></label>}
+      <Field className="hpc-budget">
+        <FieldLabel htmlFor="convergence-budget-input">累计核时预算</FieldLabel>
+        <InputGroup>
+          <InputGroupInput id="convergence-budget-input" type="number" min="0.001" max="2000" step="0.1" value={budget} onChange={event => setBudget(event.target.value)} aria-invalid={!!error} aria-describedby={error ? 'convergence-budget-error' : undefined} />
+          <InputGroupAddon align="inline-end">核时</InputGroupAddon>
+        </InputGroup>
+      </Field>
+      {continuation && verifiedDomains.length > 0 && <Select label="已验证计算域" value={String(selectedDomainLevels ?? '')} onChange={setRetainDomains} options={verifiedDomains.map(({ row, levels }) => ({ value: String(levels), label: `深 ${Array.isArray(row.bounds_m) ? Number(row.bounds_m[3]) - Number(row.bounds_m[1]) : '—'} m · 两类门槛已通过`, group: '已验证计算域' }))} />}
       <p>最多 12 级；每级网格减半或域加倍；门槛保留 {tolerance} K。</p>
       <p>使用已安装方法版本，完整计算网格上限 400 万节点；原保存运行保留。</p>
       <p>逐级核验温度；达到门槛后在最终网格反求允许电流。</p>
-      {error && <p id="convergence-budget-error" role="alert">{error}</p>}
+      {error && <FieldError id="convergence-budget-error">{error}</FieldError>}
     </Dialog>
   </section>;
 }

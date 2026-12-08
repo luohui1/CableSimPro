@@ -4,6 +4,9 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
+import { Alert } from '@/components/ui/alert';
+import { Disclosure } from '@/components/ui/disclosure';
+import { Field as UiField, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { displayName, displayUnit } from '@/lib/display-names';
 import { confidenceText, methodText, sourceLocationText, type Field, type SeriesDeclaration, type Vocabulary } from './api';
@@ -41,10 +44,9 @@ function ParameterValue({ field, value, children }: { field: string; value?: num
   if (!known && !editing) return children;
   return <div className="library-import-stack">
     <p>{known ? displayName(value) : value}</p>
-    <details className="library-import-explanation" open={editing} onToggle={event => setEditing(event.currentTarget.open)}>
-      <summary>编辑原始声明</summary>
+    <Disclosure className="library-import-explanation" title="编辑原始声明" open={editing} onOpenChange={setEditing}>
       {children}
-    </details>
+    </Disclosure>
   </div>;
 }
 
@@ -78,7 +80,7 @@ function RatingReference({ reference, field }: { reference: string; field: strin
       <RatingSource value={parsed.source} />
       {limitationsOf(parsed.limitations).map((item, index) => <p key={index}>{item}</p>)}
     </> : <p>{reference || '出处未声明，预览将保留缺项或拒绝。'}</p>}
-    <p className="muted">原始出处按上传文本保存；展示与下载不表示已认证或工程批准。</p>
+    <FieldDescription>原始出处按上传文本保存；展示与下载不表示已认证或工程批准。</FieldDescription>
     {!!reference && <div><Button type="button" onClick={download}>下载完整声明出处</Button></div>}
   </div>;
 }
@@ -92,9 +94,9 @@ function DeclaredRatings({ value }: { value: SeriesDeclaration }) {
     <p>以下保留本次声明的数值、单位与出处；许可温限不是研究实际运行温度，最长短路时限不是本次故障持续时间。研究输入须另行明确。</p>
     {fields.map(field => <div className="library-import-common-item" key={field.key}>
       <p><strong>{field.label}：</strong>{String(value.modelling[field.key].value)} {ratingUnit(value.modelling[field.key].unit)}</p>
-      <details className="library-import-explanation"><summary>{field.label}完整出处</summary>
+      <Disclosure className="library-import-explanation" title={`${field.label}完整出处`}>
         <RatingReference reference={value.modelling[field.key].reference} field={field.key} />
-      </details>
+      </Disclosure>
     </div>)}
     {!!Object.keys(published).length && <section className="library-import-common-item" aria-label="公开手册许可上限">
       <h3>公开手册声明的许可上限</h3>
@@ -102,7 +104,7 @@ function DeclaredRatings({ value }: { value: SeriesDeclaration }) {
       {Object.entries(LIMIT_LABELS).filter(([key]) => limits[key] !== undefined).map(([key, label]) => <p key={key}>{label}：{limitText(limits[key])}</p>)}
       <p>转录方法：{methodText(published.method)} · 可信分档：{confidenceText(published.confidence)} · {published.reviewed === false ? '尚未人工审核' : published.reviewed === true ? '原来源标记已审核，本次入库仍须人工确认' : '审核状态未声明'}。</p>
       {limitationsOf(published.limitations).map((item, index) => <p key={index}>{item}</p>)}
-      <details className="library-import-explanation"><summary>手册原件位置与完整摘要</summary><RatingSource value={published.source} /></details>
+      <Disclosure className="library-import-explanation" title="手册原件位置与完整摘要"><RatingSource value={published.source} /></Disclosure>
     </section>}
   </section>;
 }
@@ -149,20 +151,20 @@ export function DeclarationForm({ value, onChange, vocabulary, mapped }: {
     <Input aria-label={`${field.label}依据`} placeholder="原表注释、图纸编号或标准条款" required={value.common[field.key] !== undefined} value={value.common_basis[field.key] || ''} onChange={event => set({ common_basis: { ...value.common_basis, [field.key]: event.target.value } })} />
   </div>;
   return <div className="library-import-stack">
-    {value.source?.title && <p className="library-import-source">来源：{value.source.title}{value.source.location && `；${sourceLocationText(value.source.location)}`}</p>}
-    {!Object.keys(value.modelling).length && <p className="muted">计算参数与来源尚未提供；预览将保留缺项，需补齐后才能计算。</p>}
+    {value.source?.title && <Alert className="library-import-source">来源：{value.source.title}{value.source.location && `；${sourceLocationText(value.source.location)}`}</Alert>}
+    {!Object.keys(value.modelling).length && <FieldDescription>计算参数与来源尚未提供；预览将保留缺项，需补齐后才能计算。</FieldDescription>}
     <Accordion type="multiple" defaultValue={["identity"]}>
       <AccordionItem value="identity">
         <AccordionTrigger>基本身份</AccordionTrigger>
         <AccordionContent><div className="library-import-fields">
-          <label className="text-field">系列名称<Input aria-label="系列名称" required maxLength={120} value={value.name} onChange={event => set({ name: event.target.value })} /></label>
-          <label className="text-field">制造商<Input aria-label="制造商" maxLength={120} value={value.manufacturer} onChange={event => set({ manufacturer: event.target.value })} /></label>
-          <label className="text-field">型号<Input aria-label="型号" required maxLength={60} value={value.designation} onChange={event => set({ designation: event.target.value })} /></label>
-          <label className="text-field">额定相电压 U₀ / kV<Input aria-label="额定相电压 kV" required type="number" min="0.001" step="any" value={value.u0_v ? value.u0_v / 1000 : ''} onChange={event => set({ u0_v: (numberOf(event.target.value) ?? 0) * 1000 })} /></label>
-          <label className="text-field">额定线电压 U / kV<Input aria-label="额定线电压 kV" required type="number" min="0.001" step="any" value={value.u_v ? value.u_v / 1000 : ''} onChange={event => set({ u_v: (numberOf(event.target.value) ?? 0) * 1000 })} /></label>
-          <Select label="芯数" value={String(value.cores)} onChange={cores => set({ cores: Number(cores) })} options={Array.from({ length: 16 }, (_, index) => index + 1).map(cores => ({ value: String(cores), label: `${cores} 芯` }))} />
-          <Select label="数据身份" value={value.origin} onChange={origin => set({ origin: origin as SeriesDeclaration['origin'] })} options={[{ value: 'factory', label: '本厂结构表' }, { value: 'public', label: '公开厂家资料' }, { value: 'demo', label: '结构演示' }]} />
-          <label className="text-field">最高系统电压 Uₘ / kV<Input aria-label="最高系统电压 kV" type="number" min="0.001" step="any" value={value.um_v ? value.um_v / 1000 : ''} onChange={event => set({ um_v: numberOf(event.target.value) === undefined ? undefined : Number(event.target.value) * 1000 })} /></label>
+          <UiField><FieldLabel>系列名称</FieldLabel><Input aria-label="系列名称" required maxLength={120} value={value.name} onChange={event => set({ name: event.target.value })} /></UiField>
+          <UiField><FieldLabel>制造商</FieldLabel><Input aria-label="制造商" maxLength={120} value={value.manufacturer} onChange={event => set({ manufacturer: event.target.value })} /></UiField>
+          <UiField><FieldLabel>型号</FieldLabel><Input aria-label="型号" required maxLength={60} value={value.designation} onChange={event => set({ designation: event.target.value })} /></UiField>
+          <UiField><FieldLabel>额定相电压 U₀ / kV</FieldLabel><Input aria-label="额定相电压 kV" required type="number" min="0.001" step="any" value={value.u0_v ? value.u0_v / 1000 : ''} onChange={event => set({ u0_v: (numberOf(event.target.value) ?? 0) * 1000 })} /></UiField>
+          <UiField><FieldLabel>额定线电压 U / kV</FieldLabel><Input aria-label="额定线电压 kV" required type="number" min="0.001" step="any" value={value.u_v ? value.u_v / 1000 : ''} onChange={event => set({ u_v: (numberOf(event.target.value) ?? 0) * 1000 })} /></UiField>
+          <Select label="芯数" value={String(value.cores)} onChange={cores => set({ cores: Number(cores) })} options={Array.from({ length: 16 }, (_, index) => index + 1).map(cores => ({ value: String(cores), label: `${cores} 芯`, group: cores <= 4 ? '常用芯数' : '多芯控制与电力缆' }))} />
+          <Select label="数据身份" value={value.origin} onChange={origin => set({ origin: origin as SeriesDeclaration['origin'] })} options={[{ value: 'factory', label: '本厂结构表', group: '资料来源' }, { value: 'public', label: '公开厂家资料', group: '资料来源' }, { value: 'demo', label: '结构演示', group: '资料来源' }]} />
+          <UiField><FieldLabel>最高系统电压 Uₘ / kV</FieldLabel><Input aria-label="最高系统电压 kV" type="number" min="0.001" step="any" value={value.um_v ? value.um_v / 1000 : ''} onChange={event => set({ um_v: numberOf(event.target.value) === undefined ? undefined : Number(event.target.value) * 1000 })} /></UiField>
         </div></AccordionContent>
       </AccordionItem>
       <AccordionItem value="materials">
@@ -184,35 +186,34 @@ export function DeclarationForm({ value, onChange, vocabulary, mapped }: {
       <AccordionItem value="geometry">
         <AccordionTrigger>尺寸与电阻</AccordionTrigger>
         <AccordionContent>
-    <Select label="原表缺少导体电阻时" value={value.resistance_basis || 'stated'} onChange={next => set({ resistance_basis: next as SeriesDeclaration['resistance_basis'] })} options={[{ value: 'stated', label: '保留缺项，等待厂家提供' }, { value: 'standard_limit', label: '采用 GB/T 3956 表 2 标准上限' }]} />
-    {value.resistance_basis === 'standard_limit' && <p className="library-import-source">明确采用 GB/T 3956—2008 表 2 的导体直流电阻上限。它是标准上限，不是厂家实测值；表外规格保持缺项。</p>}
-    <label className="text-field">执行标准（每行一项，包含年号）<Textarea aria-label="执行标准" value={value.standards.join('\n')} onChange={event => set({ standards: event.target.value.split('\n') })} onBlur={() => set({ standards: value.standards.map(item => item.trim()).filter(Boolean) })} /></label>
-    {originalStandards.length > 0 && <p className="library-import-source">原手册声明：{originalStandards.join('；')}。本次采用的执行标准列在上方，请核对版本变化及其适用范围。</p>}
+    <Select label="原表缺少导体电阻时" value={value.resistance_basis || 'stated'} onChange={next => set({ resistance_basis: next as SeriesDeclaration['resistance_basis'] })} options={[{ value: 'stated', label: '保留缺项，等待厂家提供', group: '电阻口径' }, { value: 'standard_limit', label: '采用 GB/T 3956 表 2 标准上限', group: '电阻口径' }]} />
+    {value.resistance_basis === 'standard_limit' && <Alert className="library-import-source">明确采用 GB/T 3956—2008 表 2 的导体直流电阻上限。它是标准上限，不是厂家实测值；表外规格保持缺项。</Alert>}
+    <UiField><FieldLabel>执行标准（每行一项，包含年号）</FieldLabel><Textarea aria-label="执行标准" value={value.standards.join('\n')} onChange={event => set({ standards: event.target.value.split('\n') })} onBlur={() => set({ standards: value.standards.map(item => item.trim()).filter(Boolean) })} /></UiField>
+    {originalStandards.length > 0 && <Alert className="library-import-source">原手册声明：{originalStandards.join('；')}。本次采用的执行标准列在上方，请核对版本变化及其适用范围。</Alert>}
     {!value.source?.sha256 && <div className="library-import-fields library-import-fields-pair">
-      <label className="text-field">资料名称<Input aria-label="资料名称" placeholder="厂家结构表或产品手册全名" value={value.source?.title || ''} onChange={event => set({ source: { ...value.source, title: event.target.value } })} /></label>
-      <label className="text-field">资料位置<Input aria-label="资料位置" placeholder="原始表号、版本或页码" value={value.source?.location || ''} onChange={event => set({ source: { ...value.source, location: event.target.value } })} /></label>
+      <UiField><FieldLabel>资料名称</FieldLabel><Input aria-label="资料名称" placeholder="厂家结构表或产品手册全名" value={value.source?.title || ''} onChange={event => set({ source: { ...value.source, title: event.target.value } })} /></UiField>
+      <UiField><FieldLabel>资料位置</FieldLabel><Input aria-label="资料位置" placeholder="原始表号、版本或页码" value={value.source?.location || ''} onChange={event => set({ source: { ...value.source, location: event.target.value } })} /></UiField>
     </div>}
-    <details className="library-import-details">
-      <summary>补充原列口径与原件定位</summary>
+    <Disclosure className="library-import-details" title="补充原列口径与原件定位">
       <div className="library-import-stack">
-        <p className="muted">加载来源说明只替换本次资料来源，不自动填充结构、材料物性、执行标准或工况。之后仍需逐行预览并确认入库。</p>
-        <p className="muted">支持不超过 1 MiB 的非空 JSON 来源对象；文件带有 source 字段时，只读取该来源对象。原列含义、单位、定位与限制按原文保存。</p>
+        <FieldDescription>加载来源说明只替换本次资料来源，不自动填充结构、材料物性、执行标准或工况。之后仍需逐行预览并确认入库。</FieldDescription>
+        <FieldDescription>支持不超过 1 MiB 的非空 JSON 来源对象；文件带有 source 字段时，只读取该来源对象。原列含义、单位、定位与限制按原文保存。</FieldDescription>
         <div><Button type="button" loading={loadingSource} onClick={() => sourcePicker.current?.click()}>加载来源说明（JSON）</Button></div>
         <Input ref={sourcePicker} type="file" hidden tabIndex={-1} aria-label="来源说明 JSON 文件" accept=".json,application/json" disabled={loadingSource} onChange={event => void loadSource(event.target.files?.[0])} />
-        {sourceError && <p role="alert" className="field-error">{sourceError}</p>}
-        {sourceNotice && <p role="status">{sourceNotice}</p>}
+        {sourceError && <FieldError>{sourceError}</FieldError>}
+        {sourceNotice && <Alert role="status">{sourceNotice}</Alert>}
       </div>
-    </details>
+    </Disclosure>
     <section className="library-import-stack" aria-label="全系列统一尺寸">
       <h2>全系列统一尺寸</h2>
-      <p className="muted">原表已有的列按逐行数值导入；其余尺寸需写明取值依据。未提供的参数保留缺项。</p>
+      <FieldDescription>原表已有的列按逐行数值导入；其余尺寸需写明取值依据。未提供的参数保留缺项。</FieldDescription>
       <Tabs value={part} onValueChange={setPart}>
         <TabsList aria-label="结构部位">{PARTS.map(item => <TabsTrigger key={item.id} value={item.id}>{item.label}</TabsTrigger>)}</TabsList>
         {PARTS.map(item => {
           const fields = vocabulary.fields.filter(field => !['area', 'weight'].includes(field.key) && item.matches(field.key));
           const tableFields = fields.filter(field => mapped.has(field.key));
           return <TabsContent key={item.id} value={item.id} className="library-import-stack">
-            {tableFields.length > 0 && <p className="muted">原表已有：{tableFields.map(field => field.label).join('、')}。</p>}
+            {tableFields.length > 0 && <FieldDescription>原表已有：{tableFields.map(field => field.label).join('、')}。</FieldDescription>}
             {fields.filter(field => !mapped.has(field.key)).map(fieldRow)}
           </TabsContent>;
         })}
@@ -223,10 +224,9 @@ export function DeclarationForm({ value, onChange, vocabulary, mapped }: {
       <AccordionItem value="material-properties">
         <AccordionTrigger>材料物性</AccordionTrigger>
         <AccordionContent>
-    <details className="library-import-details">
-      <summary>计算参数与来源</summary>
+    <Disclosure className="library-import-details" title="计算参数与来源">
       <div className="library-import-stack">
-        <p className="muted">这些参数参与计算，不由导入器猜测。点击下方按钮只补充未声明项目，已有数值与出处全部保留；补充后请逐项核对适用范围，需改值时在对应字段明确编辑。</p>
+        <FieldDescription>这些参数参与计算，不由导入器猜测。点击下方按钮只补充未声明项目，已有数值与出处全部保留；补充后请逐项核对适用范围，需改值时在对应字段明确编辑。</FieldDescription>
         <div><Button type="button" onClick={() => set({ modelling: { ...structuredClone(vocabulary.reference_modelling), ...value.modelling } })}>补充尚未声明的参考参数</Button></div>
         {vocabulary.modelling.map(field => <div className="library-import-value" key={field.key}>
           <label htmlFor={`library-model-${field.key}`}>{field.label}<span className="unit"> / {displayUnit(field.unit)}</span></label>
@@ -244,7 +244,7 @@ export function DeclarationForm({ value, onChange, vocabulary, mapped }: {
           }} />
         </div>)}
       </div>
-    </details>
+    </Disclosure>
     <MaterialDeclarations value={value.material_properties} onChange={material_properties => {
       const next = { ...value };
       if (material_properties) next.material_properties = material_properties;

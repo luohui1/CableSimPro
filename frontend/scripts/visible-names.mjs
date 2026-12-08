@@ -51,7 +51,7 @@ export function cableSeriesException({ page, text, token, cableSeriesLabel } = {
 }
 
 /** Exact, explicitly opened resource provenance; surrounding prose remains audited. */
-export const resourceSourceReferenceSelector = 'aside.property-panel[aria-label="所选对象属性"] .resource-source-reference[open] > pre[data-source-reference="raw"][tabindex="0"]';
+export const resourceSourceReferenceSelector = 'aside.property-panel[aria-label="所选对象属性"] .resource-source-reference[open] > pre[data-source-reference="raw"][tabindex="0"], aside.property-panel[aria-label="所选对象属性"] .resource-source-reference[data-state="open"] pre[data-source-reference="raw"][tabindex="0"]';
 export function resourceSourceReferenceException({ page, text, resourceSourceReference, sourceReferenceSummary } = {}) {
   if (!/^\/resources\/(?:materials|templates|standards)(?:[?#]|$)/.test(page || '')
     || resourceSourceReference !== true || sourceReferenceSummary !== '查看结构化出处原文'
@@ -100,7 +100,7 @@ export async function inspectVisibleNames(page, { includeFrames = true } = {}) {
           const text = node.textContent.trim();
           if (text) result.push({ text, page: location.pathname, cableSeriesLabel: parent.matches(cableSeriesSelector),
             resourceSourceReference: parent.matches(resourceSourceSelector),
-            sourceReferenceSummary: parent.matches(resourceSourceSelector) ? parent.parentElement.querySelector(':scope > summary')?.textContent.trim() : undefined });
+            sourceReferenceSummary: parent.matches(resourceSourceSelector) ? parent.closest('.resource-source-reference')?.querySelector(':scope > summary, :scope > [data-slot="collapsible-trigger"]')?.textContent.trim() : undefined });
         }
         return result;
       }, { cableSeriesSelector: cableSeriesLabelSelector, resourceSourceSelector: resourceSourceReferenceSelector })

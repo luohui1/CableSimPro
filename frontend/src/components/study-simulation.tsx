@@ -12,6 +12,10 @@ import { Toolbar } from "./toolbar";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 import { Dialog } from "./ui/dialog";
+import { Disclosure } from "./ui/disclosure";
+import { Field, FieldDescription, FieldError, FieldLabel } from "./ui/field";
+import { Input } from "./ui/input";
+import { Textarea } from "./ui/textarea";
 import { StudyMethodForm } from "./study-method-form";
 import { downloadJson } from "@/lib/download";
 import type { CatalogRow } from "@/api/catalogs";
@@ -311,17 +315,18 @@ export function StudySimulation({
           <ErrorState description={message(problemContract.error)} action={<Button onClick={() => problemContract.refetch()}>重新读取输入格式</Button>} /> : problemContract.data &&
           <section className="input-section" aria-label="宿主仿真输入格式">
             <div className="report-toolbar"><span>输入格式已读取 · 长度 m / 温度 K / 电流 A</span><Button size="compact" onClick={() => downloadJson(problemContract.data, "simulation-problem-contract.json")}>下载输入格式</Button></div>
-            <details><summary>查看字段单位与格式依据</summary>
+            <Disclosure title="查看字段单位与格式依据">
               <dl className="report-sources">{Object.entries(problemContract.data.units).map(([field, unit]) => <div key={field}><dt>{field}</dt><dd>{unit}</dd></div>)}</dl>
               <p className="digest">格式摘要：{problemContract.data.schema_sha256}</p>
-              <p className="muted">{problemContract.data.source} · {problemContract.data.source_sha256}</p>
-            </details>
+              <FieldDescription>{problemContract.data.source} · {problemContract.data.source_sha256}</FieldDescription>
+            </Disclosure>
           </section>}
         {!!query.error && <ErrorState description={message(query.error)} action={<Button onClick={() => query.refetch()}>重新读取方法</Button>} />}
         {!!catalog.error && <ErrorState description={message(catalog.error)} action={<Button onClick={() => catalog.refetch()}>重新读取方法清单</Button>} />}
-        <label className="text-field">
-          算例 JSON
-          <input
+        <Field>
+          <FieldLabel htmlFor="sim-draft-json-file">算例 JSON</FieldLabel>
+          <Input
+            id="sim-draft-json-file"
             type="file"
             accept=".json,application/json"
             onChange={async (event) => {
@@ -339,8 +344,8 @@ export function StudySimulation({
               setError("");
             }}
           />
-        </label>
-        {filename && <span className="muted">{filename}</span>}
+        </Field>
+        {filename && <FieldDescription>{filename}</FieldDescription>}
         <Select
           label="准确方法版本"
           value={method}
@@ -348,11 +353,13 @@ export function StudySimulation({
           options={methods.map((value) => ({
             value: key(value.method),
             label: value.label + " · " + value.method.version,
+            group: "已安装仿真方法",
           }))}
         />
-        <label className="text-field">
-          来源与位置
-          <input
+        <Field>
+          <FieldLabel htmlFor="sim-draft-reference">来源与位置</FieldLabel>
+          <Input
+            id="sim-draft-reference"
             value={reference}
             onChange={(event) =>
               context.editModuleInput("simulation", {
@@ -362,10 +369,11 @@ export function StudySimulation({
             }
             placeholder="算例、文献版本与页码"
           />
-        </label>
-        <label className="text-field">
-          输入内容
-          <textarea
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="sim-draft-raw">输入内容</FieldLabel>
+          <Textarea
+            id="sim-draft-raw"
             value={raw}
             onChange={(event) =>
               context.editModuleInput("simulation", {
@@ -374,11 +382,11 @@ export function StudySimulation({
               })
             }
           />
-        </label>
+        </Field>
         {error && (
-          <p className="field-error" role="alert">
+          <FieldError className="field-error">
             {error}
-          </p>
+          </FieldError>
         )}
       </Dialog>
     </div>

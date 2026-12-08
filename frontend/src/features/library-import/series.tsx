@@ -3,7 +3,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { message, optionalRecord, text } from '@/api/client';
 import { DataTable } from '@/components/data-table';
 import { ErrorState, LoadingState, InlineEmpty } from '@/components/states';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Disclosure } from '@/components/ui/disclosure';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -46,8 +49,8 @@ export function SeriesLibrary({ selected, onSelect, onImport }: { selected?: str
   // The dialog closes onto the toolbar; bring the fresh outcome into view even when the page was scrolled.
   useEffect(() => { if (batch) results.current?.scrollIntoView({ block: 'nearest' }); }, [batch]);
   const series = details.data?.series;
-  const seriesOptions = (list.data?.items || []).map(item => ({ value: item.id, label: item.name }));
-  if (series && !seriesOptions.some(item => item.value === series.id)) seriesOptions.unshift({ value: series.id, label: series.name });
+  const seriesOptions = (list.data?.items || []).map(item => ({ value: item.id, label: item.name, group: '型号系列' }));
+  if (series && !seriesOptions.some(item => item.value === series.id)) seriesOptions.unshift({ value: series.id, label: series.name, group: '型号系列' });
   const specs = details.data?.specs || [];
   const checked = specs.filter(spec => selectedSpecs.has(spec.id));
   const rows = (list.data?.items || []).filter(item => [item.name, item.manufacturer, item.designation].join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
@@ -84,7 +87,7 @@ export function SeriesLibrary({ selected, onSelect, onImport }: { selected?: str
   return <div className="library-import-stack library-import-series">
     <div className="library-import-series-heading"><h2>{series ? series.name : '型号系列'}</h2><div className="library-import-series-actions">{selected && <Button onClick={() => onSelect('')}>全部系列</Button>}<Button onClick={onImport}>导入结构表</Button></div></div>
     {!selected ? <>
-      <label className="text-field">查找系列<Input aria-label="查找系列" value={query} onChange={event => setQuery(event.target.value)} placeholder="系列名称、制造商或型号" /></label>
+      <Field><FieldLabel>查找系列</FieldLabel><Input aria-label="查找系列" value={query} onChange={event => setQuery(event.target.value)} placeholder="系列名称、制造商或型号" /></Field>
       {list.isPending ? <LoadingState title="正在读取型号系列" /> : list.isError ? <ErrorState description={message(list.error)} action={<Button onClick={() => void list.refetch()}>重新读取</Button>} /> : !rows.length ? <InlineEmpty title={query ? '没有匹配的系列。清空检索后可查看全部系列。' : '还没有系列。导入结构表后，规格将在这里集中核对与计算。'} /> : <DataTable label="型号系列" showGroups={false} groups={[{ id: 'series', label: '系列', rows }]} rowLabel={row => row.name} onActivate={row => onSelect(row.id)} columns={[
         { id: 'name', label: '系列名称', wrap: true, render: row => <Button variant="link" onClick={() => onSelect(row.id)}>{row.name}</Button> },
         { id: 'manufacturer', label: '制造商', wrap: true, render: row => row.manufacturer || '未声明' },
@@ -99,9 +102,9 @@ export function SeriesLibrary({ selected, onSelect, onImport }: { selected?: str
         <Select label="型号系列" value={selected} onChange={onSelect} options={seriesOptions} />
         <div className="library-import-series-actions"><Button disabled={!checked.length || busy} onClick={() => showBatch('check')}>批量核对</Button><Button disabled={!checked.length || busy} onClick={() => showBatch('calculate')}>批量计算</Button><Button disabled={!checked.length || busy} onClick={() => showBatch('review')}>批量审核</Button></div>
       </div>
-      <div className="library-import-series-actions"><Button disabled={busy} onClick={() => void exportCurrent('json')}>导出系列 JSON</Button><Button disabled={busy} onClick={() => void exportCurrent('xlsx')}>导出系列 Excel</Button><span className="muted">当前版本及其来源原件</span></div>
-      {exportNotice && <p role="status">{exportNotice}</p>}
-      {error && !operation && <p role="alert" className="field-error">{error}</p>}
+      <div className="library-import-series-actions"><Button disabled={busy} onClick={() => void exportCurrent('json')}>导出系列 JSON</Button><Button disabled={busy} onClick={() => void exportCurrent('xlsx')}>导出系列 Excel</Button><FieldDescription>当前版本及其来源原件</FieldDescription></div>
+      {exportNotice && <Alert role="status">{exportNotice}</Alert>}
+      {error && !operation && <FieldError>{error}</FieldError>}
       {batch && <section ref={results} className="library-import-stack" aria-label="批量操作结果">
         <div className="library-import-series-heading"><h2>本次批量操作结果</h2><Button aria-expanded={batchOpen} onClick={() => setBatchOpen(open => !open)}>{batchOpen ? '收起结果' : '展开结果'}</Button></div>
         {batchOpen && <DataTable label="批量操作结果" showGroups={false} groups={[{ id: 'result', label: '结果', rows: (batch.items || batch.results || []).map((item, index) => ({ ...item, id: String(index) })) }]} rowLabel={row => row.name || '规格结果'} columns={[
@@ -112,7 +115,7 @@ export function SeriesLibrary({ selected, onSelect, onImport }: { selected?: str
         ]} />}
       </section>}
       <PublishedGuidance value={details.data?.declaration?.reference?.published_guidance} />
-      <div className="library-import-selection"><label className="library-import-confirm"><Checkbox aria-label="选择全部规格" checked={checked.length === specs.length && !!specs.length ? true : checked.length ? 'indeterminate' : false} onCheckedChange={value => setSelectedSpecs(value === true ? new Set(specs.map(spec => spec.id)) : new Set())} /><span>全选 {specs.length} 个规格</span></label><span className="muted">已选 {checked.length} 项{!checked.length && ' · 选择规格后可批量操作'}</span></div>
+      <div className="library-import-selection"><label className="library-import-confirm"><Checkbox aria-label="选择全部规格" checked={checked.length === specs.length && !!specs.length ? true : checked.length ? 'indeterminate' : false} onCheckedChange={value => setSelectedSpecs(value === true ? new Set(specs.map(spec => spec.id)) : new Set())} /><span>全选 {specs.length} 个规格</span></label><FieldDescription>已选 {checked.length} 项{!checked.length && ' · 选择规格后可批量操作'}</FieldDescription></div>
       <DataTable label="系列规格" showGroups={false} groups={[{ id: 'specs', label: '规格', rows: specs }]} rowLabel={row => row.name} columns={[
         { id: 'select', label: '选择', render: row => <Checkbox aria-label={`选择 ${row.name}`} checked={selectedSpecs.has(row.id)} onCheckedChange={value => toggle(row.id, value === true)} /> },
         { id: 'name', label: '规格', wrap: true, render: row => <Button variant="link" onClick={() => setSpecDetail(row)}>{row.name}</Button> },
@@ -126,13 +129,13 @@ export function SeriesLibrary({ selected, onSelect, onImport }: { selected?: str
       <div className="library-import-stack">
         <p>{checked.map(spec => `${spec.name}（第 ${spec.version} 版）`).join('；')}</p>
         {operation === 'review' && <>
-          <Select label="审核动作" value={reviewAction} onChange={setReviewAction} options={[{ value: 'submit', label: '提交审核' }, { value: 'approve', label: '批准已提交版本' }, { value: 'publish', label: '发布已批准版本' }]} />
-          <label className="text-field">审核人<Input aria-label="审核人" required value={reviewer} onChange={event => setReviewer(event.target.value)} /></label>
-          <label className="text-field">审核意见<Textarea aria-label="审核意见" required value={note} onChange={event => setNote(event.target.value)} /></label>
+          <Select label="审核动作" value={reviewAction} onChange={setReviewAction} options={[{ value: 'submit', label: '提交审核', group: '审核流程' }, { value: 'approve', label: '批准已提交版本', group: '审核流程' }, { value: 'publish', label: '发布已批准版本', group: '审核流程' }]} />
+          <Field><FieldLabel>审核人</FieldLabel><Input aria-label="审核人" required value={reviewer} onChange={event => setReviewer(event.target.value)} /></Field>
+          <Field><FieldLabel>审核意见</FieldLabel><Textarea aria-label="审核意见" required value={note} onChange={event => setNote(event.target.value)} /></Field>
         </>}
         {operation === 'calculate' && <RatingForm value={rating} onChange={setRating} cores={series?.cores || 1} />}
         <div className="library-import-confirm"><Checkbox id="series-confirm" checked={confirmed} onCheckedChange={value => setConfirmed(value === true)} /><Label htmlFor="series-confirm">我已核对所选规格与版本，确认执行本次操作。缺项、方法限制与审核门禁由系统逐项检查。</Label></div>
-        {error && <p className="field-error" role="alert">{error}</p>}
+        {error && <FieldError>{error}</FieldError>}
       </div>
     </LibraryDialog>
     {specDetail && <SpecSources key={specDetail.id} spec={specDetail} onClose={() => setSpecDetail(null)} />}
@@ -179,22 +182,21 @@ function SpecSources({ spec, onClose }: { spec: LibrarySpec; onClose: () => void
   }
   return <LibraryDialog open onOpenChange={open => { if (!open && !busy) onClose(); }} busy={busy} title={spec.name} description={`第 ${version} 版 · ${STATES[current.state] || '待核对'}`} initialFocus="form">
     {detail.isPending ? <LoadingState title="正在读取来源与版本" /> : detail.isError ? <ErrorState description={message(detail.error)} action={<Button onClick={() => void detail.refetch()}>重新读取来源</Button>} /> : <div className="library-import-stack">
-      <Select label="查看规格版本" disabled={busy} value={String(version)} onChange={next => setVersion(Number(next))} options={(detail.data?.versions || [spec]).map(item => ({ value: String(item.version), label: `第 ${item.version} 版 · ${STATES[item.state] || '待核对'}` }))} />
-      {busy && <p role="status">{notice ? '正在刷新版本与系列，完成后可切换版本或关闭…' : '正在保存独立新版本…'}</p>}
-      <p className="muted">以下是该版本保存的原始导入数值。{current.has_design_changes ? '型号设计已有后续修改，请打开型号设计核对当前结构。' : '原始文件摘要与每个单元格的出处已随版本保留。'}</p>
+      <Select label="查看规格版本" disabled={busy} value={String(version)} onChange={next => setVersion(Number(next))} options={(detail.data?.versions || [spec]).map(item => ({ value: String(item.version), label: `第 ${item.version} 版 · ${STATES[item.state] || '待核对'}`, group: '规格版本' }))} />
+      {busy && <Alert role="status">{notice ? '正在刷新版本与系列，完成后可切换版本或关闭…' : '正在保存独立新版本…'}</Alert>}
+      <FieldDescription>以下是该版本保存的原始导入数值。{current.has_design_changes ? '型号设计已有后续修改，请打开型号设计核对当前结构。' : '原始文件摘要与每个单元格的出处已随版本保留。'}</FieldDescription>
       <ValueTable values={values} />
       {current.workspace_id && <div><Button asChild><a href={`/types/${encodeURIComponent(current.workspace_id)}/structure/section`}>打开型号设计</a></Button></div>}
-      {notice && <p role="status">{notice}</p>}
-      {error && <p role="alert" className="field-error">{error}</p>}
-      {version === latest && <details className="library-import-details">
-        <summary>将当前设计保存为新版本</summary>
+      {notice && <Alert role="status">{notice}</Alert>}
+      {error && <FieldError>{error}</FieldError>}
+      {version === latest && <Disclosure className="library-import-details" title="将当前设计保存为新版本">
         <div className="library-import-stack">
-          <p className="muted">从当前已保存的型号设计建立独立草稿，保留旧版及其运行记录。系列电压、芯数和规格截面保持一致；结构缺项须先在型号设计中补齐。</p>
-          <label className="text-field">改版说明<Textarea aria-label="改版说明" value={note} maxLength={1000} required onChange={event => setNote(event.target.value)} /></label>
+          <FieldDescription>从当前已保存的型号设计建立独立草稿，保留旧版及其运行记录。系列电压、芯数和规格截面保持一致；结构缺项须先在型号设计中补齐。</FieldDescription>
+          <Field><FieldLabel>改版说明</FieldLabel><Textarea aria-label="改版说明" value={note} maxLength={1000} required onChange={event => setNote(event.target.value)} /></Field>
           <label className="library-import-confirm"><Checkbox aria-label="确认保存型号新版本" checked={confirmed} onCheckedChange={value => setConfirmed(value === true)} /><span>我已核对当前保存的设计与本次改版说明，确认建立第 {latest + 1} 版草稿。</span></label>
           <div><Button variant="primary" loading={busy} disabled={!confirmed || !note.trim() || !current.workspace_revision} onClick={() => void revise()}>建立新版本草稿</Button></div>
         </div>
-      </details>}
+      </Disclosure>}
     </div>}
   </LibraryDialog>;
 }

@@ -16,7 +16,9 @@ import { StatusMark } from "./status-mark";
 import { SourceBadge } from "./source-badge";
 import { EmptyState, StaleBanner, LoadingState } from "./states";
 import { StudyErrorState } from "./study-error-state";
+import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
+import { FieldDescription } from "./ui/field";
 import type { PropertyGroup } from "./property-panel";
 import { Tooltip } from "./ui/tooltip";
 import type { DomainDocument } from "@/lib/domain-fields";
@@ -241,10 +243,11 @@ export function StudySelection({
           value={filter}
           onChange={setFilter}
           options={[
-            { value: "all", label: "全部候选" },
+            { value: "all", label: "全部候选", group: "候选筛选" },
             ...Object.entries(labels).map(([value, label]) => ({
               value,
               label,
+              group: "候选筛选",
             })),
           ]}
         />
@@ -259,7 +262,7 @@ export function StudySelection({
         rowLabel={(row) => `选择 ${row.name}`}
       /></div>
       {part === "details" && <div className="selection-conditions">
-        <p className="muted">{recommendationBasis}</p>
+        <FieldDescription>{recommendationBasis}</FieldDescription>
         <SelectionConditions run={run} theme={theme} caseId={selectedId || recommended?.id} />
       </div>}
     </>
@@ -281,7 +284,7 @@ function SelectionConditions({ run, theme, caseId }: {
       return hydrateCaseInputs(caseRun(run, caseId), signal);
     },
   });
-  if (!caseId) return <p className="muted" role="status">请在候选表选择要查看的型号工况。</p>;
+  if (!caseId) return <FieldDescription>请在候选表选择要查看的型号工况。</FieldDescription>;
   const failed = (error: unknown) => <StudyErrorState title="候选工况读取失败" description={message(error)}
     action={<Button size="compact" onClick={() => void input.refetch()}>重新读取</Button>} />;
   if (input.isPending) return <LoadingState title="正在读取所选候选的保存工况" />;
@@ -307,7 +310,7 @@ function SelectionConditions({ run, theme, caseId }: {
   } catch (error) {
     return failed(error);
   }
-  if (!domain.sections.length) return <p className="muted">该候选的保存输入未提供敷设条件</p>;
+  if (!domain.sections.length) return <FieldDescription>该候选的保存输入未提供敷设条件</FieldDescription>;
   function link(module: string, tab: string, label: string) {
     return <Link to="/studies/$sid/$module/$tab" params={{ sid: text(run.study), module, tab }}
       search={{ workspace: text(run.workspace), run: text(run.id), case: caseId, theme, delivery: "" }}>{label}</Link>;
@@ -319,7 +322,7 @@ function SelectionConditions({ run, theme, caseId }: {
       const temperature = numeric(section.kind === "ground" ? section.medium.surface_temperature : section.medium.air_temperature);
       const depth = section.kind === "ground" && depths.length ? ` · 埋深 ${depths.join(" / ")} m` : "";
       return <p key={section.id}>
-        <span className="muted">本次工况：</span>
+        <Badge variant="outline">本次工况</Badge>{" "}
         {link("section", "coordinates", (section.label || "敷设截面") + depth)}
         {section.kind === "ground" && <> · {link("section", "media", `土壤 ${formatNumber(numeric(soil?.thermal_resistivity), 1)} K·m/W`)}</>}
         {" · "}{link("conditions", "inputs", temperature === null ? "环境温度未提供" : `${formatNumber(temperature - 273.15, 1)} °C`)}

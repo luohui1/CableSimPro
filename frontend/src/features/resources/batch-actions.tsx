@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { message } from '@/api/client';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
+import { Textarea } from '@/components/ui/textarea';
 import { AssetEvidence } from './asset-actions';
 import { downloadAssetDefinitions, getAsset, transitionAsset, transitionConfirmed, uncertainWrite, type TransitionRequest } from './api';
 import { assetActions, transitionProblem, type Asset, type AssetAction } from './definitions';
@@ -151,24 +154,24 @@ export function ResourceOperationsDialog({ open, onClose, onChanged, onInspect, 
     fallbackFocus={() => document.getElementById('resource-search')}
     actions={busy ? <Button onClick={() => { stop.current = true; setError('将在当前请求结束后停止；已发送的请求仍需核实实际结果。'); }}>停止剩余项</Button> : unknown ? <><Button variant="primary" onClick={() => void verify()}>核实原请求结果</Button>{items.some(item => item.state === 'uncertain' && item.retryAllowed) && <Button onClick={() => void execute(true)}>按原请求重试</Button>}</>
       : <Button variant="primary" disabled={!!disabledReason} onClick={() => void execute()}>{mode === 'export' ? `下载 ${ready.length} 项定义` : `确认${actionLabel} ${ready.length} 项`}</Button>}>
-    <p role="status">共 {items.length} 项 · {counts}</p>
-    {busy && <p className="muted">关闭会停止剩余项；已经发送的请求会保留原记录，稍后可核实实际结果。</p>}
-    {error && <p className="field-error" role="alert">{error}</p>}
+    <Alert role="status">共 {items.length} 项 · {counts}</Alert>
+    {busy && <FieldDescription>关闭会停止剩余项；已经发送的请求会保留原记录，稍后可核实实际结果。</FieldDescription>}
+    {error && <FieldError>{error}</FieldError>}
     <div className="resource-batch-body" data-resource-operation={mode}>
-      {mode !== 'export' && <label className="text-field">操作说明<textarea aria-label="资源操作说明" value={note} maxLength={1000} disabled={busy || started} onChange={event => setNote(event.target.value)} placeholder="说明核对依据、发布范围或退回、停用原因" /></label>}
+      {mode !== 'export' && <Field><FieldLabel>操作说明</FieldLabel><Textarea aria-label="资源操作说明" value={note} maxLength={1000} disabled={busy || started} onChange={event => setNote(event.target.value)} placeholder="说明核对依据、发布范围或退回、停用原因" /></Field>}
       {mode === 'publish' && <p>仅发布已经核对且依赖完整的版本。{publicationScope}发布记录不等同于工程认证。</p>}
       {mode === 'return_to_draft' && <p>退回后需重新核对内容，再单独发布。</p>}
       {mode === 'deprecate' && <p>停用后不再允许新的引用，既有研究的固定版本记录仍保留。请确认停用范围。</p>}
       {items.map(item => <section className="resource-batch-item" key={item.id} data-resource-item={item.id} data-resource-state={item.state}>
         <div className="resource-form-row"><label><Checkbox checked={item.selected} aria-label={`选择操作资源 ${item.name}`} disabled={busy || started || !['ready', 'blocked', 'failed'].includes(item.state)} onCheckedChange={value => update(item.id, { selected: value === true }, false)} /> {item.name}</label><strong>{states[item.state]}</strong></div>
         {item.asset && <AssetEvidence asset={item.asset} />}
-        {item.reason && <p role={item.state === 'failed' || item.state === 'uncertain' ? 'alert' : 'status'}>{item.reason}</p>}
+        {item.reason && (item.state === 'failed' || item.state === 'uncertain' ? <FieldError>{item.reason}</FieldError> : <Alert role="status">{item.reason}</Alert>)}
         {mode === 'review' && item.state === 'ready' && <label className="resource-confirm"><Checkbox aria-label={`已核对资源 ${item.name}`} checked={item.acknowledged} disabled={busy || !!item.request} onCheckedChange={value => update(item.id, { acknowledged: value === true }, started)} /> 已核对这份定义及来源，理解原始资料的适用范围与缺项</label>}
         <Button size="compact" disabled={busy} onClick={() => { close(); onInspect(item.id); }}>打开此资源</Button>
       </section>)}
       {!busy && !unknown && items.some(item => ['failed', 'blocked', 'stopped'].includes(item.state)) && <Button onClick={() => void prepare(true)}>重新预检未完成项</Button>}
-      {started && mode !== 'export' && <p className="muted">已开始的批次保留原说明和请求。核实后继续剩余项；如要填写新的说明，关闭后重新选择操作。</p>}
-      {disabledReason && <p className="muted">{disabledReason}</p>}
+      {started && mode !== 'export' && <FieldDescription>已开始的批次保留原说明和请求。核实后继续剩余项；如要填写新的说明，关闭后重新选择操作。</FieldDescription>}
+      {disabledReason && <FieldDescription>{disabledReason}</FieldDescription>}
     </div>
   </Dialog>;
 }

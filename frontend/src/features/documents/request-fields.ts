@@ -35,5 +35,12 @@ export function focusRequestField(path: string) {
   const match = requestFieldMatch(path, fields.map(node => node.dataset.requestPath || ''));
   const field = fields.find(node => match !== undefined && node.dataset.requestPath === match);
   if (!field) return;
-  field.closest('details')?.setAttribute('open', ''); field.focus(); field.scrollIntoView({ block: 'center' });
+  field.closest('details')?.setAttribute('open', '');
+  const disclosure = field.closest<HTMLElement>('[data-slot="disclosure"][data-state="closed"]');
+  disclosure?.querySelector<HTMLElement>('[data-slot="collapsible-trigger"]')?.click();
+  const focusTarget = field.matches('input,textarea,select,button,[role="combobox"],[tabindex]')
+    ? field
+    : field.querySelector<HTMLElement>('input,textarea,select,[role="combobox"],button') || field;
+  focusTarget.focus();
+  focusTarget.scrollIntoView({ block: 'center' });
 }

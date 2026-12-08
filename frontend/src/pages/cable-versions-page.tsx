@@ -11,7 +11,10 @@ import { indexObjects, type ObjectCard } from "@/api/object-index";
 import { versionLabel } from "@/components/object-link";
 import { StatusMark } from "@/components/status-mark";
 import { Toolbar } from "@/components/toolbar";
+import { Icon } from "@/components/icon";
 import { Button } from "@/components/ui/button";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select } from "@/components/ui/select";
 import type { SourceKind } from "@/components/source-badge";
 import { ErrorState, InlineEmpty, LoadingState } from "@/components/states";
@@ -99,7 +102,7 @@ export function CableVersionsPage() {
   return (
     <CatalogShell
       title="电缆型号版本"
-      status={<span className="muted">{all.length} 项 · 研究按版本引用</span>}
+      status={<FieldDescription>{all.length} 项 · 研究按版本引用</FieldDescription>}
       actions={<><Button variant="outline" size="compact" onClick={openPdfImport}>提取厂家 PDF</Button><Button variant={starting ? 'outline' : 'primary'} size="compact" onClick={openImport}>导入厂家结构表</Button></>}
       property={teachingCard ? (
         <PropertyPanel
@@ -150,8 +153,15 @@ export function CableVersionsPage() {
       {models.isPending ? <LoadingState title="正在读取电缆型号版本" />
         : models.error ? <ErrorState description={message(models.error)} action={<Button onClick={() => models.refetch()}>重新读取</Button>} />
         : <>
-          <Toolbar label="型号版本筛选"><label className="search-field">检索型号版本<input aria-label="检索型号版本" value={query} onChange={event => setQuery(event.target.value)} placeholder="型号、厂家或规格" /></label>
-            {!!origins.length && <Select label="来源" value={origin} onChange={setOrigin} options={[{ value: "all", label: "全部" }, ...origins.map((kind) => ({ value: kind, label: SOURCE[kind].label }))]} />}
+          <Toolbar label="型号版本筛选">
+            <Field className="search-field">
+              <FieldLabel>检索型号版本</FieldLabel>
+              <InputGroup>
+                <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
+                <InputGroupInput aria-label="检索型号版本" value={query} onChange={event => setQuery(event.target.value)} placeholder="型号、厂家或规格" />
+              </InputGroup>
+            </Field>
+            {!!origins.length && <Select label="来源" value={origin} onChange={setOrigin} options={[{ value: "all", label: "全部", group: "筛选范围" }, ...origins.map((kind) => ({ value: kind, label: SOURCE[kind].label, group: "来源类别" }))]} />}
             {filtered && <Button size="compact" onClick={clearFilters}>清除型号筛选</Button>}
           </Toolbar>
           <div data-page="cable-versions" data-state={visible.length ? "success" : "empty"}>
@@ -174,7 +184,7 @@ export function CableVersionsPage() {
             )}
           </div>
           {!!visibleTeaching.length && <section className="object-section" aria-label="系统教学示例">
-            <header><h2>系统教学示例</h2><span className="muted">{visibleTeaching.length} 项 · 演示结构与规格书用，不是厂家实测，不能作为工程型号引用</span></header>
+            <header><h2>系统教学示例</h2><FieldDescription>{visibleTeaching.length} 项 · 演示结构与规格书用，不是厂家实测，不能作为工程型号引用</FieldDescription></header>
             <DataTable<ObjectCard & { id: string }>
               label="系统教学示例"
               showGroups={false}

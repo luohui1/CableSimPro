@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { Field, FieldError, FieldLabel } from '@/components/ui/field';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { moveSelection, selectionPosition } from './section-geometry';
 import type { Section, SectionEdit, SectionSelection } from './types';
 
@@ -11,12 +13,19 @@ function LengthInput({ label, value, apply }: { label: string; value: number; ap
       apply(Number(text)); setError(''); }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   }
-  return <label className="what-if-length">{label}<input aria-label={`${label} m`} type="number" step="0.01" min="0"
-    value={text} aria-invalid={!!error} title={error || '单位 m；Enter 确认，Esc 取消'} onChange={e => { setText(e.target.value); setError(''); }}
-    onBlur={commit} onKeyDown={e => {
-      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commit(); }
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setText(String(Number(value.toFixed(6)))); setError(''); }
-    }} /><span>m</span>{error && <span className="what-if-field-error" role="alert">{error}</span>}</label>;
+  return <Field orientation="horizontal" className="what-if-length">
+    <FieldLabel>{label}</FieldLabel>
+    <InputGroup>
+      <InputGroupInput aria-label={`${label} m`} type="number" step="0.01" min="0"
+        value={text} aria-invalid={!!error} title={error || '单位 m；Enter 确认，Esc 取消'} onChange={e => { setText(e.target.value); setError(''); }}
+        onBlur={commit} onKeyDown={e => {
+          if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commit(); }
+          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setText(String(Number(value.toFixed(6)))); setError(''); }
+        }} />
+      <InputGroupAddon align="inline-end">m</InputGroupAddon>
+    </InputGroup>
+    {error && <FieldError className="what-if-field-error">{error}</FieldError>}
+  </Field>;
 }
 
 /** Same horizontal neighbour and SI positions as the drawing dimension chain. */

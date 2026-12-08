@@ -3,7 +3,10 @@ import { useQuery } from '@tanstack/react-query';
 import { ApiError, message, numeric, optionalRecord, text } from '@/api/client';
 import { basisPin, basisQuery, type BasisRecord } from '@/features/standards/client';
 import { localized } from '@/features/standards/format';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Field, FieldLabel } from '@/components/ui/field';
 import { Select } from '@/components/ui/select';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { DataTable } from '@/components/data-table';
@@ -100,18 +103,18 @@ export function HeatCapacityForm({ regions, onChange, savedSource }: { regions: 
   }
   return <section ref={host} className="input-section heat-capacity-form" aria-label="暂态材料热容准备" onKeyDown={event=>{if(event.key==='Enter'&&event.target instanceof HTMLInputElement&&event.target.type!=='checkbox'){event.preventDefault();void adopt();}}}>
     <h3>材料热容与现场土壤</h3>
-    {admission.data?.status==='unsupported'&&<p role="status">暂态尚不能提交 · {text(admission.data.reason)}{text(admission.data.next_step)}</p>}
+    {admission.data?.status==='unsupported'&&<Alert variant="warning"><AlertDescription>暂态尚不能提交 · {text(admission.data.reason)}{text(admission.data.next_step)}</AlertDescription></Alert>}
     {admission.error&&<ErrorState description={message(admission.error)} action={<Button variant="ghost" onClick={()=>void admission.refetch()}>重读保存来源</Button>}/>}
     <p className="field-state-note">逐材料选择依据；半导电层、回填料缺依据时保持缺项。热容检查通过后仍需保存有限元稳态来源。</p>
     {!editing&&<Button onClick={()=>setEditing(true)}>选择热容依据</Button>}
     {editing&&(pin.error||sources.error?<ErrorState description={message(pin.error??sources.error)} action={<Button onClick={()=>{if(pin.error)void pin.refetch();else void sources.refetch();}}>重读依据</Button>}/>:pin.isPending||(!!pin.data&&sources.isPending)?<LoadingState title="读取热容依据"/>:<>
-      <Select label="材料域" value={region?.id} onChange={value=>{setRegionId(value);setRecordId('');changed();}} options={regions.map(r=>({value:r.id,label:materialLabel(r)}))}/>
-      {restricted?<p role="status">{materialLabel(region)}缺少与本工程材料配方对应的热容依据；保持缺项，不采用其他材料或地热回填模型的数值。</p>:<Select label="热容正文依据" value={recordId} onChange={value=>{setRecordId(value);setInputs({});changed();}} options={available.map(r=>({value:r.id,label:`${localized(r.row_label)} · ${r.citation}`,disabled:r.value===null}))}/>}
+      <Select label="材料域" value={region?.id} onChange={value=>{setRegionId(value);setRecordId('');changed();}} options={regions.map(r=>({value:r.id,label:materialLabel(r),group:'材料域'}))}/>
+      {restricted?<Alert variant="info"><AlertDescription>{materialLabel(region)}缺少与本工程材料配方对应的热容依据；保持缺项，不采用其他材料或地热回填模型的数值。</AlertDescription></Alert>:<Select label="热容正文依据" value={recordId} onChange={value=>{setRecordId(value);setInputs({});changed();}} options={available.map(r=>({value:r.id,label:`${localized(r.row_label)} · ${r.citation}`,disabled:r.value===null,group:'标准与文献热容依据'}))}/>}
       {record&&<p className="field-state-note">{record.limitations.join('；')}</p>}
       {formula&&<fieldset className="capacity-site-inputs"><legend>现场土壤参数 · 不采用默认值</legend>
-        {fields.map(([key,label,unit])=><label key={key} htmlFor={`capacity-${key}`}>{label}<InputGroup><InputGroupInput id={`capacity-${key}`} type="number" step="any" value={inputs[key]||''} onChange={e=>{setInputs({...inputs,[key]:e.target.value});changed();}}/><InputGroupAddon align="inline-end">{unit}</InputGroupAddon></InputGroup></label>)}
-        <label htmlFor="capacity-site-source">现场参数来源<InputGroup><InputGroupInput id="capacity-site-source" value={siteSource} onChange={e=>{setSiteSource(e.target.value);changed();}}/></InputGroup></label>
-        <label htmlFor="capacity-phase_assumption"><input id="capacity-phase_assumption" type="checkbox" checked={phase} onChange={e=>{setPhase(e.target.checked);changed();}}/>各相同温，无冻结或相变</label>
+        {fields.map(([key,label,unit])=><Field key={key}><FieldLabel htmlFor={`capacity-${key}`}>{label}</FieldLabel><InputGroup><InputGroupInput id={`capacity-${key}`} type="number" step="any" value={inputs[key]||''} onChange={e=>{setInputs({...inputs,[key]:e.target.value});changed();}}/><InputGroupAddon align="inline-end">{unit}</InputGroupAddon></InputGroup></Field>)}
+        <Field><FieldLabel htmlFor="capacity-site-source">现场参数来源</FieldLabel><InputGroup><InputGroupInput id="capacity-site-source" value={siteSource} onChange={e=>{setSiteSource(e.target.value);changed();}}/></InputGroup></Field>
+        <Field orientation="horizontal"><Checkbox id="capacity-phase_assumption" checked={phase} onCheckedChange={checked=>{setPhase(checked===true);changed();}}/><FieldLabel htmlFor="capacity-phase_assumption">各相同温，无冻结或相变</FieldLabel></Field>
       </fieldset>}
       <Button disabled={busy||!record||!region} onClick={()=>void adopt()}>采用到所选材料</Button>
     </>)}
@@ -123,7 +126,7 @@ export function HeatCapacityForm({ regions, onChange, savedSource }: { regions: 
     ]} groups={[{id:'capacities',label:'所需材料',rows}]} rowLabel={r=>r.label} showGroups={false}/>
     <div className="hpc-actions"><Button disabled={busy||!regions.length} onClick={()=>void preflight()}>检查热容与来源</Button>
       <Button variant="ghost" disabled={!Object.keys(values).length} onClick={()=>downloadJson({schema:'cablesim.heat-capacity-preparation/1',capacities:values,evidence,missing:regions.filter(r=>!values[r.id]),input_ready:check?.input_ready===true,scope:'material_sources_only'},'heat-capacity-input.json')}>导出热容准备文件</Button></div>
-    {check&&<p role="status">{text(check.message)}</p>}
+    {check&&<Alert variant="info"><AlertDescription>{text(check.message)}</AlertDescription></Alert>}
     {Array.isArray(check?.issues)&&check.issues.map((raw,index)=>{const issue=optionalRecord(raw),missing=regions.find(r=>r.id===issue.region);return <div key={index}><Button variant="ghost" size="compact" onClick={()=>{setEditing(true);setRegionId(text(issue.region));setRecordId('');setFocusRegion(text(issue.region));}}>补齐{missing?materialLabel(missing):'材料'}</Button><p>{text(issue.message)}</p></div>;})}
   </section>;
 }

@@ -31,6 +31,10 @@ import { QueryState } from "./query-state";
 import { Toolbar } from "./toolbar";
 import { EngineeringValue } from "./engineering-value";
 import { EmptyState } from "./states";
+import { Alert, AlertDescription } from "./ui/alert";
+import { Badge } from "./ui/badge";
+import { Checkbox } from "./ui/checkbox";
+import { FieldDescription } from "./ui/field";
 import { StudyErrorState as ErrorState } from './study-error-state';
 import { StudyMethodForm } from "./study-method-form";
 import { MethodParameterFields } from "./method-parameter-fields";
@@ -401,7 +405,7 @@ export function StudyCompare({
               比较所选运行
             </Button>
           </Toolbar>
-          <p className="muted" role="status">已选 {chosen.length} 个运行。先选基准，再选一至四个对照；历史运行保留原输入和结果。</p>
+          <FieldDescription>已选 {chosen.length} 个运行。先选基准，再选一至四个对照；历史运行保留原输入和结果。</FieldDescription>
           <QueryState query={runList} empty={false} loading="正在读取可比较运行">
           {availableRuns.length ? <DataTable
             label="可比较运行"
@@ -420,15 +424,14 @@ export function StudyCompare({
                 id: "selected",
                 label: "选择",
                 render: (row) => (
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     aria-label={"比较 " + savedRunLabel(row)}
                     checked={chosen.includes(row.id)}
                     disabled={!chosen.includes(row.id) && chosen.length >= 5}
                     title={!chosen.includes(row.id) && chosen.length >= 5 ? '每次最多五个运行，请先取消一个选择' : undefined}
-                    onChange={(event) =>
+                    onCheckedChange={(checked) =>
                       setChosen((previous) =>
-                        event.target.checked
+                        checked === true
                           ? [...previous, row.id]
                           : previous.filter((id) => id !== row.id),
                       )
@@ -440,7 +443,7 @@ export function StudyCompare({
                 id: "created",
                 label: "保存运行",
                 wrap: true,
-                render: (row) => <>{savedRunLabel(row)}{chosen.includes(row.id) && <span className="muted"> · {chosen[0] === row.id ? '基准' : '对照'}</span>}</>,
+                render: (row) => <>{savedRunLabel(row)}{chosen.includes(row.id) && <> <Badge variant={chosen[0] === row.id ? 'secondary' : 'outline'}>{chosen[0] === row.id ? '基准' : '对照'}</Badge></>}</>,
               },
               {
                 id: "method",
@@ -472,7 +475,7 @@ export function StudyCompare({
             <Toolbar>
               <h2>运行方法校核</h2>
             </Toolbar>
-            <p className="muted">固定当前工程输入，选择另一方法版本或物理场方法交叉校核，共用下方差异表。</p>
+            <FieldDescription>固定当前工程输入，选择另一方法版本或物理场方法交叉校核，共用下方差异表。</FieldDescription>
             <Toolbar>
               <h3>同输入方法</h3>
               <Select
@@ -482,6 +485,7 @@ export function StudyCompare({
                 options={methods.map((value) => ({
                   value: key(value.method),
                   disabled: key(value.method) === key(config?.method || definition.method),
+                  group: "已安装方法版本",
                   label:
                     methodLabel(value.method) +
                     " · " +
@@ -511,8 +515,8 @@ export function StudyCompare({
                 value={physics}
                 onChange={setPhysics}
                 options={[
-                  { value: "thermal", label: "热传导／分层土壤" },
-                  { value: "electromagnetic_thermal", label: "GetDP电磁热耦合" },
+                  { value: "thermal", label: "热传导／分层土壤", group: "物理场模型" },
+                  { value: "electromagnetic_thermal", label: "GetDP电磁热耦合", group: "物理场模型" },
                 ]}
               />
               <Button
@@ -532,9 +536,9 @@ export function StudyCompare({
       </div>
       {ids.length > 0 && (
         <QueryState query={comparison} empty={false}>
-          <span className="muted">
+          <FieldDescription>
             差值为绝对数值对照；输入和方法差异不代表正确性或优化收益。
-          </span>
+          </FieldDescription>
         </QueryState>
       )}
       {tab === "inputs" ? (
@@ -542,11 +546,11 @@ export function StudyCompare({
           <section className="input-section">
             <h2>输入与方法差异</h2>
             {ids.length >= 2 && comparison.data ? <>
-              {diffs.map((diff, index) => <p key={index} className="muted">
+              {diffs.map((diff, index) => <FieldDescription key={index}>
                 {savedRunLabel(sourceFor(diff.run_id) || {}, '对照运行')}：
                 {([['same_input','输入'],['same_parameters','方法参数'],['same_method','方法版本']] as const)
                   .map(([key,label]) => label + (diff[key] === true ? '相同' : diff[key] === false ? '不同' : '未提供')).join('；')}
-              </p>)}
+              </FieldDescription>)}
               {inputDifferences.length ? <DataTable label="对比输入差异" rowLabel={row => row.name} showGroups={false}
                 groups={[{id:'saved-inputs',label:'固定输入（SI）',rows:inputDifferences}]}
                 columns={[
@@ -554,7 +558,7 @@ export function StudyCompare({
                   {id:'before',label:'基准值 / SI',wrap:true,render:row => comparisonCellText(row.a)},
                   {id:'after',label:'对照值 / SI',wrap:true,render:row => comparisonCellText(row.b)},
                   ...(diffs.length > 1 ? [{id:'comparison',label:'对照运行',wrap:true,render:(row:typeof inputDifferences[number]) => row.comparison}] : []),
-                ]} /> : <p role="status">数值、边界与方法参数没有变化。若上方标为不同，请在“证据”中核对保存的来源和发行记录。</p>}
+                ]} /> : <Alert variant="info"><AlertDescription>数值、边界与方法参数没有变化。若上方标为不同，请在“证据”中核对保存的来源和发行记录。</AlertDescription></Alert>}
             </> : diffs.length ? (
               <DataTable
                 label="对比输入差异"
@@ -595,7 +599,7 @@ export function StudyCompare({
               <EmptyState
                 title="选择运行后查看具体改动"
                 description="在上表先勾选基准，再勾选对照，点击“比较所选运行”。"
-                action={!availableRuns.length ? startResearch : <Button size="compact" onClick={() => document.querySelector<HTMLInputElement>('table[aria-label="可比较运行"] input[type="checkbox"]')?.focus()}>选择基准运行</Button>}
+                action={!availableRuns.length ? startResearch : <Button size="compact" onClick={() => document.querySelector<HTMLElement>('table[aria-label="可比较运行"] [role="checkbox"],table[aria-label="可比较运行"] input[type="checkbox"]')?.focus()}>选择基准运行</Button>}
               />
             )}
           </section>
@@ -729,10 +733,10 @@ export function StudyCompare({
           <section className="evidence-summary">
             <h2>{rows.length} 项同量纲结果可比较</h2>
             {sources.length>=2 && <p>{sources.map((source,index)=>`${index===0?'基准':'对照'}：${methodLabel(optionalRecord(optionalRecord(optionalRecord(source.snapshot).definition).method),source.snapshot)}`).join('；')}</p>}
-            <p className="muted">
+            <FieldDescription>
               输入、边界与方法差异见“输入差异”；未配对结果保留在证据中。
               CSV 逐行保留运行与摘要；完整输入与未配对量可下载“固定记录”。
-            </p>
+            </FieldDescription>
           </section>
           <Toolbar>
             <h2>结果差异</h2>

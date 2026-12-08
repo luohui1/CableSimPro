@@ -1,5 +1,7 @@
 import { DataTable } from '@/components/data-table';
+import { TraceDisclosure } from '@/components/trace-disclosure';
 import { Button } from '@/components/ui/button';
+import { FieldDescription } from '@/components/ui/field';
 import { optionalRecord, text } from '@/api/client';
 import { displayLibraryText, sourceText } from './api';
 import { referenceUnit, referenceValue } from './reference-evidence';
@@ -98,17 +100,21 @@ export function ApplicationFrozenEvidence({ evidence }: { evidence: ApplicationE
     <ApplicationFields fields={evidence.fields} />
     {evidence.missing.length > 0 && <section aria-label="固定输入缺项"><h3>已保留的缺项</h3><ul className="reference-limitations">{evidence.missing.map((item, index) => <li key={index}>{displayLibraryText(item)}</li>)}</ul></section>}
     <section aria-label="部件与模板适用限制"><h3>适用限制</h3><ul className="reference-limitations">{evidence.limitations.map((item, index) => <li key={index}>{displayLibraryText(item)}</li>)}</ul></section>
-    <details className="library-import-details"><summary>固定来源与完整性核对</summary>
-      <dl className="reference-facts">
-        <div><dt>源输入 SHA-256</dt><dd className="library-import-digest">{evidence.source.document_sha256}</dd></div>
-        {evidence.resource && <div><dt>资料内容 SHA-256</dt><dd className="library-import-digest">{evidence.resource.content_sha256}</dd></div>}
-        {evidence.source.input_digest && <div><dt>保存运行输入 SHA-256</dt><dd className="library-import-digest">{evidence.source.input_digest}</dd></div>}
-        {evidence.source.output_digest && <div><dt>保存运行输出 SHA-256</dt><dd className="library-import-digest">{evidence.source.output_digest}</dd></div>}
-        {evidence.method.release_digest && <div><dt>固定方法发行摘要</dt><dd className="library-import-digest">{evidence.method.release_digest}</dd></div>}
-      </dl>
-      <p className="muted">完整冻结输入、来源路径、方法身份与摘要均保存在下载中。此处的读取不会查询当前源输入来替换已保存的历史。</p>
+    <TraceDisclosure
+      className="library-import-details"
+      title="固定来源与完整性核对"
+      copyText={evidence.source.document_sha256}
+      rows={[
+        { label: '源输入 SHA-256', value: evidence.source.document_sha256, mono: true },
+        ...(evidence.resource ? [{ label: '资料内容 SHA-256', value: evidence.resource.content_sha256, mono: true }] : []),
+        ...(evidence.source.input_digest ? [{ label: '保存运行输入 SHA-256', value: evidence.source.input_digest, mono: true }] : []),
+        ...(evidence.source.output_digest ? [{ label: '保存运行输出 SHA-256', value: evidence.source.output_digest, mono: true }] : []),
+        ...(evidence.method.release_digest ? [{ label: '固定方法发行摘要', value: evidence.method.release_digest, mono: true }] : []),
+      ]}
+    >
+      <FieldDescription>完整冻结输入、来源路径、方法身份与摘要均保存在下载中。此处的读取不会查询当前源输入来替换已保存的历史。</FieldDescription>
       <Button onClick={() => applicationDownload('resource-application-evidence.json', evidence)}>下载完整冻结输入与证据</Button>
-    </details>
+    </TraceDisclosure>
   </div>;
 }
 const sourceAction = (row: ApplicationChange) => `${row.source_action === 'unchanged' ? '保留目标原出处；下列为来源参考记录：' : '将保存下列固定来源：'}${fieldSource(row.source)}`;

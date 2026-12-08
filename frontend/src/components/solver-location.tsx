@@ -1,6 +1,7 @@
 import { Link, useSearch } from '@tanstack/react-router';
 import { useHpcProfile } from '@/lib/solver-location-query';
 import { savedSolverLocation, solverLocation, type SolverCapability } from '@/lib/solver-location';
+import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Tooltip } from './ui/tooltip';
 
@@ -18,7 +19,7 @@ export function SolverLocation({ pluginId, capability, savedRun, prefix = true }
   const value = solverLocation(pluginId, capability, profile.data);
   return <span className="solver-location" data-conflict={value.conflict || undefined}>
     {prefix && '求解位置：'}{value.location === 'slurm' ? '超算' : '本机'}
-    {value.conflict ? <span className="field-error"> · 配置与能力声明冲突</span> : value.location === 'slurm' && <>
+    {value.conflict ? <> · <Badge variant="destructive">配置与能力声明冲突</Badge></> : value.location === 'slurm' && <>
       {' · '}{value.configured ? <Tooltip content="连接参数完整且已选中此能力；尚未检查连接"><span tabIndex={0}>已配置</span></Tooltip> : <><span>{profile.data.status === 'invalid' ? '配置无效' : '未配置'}</span> · <Link className="object-link" to="/settings/compute" search={{ theme }}>去设置</Link></>}
     </>}
   </span>;

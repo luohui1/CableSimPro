@@ -12,6 +12,7 @@ import {
 } from "@/api/client";
 import { moduleConfiguration } from "./study-method-form";
 import { useStudy } from "./study-provider";
+import { Alert, AlertDescription } from "./ui/alert";
 import { Button } from "./ui/button";
 import { PreflightDialog, needsScopeConfirmation } from "./preflight-dialog";
 import { modelVersions } from "@/api/research";
@@ -336,6 +337,6 @@ export function SavedRunProgress({ run: selected, onRefresh }: { run?: Record<st
     </div>
     {!!detail.error && <ErrorState title="进度连接中断，原作业保留" description={message(detail.error)} action={<Button size="compact" onClick={() => detail.refetch()}>重新读取进度</Button>} />}
     {!!action.error && <ErrorState description={message(action.error)} />}
-    {text(optionalRecord(value?.error).message) && <p role="status">{text(optionalRecord(value?.error).message)}</p>}
+    {text(optionalRecord(value?.error).message) && <Alert variant="warning"><AlertDescription>{text(optionalRecord(value?.error).message)}</AlertDescription></Alert>}
   </section>;
 }

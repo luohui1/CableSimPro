@@ -3,8 +3,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { message } from '@/api/client';
 import { DataTable } from '@/components/data-table';
 import { ErrorState } from '@/components/states';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Disclosure } from '@/components/ui/disclosure';
+import { FieldDescription, FieldError } from '@/components/ui/field';
 import { Select } from '@/components/ui/select';
 import { LibraryDialog } from './dialog';
 import { conditionName, quantityText, referenceReason, ReferenceSource, referenceUnit, referenceValue } from './reference-evidence';
@@ -20,7 +23,7 @@ export function MaterialReferenceAdoption({ asset }: { asset: ReferenceAsset }) 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const noticeElement = useRef<HTMLParagraphElement>(null);
+  const noticeElement = useRef<HTMLDivElement>(null);
   const previewTrigger = useRef<HTMLButtonElement | null>(null);
   const focusResultAfterClose = useRef(false);
   const [requiredRevision, setRequiredRevision] = useState<number | null>(null);
@@ -85,12 +88,12 @@ export function MaterialReferenceAdoption({ asset }: { asset: ReferenceAsset }) 
   }
   return <section className="reference-section reference-material-workflow library-import-stack" aria-label="材料来源绑定与逐项采用">
     <h2>材料来源绑定与逐项采用</h2>
-    <p className="muted">先将此固定参考版本绑定到目标材料，再逐项核对真实型号条件与数值差异。缺少材料类别、用途或适用温度事实时，保留拒绝原因。</p>
+    <FieldDescription>先将此固定参考版本绑定到目标材料，再逐项核对真实型号条件与数值差异。缺少材料类别、用途或适用温度事实时，保留拒绝原因。</FieldDescription>
     <div className="library-import-fields library-import-fields-pair">
-      <Select label="目标型号" value={workspaceId} loading={workspaces.isPending} disabled={busy || awaitingRevision} options={[{ value: '', label: '请选择已有型号' }, ...(workspaces.data ?? []).map(item => ({ value: item.id, label: `${item.name} · 输入修订 ${item.revision}` }))]}
+      <Select label="目标型号" value={workspaceId} loading={workspaces.isPending} disabled={busy || awaitingRevision} options={[{ value: '', label: '请选择已有型号', group: '默认' }, ...(workspaces.data ?? []).map(item => ({ value: item.id, label: `${item.name} · 输入修订 ${item.revision}`, group: '型号设计' }))]}
         onChange={next => { setWorkspaceId(next); setMaterialId(''); setProperty(''); setRequiredRevision(null); reset(); }} />
       <Select label="目标设计材料" value={materialId} loading={!!workspaceId && resources.isPending} disabled={!workspaceId || busy || awaitingRevision}
-        options={[{ value: '', label: '请选择实际使用的材料' }, ...targets.map(item => ({ value: item.id, label: item.name }))]}
+        options={[{ value: '', label: '请选择实际使用的材料', group: '默认' }, ...targets.map(item => ({ value: item.id, label: item.name, group: '设计材料' }))]}
         onChange={next => { setMaterialId(next); setProperty(''); reset(); }} />
     </div>
     {workspaces.error && <ErrorState description={message(workspaces.error)} action={<Button onClick={() => void workspaces.refetch()}>重新读取型号</Button>} />}
@@ -98,12 +101,12 @@ export function MaterialReferenceAdoption({ asset }: { asset: ReferenceAsset }) 
     {target && <>
       <p>当前来源：{target.binding ? `${target.binding.name} · ${target.binding.version}` : '尚未绑定'}。{target.reason}</p>
       <div><Button loading={busy} disabled={!resources.data || awaitingRevision} onClick={event => void read(true, event.currentTarget)}>预览来源绑定</Button></div>
-      <Select label="待核对材料物性" value={property} disabled={busy || !bound || awaitingRevision} options={[{ value: '', label: bound ? '请选择一项物性' : '请先人工确认来源绑定' }, ...properties.map(item => ({ value: item.parameter, label: parameterNames[item.parameter] ?? item.parameter }))]}
+      <Select label="待核对材料物性" value={property} disabled={busy || !bound || awaitingRevision} options={[{ value: '', label: bound ? '请选择一项物性' : '请先人工确认来源绑定', group: '默认' }, ...properties.map(item => ({ value: item.parameter, label: parameterNames[item.parameter] ?? item.parameter, group: '材料物性' }))]}
         onChange={next => { setProperty(next); reset(); }} />
       <div><Button variant="primary" loading={busy || awaitingRevision} disabled={!bound || !property} onClick={event => void read(false, event.currentTarget)}>预览这一项物性</Button></div>
     </>}
-    {awaitingRevision && <p role="status">正在读取采用后的输入修订 {requiredRevision}，读取完成后可继续核对下一项。</p>}
-    {notice && <p ref={noticeElement} role="status" tabIndex={-1}>{notice}</p>}{error && <p role="alert">{error}</p>}
+    {awaitingRevision && <Alert role="status">正在读取采用后的输入修订 {requiredRevision}，读取完成后可继续核对下一项。</Alert>}
+    {notice && <Alert ref={noticeElement} role="status" tabIndex={-1}>{notice}</Alert>}{error && <FieldError>{error}</FieldError>}
     {binding && <MaterialBindingDialog preview={binding} asset={asset} onClose={() => setBinding(null)} onCloseAutoFocus={closeAutoFocus} onDone={boundDone} />}
     {preview && <MaterialAdoptionDialog key={preview.response.preview_digest} preview={preview.response} request={preview.request} onClose={() => setPreview(null)} onCloseAutoFocus={closeAutoFocus} onDone={adopted} />}
   </section>;
@@ -136,7 +139,7 @@ function MaterialBindingDialog({ preview, asset, onClose, onCloseAutoFocus, onDo
         ]} rowLabel={item => item.label} />
     </section>)}
       <label className="library-import-confirm"><Checkbox checked={confirmed} disabled={busy} onCheckedChange={value => setConfirmed(value === true)} />我已查看当前材料差异，确认把此版本仅绑定为来源；物性采用另行预览确认。</label>
-      {error && <p role="alert">{error}</p>}
+      {error && <FieldError>{error}</FieldError>}
     </div>
   </LibraryDialog>;
 }
@@ -172,12 +175,12 @@ function MaterialAdoptionDialog({ preview, request, onClose, onCloseAutoFocus, o
           { id: 'actual', label: '型号现有事实', wrap: true, render: row => referenceValue(row.actual) },
           { id: 'result', label: '判定', wrap: true, render: row => row.status === 'matched' ? '相符' : referenceReason(row.reason) || '未确认' },
         ]} rowLabel={row => conditionName(row.condition)} />
-      {!preview.adoptable && <p role="status">不可采用：{referenceReason(preview.reason) || '该值已一致，无需新建修订。'}</p>}
+      {!preview.adoptable && <Alert role="status">不可采用：{referenceReason(preview.reason) || '该值已一致，无需新建修订。'}</Alert>}
       <ReferenceSource record={evidence.receipt.record} method={evidence.receipt.method} quantity={evidence.quantity} actualConditions={evidence.selection.conditions} receipt={evidence.receipt} selection={evidence.selection} />
-      <details className="library-import-details"><summary>当前设计值的原有出处</summary><p>{item.design_source.reference || '当前型号未记录此项出处。'}</p></details>
-      {preview.limitations.map((limitation, index) => <p className="muted" key={index}>{limitation}</p>)}
+      <Disclosure className="library-import-details" title="当前设计值的原有出处"><p>{item.design_source.reference || '当前型号未记录此项出处。'}</p></Disclosure>
+      {preview.limitations.map((limitation, index) => <FieldDescription key={index}>{limitation}</FieldDescription>)}
       {preview.adoptable && <label className="library-import-confirm"><Checkbox checked={confirmed} disabled={busy} onCheckedChange={value => setConfirmed(value === true)} />我已查看数值差异、实际条件与限制，明确采用这一项参考值；不将其标为实测或工程批准。</label>}
-      {error && <p role="alert">{error}</p>}
+      {error && <FieldError>{error}</FieldError>}
     </div>
   </LibraryDialog>;
 }

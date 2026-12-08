@@ -21,7 +21,10 @@ import { Toolbar } from "./toolbar";
 import { EmptyState, LoadingState } from "./states";
 import { StudyErrorState as ErrorState } from './study-error-state';
 import { StatusMark } from "./status-mark";
+import { Alert, AlertDescription } from "./ui/alert";
 import { Button } from "./ui/button";
+import { Field, FieldDescription, FieldError, FieldLabel } from "./ui/field";
+import { Input } from "./ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { NumberField } from "./ui/number-field";
 import { StudyMethodForm } from "./study-method-form";
@@ -250,9 +253,15 @@ export function StudySweep({
                       {candidates.map(candidate => <SelectItem key={candidate.value} value={candidate.value}>{scanVariableLabel(candidate)}</SelectItem>)}
                     </SelectContent>
                   </Select>
-                  <p id={`${variableId}-name`} className={`study-sweep-variable-name${form.path && !chosen ? " field-error" : ""}`} role={form.path && !chosen ? "alert" : undefined}>
-                    {chosen ? scanVariableLabel(chosen) : form.path ? "已保存的扫描变量不在当前输入中，请核对后重新选择。" : "请选择当前输入中真实存在的扫描变量。"}
-                  </p>
+                  {form.path && !chosen ? (
+                    <FieldError id={`${variableId}-name`} className="study-sweep-variable-name field-error">
+                      已保存的扫描变量不在当前输入中，请核对后重新选择。
+                    </FieldError>
+                  ) : (
+                    <FieldDescription id={`${variableId}-name`} className="study-sweep-variable-name">
+                      {chosen ? scanVariableLabel(chosen) : "请选择当前输入中真实存在的扫描变量。"}
+                    </FieldDescription>
+                  )}
                 </div>
                 <div className="input-form-grid">
                   {(["minimum", "maximum", "step"] as const).map((key) => (
@@ -283,14 +292,15 @@ export function StudySweep({
                     />
                   ))}
                 </div>
-                <label className="text-field">
-                  范围出处
-                  <input
+                <Field>
+                  <FieldLabel htmlFor="sweep-range-source">范围出处</FieldLabel>
+                  <Input
+                    id="sweep-range-source"
                     value={form.source}
                     onChange={(event) => edit("source", event.target.value)}
                     placeholder="试验计划、算例或参数来源"
                   />
-                </label>
+                </Field>
                 {error && (
                   <ErrorState title="扫描设置未保存" description={error} />
                 )}
@@ -308,7 +318,7 @@ export function StudySweep({
                     </Button>
                   )}
                 </div>
-                <p role="status" className="muted">{form.minimum.trim() && form.maximum.trim() && Number(form.step)>0 ? `共 ${Math.floor((Number(form.maximum)-Number(form.minimum))/Number(form.step)+1e-9)+1} 个采样点；应用后保存并运行。` : samples.length ? `已保存 ${samples.length} 个采样点；填写范围后可替换。` : '填写范围与步长，应用后保存并运行。'}</p>
+                <FieldDescription>{form.minimum.trim() && form.maximum.trim() && Number(form.step)>0 ? `共 ${Math.floor((Number(form.maximum)-Number(form.minimum))/Number(form.step)+1e-9)+1} 个采样点；应用后保存并运行。` : samples.length ? `已保存 ${samples.length} 个采样点；填写范围后可替换。` : '填写范围与步长，应用后保存并运行。'}</FieldDescription>
               </>
             )}
             {configuration && (
@@ -371,7 +381,7 @@ export function StudySweep({
           kind={valid.length === rows.length ? "success" : "unknown"}
           label={`${valid.length} / ${rows.length} 点有效`}
         />
-        {critical && <p className="sweep-critical" role="status">{critical}</p>}
+        {critical && <Alert variant="info" className="sweep-critical"><AlertDescription>{critical}</AlertDescription></Alert>}
       </section>
       <Toolbar>
         <Select
@@ -381,6 +391,7 @@ export function StudySweep({
           options={data.metrics.map((value) => ({
             value: value.value,
             label: value.label,
+            group: "输出物理量",
           }))}
         />
         <div className="spacer" />

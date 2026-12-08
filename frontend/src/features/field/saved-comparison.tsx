@@ -4,6 +4,7 @@ import { api, array, message, numeric, optionalRecord, record, responseData, tex
 import { studyRuns } from "@/api/research";
 import { savedDomain, entityLabel } from "@/lib/domain-fields";
 import { DataTable } from "@/components/data-table";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Select } from "@/components/ui/select";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { savedRunLabel } from './run-label';
@@ -85,7 +86,7 @@ export function SavedFieldComparison({ run }: { run: Record<string, unknown> }) 
   return <section className="input-section saved-field-comparison" aria-label="有限元与IEC保存运行对照">
     <h3>有限元 vs IEC</h3>
     {candidates.isPending ? <LoadingState title="读取保存运行" /> : candidates.error ? <ErrorState description={message(candidates.error)} /> : !candidate ? <EmptyState title="尚无可对照的 IEC 保存运行" description="在同一保存工况下运行 IEC 后再比较。" /> : <>
-      <Select label="IEC 参考运行" value={text(candidate.id)} onChange={setSelected} options={(candidates.data || []).map(item => ({ value: text(item.id), label: savedRunLabel(item, text(item.title)) }))} />
+      <Select label="IEC 参考运行" value={text(candidate.id)} onChange={setSelected} options={(candidates.data || []).map(item => ({ value: text(item.id), label: savedRunLabel(item, text(item.title)), group: 'IEC 保存运行' }))} />
       {comparison.isPending ? <LoadingState title="核对两次保存运行" /> : comparison.error ? <ErrorState description={message(comparison.error)} /> : data && <>
         <dl className="field-scope"><div><dt>有限元 {text(data.method.version)}</dt><dd>{data.femLabel}</dd></div>
           <div><dt>IEC {text(data.referenceMethod.version)}</dt><dd>{data.iecLabel}</dd></div></dl>
@@ -97,7 +98,7 @@ export function SavedFieldComparison({ run }: { run: Record<string, unknown> }) 
           { id: "difference", label: "差值 K / A", numeric: true, render: row => row.delta?.toFixed(3) ?? "—" },
           { id: "relative", label: "相对差 %", numeric: true, render: row => row.relative?.toFixed(2) ?? "—" },
         ]} groups={[{ id: "comparison", label: "保存值", rows: data.rows }]} rowLabel={row => row.entity} showGroups={false} />
-        <details><summary>对照口径{data.rows.some(row => row.exceeded) ? ' · 差异超过提示阈值' : ''}</summary>
+        <Disclosure title={`对照口径${data.rows.some(row => row.exceeded) ? ' · 差异超过提示阈值' : ''}`}>
           <dl className="field-scope"><div><dt>边界</dt><dd>有限元：{data.boundary}；IEC：无限土壤外部热阻</dd></div>
             <div><dt>地表</dt><dd>两者均为保存环境温度 · 等温</dd></div>
             <div><dt>互热</dt><dd>有限元：二维电缆热域耦合；IEC：外部互热模型</dd></div>
@@ -105,7 +106,7 @@ export function SavedFieldComparison({ run }: { run: Record<string, unknown> }) 
             <div><dt>提示阈值</dt><dd>温差 2 K / 电流 5%（非标准验收限值）</dd></div></dl>
           {data.rows.some(row => row.exceeded) && <p>优先核对上述边界、地表与互热口径，并检查网格和计算域核验。</p>}
           {data.rows.filter(row => row.reason).map(row => <p key={row.id}>{entityLabel(domain, row.entity)}：{row.reason}</p>)}
-        </details>
+        </Disclosure>
       </>}
     </>}
   </section>;

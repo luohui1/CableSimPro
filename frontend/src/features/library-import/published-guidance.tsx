@@ -1,4 +1,8 @@
 import { DataTable } from '@/components/data-table';
+import { TraceDisclosure } from '@/components/trace-disclosure';
+import { Alert } from '@/components/ui/alert';
+import { Disclosure } from '@/components/ui/disclosure';
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Textarea } from '@/components/ui/textarea';
 import { confidenceText, methodText, type PublishedGuidance as Guidance, type PublishedGuidanceConditions, type PublishedGuidanceSource } from './api';
 
@@ -33,8 +37,8 @@ function Source({ value }: { value: PublishedGuidanceSource }) {
   let reference = value.reference;
   for (const [original, translated] of SOURCE_SECTIONS) reference = reference.replaceAll(original, translated);
   return <div className="library-import-issues"><span>{reference}</span>
-    {typeof value.row === 'number' && typeof value.column === 'number' && <span className="muted">原表第 {value.row} 行 · 第 {value.column} 列</span>}
-    {value.unit_basis && <span className="muted">{value.unit_basis}</span>}
+    {typeof value.row === 'number' && typeof value.column === 'number' && <FieldDescription>原表第 {value.row} 行 · 第 {value.column} 列</FieldDescription>}
+    {value.unit_basis && <FieldDescription>{value.unit_basis}</FieldDescription>}
   </div>;
 }
 
@@ -42,8 +46,7 @@ export function PublishedGuidance({ value }: { value?: Guidance | null }) {
   if (!value) return null;
   const factorCount = value.correction_tables.reduce((count, table) => count + table.factors.length, 0);
   return <section aria-label="厂家公开指南">
-    <details className="library-import-details">
-      <summary>查看厂家公开指南（只读）</summary>
+    <Disclosure className="library-import-details" title="查看厂家公开指南（只读）">
       <div className="library-import-stack">
         <section className="library-import-stack" aria-label="厂家指南用途与限制">
           <h2>厂家公开指南与离散修正表</h2>
@@ -51,10 +54,9 @@ export function PublishedGuidance({ value }: { value?: Guidance | null }) {
           <p>{value.source.nature}</p>
           <div className="library-import-issues">{value.limitations.map(item => <p key={item}>{item}</p>)}</div>
           <p>{methodText(value.method)} · 可信分档：{confidenceText(value.confidence)} · 尚未人工审核。</p>
-          <p className="library-import-source">资料：{value.source.title} · 版次：{value.source.edition ?? '原件未声明'}{/^https?:\/\//.test(value.source.url) && <> · <a className="object-link" href={value.source.url} target="_blank" rel="noreferrer">打开厂家手册原件</a></>}</p>
+          <Alert className="library-import-source">资料：{value.source.title} · 版次：{value.source.edition ?? '原件未声明'}{/^https?:\/\//.test(value.source.url) && <> · <a className="object-link" href={value.source.url} target="_blank" rel="noreferrer">打开厂家手册原件</a></>}</Alert>
         </section>
-        <details className="library-import-details" aria-label="厂家指南基准">
-          <summary>载流量基准与适用范围</summary>
+        <Disclosure className="library-import-details" aria-label="厂家指南基准" title="载流量基准与适用范围">
           <div className="library-import-stack">
             <h2>厂家手册的载流量基准</h2>
             <Source value={value.baseline.source} />
@@ -62,9 +64,8 @@ export function PublishedGuidance({ value }: { value?: Guidance | null }) {
             <p>原文负荷系数：{value.baseline.original_values.load_factor.value} {value.baseline.original_values.load_factor.unit}；归一化值：{String(value.baseline.conditions.load_factor)}。</p>
             {value.baseline.limitations.map(item => <p key={item}>{item}</p>)}
           </div>
-        </details>
-        <details className="library-import-details" aria-label="厂家材料计算指南">
-          <summary>材料计算指南 · {value.material_facts.length} 项</summary>
+        </Disclosure>
+        <Disclosure className="library-import-details" aria-label="厂家材料计算指南" title={`材料计算指南 · ${value.material_facts.length} 项`}>
           <div className="library-import-stack">
             <h2>材料计算指南</h2>
             <p>电阻温度系数用于电阻温度换算；相对介电常数用于手册中的电容量估算。未声明的适用温度、频率继续保留缺项，不能直接代入该产品的介质损耗计算。</p>
@@ -76,9 +77,8 @@ export function PublishedGuidance({ value }: { value?: Guidance | null }) {
               { id: 'method', label: '方法与可信分档', wrap: true, render: row => <span>{methodText(row.method)} · {confidenceText(row.confidence)}</span> },
             ]} />
           </div>
-        </details>
-        {value.correction_tables.map(table => <details key={table.id} className="library-import-details" aria-label={table.title}>
-          <summary>{table.title} · {table.factors.length} 项</summary>
+        </Disclosure>
+        {value.correction_tables.map(table => <Disclosure key={table.id} className="library-import-details" aria-label={table.title} title={`${table.title} · ${table.factors.length} 项`}>
           <div className="library-import-stack">
             <h2>{table.title}</h2>
             <p>用途：直埋载流量的厂家修正参考。必须同时核对手册基准和每行适用条件；不会自动选取因子或改变计算输入。</p>
@@ -90,18 +90,24 @@ export function PublishedGuidance({ value }: { value?: Guidance | null }) {
               { id: 'method', label: '方法与可信分档', wrap: true, render: row => <span>{methodText(row.method)} · {confidenceText(row.confidence)}</span> },
             ]} />
           </div>
-        </details>)}
-        <details className="library-import-details" aria-label="厂家指南原始来源">
-          <summary>完整原始指南、文件摘要与页内位置</summary>
-          <div className="library-import-stack">
-            <p className="library-import-digest">原件 SHA-256：{value.source.sha256}</p>
-            <p className="library-import-digest">指南内容 SHA-256：{value.content_sha256}</p>
-            <label className="text-field">全部原值、条件、原文及页内坐标（只读，可复制）
+        </Disclosure>)}
+        <TraceDisclosure
+          className="library-import-details"
+          title="完整原始指南、文件摘要与页内位置"
+          copyText={value.content_sha256}
+          rows={[
+            { label: '原件 SHA-256', value: value.source.sha256, mono: true },
+            { label: '指南内容 SHA-256', value: value.content_sha256, mono: true },
+          ]}
+        >
+          <div className="library-import-stack" aria-label="厂家指南原始来源">
+            <Field>
+              <FieldLabel>全部原值、条件、原文及页内坐标（只读，可复制）</FieldLabel>
               <Textarea className="library-import-raw-declaration" aria-label="厂家公开指南原始 JSON" readOnly rows={12} spellCheck={false} value={JSON.stringify(value, null, 2)} />
-            </label>
+            </Field>
           </div>
-        </details>
+        </TraceDisclosure>
       </div>
-    </details>
+    </Disclosure>
   </section>;
 }

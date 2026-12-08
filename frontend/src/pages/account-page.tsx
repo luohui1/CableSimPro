@@ -8,6 +8,7 @@ import { LoadingState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
+import { FieldDescription, FieldError } from '@/components/ui/field';
 import { Progress } from '@/components/ui/progress';
 import { accountViewState } from '@/lib/account-state.mjs';
 
@@ -46,7 +47,7 @@ export function AccountPage() {
           {signedIn
             ? <Button variant="destructive" onClick={() => setConfirm(true)} loading={logout.isPending}>退出登录</Button>
             : <>
-              <span className="muted flex-1">{state === 'expired' ? '云端会话已过期' : state === 'unreachable' ? '云网关暂时不可达' : '当前未登录'}；本机计算、型号和计算书不受影响。</span>
+              <FieldDescription className="flex-1">{state === 'expired' ? '云端会话已过期' : state === 'unreachable' ? '云网关暂时不可达' : '当前未登录'}；本机计算、型号和计算书不受影响。</FieldDescription>
               <Button asChild variant="outline"><Link to="/settings" search={{ theme, section: 'ai' }}>前往 AI 模型设置与登录</Link></Button>
             </>}
         </footer>
@@ -73,7 +74,7 @@ export function AccountPage() {
         {status.isError && !data && <div className="settings-row"><div className="settings-row-label"><span>状态读取失败</span><small>{message(status.error)}</small></div><div className="settings-row-control"><Button size="compact" onClick={() => void status.refetch()}>重试</Button></div></div>}
       </section>
 
-      {logout.error && <p role="alert">{message(logout.error)}</p>}
+      {logout.error && <FieldError>{message(logout.error)}</FieldError>}
       <Dialog open={confirm} onOpenChange={setConfirm} title="退出云端账户？"
         actions={<><Button onClick={() => setConfirm(false)}>取消</Button><Button variant="primary" loading={logout.isPending} onClick={() => logout.mutate()}>退出登录</Button></>}>
         本机计算、型号和计算书不受影响。

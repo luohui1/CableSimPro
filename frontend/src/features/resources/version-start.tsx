@@ -6,6 +6,7 @@ import { creationOptions } from '@/features/type/creation-api';
 import { LazyCreateStudyDialog } from '@/components/lazy-create-study-dialog';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
+import { FieldDescription, FieldError } from '@/components/ui/field';
 import { LoadingState } from '@/components/states';
 import './resources.css';
 
@@ -27,13 +28,13 @@ export function VersionStart({ id, theme, onDialogChange }: { id: string; theme:
   return <section className="resource-version-start" aria-label="使用固定型号版本">
     <div className="resource-actions"><Button size="compact" disabled={!!researchReason} title={researchReason || undefined} onClick={() => setStudyOpen(true)}>用于载流量研究</Button>
       <Button size="compact" disabled={!!typeReason} title={typeReason || undefined} onClick={() => void openType()}>建立型号草稿</Button></div>
-    <p className="muted">研究入口以所选固定版本新建工程；型号入口建立独立草稿。来源和缺项随版本保留。</p>
-    {researchReason && <p className="muted">{researchReason}</p>}{typeReason && <p className="muted">{typeReason}</p>}
+    <FieldDescription>研究入口以所选固定版本新建工程；型号入口建立独立草稿。来源和缺项随版本保留。</FieldDescription>
+    {researchReason && <FieldDescription>{researchReason}</FieldDescription>}{typeReason && <FieldDescription>{typeReason}</FieldDescription>}
     {(models.error || options.error) && <Button size="compact" onClick={() => { void models.refetch(); void options.refetch(); }}>重新读取可用起点</Button>}
     {research && <LazyCreateStudyDialog {...{ open: studyOpen, onOpenChange: setStudyOpen, theme, initialTask: 'rating', initialModelId: text(research.id) }} />}
     {typeOpen && (TypeDialog ? <TypeDialog id={id} theme={theme} onClose={() => setTypeOpen(false)} /> : <Dialog open onOpenChange={setTypeOpen} title="新建型号设计" initialFocus="preserve"
       actions={loadError ? <Button variant="primary" onClick={() => void openType()}>重新打开创建界面</Button> : undefined}>
-      {loadError ? <p role="alert">创建界面读取失败：{loadError}</p> : <LoadingState title="正在打开创建界面" />}
+      {loadError ? <FieldError>创建界面读取失败：{loadError}</FieldError> : <LoadingState title="正在打开创建界面" />}
     </Dialog>)}
   </section>;
 }

@@ -8,6 +8,7 @@ import { groupInbox } from '@/lib/inbox-groups';
 import { ErrorState, InlineEmpty, LoadingState } from "@/components/states";
 import { Toolbar } from "@/components/toolbar";
 import { Button } from "@/components/ui/button";
+import { FieldDescription } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
 
 const CATEGORIES = [
@@ -29,13 +30,13 @@ export function InboxPage() {
   const rows: Row[] = (inbox.data?.items || []).map((item, index) => ({ ...item, id: `${item.category}:${item.object.kind}:${item.object.id}:${index}` }));
   const shown = rows.filter((row) => category === "all" || row.category === category);
   const total = rows.length;
-  return <CatalogShell title="待办" status={<span className="muted">{inbox.isPending ? "读取中" : `${total} 项`} · 处理后自动消失</span>}>
+  return <CatalogShell title="待办" status={<FieldDescription>{inbox.isPending ? "读取中" : `${total} 项`} · 处理后自动消失</FieldDescription>}>
     {inbox.isPending ? <LoadingState title="正在汇总待办" />
       : inbox.error ? <ErrorState description={message(inbox.error)} action={<Button onClick={() => void inbox.refetch()}>重新读取</Button>} />
       : !total ? <InlineEmpty title="没有待办事项。" />
       : <>
         <Toolbar label="待办筛选">
-          <Select label="类别" value={category} onChange={setCategory} options={[{ value: "all", label: `全部 ${total}` }, ...CATEGORIES.map((item) => ({ value: item.id, label: `${item.label} ${counts?.[item.id as keyof typeof counts] ?? 0}` }))]} />
+          <Select label="类别" value={category} onChange={setCategory} options={[{ value: "all", label: `全部 ${total}`, group: "筛选范围" }, ...CATEGORIES.map((item) => ({ value: item.id, label: `${item.label} ${counts?.[item.id as keyof typeof counts] ?? 0}`, group: "待办类别" }))]} />
         </Toolbar>
         <div data-page="inbox" data-state={shown.length ? "success" : "empty"}>
           {!shown.length ? <InlineEmpty title="这一类没有待办。" /> : CATEGORIES.map(category => {

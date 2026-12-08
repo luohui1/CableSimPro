@@ -3,6 +3,7 @@ import { DataGridProvider, DataGridRoot, DataGridHeader, DataGridBody, defineCol
 import { useDataGridFill } from './data-grid-fill/data-grid-fill';
 import { TooltipProvider } from './ui/tooltip';
 import { Button } from './ui/button';
+import { FieldDescription, FieldError } from './ui/field';
 import { useStudy } from './study-provider';
 import { change, displayed, entityLabel, fieldSource, isLocked, parseInput, type DomainDocument, type NumericInput } from '@/lib/domain-fields';
 import { message, text } from '@/api/client';
@@ -63,11 +64,11 @@ export default function CableLayerGrid({rows, document, historical, onSelect}: {
     if(consumed.length)context.editDomainDocument(nextDocument,'cable',consumed);
   }
   return <section className="layer-grid-module" aria-label="电缆分层">
-    <div className="toolbar"><span className="muted">框选后粘贴；拖动选区右下角填充。推导量只读。</span><div className="spacer" /><Button size="compact" disabled={disabled||!context.canUndo} onClick={()=>void context.undo()}>撤销</Button><Button size="compact" disabled={disabled||!context.canRedo} onClick={()=>void context.redo()}>重做</Button><Button size="compact" disabled={disabled||!context.domainDraft} onClick={()=>void context.save()}>保存分层</Button></div>
+    <div className="toolbar"><FieldDescription>框选后粘贴；拖动选区右下角填充。推导量只读。</FieldDescription><div className="spacer" /><Button size="compact" disabled={disabled||!context.canUndo} onClick={()=>void context.undo()}>撤销</Button><Button size="compact" disabled={disabled||!context.canRedo} onClick={()=>void context.redo()}>重做</Button><Button size="compact" disabled={disabled||!context.domainDraft} onClick={()=>void context.save()}>保存分层</Button></div>
     <TooltipProvider><DataGridProvider data={data} columns={columns} getRowId={row=>row.id} onDataChange={update} onUndo={()=>void context.undo()} onRedo={()=>void context.redo()} overlayPlugins={overlayPlugins}>
       <DataGridRoot<Row> className="layer-grid" readOnly={disabled} onRowClick={({row})=>onSelect(row.original)}><DataGridHeader /><DataGridBody /><FillHandleTracker /></DataGridRoot>
     </DataGridProvider></TooltipProvider>
-    {!!context.saveError && <p className="field-error" role="alert">{message(context.saveError)}</p>}
+    {!!context.saveError && <FieldError>{message(context.saveError)}</FieldError>}
     <span className="visually-hidden">{text(context.workspace.name)}</span>
   </section>;
 }

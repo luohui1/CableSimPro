@@ -3,7 +3,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as documents from '@/api/documents';
 import { message } from '@/api/client';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog } from '@/components/ui/dialog';
+import { Disclosure } from '@/components/ui/disclosure';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { LoadingState } from '@/components/states';
 import { displayName } from '@/lib/display-names';
 import { engineeringQuantity } from '@/lib/format';
@@ -29,26 +34,26 @@ export function BatchProposals({did, batchId, items, onRemove, onCreated}: {
     {saved.data?.status==='proposed' && <Button disabled={busy} onClick={()=>{setAck(false);setOpen(true);}}>核对并批准整批</Button>}
     {saved.data && <Button onClick={()=>downloadJson(saved.data,'多规格资料提案.json')}>下载批量提案</Button>}</div>
     {saved.data?.status==='approved' && <Button size="compact" onClick={()=>{for(const item of items)onRemove(item.extraction_id);onCreated('');}}>新建批量清单</Button>}
-    {(error || saved.error) && <p className="field-error" role="alert">{error || message(saved.error)}{saved.error && <Button onClick={()=>saved.refetch()}>重试批量提案</Button>}</p>}
+    {(error || saved.error) && <FieldError className="field-error">{error || message(saved.error)}{saved.error && <Button onClick={()=>saved.refetch()}>重试批量提案</Button>}</FieldError>}
     {!!batchId && saved.isPending ? <LoadingState title="正在读取批量提案"/> : saved.data ? <>
-      <p className="muted">{saved.data.proposals.length} 个规格 · {saved.data.status==='approved'?'草稿，尚未发布':'等待人工批准'}</p>
-      {saved.data.proposals.map(proposal=><details key={proposal.id} className="document-batch-item"><summary>{proposal.draft.name} · {proposal.changes.length} 项变更</summary>
-        <table><thead><tr><th>参数</th><th>草稿值</th></tr></thead><tbody>{proposal.changes.map((change,i)=>{
+      <FieldDescription>{saved.data.proposals.length} 个规格 · {saved.data.status==='approved'?'草稿，尚未发布':'等待人工批准'}</FieldDescription>
+      {saved.data.proposals.map(proposal=><Disclosure key={proposal.id} className="document-batch-item" title={`${proposal.draft.name} · ${proposal.changes.length} 项变更`}>
+        <Table><TableHeader><TableRow><TableHead>参数</TableHead><TableHead>草稿值</TableHead></TableRow></TableHeader><TableBody>{proposal.changes.map((change,i)=>{
           const after=change.after as {value?:number;unit?:string};const q=engineeringQuantity(String(change.field),after?.value??null,after?.unit||'');
-          return <tr key={i}><td>{displayName(String(change.field))}</td><td>{q.text} {q.unit}</td></tr>;
-        })}</tbody></table><p className="digest">{proposal.sha256}</p>
-      </details>)}<p className="digest">{saved.data.sha256}</p>
-    </> : <table><thead><tr><th>规格</th><th>版本</th><th>操作</th></tr></thead><tbody>{items.map(item=><tr key={item.extraction_id}><td>{item.new_model?.name}</td><td>{item.version}</td><td><Button size="compact" disabled={busy} onClick={()=>onRemove(item.extraction_id)} aria-label={'移除 '+item.new_model?.name}>移除</Button></td></tr>)}</tbody></table>}
+          return <TableRow key={i}><TableCell>{displayName(String(change.field))}</TableCell><TableCell>{q.text} {q.unit}</TableCell></TableRow>;
+        })}</TableBody></Table><p className="digest">{proposal.sha256}</p>
+      </Disclosure>)}<p className="digest">{saved.data.sha256}</p>
+    </> : <Table><TableHeader><TableRow><TableHead>规格</TableHead><TableHead>版本</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{items.map(item=><TableRow key={item.extraction_id}><TableCell>{item.new_model?.name}</TableCell><TableCell>{item.version}</TableCell><TableCell><Button size="compact" disabled={busy} onClick={()=>onRemove(item.extraction_id)} aria-label={'移除 '+item.new_model?.name}>移除</Button></TableCell></TableRow>)}</TableBody></Table>}
     <Dialog open={open} onOpenChange={value=>{if(!busy)setOpen(value);}} initialFocus="form" title="批准多规格型号草稿" actions={<Button variant="primary" disabled={!ack || !approver.trim() || !saved.data} loading={busy} onClick={()=>void perform(async()=>{
       const body={proposal_sha256:saved.data!.sha256,approver:approver.trim(),human_approved:true as const};
       const result=await documents.batchApprove(did,batchId,{...body,request_id:id('approve:'+batchId+JSON.stringify(body))});
       cache.setQueryData(['document-batch',did,batchId],result);setOpen(false);
     })}>批准并生成 {saved.data?.proposals.length} 个草稿</Button>}>
-      {error && <p role="alert" className="field-error">{error}</p>}
+      {error && <FieldError className="field-error">{error}</FieldError>}
       <ul>{saved.data?.proposals.map(p=><li key={p.id}>{p.draft.name} · {p.draft.version}</li>)}</ul>
       <p className="digest">{saved.data?.sha256}</p>
-      <label>批准人<input aria-label="批量批准人" maxLength={100} value={approver} onChange={e=>setApprover(e.target.value)}/></label>
-      <label className="document-checkbox"><input type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)}/>我已核对整批逐项变更，批准生成以上型号草稿</label>
+      <Field><FieldLabel htmlFor="batch-approver">批准人</FieldLabel><Input id="batch-approver" aria-label="批量批准人" maxLength={100} value={approver} onChange={e=>setApprover(e.target.value)}/></Field>
+      <Field orientation="horizontal" className="document-checkbox"><Checkbox id="batch-approve-ack" checked={ack} onCheckedChange={checked=>setAck(checked===true)}/><FieldLabel htmlFor="batch-approve-ack">我已核对整批逐项变更，批准生成以上型号草稿</FieldLabel></Field>
     </Dialog>
   </section>;
 }

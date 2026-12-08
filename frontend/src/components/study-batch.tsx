@@ -30,8 +30,14 @@ import { StudyErrorState as ErrorState } from '@/components/study-error-state';
 import { StatusMark } from "./status-mark";
 import { PreflightDialog } from "./preflight-dialog";
 import { Toolbar } from "./toolbar";
+import { StageHeader } from "./stage-header";
+import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
+import { Card, CardContent } from "./ui/card";
+import { Field, FieldDescription, FieldLabel } from "./ui/field";
+import { Input } from "./ui/input";
 import { NumberField } from "./ui/number-field";
+import { Progress } from "./ui/progress";
 import { Select } from "./ui/select";
 import type { InputSelection } from "./study-inputs";
 import "./study-batch.css";
@@ -460,42 +466,90 @@ export function StudyBatch({
     >
       {tab === "space" ? (
         <QueryState query={meta} empty={false}>
-          <Toolbar>
-            <h2>参数空间</h2>
-            {staged && <StatusMark kind="draft" label="未保存" />}
-            <div className="spacer" />
-            <Button
-              variant={
-                !context.dirty && (staged || !meta.data?.configuration)
-                  ? "primary"
-                  : "default"
-              }
-              size="compact"
-              disabled={readOnly || !!meta.error}
-              loading={save.isPending}
-              onClick={() => save.mutate()}
-            >
-              保存批量配置
-            </Button>
-            {!staged && meta.data?.configuration && (
-              <Button
-                variant="run"
-                size="compact"
-                disabled={readOnly || context.dirty}
-                onClick={() => {
-                  check.reset();
-                  submit.reset();
-                  setAck(false);
-                  setOpen(true);
-                }}
-              >
-                预检批量
-              </Button>
-            )}
-          </Toolbar>
+          <StageHeader
+            step="步骤 1 / 2 · 参数空间"
+            title="批量仿真参数空间"
+            description="固定基准模块输入快照，设定变化轴范围与采样点数，经超算核时预检后提交批量计算。"
+            status={staged ? <StatusMark kind="draft" label="未保存" /> : undefined}
+            actions={
+              <>
+                <Button
+                  variant={
+                    !context.dirty && (staged || !meta.data?.configuration)
+                      ? "primary"
+                      : "default"
+                  }
+                  size="compact"
+                  disabled={readOnly || !!meta.error}
+                  loading={save.isPending}
+                  onClick={() => save.mutate()}
+                >
+                  保存批量配置
+                </Button>
+                {!staged && meta.data?.configuration && (
+                  <Button
+                    variant="run"
+                    size="compact"
+                    disabled={readOnly || context.dirty}
+                    onClick={() => {
+                      check.reset();
+                      submit.reset();
+                      setAck(false);
+                      setOpen(true);
+                    }}
+                  >
+                    预检批量
+                  </Button>
+                )}
+              </>
+            }
+          />
           {readOnly && (
             <StaleBanner description="历史运行只读；修改批量参数请回到当前研究。" />
           )}
+          <Card className="mb-3">
+            <CardContent className="grid gap-3 py-3 md:grid-cols-3">
+              <div className="flex flex-col gap-1">
+                <Badge variant="outline">① 基准快照</Badge>
+                <FieldDescription>
+                  模块：{(Array.isArray(meta.data?.source_modules) ? meta.data.source_modules : [])
+                    .map((item) => optionalRecord(item))
+                    .find((item) => text(item.id) === editor.sourceModule)?.title
+                    ? text(
+                        (Array.isArray(meta.data?.source_modules) ? meta.data.source_modules : [])
+                          .map((item) => optionalRecord(item))
+                          .find((item) => text(item.id) === editor.sourceModule)?.title,
+                      )
+                    : "待选择基准模块"}
+                  {" · 其余未选参数锁定不变"}
+                </FieldDescription>
+              </div>
+              <div className="flex flex-col gap-1">
+                <Badge variant="outline">② 采样规模</Badge>
+                <FieldDescription>
+                  {editor.sampling === "grid"
+                    ? editor.axes.length
+                      ? `N = ${editor.axes.map((axis) => Number(axis.levels || 2)).join(" × ")} = ${editor.axes.reduce((count, axis) => count * Number(axis.levels || 2), 1)} 个独立样本`
+                      : "添加变化轴后按网格点数乘积计算样本总数"
+                    : `N = ${Number(editor.sampleCount) || 0} 个独立样本（${editor.sampling === "latin_hypercube" ? "拉丁超立方" : "随机"}）`}
+                </FieldDescription>
+              </div>
+              <div className="flex flex-col gap-1">
+                <Badge variant="outline">③ 超算核时门禁</Badge>
+                <FieldDescription>
+                  {check.data && numeric(check.data.estimated_upper_core_hours) !== null
+                    ? `预检预留上限 ${engineeringQuantity("core_hours", numeric(check.data.estimated_upper_core_hours), "h").text} / 2000 核时`
+                    : "单次上限 2000 核时 · 预检返回本次预留核时"}
+                </FieldDescription>
+                {check.data && numeric(check.data.estimated_upper_core_hours) !== null && (
+                  <Progress
+                    aria-label="单批核时预算占用比例"
+                    value={Math.min(100, (Number(check.data.estimated_upper_core_hours) / 2000) * 100)}
+                  />
+                )}
+              </div>
+            </CardContent>
+          </Card>
           <div className="input-form-grid">
             <Select
               label="基准模块"
@@ -508,6 +562,7 @@ export function StudyBatch({
               ).map((value) => ({
                 value: text(optionalRecord(value).id),
                 label: text(optionalRecord(value).title),
+                group: "可采样基准模块",
               }))}
               onChange={(value) => {
                 setSourceModule(value);
@@ -521,9 +576,9 @@ export function StudyBatch({
               value={editor.sampling}
               onChange={(value) => changeValue("sampling", value)}
               options={[
-                { value: "grid", label: "网格" },
-                { value: "latin_hypercube", label: "拉丁超立方" },
-                { value: "random", label: "随机" },
+                { value: "grid", label: "网格", group: "空间采样策略" },
+                { value: "latin_hypercube", label: "拉丁超立方", group: "空间采样策略" },
+                { value: "random", label: "随机", group: "空间采样策略" },
               ]}
             />
             <NumberField
@@ -574,6 +629,7 @@ export function StudyBatch({
                   " / " +
                   engineeringQuantity(text(value.label), 0, text(value.unit))
                     .unit,
+                group: "基准研究输入字段",
               }))}
             />
             <Button
@@ -688,12 +744,10 @@ export function StudyBatch({
                   ))}
                 </div>
               )}
-              <label
-                className="text-field"
-                data-field-path={"batch-axis-" + index + "-source"}
-              >
-                范围来源
-                <input
+              <Field data-field-path={"batch-axis-" + index + "-source"}>
+                <FieldLabel htmlFor={"batch-axis-source-" + index}>范围来源</FieldLabel>
+                <Input
+                  id={"batch-axis-source-" + index}
                   value={value.axis.source}
                   readOnly={readOnly}
                   onChange={(event) =>
@@ -713,7 +767,7 @@ export function StudyBatch({
                     })
                   }
                 />
-              </label>
+              </Field>
             </section>
           ))}
           <section className="input-section">
@@ -724,13 +778,14 @@ export function StudyBatch({
                 value={editor.execution.backend}
                 disabled={readOnly}
                 options={[
-                  { value: "slurm", label: "超算 Slurm · dg83" },
+                  { value: "slurm", label: "超算 Slurm · dg83", group: "计算后端" },
                   ...(editor.execution.backend === "local"
                     ? [
                         {
                           value: "local",
                           label: "本机 · 未覆盖",
                           disabled: true,
+                          group: "计算后端",
                         },
                       ]
                     : []),
@@ -773,17 +828,18 @@ export function StudyBatch({
                 />
               ))}
             </div>
-            <label className="text-field" data-field-path="batch-space-source">
-              参数空间出处
-              <input
+            <Field data-field-path="batch-space-source">
+              <FieldLabel htmlFor="batch-space-source-input">参数空间出处</FieldLabel>
+              <Input
+                id="batch-space-source-input"
                 readOnly={readOnly}
                 value={editor.source}
                 onChange={(event) => changeValue("source", event.target.value)}
               />
-            </label>
-            <span className="muted">
+            </Field>
+            <FieldDescription>
               单次上限 2000 核时 · 累计上限 20000 核时 · 预检返回本次预留上限
-            </span>
+            </FieldDescription>
           </section>
           {error && (
             <ErrorState title="批量设置未保存" description={error} />
@@ -801,6 +857,11 @@ export function StudyBatch({
               search={current => ({ ...current, workspace: wid, run: "", dataset: "" })}>
               设置批量参数
             </Link> : undefined} /> : <>
+          <StageHeader
+            step="步骤 2 / 2 · 数据集结果"
+            title="批量仿真数据集"
+            description="核对各独立样本的采样参数、最热导体温度、允许电流与收敛状态；异常样本保留原始诊断。"
+          />
           <Toolbar>
             <Select
               label="数据集记录"
@@ -815,6 +876,7 @@ export function StudyBatch({
                   text(row.created) +
                   " · " +
                   (statusLabels[text(row.status)] || text(row.status)),
+                group: "历史批量数据集",
               }))}
             />
             <div className="spacer" />
@@ -851,9 +913,9 @@ export function StudyBatch({
               {numeric(result?.valid_count) ?? 0} /{" "}
               {numeric(result?.sample_count) ?? 0} 个有效样本
             </h2>
-            <p className="muted">
+            <FieldDescription>
               {statusLabels[text(result?.status)] || text(result?.status)}
-            </p>
+            </FieldDescription>
           </section>
           {tab === "execution" ? (
             <DataTable
@@ -918,6 +980,7 @@ export function StudyBatch({
                   ].map((value) => ({
                     value,
                     label: value === "all" ? "全部" : statusLabels[value],
+                    group: "状态筛选",
                   }))}
                 />
               </Toolbar>
@@ -1103,7 +1166,7 @@ export function StudyBatch({
         onMissing={() => setOpen(false)}
         missingLabel={() => "参数空间"}
         summary={
-          <p className="muted">
+          <FieldDescription>
             {check.data
               ? "预留核时上限 " +
                 engineeringQuantity(
@@ -1113,7 +1176,7 @@ export function StudyBatch({
                 ).text +
                 " h"
               : "先核对保存的采样范围；预检返回预算与适用范围。"}
-          </p>
+          </FieldDescription>
         }
       />
     </div>

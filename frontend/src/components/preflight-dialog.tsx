@@ -6,6 +6,9 @@ import {
 } from "@/lib/study-flow-steps";
 import { Dialog } from "./ui/dialog";
 import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
+import { Disclosure } from "./ui/disclosure";
+import { Field, FieldDescription, FieldLabel } from "./ui/field";
 import { ErrorState, LoadingState } from "./states";
 import type { ReactNode } from "react";
 import { AlertTriangleIcon as AlertTriangle, CheckCircle2Icon as CheckCircle2, XCircleIcon as XCircle } from "lucide-react";
@@ -111,7 +114,7 @@ export function PreflightDialog({
               !optionalRecord(item.error).path &&
               !(Array.isArray(optionalRecord(item.error).issues) &&
                 (optionalRecord(item.error).issues as unknown[]).some(issue => text(optionalRecord(issue).path))),
-          ) && <span className="muted">具体缺项位置未提供，请检查输入。</span>}
+          ) && <FieldDescription>具体缺项位置未提供，请检查输入。</FieldDescription>}
           {checks.map((item, index) => {
             const baseLabel = text(item.name) || text(item.label) || caseLabel?.(text(item.case_id), index) || `工况 ${index + 1}`;
             const caseEditableCount = countUniqueEditablePreflightFields([item]);
@@ -148,7 +151,7 @@ export function PreflightDialog({
             </div>
             );
           })}
-          {Array.isArray(data?.method_scopes) && <details><summary>查看方法适用范围</summary>{
+          {Array.isArray(data?.method_scopes) && <Disclosure title="查看方法适用范围" forceMount>{
             data.method_scopes.map((scope, index) => (
               <ul key={index}>
                 {(Array.isArray(optionalRecord(scope).limitations)
@@ -160,16 +163,18 @@ export function PreflightDialog({
                   </li>
                 ))}
               </ul>
-            ))}</details>}
-          {confirm && <label className="run-ack">
-            <input
-              type="checkbox"
+            ))}</Disclosure>}
+          {confirm && <Field orientation="horizontal" className="run-ack">
+            <Checkbox
+              id="preflight-run-ack"
               checked={ack}
-              onChange={(event) => onAck(event.target.checked)}
+              onCheckedChange={(checked) => onAck(checked === true)}
               disabled={(!onCheck && data?.ready !== true) || running || loading}
             />
-            {onCheck || requireConfirmation ? "已核对保存输入与采样范围" : data?.ready === true ? "已知悉上述限制，仅运行通过预检的工况" : outOfScope.length === failed.length && failed.length ? "当前方法不覆盖此工况，不能运行" : "请先修正上述问题，再重新预检"}
-          </label>}
+            <FieldLabel htmlFor="preflight-run-ack">
+              {onCheck || requireConfirmation ? "已核对保存输入与采样范围" : data?.ready === true ? "已知悉上述限制，仅运行通过预检的工况" : outOfScope.length === failed.length && failed.length ? "当前方法不覆盖此工况，不能运行" : "请先修正上述问题，再重新预检"}
+            </FieldLabel>
+          </Field>}
           {!!runError && (
             <ErrorState title="运行未完成" description={message(runError)} />
           )}

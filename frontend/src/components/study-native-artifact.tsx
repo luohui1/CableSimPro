@@ -290,6 +290,7 @@ export function StudyNativeArtifact({
             options={curves.map((value) => ({
               value: text(value.entity),
               label: entityLabel(domain, text(value.entity)),
+              group: "保存温度曲线对象",
             }))}
           />
         </Toolbar>

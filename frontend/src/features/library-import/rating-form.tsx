@@ -1,7 +1,9 @@
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
+import { isDimensionlessUnit } from '@/lib/format';
 
 export interface RatingFormValue {
   name: string; layout: string; depth_m: string; soil_rho_k_m_w: string;
@@ -32,33 +34,38 @@ export function ratingRequest(value: RatingFormValue) {
 
 export function RatingForm({ value, onChange, cores }: { value: RatingFormValue; onChange: (value: RatingFormValue) => void; cores: number }) {
   const set = (field: keyof RatingFormValue, next: string) => onChange({ ...value, [field]: next });
-  const numberField = (field: keyof RatingFormValue, label: string, unit: string) => <label className="text-field" key={field}>{label} / {unit}<Input aria-label={`${label} ${unit}`} type="number" step="any" required value={value[field]} onChange={event => set(field, event.target.value)} /></label>;
+  const numberField = (field: keyof RatingFormValue, label: string, unit: string) => (
+    <Field key={field}>
+      <FieldLabel>{isDimensionlessUnit(unit) ? `${label}（无量纲）` : `${label} / ${unit}`}</FieldLabel>
+      <Input aria-label={`${label} ${unit}`} type="number" step="any" required value={value[field]} onChange={event => set(field, event.target.value)} />
+    </Field>
+  );
   return <div className="library-import-stack">
     <h2>统一计算工况</h2>
-    <p className="muted">本次只计算以下明确条件。数值和来源随每个规格的运行保存；方法不覆盖或缺参时逐规格拒算。</p>
-    <label className="text-field">工况名称<Input aria-label="工况名称" required value={value.name} onChange={event => set('name', event.target.value)} /></label>
+    <FieldDescription>本次只计算以下明确条件。数值和来源随每个规格的运行保存；方法不覆盖或缺参时逐规格拒算。</FieldDescription>
+    <Field><FieldLabel>工况名称</FieldLabel><Input aria-label="工况名称" required value={value.name} onChange={event => set('name', event.target.value)} /></Field>
     <div className="library-import-fields library-import-fields-pair">
-      <Select label="敷设排列" value={value.layout} onChange={next => set('layout', next)} options={cores === 3 ? [{ value: 'three_core_buried_single', label: '三芯直埋 · 单回' }, { value: 'three_core_buried_horizontal', label: '三芯直埋 · 三回水平' }] : [{ value: 'trefoil', label: '单芯直埋 · 接触品字' }, { value: 'flat', label: '单芯直埋 · 水平' }]} />
-      <Select label="金属套接地" value={value.bonding} onChange={next => set('bonding', next)} options={[{ value: '', label: '请选择接地方式' }, { value: 'both_ends', label: '两端接地' }, { value: 'single_point', label: '单点接地' }]} />
+      <Select label="敷设排列" value={value.layout} onChange={next => set('layout', next)} options={cores === 3 ? [{ value: 'three_core_buried_single', label: '三芯直埋 · 单回', group: '三芯敷设' }, { value: 'three_core_buried_horizontal', label: '三芯直埋 · 三回水平', group: '三芯敷设' }] : [{ value: 'trefoil', label: '单芯直埋 · 接触品字', group: '单芯敷设' }, { value: 'flat', label: '单芯直埋 · 水平', group: '单芯敷设' }]} />
+      <Select label="金属套接地" value={value.bonding} onChange={next => set('bonding', next)} options={[{ value: '', label: '请选择接地方式', group: '默认' }, { value: 'both_ends', label: '两端接地', group: '接地方式' }, { value: 'single_point', label: '单点接地', group: '接地方式' }]} />
       {numberField('depth_m', '中心埋深', 'm')}
       {numberField('soil_rho_k_m_w', '土壤热阻率', 'K·m/W')}
       {numberField('ambient_temperature_c', '环境温度', '°C')}
       {numberField('frequency_hz', '交流频率（默认 50 Hz）', 'Hz')}
-      <label className="text-field">中心距 / m（水平排列须明确）<Input aria-label="中心距 m" type="number" min="0.001" step="any" required={needsSpacing(value)} disabled={!needsSpacing(value)} value={needsSpacing(value) ? value.spacing_m : ''} onChange={event => set('spacing_m', event.target.value)} /></label>
+      <Field><FieldLabel>中心距 / m（水平排列须明确）</FieldLabel><Input aria-label="中心距 m" type="number" min="0.001" step="any" required={needsSpacing(value)} disabled={!needsSpacing(value)} value={needsSpacing(value) ? value.spacing_m : ''} onChange={event => set('spacing_m', event.target.value)} /></Field>
     </div>
-    <label className="text-field">工况来源<Textarea aria-label="工况来源" required placeholder="项目设计条件、试验记录或样本页码" value={value.source} onChange={event => set('source', event.target.value)} /></label>
+    <Field><FieldLabel>工况来源</FieldLabel><Textarea aria-label="工况来源" required placeholder="项目设计条件、试验记录或样本页码" value={value.source} onChange={event => set('source', event.target.value)} /></Field>
     <h2>方法参数</h2>
     <div className="library-import-fields library-import-fields-pair">
       {numberField('ks', '集肤效应系数 kₛ', '1')}
       {numberField('kp', '邻近效应系数 kₚ', '1')}
-      <Select label="护套涡流损耗" value={value.eddy} onChange={next => set('eddy', next)} options={[{ value: '', label: '请明确计算假设' }, { value: 'ignored', label: '明确忽略（须核对适用条件）' }, { value: 'trefoil', label: '按品字排列计入' }]} />
-      <Select label="土壤热阻公式" value={value.t4_form} onChange={next => set('t4_form', next)} options={[{ value: '', label: '请选择公式形式' }, { value: 'exact', label: '精确式' }, { value: 'simplified', label: '简化式（须核对适用条件）' }]} />
+      <Select label="护套涡流损耗" value={value.eddy} onChange={next => set('eddy', next)} options={[{ value: '', label: '请明确计算假设', group: '默认' }, { value: 'ignored', label: '明确忽略（须核对适用条件）', group: '涡流假设' }, { value: 'trefoil', label: '按品字排列计入', group: '涡流假设' }]} />
+      <Select label="土壤热阻公式" value={value.t4_form} onChange={next => set('t4_form', next)} options={[{ value: '', label: '请选择公式形式', group: '默认' }, { value: 'exact', label: '精确式', group: '热阻公式' }, { value: 'simplified', label: '简化式（须核对适用条件）', group: '热阻公式' }]} />
     </div>
     <Accordion type="single" collapsible>
       <AccordionItem value="solver">
         <AccordionTrigger>求解控制</AccordionTrigger>
         <AccordionContent>
-          <p className="muted">护套初始温度未声明默认值；容差与迭代上限采用 IEC 60287 插件声明值。</p>
+          <FieldDescription>护套初始温度未声明默认值；容差与迭代上限采用 IEC 60287 插件声明值。</FieldDescription>
           <div className="library-import-fields library-import-fields-pair">
             {numberField('initial_sheath_temperature_c', '护套初始温度', '°C')}
             {numberField('current_tolerance_a', '电流收敛容差', 'A')}
@@ -67,6 +74,6 @@ export function RatingForm({ value, onChange, cores }: { value: RatingFormValue;
         </AccordionContent>
       </AccordionItem>
     </Accordion>
-    <label className="text-field">方法参数来源<Textarea aria-label="方法参数来源" required placeholder="标准条款、厂家资料或明确假设的依据" value={value.parameter_source} onChange={event => set('parameter_source', event.target.value)} /></label>
+    <Field><FieldLabel>方法参数来源</FieldLabel><Textarea aria-label="方法参数来源" required placeholder="标准条款、厂家资料或明确假设的依据" value={value.parameter_source} onChange={event => set('parameter_source', event.target.value)} /></Field>
   </div>;
 }

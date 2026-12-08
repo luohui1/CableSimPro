@@ -3,6 +3,12 @@ import { printedValue } from './evidence';
 import type { Candidate, Decision } from "@/api/documents";
 import { displayName, displayUnit, displayText } from "@/lib/display-names";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 export function ReviewField({
   candidate,
@@ -104,13 +110,12 @@ export function ReviewField({
           {candidate.evidence_source === "ocr"
             ? "识别证据范围"
             : "原件单元格／字形"}
-          <details>
-            <summary>坐标与摘要</summary>
+          <Disclosure title="坐标与摘要">
             <p>PDF 点坐标：{candidate.bbox_pt.join("，")}</p>
             <p className="digest">
               {candidate.evidence_sha256 || "使用原件摘要"}
             </p>
-          </details>
+          </Disclosure>
         </dd>
         <dt>提取方式</dt>
         <dd>
@@ -125,7 +130,7 @@ export function ReviewField({
         </ul>
       )}
       {saved && (
-        <p className="muted">
+        <FieldDescription>
           已保存核对：
           {saved.action === "accept"
             ? "接受"
@@ -133,35 +138,40 @@ export function ReviewField({
               ? "修改"
               : "拒绝"}{" "}
           · {String(saved.reviewer || "")}
-        </p>
+        </FieldDescription>
       )}
       <fieldset disabled={busy || readOnly}>
         <legend>核对决定</legend>
         <div className="document-decisions" data-request-path="/decisions/0/action" tabIndex={-1}>
-          {(
-            [
-              ["accept", "接受"],
-              ["modify", "修改"],
-              ["reject", "拒绝"],
-            ] as const
-          ).map(([key, label]) => (
-            <label key={key}>
-              <input
-                type="radio"
-                name="decision"
-                value={key}
-                checked={action === key}
-                onChange={() => setAction(key)}
-              />
-              {label}
-            </label>
-          ))}
+          <input type="hidden" name="decision" value={action} />
+          <ToggleGroup
+            type="single"
+            value={action}
+            aria-label="核对决定"
+            disabled={busy || readOnly}
+            onValueChange={(next) => {
+              if (next) setAction(next as Decision["action"]);
+            }}
+          >
+            {(
+              [
+                ["accept", "接受"],
+                ["modify", "修改"],
+                ["reject", "拒绝"],
+              ] as const
+            ).map(([key, label]) => (
+              <ToggleGroupItem key={key} value={key}>
+                {label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
         </div>
         {action === "modify" && (
           <div className="document-form-grid">
-            <label>
-              修订值
-              <input
+            <Field>
+              <FieldLabel htmlFor="review-modify-value">修订值</FieldLabel>
+              <Input
+                id="review-modify-value"
                 name="value"
                 data-request-path="/decisions/0/value"
                 type="number"
@@ -171,16 +181,14 @@ export function ReviewField({
                 value={value}
                 onChange={(event) => setValue(event.target.value)}
               />
-            </label>
-            <label>
-              修订单位
-              <select
-                aria-label="修订单位"
-                data-request-path="/decisions/0/unit"
+            </Field>
+            <div data-request-path="/decisions/0/unit">
+              <Select
+                label="修订单位"
                 value={unit}
-                onChange={(event) => setUnit(event.target.value)}
-              >
-                {[
+                disabled={busy || readOnly}
+                onChange={setUnit}
+                options={[
                   "mm",
                   "cm",
                   "m",
@@ -189,18 +197,19 @@ export function ReviewField({
                   "kg/km",
                   "kg/m",
                   "kg/100m",
-                ].map((item) => (
-                  <option key={item} value={item}>
-                    {displayUnit(item)}
-                  </option>
-                ))}
-              </select>
-            </label>
+                ].map((item) => ({
+                  value: item,
+                  label: displayUnit(item),
+                  group: "可选工程单位",
+                }))}
+              />
+            </div>
           </div>
         )}
-        <label>
-          核对人
-          <input
+        <Field>
+          <FieldLabel htmlFor="review-operator">核对人</FieldLabel>
+          <Input
+            id="review-operator"
             name="reviewer"
             data-request-path="/reviewer"
             value={operator}
@@ -208,10 +217,11 @@ export function ReviewField({
             required
             maxLength={100}
           />
-        </label>
-        <label>
-          核对理由
-          <textarea
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="review-reason">核对理由</FieldLabel>
+          <Textarea
+            id="review-reason"
             name="reason"
             data-request-path="/decisions/0/reason"
             aria-label="核对理由"
@@ -221,7 +231,7 @@ export function ReviewField({
             maxLength={500}
             rows={2}
           />
-        </label>
+        </Field>
         <Button type="submit" loading={busy}>
           保存此项核对
         </Button>

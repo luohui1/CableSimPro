@@ -6,6 +6,7 @@ import {StudyDrawing} from './study-drawing';
 import {useStudy} from './study-provider';
 import {Dialog} from './ui/dialog';
 import {Button} from './ui/button';
+import {FieldError} from './ui/field';
 import {DataTable} from './data-table';
 
 type Changes = Parameters<NonNullable<ComponentProps<typeof StudyDrawing>['onPropose']>>[0];
@@ -39,6 +40,6 @@ export function StudyGeometryProposal({proposal,onClose}: {proposal?: GeometryPr
       {id:'before',label:'原值',unit:'m',numeric:true,render:row=>row.previousValue.toFixed(4)},
       {id:'after',label:'新值',unit:'m',numeric:true,render:row=>row.value.toFixed(4)},
     ]} groups={[{id:'changes',label:'改动',rows}]} showGroups={false} rowLabel={row=>label(row.path)} />
-    {error && <p role="alert" className="field-error">{error}</p>}
+    {error && <FieldError className="field-error">{error}</FieldError>}
   </Dialog>;
 }

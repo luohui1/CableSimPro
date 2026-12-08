@@ -541,10 +541,12 @@ export function CreateInquiryDialog({
                 <legend className="visually-hidden">候选型号范围 · 型号库已保存规格</legend>
                 <h4 className="inquiry-range-title">候选型号范围 · 型号库已保存规格</h4>
                 {[...ranges].map(([key, items]) => (
-                  <FieldLabel key={key}>
-                    <input
+                  <Field key={key} orientation="horizontal">
+                    <Input
+                      id={`candidate-range-${key}`}
                       type="radio"
                       name="candidate-range"
+                      className="size-4 shrink-0 p-0 shadow-none"
                       checked={range === key}
                       onChange={() => {
                         setRange(key);
@@ -552,14 +554,16 @@ export function CreateInquiryDialog({
                         allocated.current = null;
                       }}
                     />
-                    {text(
-                      optionalRecord(
-                        optionalRecord(items[0].payload).specification,
-                      ).designation,
-                    )}{" "}
-                    · {formatNumber(numeric(optionalRecord(optionalRecord(items[0].payload).specification).u0_v)! / 1000, 1)}/{formatNumber(numeric(optionalRecord(optionalRecord(items[0].payload).specification).voltage_v)! / 1000, 1)} kV · {numeric(optionalRecord(optionalRecord(items[0].payload).specification).cores)} 芯 · {items.length} 个型号 · {areaRange(items)}
+                    <FieldLabel htmlFor={`candidate-range-${key}`}>
+                      {text(
+                        optionalRecord(
+                          optionalRecord(items[0].payload).specification,
+                        ).designation,
+                      )}{" "}
+                      · {formatNumber(numeric(optionalRecord(optionalRecord(items[0].payload).specification).u0_v)! / 1000, 1)}/{formatNumber(numeric(optionalRecord(optionalRecord(items[0].payload).specification).voltage_v)! / 1000, 1)} kV · {numeric(optionalRecord(optionalRecord(items[0].payload).specification).cores)} 芯 · {items.length} 个型号 · {areaRange(items)}
+                    </FieldLabel>
                     <SourceBadge kind="document" detail={text(items[0].source)} />
-                  </FieldLabel>
+                  </Field>
                 ))}
               </fieldset>
               {!ranges.size && (

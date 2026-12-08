@@ -23,6 +23,8 @@ const { TraceDisclosure } = await server.ssrLoadModule("/src/components/trace-di
 const { IecPipelineCard } = await server.ssrLoadModule("/src/components/iec-pipeline-card.tsx");
 const { extractResultBreakdowns } = await server.ssrLoadModule("/src/lib/result-breakdowns.ts");
 const { extractStandardMissingField } = await server.ssrLoadModule("/src/features/type/standard-check.tsx");
+const { ResourceSourceReference } = await server.ssrLoadModule("/src/features/resources/source-reference.tsx");
+const { focusRequestField } = await server.ssrLoadModule("/src/features/documents/request-fields.ts");
 
 test("StageHeader 统一呈现步骤标签、标题、职责说明与下一步出口", () => {
   const html = renderToStaticMarkup(
@@ -206,4 +208,64 @@ test("extractStandardMissingField 严格从标准核对工件已保存缺项声�
     "cable",
   );
   assert.match(fromMissingInputs?.shortText || "", /^缺：/);
+});
+
+test("ResourceSourceReference 与 focusRequestField 兼容标准 Disclosure 折叠容器与深层请求字段聚焦", () => {
+  const plainHtml = renderToStaticMarkup(
+    createElement(ResourceSourceReference, { reference: "GB/T 12706.2—2020 表 7", label: "出处 1" }),
+  );
+  assert.doesNotMatch(plainHtml, /data-slot="disclosure"/);
+  assert.match(plainHtml, /GB\/T 12706\.2—2020 表 7/);
+
+  const structuredHtml = renderToStaticMarkup(
+    createElement(ResourceSourceReference, {
+      reference: JSON.stringify({ record_id: "materials-table/r1/density", source_sha256: "a".repeat(64) }),
+      label: "出处 2",
+    }),
+  );
+  assert.match(structuredHtml, /data-slot="disclosure"/);
+  assert.match(structuredHtml, /resource-source-reference/);
+  assert.match(structuredHtml, /查看结构化出处原文/);
+
+  let triggerClicked = false;
+  let innerFocused = false;
+  const innerCombobox = {
+    focus() {
+      innerFocused = true;
+    },
+    scrollIntoView() {},
+  };
+  const closedDisclosure = {
+    querySelector(sel) {
+      return sel === '[data-slot="collapsible-trigger"]'
+        ? { click() { triggerClicked = true; } }
+        : null;
+    },
+  };
+  const fieldWrapper = {
+    dataset: { requestPath: "/method" },
+    closest(sel) {
+      if (sel === '[data-slot="disclosure"][data-state="closed"]') return closedDisclosure;
+      return null;
+    },
+    matches() {
+      return false;
+    },
+    querySelector() {
+      return innerCombobox;
+    },
+  };
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    querySelectorAll() {
+      return [fieldWrapper];
+    },
+  };
+  try {
+    focusRequestField("/method");
+  } finally {
+    globalThis.document = prevDoc;
+  }
+  assert.equal(triggerClicked, true);
+  assert.equal(innerFocused, true);
 });

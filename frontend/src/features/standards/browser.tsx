@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { DataTable } from '@/components/data-table';
+import { Icon } from '@/components/icon';
+import { TraceDisclosure } from '@/components/trace-disclosure';
 import { Button } from '@/components/ui/button';
+import { Disclosure } from '@/components/ui/disclosure';
+import { Field, FieldError, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { Select } from '@/components/ui/select';
 import { Tooltip } from '@/components/ui/tooltip';
 import { ErrorState, InlineEmpty, LoadingState } from '@/components/states';
@@ -123,13 +129,13 @@ export function StandardsBrowser() {
   }
   function cell(r?: BasisRecord, inGrid = true) {
     if (!r) return '缺项';
-    return <Tooltip content={r.value === null ? (r.semantic.startsWith('literature') ? '原表未给值；该单元格没有数值依据。' : '标准不适用（原表为破折号）') : evidence(r)}><button type="button" className="basis-value"
+    return <Tooltip content={r.value === null ? (r.semantic.startsWith('literature') ? '原表未给值；该单元格没有数值依据。' : '标准不适用（原表为破折号）') : evidence(r)}><Button type="button" variant="ghost" size="compact" className="basis-value"
       data-record-id={r.id} data-selected={selectedId === r.id || undefined} aria-pressed={selectedId === r.id}
       tabIndex={!inGrid || selectedId === r.id || (!selected && r.id === records[0]?.id) ? 0 : -1}
       aria-label={`查看依据：${copyCitation(r)}`} onClick={() => setSelectedId(r.id)}
       onKeyDown={e => { if (inGrid && ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); moveCell(r,e.key); }
         if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); setSelectedId(r.id); if (r.verification.status === 'verified') void copy(r); } }}>
-      {r.value === null ? '—' : r.id.startsWith('hopmans-soil-capacity-model/') ? '土壤混合公式' : r.value_details && /^[a-z]$/i.test(String(r.value)) ? `脚注 ${String(r.value)}` : valueLabel(r.value)}{r.value !== null && units.length > 1 && r.quantity.dimension !== 'text' && r.quantity.unit !== '1' ? ` ${r.quantity.unit}` : ''}</button></Tooltip>;
+      {r.value === null ? '—' : r.id.startsWith('hopmans-soil-capacity-model/') ? '土壤混合公式' : r.value_details && /^[a-z]$/i.test(String(r.value)) ? `脚注 ${String(r.value)}` : valueLabel(r.value)}{r.value !== null && units.length > 1 && r.quantity.dimension !== 'text' && r.quantity.unit !== '1' ? ` ${r.quantity.unit}` : ''}</Button></Tooltip>;
   }
   const gaps = (catalogue.data?.not_covered ?? []).filter(g => String(g.standard || '').replace(/—.*$/, '') === table?.standard || standard.startsWith(String(g.standard || '')));
   const changeInput = (key: string, value: string) => { lastInputs.current = inputs; setInputs(prev => ({ ...prev, [key]: value })); setHistorical(null); if (search.data) { setHistorical(search.data); } search.reset(); };
@@ -137,22 +143,28 @@ export function StandardsBrowser() {
     onKeyDown={e => { if (e.key === 'Escape') { searchController.current?.abort(); setSearchOpen(false); } if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); setInputs(lastInputs.current); search.reset(); }
       if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); setNotice('只读依据无需保存；用“复制”引用固定出处。'); } }}>
     {pending ? <LoadingState title="正在读取已核验依据" /> : fail ? <ErrorState description={message(fail)} action={<Button onClick={() => { void pin.refetch(); void catalogue.refetch(); }}>重新读取</Button>} /> : !tables.length ? <InlineEmpty title="此发行尚无依据表；请安装包含已核验数据的发行。" /> : <>
-      <div className="basis-toolbar"><Select label="标准版本" value={standard} onChange={v => { setStandard(v); chooseTable(''); setFilter(''); }} options={standards.map(s => ({ value: s, label: s }))} />
-        <label className="search-field">按量或条款检索<input value={filter} onChange={e => setFilter(e.target.value)} placeholder="绝缘标称厚度、最大直流电阻" /></label>
-        <Select label="表或条款" value={table?.id || ''} onChange={chooseTable} options={filteredTables.map(t => ({ value: t.id, label: `${t.table || t.clause} · ${t.title}` }))} />
+      <div className="basis-toolbar"><Select label="标准版本" value={standard} onChange={v => { setStandard(v); chooseTable(''); setFilter(''); }} options={standards.map(s => ({ value: s, label: s, group: '标准版本' }))} />
+        <Field className="search-field">
+          <FieldLabel>按量或条款检索</FieldLabel>
+          <InputGroup>
+            <InputGroupAddon><Icon name="action/search" /></InputGroupAddon>
+            <InputGroupInput aria-label="按量或条款检索" value={filter} onChange={e => setFilter(e.target.value)} placeholder="绝缘标称厚度、最大直流电阻" />
+          </InputGroup>
+        </Field>
+        <Select label="表或条款" value={table?.id || ''} onChange={chooseTable} options={filteredTables.map(t => ({ value: t.id, label: `${t.table || t.clause} · ${t.title}`, group: '表或条款' }))} />
         <Button onClick={() => setSearchOpen(v => !v)} aria-expanded={searchOpen}>条件检索</Button></div>
       {searchOpen && <form className="basis-search" onSubmit={e => { e.preventDefault(); if (!search.isPending) search.mutate(); }}>
-        <Select label="量" value={selectedQuantity || ''} onChange={v => { setQuantity(v); setInputs({}); search.reset(); }} options={quantities.map(q => ({ value: q.key, label: q.name }))} />
+        <Select label="量" value={selectedQuantity || ''} onChange={v => { setQuantity(v); setInputs({}); search.reset(); }} options={quantities.map(q => ({ value: q.key, label: q.name, group: '物理量' }))} />
         {conditionKeys.map(key => {
           const raw = quantityRecords.map(r => r.conditions[key]).filter(v => v !== undefined);
           const options = [...new Set(raw.flatMap(v => typeof v === 'string' || typeof v === 'boolean' ? [String(v)] : v && typeof v === 'object' ? Object.values(v).flat().filter(x => typeof x === 'string' || typeof x === 'boolean').map(String) : []))];
-          return options.length ? <Select key={key} path={`/conditions/${key}`} label={conditionNames[key] || key} value={inputs[key] || ''} onChange={v => changeInput(key, v)} options={[{ value: '', label: '未指定' }, ...options.map(v => ({ value: v, label: localized(v) }))]} /> :
-            <label className="text-field" key={key}>{conditionNames[key] || key}<input id={`basis-${key}`} value={inputs[key] || ''} inputMode="decimal" placeholder="填写条件" onChange={e => changeInput(key, e.target.value)} /></label>;
+          return options.length ? <Select key={key} path={`/conditions/${key}`} label={conditionNames[key] || key} value={inputs[key] || ''} onChange={v => changeInput(key, v)} options={[{ value: '', label: '未指定', group: '默认' }, ...options.map(v => ({ value: v, label: localized(v), group: '可选条件' }))]} /> :
+            <Field key={key}><FieldLabel htmlFor={`basis-${key}`}>{conditionNames[key] || key}</FieldLabel><Input id={`basis-${key}`} value={inputs[key] || ''} inputMode="decimal" placeholder="填写条件" onChange={e => changeInput(key, e.target.value)} /></Field>;
         })}<Button variant="primary" type="submit" disabled={!table || !selectedQuantity} loading={search.isPending}>查依据</Button>
-        {search.error && <p role="alert" className="field-error">{message(search.error)}</p>}
+        {search.error && <FieldError>{message(search.error)}</FieldError>}
         {search.data && <div className="basis-result" role="status">{search.data.records.length ? search.data.records.map(r => <div key={r.id}>{copyCitation(r)} {cell(r,false)}</div>) : search.data.reason}</div>}
       </form>}
-      {history.length > 0 && <div className="basis-history"><Select label="本次会话查询记录" value={historical ? String(history.indexOf(historical)) : ''} onChange={i => { setHistorical(i === '' ? null : history[Number(i)]); setSearchOpen(false); }} options={[{ value: '', label: '完整表格' }, ...history.map((h, i) => ({ value: String(i), label: h.records[0] ? copyCitation(h.records[0]) : '未覆盖条件' }))]} />{historical && <span>历史查询 · 固定依据快照</span>}</div>}
+      {history.length > 0 && <div className="basis-history"><Select label="本次会话查询记录" value={historical ? String(history.indexOf(historical)) : ''} onChange={i => { setHistorical(i === '' ? null : history[Number(i)]); setSearchOpen(false); }} options={[{ value: '', label: '完整表格', group: '默认' }, ...history.map((h, i) => ({ value: String(i), label: h.records[0] ? copyCitation(h.records[0]) : '未覆盖条件', group: '查询记录' }))]} />{historical && <span>历史查询 · 固定依据快照</span>}</div>}
       {!table ? <InlineEmpty title="没有匹配的量或条款，请清空检索。" action={<Button onClick={() => { setFilter(''); setHistorical(null); setSearchOpen(false); }}>清空检索</Button>} /> : listing.isPending && !historical ? <LoadingState title="正在读取完整表格" /> : listing.error && !historical ? <ErrorState description={message(listing.error)} action={<Button onClick={() => void listing.refetch()}>重新读取</Button>} /> : <div className="basis-table" ref={gridRef}><h2>{historical ? '历史查询 · ' : ''}{table.table || table.clause} · {table.title}{conditionsLabel(commonConditions) ? ` · ${conditionsLabel(commonConditions)}` : ''}{units.length === 1 ? ` / ${units[0]}` : units.length > 1 ? ' · 单位随行' : ''}</h2>
         <p className="basis-source">{table.standard}—{table.edition} {table.table || `条款 ${table.clause}`} · 第 {pageRange(printedPages)} 页（PDF 第 {pageRange(pdfPages)} 页）· {records.every(r => r.verification.status === 'verified') ? '两路核验' : '核验存在差异'}</p>
         <DataTable<GridRow> label="标准完整表格" showGroups={false} groups={[{ id: 'basis', label: '完整表', rows }]} rowLabel={r => r.label} historical={!!historical}
@@ -165,10 +177,10 @@ export function StandardsBrowser() {
           {selected.value_details && (selected.value_details.formula_text ? <p>{selected.value_details.formula_text}；{selected.id.startsWith('hopmans-soil-capacity-model/') ? '现场参数必填，无默认热容。' : '公式仅作为依据，不执行。'}</p> : formulaDetails(selected.value_details).map((line,i) => <p key={`detail-${i}`}>{line}</p>))}
           {selected.limitations.map((note,i) => <p key={i}>{note}</p>)}
           {pin.data && selected.id.startsWith('hopmans-soil-capacity-model/') && <SoilCalculator key={selected.id} pin={pin.data} record={selected} />}
-          <details><summary>引用与来源摘要</summary><p>{copyCitation(selected)}</p><p>{selected.source_sha256}</p>{selected.value && typeof selected.value === 'object' ? formulaDetails(selected.value).map((line,i) => <p key={i}>{line}</p>) : null}</details></div>
+          <TraceDisclosure title="引用与来源摘要" copyText={selected.source_sha256} rows={[{ label: '引用', value: copyCitation(selected) }, { label: '来源摘要', value: selected.source_sha256, mono: true }]}>{selected.value && typeof selected.value === 'object' ? formulaDetails(selected.value).map((line, i) => <p key={i}>{line}</p>) : null}</TraceDisclosure></div>
           <Button size="compact" disabled={selected.verification.status !== 'verified'} onClick={() => void copy(selected)}>复制引用</Button></div> : <p className="basis-selection-hint">选择表格中的值查看完整依据；方向键选格，Enter 复制引用。</p>}
       </div>}
-      <details className="basis-uncovered"><summary>未覆盖条款</summary>{gaps.length ? gaps.map((g, i) => <p key={i}>{[...(Array.isArray(g.locators) ? g.locators : []),...(Array.isArray(g.items) ? g.items : []),g.reason].filter(v => typeof v === 'string').join(' · ')}</p>) : <p>当前标准未覆盖的其他条款与特殊条件尚未收录；已列出的表格不代表整份标准合格。</p>}</details>
+      <Disclosure className="basis-uncovered" title="未覆盖条款">{gaps.length ? gaps.map((g, i) => <p key={i}>{[...(Array.isArray(g.locators) ? g.locators : []),...(Array.isArray(g.items) ? g.items : []),g.reason].filter(v => typeof v === 'string').join(' · ')}</p>) : <p>当前标准未覆盖的其他条款与特殊条件尚未收录；已列出的表格不代表整份标准合格。</p>}</Disclosure>
       <span className="basis-notice" role="status">{notice}</span>
     </>}
   </section>;

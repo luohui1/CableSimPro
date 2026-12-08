@@ -93,8 +93,8 @@ export function ProjectHome({ workspaceId, theme }: { workspaceId: string; theme
 
   const inspectorPanel = <aside className="workbench-inspector study-inspector" aria-label="属性">
     <div className="inspector-switch" role="tablist" aria-label="属性分页">
-      <button type="button" role="tab" aria-selected={inspector === "project"} onClick={() => setInspector("project")}><Icon name="object/folder" />工程</button>
-      <button type="button" role="tab" aria-selected={inspector === "agent"} onClick={() => setInspector("agent")}><Icon name="agent/agent" />Agent</button>
+      <Button type="button" variant="ghost" size="compact" role="tab" aria-selected={inspector === "project"} onClick={() => setInspector("project")}><Icon name="object/folder" />工程</Button>
+      <Button type="button" variant="ghost" size="compact" role="tab" aria-selected={inspector === "agent"} onClick={() => setInspector("agent")}><Icon name="agent/agent" />Agent</Button>
     </div>
     {inspector === "agent" ? <div className="inspector-agent"><AgentPanel key={workspaceId} workspaceId={workspaceId} context={name} suggestions={projectSuggestions} /></div> : <>
       <section className="inspector-block" aria-label="工程">
@@ -132,11 +132,11 @@ export function ProjectHome({ workspaceId, theme }: { workspaceId: string; theme
   const canvas = !document ? null : <section className="workbench-canvas" aria-label="工程模型">
     <div className="workbench-views" role="group" aria-label="模型视图">
       {modelViews.map(({id: value, icon, label}) =>
-        <button key={value} type="button" aria-pressed={view === value} onClick={() => { setView(value); setChosen(""); }}><Icon name={icon} />{label}</button>)}
+        <Button key={value} type="button" variant="ghost" size="compact" aria-pressed={view === value} onClick={() => { setView(value); setChosen(""); }}><Icon name={icon} />{label}</Button>)}
     </div>
     <div className="study-drawing">
       {(view === "cable" ? document.cable_types : document.sections).length > 1 && <Select label={view === "cable" ? "电缆" : "敷设截面"} value={view === "cable" ? cable?.id : section?.id}
-        options={(view === "cable" ? document.cable_types : document.sections).map((item) => ({ value: item.id, label: item.label || item.id }))} onChange={setChosen} />}
+        options={(view === "cable" ? document.cable_types : document.sections).map((item) => ({ value: item.id, label: item.label || item.id, group: view === "cable" ? "电缆" : "敷设截面" }))} onChange={setChosen} />}
       {view === "cable"
         ? <CableSection key={cable?.id} cableType={cable || null} materials={document.materials} state={cable ? "success" : "empty"} editable={false} label="电缆截面" />
         : <LayingSection key={section?.id} document={document} sectionId={section?.id || ""} state={section ? "success" : "empty"} editable={false} label="敷设截面" />}

@@ -5,8 +5,10 @@ import { message } from '@/api/client';
 import { studyContextQuery } from '@/lib/study-queries';
 import { DataTable } from '@/components/data-table';
 import { ErrorState } from '@/components/states';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { LibraryDialog } from './dialog';
@@ -147,28 +149,28 @@ export function ApplicationAdoption({ asset, evidence }: { asset: ApplicationAss
     {snapshot.error && <ErrorState description={message(snapshot.error)} action={<Button onClick={() => void snapshot.refetch()}>重新读取目标输入</Button>} />}
     {workspaceId && kind === 'component' && <div className="library-import-stack">
       <Select label="目标部件位置" value={selectionKey} loading={snapshot.isPending} disabled={busy || !!snapshot.error}
-        options={[{ value: '', label: '请选择明确的目标槽位' }, ...choices]} onChange={value => { reset(); setSelectionKey(value); }} />
+        options={[{ value: '', label: '请选择明确的目标槽位', group: '默认' }, ...choices.map(item => ({ ...item, group: '目标结构位置' }))]} onChange={value => { reset(); setSelectionKey(value); }} />
       <div className="library-import-fields library-import-fields-pair">
         <Select label="目标材料处理方式" value={materialMode} disabled={busy || !document} onChange={value => { reset(); setMaterialMode(value); setMaterialId(''); }}
-          options={[{ value: '', label: '请明确材料处理方式' }, { value: 'new', label: '新建独立材料条目' }, { value: 'reuse', label: '复用内容完全相同的材料' }]} />
-        {materialMode === 'new' && <label className="text-field">目标材料新标识<Input aria-label="目标材料新标识" placeholder="material/copper-reference" value={materialId} disabled={busy} onChange={event => { reset(); setMaterialId(event.target.value); }} /></label>}
-        {materialMode === 'reuse' && <Select label="复用目标材料" value={materialId} disabled={busy} options={[{ value: '', label: '请选择已存在材料' }, ...(document?.materials ?? []).map(item => ({ value: item.id, label: item.label }))]} onChange={value => { reset(); setMaterialId(value); }} />}
+          options={[{ value: '', label: '请明确材料处理方式', group: '默认' }, { value: 'new', label: '新建独立材料条目', group: '处理方式' }, { value: 'reuse', label: '复用内容完全相同的材料', group: '处理方式' }]} />
+        {materialMode === 'new' && <Field><FieldLabel>目标材料新标识</FieldLabel><Input aria-label="目标材料新标识" placeholder="material/copper-reference" value={materialId} disabled={busy} onChange={event => { reset(); setMaterialId(event.target.value); }} /></Field>}
+        {materialMode === 'reuse' && <Select label="复用目标材料" value={materialId} disabled={busy} options={[{ value: '', label: '请选择已存在材料', group: '默认' }, ...(document?.materials ?? []).map(item => ({ value: item.id, label: item.label, group: '已有材料' }))]} onChange={value => { reset(); setMaterialId(value); }} />}
       </div>
-      {materialMode === 'new' && existingMaterial && <p role="status">{createdMaterial
+      {materialMode === 'new' && existingMaterial && <Alert role="status">{createdMaterial
         ? `此独立材料已在本次采用中创建，并已回读输入修订 ${visibleNotice!.revision}。再次采用仍需选择其他独立标识或明确复用。`
-        : '此材料标识已存在。请另取独立标识，或明确选择复用并核对全部材料内容。'}</p>}
-      {materialMode === 'reuse' && <p className="muted">仅允许复用全部物性相同的材料。复用保留目标材料原出处，捕获来源继续作为独立参考保存。</p>}
+        : '此材料标识已存在。请另取独立标识，或明确选择复用并核对全部材料内容。'}</Alert>}
+      {materialMode === 'reuse' && <FieldDescription>仅允许复用全部物性相同的材料。复用保留目标材料原出处，捕获来源继续作为独立参考保存。</FieldDescription>}
     </div>}
     {workspaceId && kind === 'study_template' && <>
-      <label className="text-field">新研究名称<Input aria-label="采用后研究名称" value={title} disabled={busy} onChange={event => { reset(); setTitle(event.target.value); }} maxLength={120} /></label>
+      <Field><FieldLabel>新研究名称</FieldLabel><Input aria-label="采用后研究名称" value={title} disabled={busy} onChange={event => { reset(); setTitle(event.target.value); }} maxLength={120} /></Field>
       <DataTable label="研究固定对象逐项映射" showGroups={false} groups={[{ id: 'bindings', label: '对象身份', rows: bindingRows }]} rowLabel={row => `${row.sourceLabel}，${row.targetLabel}`} columns={[
         { id: 'source', label: '来源对象', wrap: true, render: row => row.sourceLabel },
         { id: 'target', label: '目标中的同一固定身份', wrap: true, render: row => row.targetLabel },
         { id: 'confirm', label: '逐项确认', render: row => <Checkbox aria-label={`确认固定对象 ${row.sourceLabel}`} checked={confirmedBindings[row.id] === true} disabled={busy || !row.found} onCheckedChange={value => { reset(); setConfirmedBindings(previous => ({ ...previous, [row.id]: value === true })); }} /> },
       ]} />
-      <p className="muted">对象身份必须完整一致；不会按名称猜测映射。服务端还会核对结构、材料、固定方法和目标预检。</p>
+      <FieldDescription>对象身份必须完整一致；不会按名称猜测映射。服务端还会核对结构、材料、固定方法和目标预检。</FieldDescription>
     </>}
-    {error && <p role="alert" className="library-import-error">{error}</p>}
+    {error && <FieldError className="library-import-error">{error}</FieldError>}
     <div className="library-import-actions"><Button variant="primary" disabled={!ready} loading={busy} onClick={event => void readPreview(event.currentTarget)}>预览目标采用变化</Button></div>
     {visibleNotice && <div ref={noticeElement} className="library-import-stack" role="status" aria-label="采用结果回执" tabIndex={-1}>
       <p>{visibleNotice.studyId ? `已创建保存研究，工程输入仍为修订 ${visibleNotice.revision}；没有启动计算。` : `已采用到型号输入修订 ${visibleNotice.revision}，固定来源与逐字段变化已保存。`}</p>
@@ -213,7 +215,7 @@ function OpenSavedStudy({ workspaceId, studyId }: { workspaceId: string; studyId
   }
   return <div className="library-import-stack">
     <div><Button disabled={opening} loading={opening} onClick={() => void open()}>打开新保存研究</Button></div>
-    {error && <p role="alert" className="library-import-error">{error}</p>}
+    {error && <FieldError className="library-import-error">{error}</FieldError>}
   </div>;
 }
 
@@ -256,7 +258,7 @@ function AdoptionConfirmation({ kind, value, onClose, onCloseAutoFocus, onDone }
       <Button onClick={() => applicationDownload('resource-application-preview.json', { request: value.request, response: value.response })}>下载完整目标预览与来源</Button>
       <label className="library-import-confirm"><Checkbox checked={confirmed} disabled={busy} onCheckedChange={value => setConfirmed(value === true)} />我已核对明确目标、完整变化和固定来源，确认本次写入。</label>
       <label className="library-import-confirm"><Checkbox checked={limits} disabled={busy} onCheckedChange={value => setLimits(value === true)} />我理解这些内容仍为参考，缺项不补值，此操作不授予工程批准。</label>
-      {error && <p role="alert" className="library-import-error">{error}</p>}
+      {error && <FieldError className="library-import-error">{error}</FieldError>}
     </div>
   </LibraryDialog>;
 }

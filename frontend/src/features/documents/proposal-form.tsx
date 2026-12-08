@@ -3,6 +3,11 @@ import type { Extraction, ProposalInput } from "@/api/documents";
 import { optionalRecord, text } from "@/api/client";
 import { displayName } from "@/lib/display-names";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 type Binding = { path: string; label: string };
 export function bindingOptions(
   payload: Record<string, unknown>,
@@ -62,6 +67,7 @@ export function ProposalForm({
   onQueue?: (body: Omit<ProposalInput, 'request_id'>) => void;
 }) {
   const [target, setTarget] = useState("new"),
+    [conductor, setConductor] = useState("copper_bare"),
     [bindings, setBindings] = useState<Record<string, string[]>>({});
   const chosen = models.find((item) => item.id === target),
     payload = optionalRecord(chosen?.payload),
@@ -115,32 +121,32 @@ export function ProposalForm({
     >
       <h2>生成型号草稿提案</h2>
       <fieldset disabled={busy}>
-        <label>
-          目标型号
-          <select
-            aria-label="目标型号"
-            data-request-path="/target_model_id"
+        <div data-request-path="/target_model_id">
+          <Select
+            label="目标型号"
             value={target}
-            onChange={(event) => {
-              setTarget(event.target.value);
+            disabled={busy}
+            onChange={(nextTarget) => {
+              setTarget(nextTarget);
               setBindings({});
             }}
-          >
-            <option value="new">新建型号</option>
-            {models.map((item) => (
-              <option key={text(item.id)} value={text(item.id)}>
-                {text(optionalRecord(item.payload).name)} ·{" "}
-                {text(optionalRecord(item.payload).version)}
-              </option>
-            ))}
-          </select>
-        </label>
+            options={[
+              { value: "new", label: "新建型号", group: "创建方式" },
+              ...models.map((item) => ({
+                value: text(item.id),
+                label: `${text(optionalRecord(item.payload).name)} · ${text(optionalRecord(item.payload).version)}`,
+                group: "已有型号版本",
+              })),
+            ]}
+          />
+        </div>
         {target === "new" && (
           <fieldset data-request-path="/new_model" tabIndex={-1}>
             <div className="document-form-grid">
-              <label>
-                型号名称
-                <input
+              <Field>
+                <FieldLabel htmlFor="proposal-model-name">型号名称</FieldLabel>
+                <Input
+                  id="proposal-model-name"
                   name="name"
                   data-request-path="/new_model/name"
                   required
@@ -151,14 +157,15 @@ export function ProposalForm({
                     extraction.result?.model.specification
                   }
                 />
-              </label>
-              <label>
-                厂家
-                <input name="manufacturer" data-request-path="/new_model/manufacturer" required maxLength={120} />
-              </label>
-              <label>
-                相对地电压（kV）
-                <input
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="proposal-manufacturer">厂家</FieldLabel>
+                <Input id="proposal-manufacturer" name="manufacturer" data-request-path="/new_model/manufacturer" required maxLength={120} />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="proposal-u0">相对地电压（kV）</FieldLabel>
+                <Input
+                  id="proposal-u0"
                   name="u0"
                   data-request-path="/new_model/u0_v"
                   type="number"
@@ -166,10 +173,11 @@ export function ProposalForm({
                   step="any"
                   required
                 />
-              </label>
-              <label>
-                额定电压（kV）
-                <input
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="proposal-voltage">额定电压（kV）</FieldLabel>
+                <Input
+                  id="proposal-voltage"
                   name="voltage"
                   data-request-path="/new_model/voltage_v"
                   type="number"
@@ -177,10 +185,11 @@ export function ProposalForm({
                   step="any"
                   required
                 />
-              </label>
-              <label>
-                芯数
-                <input
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="proposal-cores">芯数</FieldLabel>
+                <Input
+                  id="proposal-cores"
                   name="cores"
                   data-request-path="/new_model/cores"
                   type="number"
@@ -189,10 +198,11 @@ export function ProposalForm({
                   step="1"
                   required
                 />
-              </label>
-              <label>
-                每芯截面（mm²）
-                <input
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="proposal-area">每芯截面（mm²）</FieldLabel>
+                <Input
+                  id="proposal-area"
                   name="area"
                   data-request-path="/new_model/area_m2"
                   type="number"
@@ -201,19 +211,26 @@ export function ProposalForm({
                   step="any"
                   required
                 />
-              </label>
-              <label>
-                导体材料
-                  <select name="conductor" aria-label="导体材料" data-request-path="/new_model/conductor">
-                  <option value="copper_bare">裸铜</option>
-                  <option value="copper_coated">镀层铜</option>
-                  <option value="aluminium">铝</option>
-                </select>
-              </label>
+              </Field>
+              <div data-request-path="/new_model/conductor">
+                <input type="hidden" name="conductor" value={conductor} />
+                <Select
+                  label="导体材料"
+                  value={conductor}
+                  disabled={busy}
+                  onChange={setConductor}
+                  options={[
+                    { value: "copper_bare", label: "裸铜", group: "导体金属" },
+                    { value: "copper_coated", label: "镀层铜", group: "导体金属" },
+                    { value: "aluminium", label: "铝", group: "导体金属" },
+                  ]}
+                />
+              </div>
             </div>
-            <label>
-              身份信息原文依据
-              <textarea
+            <Field>
+              <FieldLabel htmlFor="proposal-identity">身份信息原文依据</FieldLabel>
+              <Textarea
+                id="proposal-identity"
                 name="identity"
                 data-request-path="/new_model/identity_reference"
                 aria-label="身份信息原文依据"
@@ -222,7 +239,7 @@ export function ProposalForm({
                 required
                 placeholder="厂家、型号、电压、芯数与导体材料所在页及原文"
               />
-            </label>
+            </Field>
           </fieldset>
         )}
         {structured &&
@@ -230,14 +247,14 @@ export function ProposalForm({
             <fieldset key={field} data-request-path={'/field_bindings/' + field.replaceAll('~', '~0').replaceAll('/', '~1')} tabIndex={-1}>
               <legend>{displayName(field)} · 写入位置</legend>
               {bindingOptions(payload, field).map((option) => (
-                <label className="document-checkbox" key={option.path}>
-                  <input
-                    type="checkbox"
+                <Field orientation="horizontal" className="document-checkbox" key={option.path}>
+                  <Checkbox
+                    id={`binding-${field}-${option.path}`}
                     checked={(bindings[field] || []).includes(option.path)}
-                    onChange={(event) =>
+                    onCheckedChange={(checked) =>
                       setBindings((current) => ({
                         ...current,
-                        [field]: event.target.checked
+                        [field]: checked === true
                           ? [...(current[field] || []), option.path]
                           : (current[field] || []).filter(
                               (path) => path !== option.path,
@@ -245,26 +262,27 @@ export function ProposalForm({
                       }))
                     }
                   />
-                  {option.label}
-                </label>
+                  <FieldLabel htmlFor={`binding-${field}-${option.path}`}>{option.label}</FieldLabel>
+                </Field>
               ))}
               {!bindingOptions(payload, field).length && (
-                <p className="field-error">
+                <FieldError className="field-error">
                   当前结构没有对应位置，请返回核对并拒绝此项，或新建公开规格草稿。
-                </p>
+                </FieldError>
               )}
             </fieldset>
           ))}
-        <label>
-          新版本名称
-          <input
+        <Field>
+          <FieldLabel htmlFor="proposal-version">新版本名称</FieldLabel>
+          <Input
+            id="proposal-version"
             name="version"
             data-request-path="/version"
             required
             maxLength={32}
             placeholder="厂家资料核对稿"
           />
-        </label>
+        </Field>
         <Button
           type="submit"
           variant="primary"

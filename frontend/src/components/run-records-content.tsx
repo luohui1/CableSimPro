@@ -7,6 +7,7 @@ import { isVersionStale } from '@/lib/version-status';
 import { displayName } from '@/lib/display-names';
 import { numeric, optionalRecord, text } from '@/api/client';
 import { Button } from './ui/button';
+import { Checkbox } from './ui/checkbox';
 import { RunRecordsComparison } from './run-records-comparison';
 import { statusLabel as sharedStatus } from '@/lib/status-vocabulary';
 import { formatDateTime } from '@/lib/format';
@@ -50,14 +51,13 @@ function RunCompareCheckbox({ row }: { row: RunRow }) {
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
     >
-      <input
-        type="checkbox"
+      <Checkbox
         className="run-grid-checkbox"
         data-run-id={row.id}
         aria-label={`对比 ${row.label} · ${row.statusText}`}
         checked={checked}
         disabled={disabled}
-        onChange={(event) => toggleRun(row.id, event.target.checked)}
+        onCheckedChange={(next) => toggleRun(row.id, next === true)}
       />
     </span>
   );

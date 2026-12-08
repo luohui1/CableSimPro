@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { components } from "@/api/generated/schema";
 import type { Candidate } from "@/api/documents";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 type Page = components["schemas"]["PageResponse"];
 export function SourcePage({
@@ -63,10 +64,12 @@ export function SourcePage({
       </div>
       <div className="document-page-scroll" ref={scroll} role="region" aria-label="原文滚动区域" tabIndex={0} aria-busy={!loaded && !imageError}>
         {imageError && (
-          <p role="alert">
-            原文图像读取失败。
-            <Button onClick={() => setImageError(false)}>重试图像</Button>
-          </p>
+          <Alert variant="destructive">
+            <AlertDescription>
+              原文图像读取失败。
+              <Button size="compact" onClick={() => setImageError(false)}>重试图像</Button>
+            </AlertDescription>
+          </Alert>
         )}
         {!imageError && (
           <div

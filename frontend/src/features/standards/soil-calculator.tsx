@@ -1,6 +1,11 @@
 import { useMutation } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
+import { TraceDisclosure } from '@/components/trace-disclosure';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Disclosure } from '@/components/ui/disclosure';
+import { Field, FieldError, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
 import { ApiError, message } from '@/api/client';
 import { basisQuery, type BasisRecord, type Pin } from './client';
 import { valueLabel } from './format';
@@ -17,6 +22,7 @@ type Calculation = { output: { value: number; unit: string }; citation: string; 
 
 export function SoilCalculator({ pin, record }: { pin: Pin; record: BasisRecord }) {
   const [inputs, setInputs] = useState<Record<string, string>>({});
+  const [open, setOpen] = useState(false);
   const [confirmed, setConfirmed] = useState(false), [previous, setPrevious] = useState<Calculation | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const controller = useRef<AbortController | null>(null);
@@ -44,22 +50,26 @@ export function SoilCalculator({ pin, record }: { pin: Pin; record: BasisRecord 
   }, [errorKey, visibleError]);
   function changed() { if (calculation.data) setPrevious(calculation.data); calculation.reset(); }
   const result = calculation.data || previous;
-  return <details className="basis-soil-calculator"><summary>代入现场参数</summary>
+  return <Disclosure className="basis-soil-calculator" title="代入现场参数" open={open} onOpenChange={setOpen}>
     <form ref={form} className="basis-search" aria-label="现场土壤热容计算"
       data-state={calculation.isPending ? 'loading' : visibleError ? 'error' : calculation.data ? 'success' : previous ? 'historical' : 'empty'}
       onKeyDown={event => {
         if ((event.ctrlKey || event.metaKey) && event.key === 'z') event.stopPropagation();
-        if (event.key === 'Escape') { event.stopPropagation(); controller.current?.abort(); calculation.reset(); form.current!.closest('details')!.open = false; }
+        if (event.key === 'Escape') { event.stopPropagation(); controller.current?.abort(); calculation.reset(); setOpen(false); }
       }}
-      onSubmit={event => { event.preventDefault(); if (!calculation.isPending) calculation.mutate(); }}>
-      {visibleFields.map(([key, label]) => <label className="text-field" key={key}>{label}<input name={key} type="number" inputMode="decimal" step="any" min="0" required aria-invalid={errorKey === key || undefined}
-        disabled={calculation.isPending} value={inputs[key] || ''} onChange={event => { changed(); setInputs({ ...inputs, [key]: event.target.value }); }} /></label>)}
-      <label><input name="phase_assumption" type="checkbox" required checked={confirmed} disabled={calculation.isPending}
-        onChange={event => { changed(); setConfirmed(event.target.checked); }} />确认各相同温，无冻结或相变</label>
-      <Button type="submit" loading={calculation.isPending} disabled={calculation.isPending}>计算参考热容</Button>
-      {visibleError && <p className="field-error" role="alert">{message(visibleError)}</p>}
+      onSubmit={event => { event.preventDefault(); if (!calculation.isPending && confirmed) calculation.mutate(); }}>
+      {visibleFields.map(([key, label]) => <Field key={key}><FieldLabel>{label}</FieldLabel><Input name={key} type="number" inputMode="decimal" step="any" min="0" required aria-invalid={errorKey === key || undefined}
+        disabled={calculation.isPending} value={inputs[key] || ''} onChange={event => { changed(); setInputs({ ...inputs, [key]: event.target.value }); }} /></Field>)}
+      <Field orientation="horizontal">
+        <input type="hidden" name="phase_assumption" value={confirmed ? 'on' : ''} />
+        <Checkbox id="soil-phase-assumption" checked={confirmed} disabled={calculation.isPending}
+          onCheckedChange={checked => { changed(); setConfirmed(checked === true); }} />
+        <FieldLabel htmlFor="soil-phase-assumption">确认各相同温，无冻结或相变</FieldLabel>
+      </Field>
+      <Button type="submit" loading={calculation.isPending} disabled={calculation.isPending || !confirmed}>计算参考热容</Button>
+      {visibleError && <FieldError>{message(visibleError)}</FieldError>}
       {result && <div className="basis-result" role="status"><strong>{calculation.data ? '参考热容' : '历史结果（参数已更改）'}：{valueLabel(result.output.value)} {result.output.unit}</strong>
-        <p>{result.citation}</p><details><summary>输入摘要</summary><p>{result.input_sha256}</p></details></div>}
+        <p>{result.citation}</p><TraceDisclosure title="输入摘要" copyText={result.input_sha256} rows={[{ label: 'SHA-256', value: result.input_sha256, mono: true }]} /></div>}
     </form>
-  </details>;
+  </Disclosure>;
 }

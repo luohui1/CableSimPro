@@ -17,8 +17,12 @@ import { StatusMark } from "@/components/status-mark";
 import { METRIC_STATES, quantityLabel, percentText } from "@/lib/validation-labels";
 import { displayUnit } from "@/lib/display-names";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { TraceDisclosure } from "@/components/trace-disclosure";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Disclosure } from "@/components/ui/disclosure";
+import { FieldDescription, FieldError } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { RelationPanel } from "@/components/relation-panel";
@@ -86,14 +90,14 @@ function PluginFigure({ figure }: { figure: Row }) {
         </header>
         <div className="plugin-figure-toolbar">
           <Select label="阅读大小" value={zoom} onChange={setZoom} options={[
-            { value: "1", label: "标准大小" }, { value: "1.5", label: "放大1.5倍" },
-            { value: "2", label: "放大2倍" }, { value: "3", label: "放大3倍" },
+            { value: "1", label: "标准大小", group: "阅读缩放" }, { value: "1.5", label: "放大1.5倍", group: "阅读缩放" },
+            { value: "2", label: "放大2倍", group: "阅读缩放" }, { value: "3", label: "放大3倍", group: "阅读缩放" },
           ]} />
-          <p className="plugin-figure-status" role="status">{imageState === "loading" ? "正在读取图片" : imageState === "error" ? "图片读取失败" : "图片已载入"}</p>
+          <Alert className="plugin-figure-status" role="status">{imageState === "loading" ? "正在读取图片" : imageState === "error" ? "图片读取失败" : "图片已载入"}</Alert>
         </div>
         <div className="plugin-figure-scroll" role="region" aria-label={`${title}大图`} tabIndex={0} data-zoom={zoom} aria-busy={imageState === "loading"}>
           {imageState === "error" && <div className="plugin-figure-error">
-            <p role="alert">图片未能读取，请重试。</p>
+            <FieldError>图片未能读取，请重试。</FieldError>
             <Button size="compact" onClick={() => { setImageState("loading"); setAttempt((value) => value + 1); }}>重新读取图片</Button>
           </div>}
           <img key={attempt} ref={image} className="plugin-figure-reading-image" data-state={imageState}
@@ -117,7 +121,7 @@ export function PluginsPage() {
   const selected = rows.find((row) => pluginId(row) === pid) || groups[0]?.[1][0];
 
   return (
-    <CatalogShell title="插件" status={<span className="muted">已安装 {rows.length} 个 · 计算方法全部来自插件</span>}
+    <CatalogShell title="插件" status={<FieldDescription>已安装 {rows.length} 个 · 计算方法全部来自插件</FieldDescription>}
       actions={<Tooltip content={FILE_INSTALL_UNAVAILABLE_REASON}>
         <span role="note" tabIndex={0} aria-label={`从文件安装不可用：${FILE_INSTALL_UNAVAILABLE_REASON}`}>
           <Button size="compact" disabled>从文件安装</Button>
@@ -173,7 +177,7 @@ function PluginValidation({ pluginId }: { pluginId: string }) {
   const declared = rows.length - reproduced.length;
   const missing = relations.data.unresolved.filter((row) => row.role === "validation");
   return <section className="object-section" aria-label="公开算例复现">
-    <header><h2>公开算例复现</h2><span className="muted">{reproduced.length} 个算例{declared ? ` · 清单另声明 ${declared} 项，见“能力”` : ""}</span></header>
+    <header><h2>公开算例复现</h2><FieldDescription>{reproduced.length} 个算例{declared ? ` · 清单另声明 ${declared} 项，见“能力”` : ""}</FieldDescription></header>
     {reproduced.length ? <DataTable<ObjectCard & { id: string }> label="公开算例复现" showGroups={false} rowLabel={(row) => row.name}
       groups={[{ id: "reproduced", label: "复现", rows: reproduced }]}
       columns={[
@@ -249,15 +253,15 @@ function PluginDetail({ row, studies, theme }: { row: Row; studies: { id: string
                 {text(cap.description) && <p className="capability-description" title={text(cap.description)}>{prose(text(cap.description))}</p>}
                 {!!headlines.length && <p className="capability-headlines"><span className="muted">关键结论</span>{headlines.map((item) => <span key={text(item.key)}>{text(item.title)}{text(optionalRecord(item.unit).display) && ` / ${text(optionalRecord(item.unit).display)}`}</span>)}</p>}
                 <p className="capability-meta">{!!outputs.length && <span>输出 {outputs.length} 项</span>}{!!parameters.length && <span>参数 {parameters.length} 项（常用 {basic}）</span>}</p>
-                {!!cases.length && <details><summary>参考算例 {cases.length}</summary><ul>{cases.map((c) => <li key={c}>{c}</li>)}</ul></details>}
-                {!!limits.length && <details><summary>适用范围 {limits.length}</summary><ul>{limits.map((c) => <li key={c}>{prose(c)}</li>)}</ul></details>}
+                {!!cases.length && <Disclosure title={`参考算例 ${cases.length}`}><ul>{cases.map((c) => <li key={c}>{c}</li>)}</ul></Disclosure>}
+                {!!limits.length && <Disclosure title={`适用范围 ${limits.length}`}><ul>{limits.map((c) => <li key={c}>{prose(c)}</li>)}</ul></Disclosure>}
               </li>;
             })}
           </ol>
         </TabsContent>
         <TabsContent value="validation" className="plugin-section">
           {validationFigure && <PluginFigure key={text(validationFigure.url)} figure={validationFigure} />}
-          {text(presentation.validation_note) && <p className="muted">{text(presentation.validation_note)}</p>}
+          {text(presentation.validation_note) && <FieldDescription>{text(presentation.validation_note)}</FieldDescription>}
           <PluginValidation pluginId={id} />
           <Link className="detail-link" to="/validation" search={{ theme, snapshot: "" }}>全部验证算例</Link>
         </TabsContent>
@@ -271,15 +275,17 @@ function PluginDetail({ row, studies, theme }: { row: Row; studies: { id: string
             <div><dt>运行约束</dt><dd>{enforced.length ? enforced.join("、") : "—"}</dd></div>
             <div><dt>平台</dt><dd>{platforms.join("、") || "—"}</dd></div>
           </dl>
-          <details className="trace-details">
-            <summary>追溯信息</summary>
-            <dl className="trace-list">
-              <div><dt>插件标识</dt><dd>{id}</dd></div>
-              <div><dt>版本校验码</dt><dd>{text(method.release_digest) || "—"}</dd></div>
-              <div><dt>能力标识</dt><dd>{caps.map((cap) => text(cap.id)).join("、") || "—"}</dd></div>
-            </dl>
-          </details>
-          <p className="muted">每次运行都记录方法版本与版本校验码；校验不一致时拒绝执行。计算方法只给出结果，批准由人完成。</p>
+          <TraceDisclosure
+            className="trace-details"
+            title="追溯信息"
+            copyText={text(method.release_digest) || undefined}
+            rows={[
+              { label: "插件标识", value: id, mono: true },
+              { label: "版本校验码", value: text(method.release_digest) || "—", mono: true },
+              { label: "能力标识", value: caps.map((cap) => text(cap.id)).join("、") || "—" },
+            ]}
+          />
+          <FieldDescription>每次运行都记录方法版本与版本校验码；校验不一致时拒绝执行。计算方法只给出结果，批准由人完成。</FieldDescription>
           <Button size="compact" onClick={() => downloadJson({ method, execution_policy: policy, validation: caps.map((cap) => ({ capability: cap.id, ...optionalRecord(cap.validation) })) }, "plugin-evidence.json")}>下载验证记录</Button>
         </TabsContent>
       </Tabs>

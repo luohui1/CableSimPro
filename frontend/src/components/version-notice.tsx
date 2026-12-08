@@ -7,6 +7,8 @@ import { isVersionStale, versionReasons } from '@/lib/version-status';
 import { StatusMark } from './status-mark';
 import { Dialog } from './ui/dialog';
 import { Button } from './ui/button';
+import { Checkbox } from './ui/checkbox';
+import { Field, FieldError, FieldLabel } from './ui/field';
 import { STATUS_WORDS } from '@/lib/status-vocabulary';
 
 type Target = { wid: string; sid?: string; module?: string; runId?: string; revision?: number; studyRevision?: number; title?: string };
@@ -73,9 +75,9 @@ export function VersionNotice({ value, target, disabledReason, onComplete }: {
       {disabledReason && <span className="muted">{disabledReason}</span>}
     </span>
     <Dialog open={open} onOpenChange={value => { if (!running) setOpen(value); }} title="按当前版本重算" description="采用当前已保存输入和当前方法版本，宿主会重新预检；旧结果与存档保留。" actions={<Button variant="run" disabled={!prepare.data || prepare.isPending || !ack || !!disabledReason || running} loading={running} onClick={() => { if (!pending.current) { pending.current = true; execute.mutate(); } }}>确认范围并重算</Button>}>
-      {prepare.isPending ? <StatusMark kind="running" label="正在读取重算条件" /> : prepare.data && <div className="input-section"><p>{prepare.data.title}</p><ul>{reasons.map(reason => <li key={reason}>{reason}</li>)}</ul><label className="scope-ack"><input type="checkbox" checked={ack} disabled={running} onChange={event => setAck(event.target.checked)} />已核对已保存输入、型号变更与方法适用范围</label></div>}
+      {prepare.isPending ? <StatusMark kind="running" label="正在读取重算条件" /> : prepare.data && <div className="input-section"><p>{prepare.data.title}</p><ul>{reasons.map(reason => <li key={reason}>{reason}</li>)}</ul><Field orientation="horizontal" className="scope-ack"><Checkbox id="version-recalc-ack" checked={ack} disabled={running} onCheckedChange={checked => setAck(checked === true)} /><FieldLabel htmlFor="version-recalc-ack">已核对已保存输入、型号变更与方法适用范围</FieldLabel></Field></div>}
       {running && <StatusMark kind="running" label="正在重算，旧结果保留" />}
-      {error && <p role="alert" className="field-error">{errorText(error)}</p>}
+      {error && <FieldError>{errorText(error)}</FieldError>}
     </Dialog>
   </>;
 }

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { optionalRecord, numeric, text } from '@/api/client';
 import { EmptyState } from './states';
 import { Alert, AlertDescription } from './ui/alert';
+import { Badge } from './ui/badge';
 import { Progress } from './ui/progress';
 import { Select } from './ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
@@ -103,7 +104,7 @@ export function StudyHeatDetail({ run, cases, initialCase, onCaseChange }: { run
     </section></StudyDetailGroup>
 
     <StudyDetailGroup id="heat:ladder" title="热阻 · K·m/W"><section className="heat-section" aria-label="热阻">
-      <h3>热阻 <span className="muted">K·m/W</span></h3>
+      <h3>热阻 <Badge variant="outline">K·m/W</Badge></h3>
       <ol className="thermal-ladder">
         <li className="ladder-end is-hot">导体<b>{fmt(v('conductor_temperature') === undefined ? undefined : v('conductor_temperature')! - K)} °C</b></li>
         {ladder.map(([label, value]) => value === undefined || value === 0 ? null : <li key={label}><b className="numeric">{value.toFixed(3)}</b><span>{label}</span></li>)}
@@ -112,7 +113,7 @@ export function StudyHeatDetail({ run, cases, initialCase, onCaseChange }: { run
     </section></StudyDetailGroup>
 
     {cables.length > 1 && <StudyDetailGroup id="heat:mutual" title="回路间互热温升 · K"><section className="heat-section" aria-label="回路间互热温升">
-      <h3>回路间互热温升 <span className="muted">热源 → 受热，K</span></h3>
+      <h3>回路间互热温升 <Badge variant="outline">热源 → 受热，K</Badge></h3>
       <Table className="data-table heat-matrix">
         <TableHeader><TableRow><TableHead>热源</TableHead>{cables.map(t => <TableHead key={t} className="numeric">{name(t)}</TableHead>)}</TableRow></TableHeader>
         <TableBody>{cables.map(s => <TableRow key={s}><TableHead scope="row">{name(s)}</TableHead>{cables.map(t => <TableCell key={t} className={`numeric${s === t ? ' is-self' : ''}`}>{fmt(heat.get(`${s}|${t}`))}</TableCell>)}</TableRow>)}</TableBody>

@@ -138,7 +138,7 @@ export function LayingSection(input: LayingSectionProps) {
       <Button size="compact" aria-pressed={showDimensions} onClick={() => setShowDimensions(value => !value)}>尺寸链</Button>
       <Button size="compact" aria-pressed={showResults} disabled={!availableAnnotations || !Object.keys(availableAnnotations).length} onClick={() => setShowResults(value => !value)}>图上显示</Button>
       <Button size="compact" aria-pressed={followEnclosure} onClick={() => setFollowEnclosure(value => !value)}>管缆联动</Button>
-      {!trial.enabled&&props.onTemplateRequest&&<><Select label="模板" value={template} options={(props.templates||defaultTemplates).map(option=>({value:option.id,label:option.label,disabled:option.disabled}))} onChange={setTemplate} disabled={!editable}/><Button size="compact" onClick={()=>void applyTemplate()} disabled={!editable} loading={busy}>应用模板</Button></>}
+      {!trial.enabled&&props.onTemplateRequest&&<><Select label="模板" value={template} options={(props.templates||defaultTemplates).map(option=>({value:option.id,label:option.label,disabled:option.disabled,group:'布置模板'}))} onChange={setTemplate} disabled={!editable}/><Button size="compact" onClick={()=>void applyTemplate()} disabled={!editable} loading={busy}>应用模板</Button></>}
       <IconButton icon="action/undo" label="撤销 Ctrl+Z" disabled={!props.canUndo || !props.onCommand || state === 'historical'} onClick={() => props.onCommand?.('undo')} />
       <IconButton icon="action/redo" label="重做 Ctrl+Y" disabled={!props.canRedo || !props.onCommand || state === 'historical'} onClick={() => props.onCommand?.('redo')} />
     </>}>

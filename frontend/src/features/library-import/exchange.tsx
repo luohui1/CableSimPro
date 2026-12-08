@@ -2,7 +2,9 @@ import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { message, optionalRecord, text } from '@/api/client';
 import { DataTable } from '@/components/data-table';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { FieldDescription, FieldError } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select } from '@/components/ui/select';
@@ -73,12 +75,12 @@ function SeriesExchangeImport({ onOpenSeries }: { onOpenSeries: (id: string) => 
   return <section className="library-import-stack" aria-label="型号数据交换">
     <h2>导入型号交换文件</h2>
     <p>在“系列与规格”中选择系列即可导出 JSON 或 Excel。交换文件包含当前型号版本、逐项来源及原始结构表。</p>
-    <p className="muted">导入后建立未发布草稿，保留来源版本的对应记录。审核与运行历史使用整库备份迁移。</p>
+    <FieldDescription>导入后建立未发布草稿，保留来源版本的对应记录。审核与运行历史使用整库备份迁移。</FieldDescription>
     <div><Button variant={preview ? 'secondary' : 'primary'} disabled={!!busy} onClick={() => picker.current?.click()}>选择型号交换文件</Button></div>
     <Input ref={picker} type="file" hidden tabIndex={-1} aria-label="型号交换文件" accept=".json,.xlsx" onChange={event => { const next = event.target.files?.[0]; event.target.value = ''; if (next) void upload(next); }} />
     {file && <p className="library-import-file">{file.name}</p>}
-    {busy && <p role="status">{busy}…</p>}
-    {error && <p role="alert" className="field-error">{error}</p>}
+    {busy && <Alert role="status">{busy}…</Alert>}
+    {error && <FieldError>{error}</FieldError>}
     {receipt ? <div className="library-import-stack">
       <h2>已导入 {receipt.created} 个规格草稿</h2>
       {receipt.series.map(item => <div key={item.series_id}><Button onClick={() => onOpenSeries(item.series_id)}>打开系列：{item.name}</Button></div>)}
@@ -90,7 +92,7 @@ function SeriesExchangeImport({ onOpenSeries }: { onOpenSeries: (id: string) => 
         { id: 'specs', label: '规格数', numeric: true, render: row => row.spec_count },
         { id: 'status', label: '检查结果', wrap: true, render: row => row.conflict ? '目标库存在同名系列，整包不入库' : '可导入为新草稿' },
       ]} />
-      {preview.series.some(item => item.conflict) ? <p className="field-error">同名系列尚未处理，整包不会导入。请在新的目标库恢复，或回原库核对后重新导出。</p> : <>
+      {preview.series.some(item => item.conflict) ? <FieldError>同名系列尚未处理，整包不会导入。请在新的目标库恢复，或回原库核对后重新导出。</FieldError> : <>
         <label className="library-import-confirm"><Checkbox aria-label="确认交换文件来源" checked={confirmed} onCheckedChange={value => setConfirmed(value === true)} /><span>我已核对本次文件、来源原件和系列范围，确认将当前快照导入为未发布草稿。</span></label>
         <div><Button variant="primary" loading={!!busy} disabled={!confirmed} onClick={() => void save()}>确认导入型号交换文件</Button></div>
       </>}

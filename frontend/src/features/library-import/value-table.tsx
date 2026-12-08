@@ -1,5 +1,8 @@
 import { optionalRecord, text } from '@/api/client';
 import { DataTable } from '@/components/data-table';
+import { Badge } from '@/components/ui/badge';
+import { Disclosure } from '@/components/ui/disclosure';
+import { FieldDescription } from '@/components/ui/field';
 import { displayUnit } from '@/lib/display-names';
 import { confidenceText, methodText, sourceText, type ValueSource } from './api';
 
@@ -23,7 +26,7 @@ const CONDITION_NOTES = new Map([
 function OriginalColumn({ source, field }: { source: unknown; field: string }) {
   const column = optionalRecord(optionalRecord(optionalRecord(optionalRecord(source).catalogue).column_meanings)[field]);
   return <>{text(column.quantity) && <span className="library-import-original-quantity">原列口径：{text(column.quantity)}</span>}
-    {text(column.unit) && <span className="muted">原列单位：{text(column.unit)}</span>}</>;
+    {text(column.unit) && <Badge variant="outline">原列单位：{text(column.unit)}</Badge>}</>;
 }
 
 function OriginalLink({ source }: { source: unknown }) {
@@ -43,23 +46,22 @@ function OriginalNotes({ values }: { values: ValueSource[] }) {
     if (notes.length || standards) declarations.set(JSON.stringify([standards, notes]), { standards, notes });
   }
   if (!declarations.size) return null;
-  return <details className="library-import-details library-import-original-notes"><summary>原件声明与限制</summary>
+  return <Disclosure className="library-import-details library-import-original-notes" title="原件声明与限制">
     <div className="library-import-stack">
-      <p className="muted">以下说明随来源保存，未自动转为结构或工况输入。</p>
+      <FieldDescription>以下说明随来源保存，未自动转为结构或工况输入。</FieldDescription>
       {[...declarations].map(([key, declaration]) => <div key={key} className="library-import-issues">
         {declaration.standards && <p>原件标准原文：{declaration.standards}</p>}
         {declaration.notes.map((note, index) => <p key={index}>{note}</p>)}
       </div>)}
     </div>
-  </details>;
+  </Disclosure>;
 }
 
 function SourceConditions({ source }: { source: unknown }) {
   const conditions = optionalRecord(optionalRecord(source).conditions);
-  return <details className="library-import-value-conditions">
-    <summary>查看目录适用条件</summary>
+  return <Disclosure className="library-import-value-conditions" title="查看目录适用条件">
     <div className="library-import-issues">
-      <p className="muted">原目录共用条件，按相应性能项目使用。未给出的接地、间距及其他条件仍需补充。</p>
+      <FieldDescription>原目录共用条件，按相应性能项目使用。未给出的接地、间距及其他条件仍需补充。</FieldDescription>
       {Object.keys(conditions).length ? Object.entries(conditions).map(([key, value]) => {
         const field = CONDITION_FIELDS[key];
         const displayed = value === null || value === undefined ? '未提供'
@@ -68,15 +70,15 @@ function SourceConditions({ source }: { source: unknown }) {
         return <p key={key}><strong>{field?.label || (key === 'note' ? '原文说明' : `原文条件（${key}）`)}：</strong>{displayed}{field?.unit && typeof value === 'number' ? ` ${field.unit}` : ''}</p>;
       }) : <p>原表未提供可核对的工况；该性能值不能直接用于独立计算。</p>}
     </div>
-  </details>;
+  </Disclosure>;
 }
 
 export function ValueTable({ values }: { values: ValueSource[] }) {
   return <div className="library-import-stack">
-    {values.some(value => value.usage === 'catalogue_result') && <p className="muted">样本性能值来自厂家目录，供对照；独立计算需完整结构与工况。</p>}
+    {values.some(value => value.usage === 'catalogue_result') && <FieldDescription>样本性能值来自厂家目录，供对照；独立计算需完整结构与工况。</FieldDescription>}
     <OriginalNotes values={values} />
     <DataTable label="逐项来源" showGroups={false} groups={[{ id: 'sources', label: '来源', rows: values.map((value, index) => ({ ...value, id: `${value.key}-${index}` })) }]} rowLabel={row => row.label} columns={[
-      { id: 'field', label: '参数', wrap: true, render: row => <div className="library-import-issues"><span>{row.label}</span><OriginalColumn source={row.source} field={row.key} />{row.usage === 'catalogue_result' && <span className="muted">厂家目录值 · 供对照</span>}</div> },
+      { id: 'field', label: '参数', wrap: true, render: row => <div className="library-import-issues"><span>{row.label}</span><OriginalColumn source={row.source} field={row.key} />{row.usage === 'catalogue_result' && <Badge variant="outline">厂家目录值 · 供对照</Badge>}</div> },
       { id: 'value', label: '数值与单位', render: row => row.value === null ? '缺项' : `${row.display_value ?? row.value} ${displayUnit(row.display_unit || row.unit)}` },
       { id: 'source', label: '来源', wrap: true, render: row => <div className="library-import-issues"><span>{sourceText(row.source)}</span><OriginalLink source={row.source} />{row.usage === 'catalogue_result' && <SourceConditions source={row.source} />}</div> },
       { id: 'confidence', label: '方法版本与可信分档', wrap: true, render: row => <div className="library-import-issues"><span>{methodText(row.method || optionalRecord(row.source).method)}</span><span>{confidenceText(row.confidence)}</span></div> },

@@ -5,7 +5,10 @@ import { message } from '@/api/client';
 import { CatalogShell } from '@/components/catalog-shell';
 import { DataTable } from '@/components/data-table';
 import { LoadingState, ErrorState } from '@/components/states';
+import { StageHeader } from '@/components/stage-header';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -87,8 +90,8 @@ function ImportWizard({ onOpenSeries }: { onOpenSeries: (id: string) => void }) 
   // Confirmation sits below the whole preview table, so its refusal is shown beside the button. Earlier steps keep
   // errors with the progress and heading (a stale preview is reported where the declaration is being edited).
   const errorNearActions = !receipt && step === 4;
-  const actionError = error && errorNearActions ? <p role="alert" className="field-error library-import-error">{error}</p> : null;
-  const topError = useRef<HTMLParagraphElement>(null);
+  const actionError = error && errorNearActions ? <FieldError className="library-import-error">{error}</FieldError> : null;
+  const topError = useRef<HTMLDivElement>(null);
   useEffect(() => { if (error && !errorNearActions) topError.current?.scrollIntoView({ block: 'nearest' }); }, [error, errorNearActions]);
 
   useEffect(() => {
@@ -148,7 +151,7 @@ function ImportWizard({ onOpenSeries }: { onOpenSeries: (id: string) => void }) 
     body = <section className="library-import-stack" aria-label="入库结果">
       <h2 ref={heading} tabIndex={-1}>已保存 {receipt.created} 个规格草稿</h2>
       <p>系列、规格与来源已进入电缆型号库。保存草稿保留资料身份，计算与人工审核分别进行。</p>
-      {preview && preview.incomplete_count > 0 && <p className="muted">其中 {preview.incomplete_count} 个规格仍有缺项；补齐必需数据后才能计算。</p>}
+      {preview && preview.incomplete_count > 0 && <FieldDescription>其中 {preview.incomplete_count} 个规格仍有缺项；补齐必需数据后才能计算。</FieldDescription>}
       <DataTable label="已入库规格" showGroups={false} groups={[{ id: 'created', label: '规格', rows: receipt.specs }]} rowLabel={row => row.name} columns={[
         { id: 'name', label: '规格', wrap: true, render: row => row.name },
         { id: 'version', label: '版本', render: row => `第 ${row.version} 版` },
@@ -161,14 +164,14 @@ function ImportWizard({ onOpenSeries }: { onOpenSeries: (id: string) => void }) 
       <h2 ref={heading} tabIndex={-1}>选择厂家结构表</h2>
       <div className="library-import-drop" onDragOver={event => { event.preventDefault(); }} onDrop={event => { event.preventDefault(); const file = event.dataTransfer.files[0]; if (file && !busy) chooseFile(file); }}>
         <p>拖入 Excel 或 CSV 文件，每行一个规格。</p>
-        <p className="muted">支持 .xlsx、.xls、.csv，最大 10 MiB。上传后选择工作表、确认列映射与来源，再预览入库。</p>
+        <FieldDescription>支持 .xlsx、.xls、.csv，最大 10 MiB。上传后选择工作表、确认列映射与来源，再预览入库。</FieldDescription>
         <Button variant="primary" loading={!!busy} disabled={vocabularyQuery.isPending || vocabularyQuery.isError} onClick={() => picker.current?.click()}>选择结构表文件</Button>
-        {fileName && <p role="status">{fileName}</p>}
+        {fileName && <Alert role="status">{fileName}</Alert>}
         <Input ref={picker} type="file" hidden tabIndex={-1} aria-label="结构表文件" accept=".xlsx,.xls,.csv" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) chooseFile(file); }} />
       </div>
       <section className="library-import-stack">
         <h2>公开样本</h2>
-        <p className="muted">人民电缆结构表与 Bahra 结构性能表保留厂家目录原值、来源与列名；下载后可通过上面的文件入口导入。独立工程计算仍需完整结构和工况。</p>
+        <FieldDescription>人民电缆结构表与 Bahra 结构性能表保留厂家目录原值、来源与列名；下载后可通过上面的文件入口导入。独立工程计算仍需完整结构和工况。</FieldDescription>
         <div><Button asChild><a href="/api/type-library/samples/people-mv.xlsx" download>下载人民电缆示例结构表</a></Button></div>
         <div><Button asChild><a href="/api/type-library/samples/bahra-mv.xlsx" download>下载 Bahra 示例结构性能表</a></Button></div>
       </section>
@@ -176,9 +179,9 @@ function ImportWizard({ onOpenSeries }: { onOpenSeries: (id: string) => void }) 
   } else if (step === 1) {
     body = <div className="library-import-stack">
       <h2 ref={heading} tabIndex={-1}>选择工作表</h2>
-      <Select label="工作表" value={sheetName} disabled={!!busy} onChange={name => { setSheetName(name); invalidatePreview(); }} options={(upload?.sheets || []).map(sheet => ({ value: sheet.name, label: `${sheet.name} · ${sheet.data_rows ?? sheet.rows} 行` }))} />
+      <Select label="工作表" value={sheetName} disabled={!!busy} onChange={name => { setSheetName(name); invalidatePreview(); }} options={(upload?.sheets || []).map(sheet => ({ value: sheet.name, label: `${sheet.name} · ${sheet.data_rows ?? sheet.rows} 行`, group: '工作表' }))} />
       {selectedSheet?.title && <p>{selectedSheet.title}</p>}
-      {!columns.length ? <p role="status">没有识别到表头，请检查原文件是否以列名和数值行组织。</p> : <DataTable label="工作表原始列" showGroups={false} groups={[{ id: 'columns', label: '原始列', rows: columns.map(column => ({ ...column, id: String(column.index) })) }]} rowLabel={row => `${row.letter} 列 ${tableHeaderText(row.header)}`} columns={[
+      {!columns.length ? <Alert role="status">没有识别到表头，请检查原文件是否以列名和数值行组织。</Alert> : <DataTable label="工作表原始列" showGroups={false} groups={[{ id: 'columns', label: '原始列', rows: columns.map(column => ({ ...column, id: String(column.index) })) }]} rowLabel={row => `${row.letter} 列 ${tableHeaderText(row.header)}`} columns={[
         { id: 'letter', label: '原表列', render: row => row.letter },
         { id: 'header', label: '列名', wrap: true, render: row => tableHeaderText(row.header) || '无列名' },
         { id: 'sample', label: '示例值（原表单位）', wrap: true, render: row => row.sample.filter(value => value !== null).join(' / ') || '空值' },
@@ -188,30 +191,30 @@ function ImportWizard({ onOpenSeries }: { onOpenSeries: (id: string) => void }) 
   } else if (step === 2) {
     body = <div className="library-import-stack">
       <h2 ref={heading} tabIndex={-1}>确认列映射</h2>
-      <p className="muted">{Object.keys(mapping).length} 列已对应。每个字段只使用一列；请按原表单位选择目标字段。</p>
+      <FieldDescription>{Object.keys(mapping).length} 列已对应。每个字段只使用一列；请按原表单位选择目标字段。</FieldDescription>
       <div className="library-import-fields library-import-fields-pair">
-        <label className="text-field">数据起始行<Input aria-label="数据起始行" type="number" min={1} step={1} value={first || ''} onChange={event => { setFirst(Number(event.target.value)); invalidatePreview(); }} /></label>
-        <Select label="复用已保存映射" value={activeMapping} onChange={applyMapping} options={[{ value: '', label: '选择列映射模板' }, ...vocabulary.mappings.map(item => ({ value: item.name, label: item.name }))]} />
+        <Field><FieldLabel>数据起始行</FieldLabel><Input aria-label="数据起始行" type="number" min={1} step={1} value={first || ''} onChange={event => { setFirst(Number(event.target.value)); invalidatePreview(); }} /></Field>
+        <Select label="复用已保存映射" value={activeMapping} onChange={applyMapping} options={[{ value: '', label: '选择列映射模板', group: '默认' }, ...vocabulary.mappings.map(item => ({ value: item.name, label: item.name, group: '已保存模板' }))]} />
       </div>
       <DataTable label="列映射" showGroups={false} groups={[{ id: 'columns', label: '列映射', rows: columns.map(column => ({ ...column, id: String(column.index) })) }]} rowLabel={row => `${row.letter} 列映射`} columns={[
         { id: 'column', label: '原表列名', wrap: true, render: row => `${row.letter} · ${tableHeaderText(row.header) || '无列名'}` },
         { id: 'sample', label: '示例值', wrap: true, render: row => row.sample.filter(value => value !== null).join(' / ') || '空值' },
-        { id: 'field', label: '目标字段与单位', render: row => <Select label={`${row.letter} 列对应`} value={Object.entries(mapping).find(([, index]) => index === row.index)?.[0] || ''} options={[{ value: '', label: '不导入此列' }, ...fields.map(field => ({ value: field.key, label: `${field.label} / ${displayUnit(field.unit)}` }))]} onChange={field => {
+        { id: 'field', label: '目标字段与单位', render: row => <Select label={`${row.letter} 列对应`} value={Object.entries(mapping).find(([, index]) => index === row.index)?.[0] || ''} options={[{ value: '', label: '不导入此列', group: '默认' }, ...fields.map(field => ({ value: field.key, label: `${field.label} / ${displayUnit(field.unit)}`, group: '结构与性能字段' }))]} onChange={field => {
           const next = Object.fromEntries(Object.entries(mapping).filter(([key, index]) => key !== field && index !== row.index));
           if (field) next[field] = row.index;
           setMapping(next); setMappingNotice(''); setActiveMapping(''); invalidatePreview();
         }} /> },
       ]} />
       <div className="library-import-mapping-save">
-        <label className="text-field">映射模板名称<Input aria-label="映射模板名称" value={mappingName} maxLength={80} onChange={event => setMappingName(event.target.value)} /></label>
+        <Field><FieldLabel>映射模板名称</FieldLabel><Input aria-label="映射模板名称" value={mappingName} maxLength={80} onChange={event => setMappingName(event.target.value)} /></Field>
         <Button loading={busy === '正在保存映射'} disabled={!mappingName.trim() || mapping.area === undefined || !!busy} onClick={() => void run('正在保存映射', async () => {
           await libraryPost<Mapping>('/mappings', { name: mappingName.trim(), mapping, headers: headers() });
           await client.invalidateQueries({ queryKey: ['type-library', 'vocabulary'] });
           setMappingNotice(`已保存“${mappingName.trim()}”，可在后续导入中复用。`);
         })}>保存列映射</Button>
       </div>
-      {mappingNotice && <p role="status">{mappingNotice}</p>}
-      {mapping.area === undefined && <p className="field-error">请先对应标称截面列。</p>}
+      {mappingNotice && <Alert role="status">{mappingNotice}</Alert>}
+      {mapping.area === undefined && <FieldError>请先对应标称截面列。</FieldError>}
       <div className="library-import-actions"><Button onClick={() => changeStep(1)}>上一步</Button><Button variant="primary" disabled={mapping.area === undefined || !Number.isInteger(first) || first < 1 || !!busy} onClick={() => changeStep(3)}>填写系列声明</Button></div>
     </div>;
   } else if (step === 3) {
@@ -226,41 +229,41 @@ function ImportWizard({ onOpenSeries }: { onOpenSeries: (id: string) => void }) 
     }); }}>
       <h2 ref={heading} tabIndex={-1}>填写系列声明与来源</h2>
       <DeclarationForm value={series} onChange={updateSeries} vocabulary={{ ...vocabulary, fields }} mapped={new Set(Object.keys(mapping))} />
-      {(missingBasis.length > 0 || missingModelBasis.length > 0) && <p className="field-error" role="status">请补充依据：{[...missingBasis, ...missingModelBasis].map(key => fields.find(field => field.key === key)?.label || vocabulary.modelling.find(field => field.key === key)?.label || '参数').join('、')}。</p>}
-      {nameTaken && <p className="field-error" role="status">系列名称“{seriesName}”已被现有系列使用，请在上方修改系列名称后再预览。</p>}
+      {(missingBasis.length > 0 || missingModelBasis.length > 0) && <FieldError role="status">请补充依据：{[...missingBasis, ...missingModelBasis].map(key => fields.find(field => field.key === key)?.label || vocabulary.modelling.find(field => field.key === key)?.label || '参数').join('、')}。</FieldError>}
+      {nameTaken && <FieldError role="status">系列名称“{seriesName}”已被现有系列使用，请在上方修改系列名称后再预览。</FieldError>}
       <div className="library-import-actions"><Button type="button" onClick={() => changeStep(2)}>上一步</Button><Button type="submit" variant="primary" loading={!!busy} disabled={!seriesName || nameTaken || !series.designation.trim() || !series.u0_v || !series.u_v || missingBasis.length > 0 || missingModelBasis.length > 0}>逐行校验并预览</Button></div>
     </form>;
   } else if (preview) {
     body = <div className="library-import-stack">
       <h2 ref={heading} tabIndex={-1}>核对入库预览</h2>
       <p>{preview.series.name} · 可入库 {importable} 行 · 其中缺项 {preview.incomplete_count} 行 · 错误 {preview.error_count} 行</p>
-      <p className="muted">缺项资料可以保存为草稿，缺少必需数据的规格不能计算。错误行须更正或明确排除。</p>
-      {preview.series.resistance_basis === 'standard_limit' && <p className="library-import-source">缺少原表电阻的规格采用 GB/T 3956—2008 表 2 标准上限，不是厂家实测值；每个数保留标准出处。</p>}
+      <FieldDescription>缺项资料可以保存为草稿，缺少必需数据的规格不能计算。错误行须更正或明确排除。</FieldDescription>
+      {preview.series.resistance_basis === 'standard_limit' && <Alert className="library-import-source">缺少原表电阻的规格采用 GB/T 3956—2008 表 2 标准上限，不是厂家实测值；每个数保留标准出处。</Alert>}
       <DataTable label="逐行入库预览" showGroups={false} groups={[{ id: 'preview', label: '逐行预览', rows: preview.rows.map(row => ({ ...row, id: String(row.row_number) })) }]} rowLabel={row => `原表第 ${row.row_number} 行`} columns={[
         { id: 'row', label: '原表行', numeric: true, render: row => row.row_number },
         { id: 'name', label: '规格与数值', wrap: true, render: row => <Button variant="link" onClick={() => setPreviewRow(row)}>{row.name || row.key || '查看原始数值'}</Button> },
         { id: 'state', label: '状态', render: row => ({ ready: '可入库', incomplete: '资料缺项', error: '不可入库' })[row.status] },
         { id: 'issues', label: '问题列与原因', wrap: true, render: row => <div className="library-import-issues">{row.issues.map((issue, index) => <span key={index}>{issue.column ? `${issue.column} 列 · ` : ''}{issue.field ? `${fields.find(field => field.key === issue.field)?.label || displayLibraryText(issue.field)}：` : ''}{displayLibraryText(issue.message)}</span>)}{row.missing.map((missing, index) => <span key={`missing-${index}`}>{issueText(missing)}</span>)}{!row.issues.length && !row.missing.length ? '—' : null}</div> },
       ]} />
-      <p className="library-import-source">来源：{preview.file} · {preview.sheet}。每个数保留原表行列、来源、方法版本与可信分档。</p>
+      <Alert className="library-import-source">来源：{preview.file} · {preview.sheet}。每个数保留原表行列、来源、方法版本与可信分档。</Alert>
       <section className="library-import-stack" aria-label="执行标准来源确认">
         <h2>执行标准版本与来源</h2>
         {preview.execution_standards ? <>
           {!!preview.execution_standards.items.length && <>
-            <p className="muted">确认入库会登记以下执行标准版本与来源摘要，作为后续标准核对的依据。型号与数值仍保留草稿身份。</p>
+            <FieldDescription>确认入库会登记以下执行标准版本与来源摘要，作为后续标准核对的依据。型号与数值仍保留草稿身份。</FieldDescription>
             <DataTable label="执行标准来源" showGroups={false} groups={[{ id: 'standards', label: '标准', rows: preview.execution_standards.items.map((item, index) => ({ ...item, id: String(index) })) }]} rowLabel={row => row.declared} columns={[
               { id: 'name', label: '执行标准版本', wrap: true, render: row => row.standard.endsWith(row.edition) ? row.standard : `${row.standard}—${row.edition}` },
               { id: 'source', label: '完整来源摘要（SHA-256）', wrap: true, render: row => <code className="library-import-digest">{row.source_digest}</code> },
               { id: 'method', label: '来源核对方法版本', wrap: true, render: row => methodText(row.method) },
             ]} />
           </>}
-          {preview.execution_standards.missing.map((item, index) => <p className="field-error" key={index}>{item.declared}：{item.reason}</p>)}
-          {!preview.execution_standards.items.length && !preview.execution_standards.missing.length && <p className="muted">本次未声明执行标准，后续标准核对将保留缺项。</p>}
-        </> : <p className="field-error">执行标准来源尚未返回，请重新预览后核对。</p>}
+          {preview.execution_standards.missing.map((item, index) => <FieldError key={index}>{item.declared}：{item.reason}</FieldError>)}
+          {!preview.execution_standards.items.length && !preview.execution_standards.missing.length && <FieldDescription>本次未声明执行标准，后续标准核对将保留缺项。</FieldDescription>}
+        </> : <FieldError>执行标准来源尚未返回，请重新预览后核对。</FieldError>}
       </section>
       {preview.error_count > 0 && <div className="library-import-confirm"><Checkbox id="library-import-skip-errors" checked={skipErrors} onCheckedChange={value => setSkipErrors(value === true)} /><Label htmlFor="library-import-skip-errors">明确跳过 {preview.error_count} 个错误行，仅保存其余 {importable} 个规格；错误行需回原表更正。</Label></div>}
       <div className="library-import-confirm"><Checkbox id="library-import-confirm" checked={confirmed} onCheckedChange={value => setConfirmed(value === true)} /><Label htmlFor="library-import-confirm">我已核对原始资料、列映射、系列声明与执行标准来源，确认将本次预览保存为未发布草稿。</Label></div>
-      {!importable && <p className="field-error">没有可入库的规格，请返回修正列映射或原始结构表。</p>}
+      {!importable && <FieldError>没有可入库的规格，请返回修正列映射或原始结构表。</FieldError>}
       {actionError}
       <div className="library-import-actions"><Button disabled={!!busy} onClick={() => changeStep(3)}>返回修改声明</Button><Button variant="primary" loading={!!busy} disabled={!importable || !confirmed || !preview.execution_standards || (preview.error_count > 0 && !skipErrors)} onClick={() => void run('正在保存型号草稿', async () => {
         try {
@@ -275,17 +278,22 @@ function ImportWizard({ onOpenSeries }: { onOpenSeries: (id: string) => void }) 
   }
 
   return <div className="library-import-wizard" aria-busy={!!busy}>
+    <StageHeader
+      step={receipt ? '已完成入库' : `步骤 ${step + 1} / ${STEPS.length}`}
+      title={receipt ? `已保存 ${receipt.created} 个规格草稿` : STEPS[step]}
+      description="依次完成文件上传、工作表定位、列映射、系列声明与逐行预览，全部数值保留原表位置与来源摘要。"
+      actions={upload ? <Button size="compact" disabled={!!busy} onClick={reset}>重新开始</Button> : undefined}
+    />
     <div className="library-import-progress">
       <ol aria-label="导入进度">{STEPS.map((label, index) => <li key={label} aria-current={!receipt && step === index ? 'step' : undefined}><span>{index + 1}</span>{label}</li>)}</ol>
-      {upload && <Button size="compact" disabled={!!busy} onClick={reset}>重新开始</Button>}
     </div>
     {upload && !receipt && <p className="library-import-file">{upload.file}{sheetName && ` · ${sheetName}`}</p>}
     {vocabularyQuery.isPending ? <LoadingState title="正在读取导入字段" /> : vocabularyQuery.isError ? <ErrorState description={message(vocabularyQuery.error)} action={<Button onClick={() => void vocabularyQuery.refetch()}>重新读取字段</Button>} /> : null}
-    {error && !errorNearActions && <p ref={topError} role="alert" className="field-error library-import-error">{error}</p>}
-    {busy && <p role="status" className="muted">{busy}…</p>}
+    {error && !errorNearActions && <FieldError ref={topError} className="library-import-error">{error}</FieldError>}
+    {busy && <Alert role="status">{busy}…</Alert>}
     {body}
     <LibraryDialog open={!!previewRow} onOpenChange={open => { if (!open) setPreviewRow(null); }} title={previewRow ? `原表第 ${previewRow.row_number} 行 · ${previewRow.name || '数值预览'}` : '数值预览'} description="确认入库前逐项核对数值、原表位置、方法版本与可信分档。" initialFocus="form">
-      <div className="library-import-stack"><ValueTable values={previewRow?.values || []} />{previewRow?.missing.map((value, index) => <p className="muted" key={index}>缺项：{issueText(value)}</p>)}</div>
+      <div className="library-import-stack"><ValueTable values={previewRow?.values || []} />{previewRow?.missing.map((value, index) => <FieldDescription key={index}>缺项：{issueText(value)}</FieldDescription>)}</div>
     </LibraryDialog>
   </div>;
 }

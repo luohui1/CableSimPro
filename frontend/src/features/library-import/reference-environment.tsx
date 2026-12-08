@@ -3,8 +3,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { message, optionalRecord, text } from '@/api/client';
 import { DataTable } from '@/components/data-table';
 import { ErrorState } from '@/components/states';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Disclosure } from '@/components/ui/disclosure';
+import { FieldDescription, FieldError } from '@/components/ui/field';
 import { Select } from '@/components/ui/select';
 import { libraryRequest, type LibrarySpec, type SeriesDetail, type SeriesSummary } from './api';
 import { LibraryDialog } from './dialog';
@@ -74,13 +77,13 @@ export function EnvironmentReferenceAdoption({ asset }: { asset: ReferenceAsset 
   }
   return <section className="reference-section library-import-stack" aria-label="环境参考预览与工况采用">
     <h2>环境参考预览与工况采用</h2>
-    <p className="muted">选择型号库中的真实规格，填写本次实际条件。此处使用现有单芯、三芯直埋批量计算流程；服务端逐项检查介质、埋深、温度口径和固定版本。</p>
+    <FieldDescription>选择型号库中的真实规格，填写本次实际条件。此处使用现有单芯、三芯直埋批量计算流程；服务端逐项检查介质、埋深、温度口径和固定版本。</FieldDescription>
     <div className="library-import-fields library-import-fields-pair">
       <Select label="环境参考目标系列" value={seriesId} disabled={busy} loading={seriesList.isPending}
-        options={[{ value: '', label: '请选择已有系列' }, ...(seriesList.data?.items ?? []).map(item => ({ value: item.id, label: item.name }))]}
+        options={[{ value: '', label: '请选择已有系列', group: '默认' }, ...(seriesList.data?.items ?? []).map(item => ({ value: item.id, label: item.name, group: '型号系列' }))]}
         onChange={next => { setSeriesId(next); setSpecId(''); setConditions({}); setRating({ ...emptyRating(1), layout: '' }); invalidate(); }} />
       <Select label="环境参考目标规格" value={specId} disabled={!seriesId || busy} loading={!!seriesId && series.isPending}
-        options={[{ value: '', label: '请选择当前规格版本' }, ...(series.data?.specs ?? []).filter(item => !!item.workspace_id).map(item => ({ value: item.id, label: `${item.name} · 规格版本 ${item.version} · 输入修订 ${item.workspace_revision ?? '未返回'}` }))]}
+        options={[{ value: '', label: '请选择当前规格版本', group: '默认' }, ...(series.data?.specs ?? []).filter(item => !!item.workspace_id).map(item => ({ value: item.id, label: `${item.name} · 规格版本 ${item.version} · 输入修订 ${item.workspace_revision ?? '未返回'}`, group: '规格版本' }))]}
         onChange={next => { setSpecId(next); setConditions({}); setRating({ ...emptyRating(cores ?? 1), layout: '' }); invalidate(); }} />
     </div>
     {seriesList.error && <ErrorState description={message(seriesList.error)} action={<Button onClick={() => void seriesList.refetch()}>重新读取系列</Button>} />}
@@ -94,17 +97,17 @@ export function EnvironmentReferenceAdoption({ asset }: { asset: ReferenceAsset 
     </label>)}
     {selectedParameters.length > 0 && <>
       <h3>本次实际适用条件</h3>
-      <p className="muted">以下字段须重新按项目明确填写。资料中的选值条件只说明参考范围，不自动证明本项目具备该条件。</p>
+      <FieldDescription>以下字段须重新按项目明确填写。资料中的选值条件只说明参考范围，不自动证明本项目具备该条件。</FieldDescription>
       <ConditionFields schema={context.schema} values={conditions} onChange={next => { setConditions(next); invalidate(); }} label="当前工况条件" disabled={busy} fieldNames={{ u_v: '实际运行线电压 U / V' }} />
-      {context.conflicts.length > 0 && <p role="alert">所选参考的 {context.conflicts.join('、')} 条件不一致，请调整参考字段，不能合并成一组工况。</p>}
+      {context.conflicts.length > 0 && <FieldError>所选参考的 {context.conflicts.join('、')} 条件不一致，请调整参考字段，不能合并成一组工况。</FieldError>}
     </>}
-    {spec?.workspace_id && <p className="muted">实际交流频率、电压及逐字段来源须先保存在型号中。缺少事实时请先<a className="object-link" href={`/types/${encodeURIComponent(spec.workspace_id)}/structure/section`}>打开型号查看与补充输入</a>，再刷新目标修订；不以额定电压代填运行电压。</p>}
+    {spec?.workspace_id && <FieldDescription>实际交流频率、电压及逐字段来源须先保存在型号中。缺少事实时请先<a className="object-link" href={`/types/${encodeURIComponent(spec.workspace_id)}/structure/section`}>打开型号查看与补充输入</a>，再刷新目标修订；不以额定电压代填运行电压。</FieldDescription>}
     {spec && cores !== undefined && <fieldset className="reference-rating-fields" disabled={busy}>
       <RatingForm value={rating} cores={cores} onChange={next => { setRating(next); invalidate(); }} />
     </fieldset>}
     {spec && <div className="reference-toolbar"><Button disabled={busy} onClick={() => { invalidate(); void series.refetch(); }}>刷新目标修订</Button>
       <Button variant="primary" loading={busy} disabled={!spec.workspace_revision || !selectedParameters.length || !!context.conflicts.length || !conditionsReady(context.schema, conditions) || !ratingReady(rating)} onClick={() => void readPreview()}>预览环境字段变化</Button></div>}
-    {error && <p role="alert">{error}</p>}
+    {error && <FieldError>{error}</FieldError>}
     {batch && <EnvironmentBatchResult batch={batch} />}
     {preview && <EnvironmentAdoptionDialog key={preview.response.preview_digest} preview={preview} onClose={() => setPreview(null)} onDone={executed} />}
   </section>;
@@ -142,13 +145,13 @@ function EnvironmentAdoptionDialog({ preview, onClose, onDone }: { preview: Read
         ]} rowLabel={row => parameterNames[row.parameter]} />
       <p>实际条件：{conditionSummary(request.conditions)}</p>
       <EvidenceTable evidence={response.changes.map(item => item.reference_evidence)} label="环境字段的固定来源" />
-      <details className="library-import-details"><summary>本次工况与方法输入</summary><dl className="reference-facts">
+      <Disclosure className="library-import-details" title="本次工况与方法输入"><dl className="reference-facts">
         {Object.entries(response.proposed).filter(([key]) => !['case_id', 'duct_inner_m', 'duct_outer_m', 'duct_rho_k_m_w'].includes(key)).map(([key, value]) => <div key={key}><dt>{({ name: '工况名称', layout: '敷设排列', depth_m: '用户明确的中心埋深 / m', soil_rho_k_m_w: '土壤热阻率 / K·m/W', ambient_temperature_c: '环境温度 / °C', frequency_hz: '频率 / Hz', spacing_m: '中心距 / m', bonding: '金属套接地', rating_basis: '载流量口径', source: '工况来源' } as Record<string, string>)[key] ?? parameterNames[key] ?? key}</dt><dd>{referenceValue(value)}</dd></div>)}
         <div><dt>方法参数来源</dt><dd>{preview.parameters.source}</dd></div>
-      </dl></details>
-      {response.limitations.map((item, index) => <p key={index} className="muted">{item}</p>)}
+      </dl></Disclosure>
+      {response.limitations.map((item, index) => <FieldDescription key={index}>{item}</FieldDescription>)}
       <label className="library-import-confirm"><Checkbox checked={confirmed} disabled={busy} onCheckedChange={value => setConfirmed(value === true)} />我已核对字段变化、实际条件和来源限制，确认将这些参考用于本次载流量计算；不视作现场测量或工程批准。</label>
-      {error && <p role="alert">{error}</p>}
+      {error && <FieldError>{error}</FieldError>}
     </div>
   </LibraryDialog>;
 }
@@ -156,17 +159,17 @@ function EnvironmentAdoptionDialog({ preview, onClose, onDone }: { preview: Read
 function EnvironmentBatchResult({ batch }: { batch: EnvironmentBatch }) {
   return <div className="library-import-stack" aria-label="环境参考计算回执">
     <h3>本次计算回执</h3>
-    <p className="muted">运行记录已保存；计算状态、标准核对结论与人工批准状态分别判断。</p>
+    <FieldDescription>运行记录已保存；计算状态、标准核对结论与人工批准状态分别判断。</FieldDescription>
     {batch.items.map(item => <section key={item.spec_id} className="library-import-stack">
-      <p role="status">{item.name}：{({ succeeded: '已完成', partial: '部分完成', refused: '拒算', failed: '失败', error: '失败' } as Record<string, string>)[item.status] ?? item.status}。
-        {item.message || text(optionalRecord(item.error).message) || (typeof item.error === 'string' ? item.error : '')}</p>
+      <Alert role="status">{item.name}：{({ succeeded: '已完成', partial: '部分完成', refused: '拒算', failed: '失败', error: '失败' } as Record<string, string>)[item.status] ?? item.status}。
+        {item.message || text(optionalRecord(item.error).message) || (typeof item.error === 'string' ? item.error : '')}</Alert>
       {item.method_name && <p>计算方法：{item.method_name} · {item.method_version}</p>}
       {item.rows?.map((row, index) => <div key={index} className="library-import-stack">
         <p>{row.name}：{typeof row.value_a === 'number' ? `${formatNumber(row.value_a, 1)} A` : '拒算'}{row.reason ? `；${row.reason}` : ''}</p>
-        {row.environment_references && <details className="library-import-details"><summary>查看本次保存的环境来源</summary>
+        {row.environment_references && <Disclosure className="library-import-details" title="查看本次保存的环境来源">
           <p>分档：参考。该来源固定在本次运行中；资料的新版本不回写这次计算。</p>
           <EvidenceTable evidence={row.environment_references.changes.map(change => change.reference_evidence)} label="保存运行的环境来源" />
-        </details>}
+        </Disclosure>}
       </div>)}
       {item.workspace_id && <Button variant="link" asChild><a href={`/types/${encodeURIComponent(item.workspace_id)}/structure/section`}>查看型号与运行</a></Button>}
     </section>)}
