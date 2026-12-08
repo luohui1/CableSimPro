@@ -59,6 +59,7 @@ export function DataGridBody(): ReactNode {
     interaction,
     getRowClassName,
     getCellClassName,
+    getCellAttributes,
     onCellClick,
     onRowClick,
     onRowWindowChange,
@@ -293,6 +294,7 @@ export function DataGridBody(): ReactNode {
               ariaRowIndexOffset={pinnedTopCount}
               getRowClassName={getRowClassName}
               getCellClassName={getCellClassName}
+              getCellAttributes={getCellAttributes}
               onCellClick={onCellClick}
               onRowClick={onRowClick}
             />

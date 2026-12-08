@@ -1,5 +1,5 @@
 import { createContext, use, useMemo, type ReactElement, type ReactNode, type RefObject } from "react";
-import type { GetCellClassName, GetRowClassName, OnCellClick, OnRowClick } from "./types";
+import type { GetCellAttributes, GetCellClassName, GetRowClassName, OnCellClick, OnRowClick } from "./types";
 import { useDataGridColumnWidths, useDataGridRowMarkers, type AnyColumnDef } from "./store";
 import { resolveColumnWidth, distributeFlexWidths } from "./columns/resolve-column-width";
 import { encodeTemplate } from "./columns/column-format-helpers";
@@ -193,6 +193,8 @@ export type DataGridRootContextValue = {
    */
   getRowClassName?: GetRowClassName<unknown>;
   getCellClassName?: GetCellClassName<unknown>;
+  /** Per-cell `data-*` attributes; same routing/identity contract as {@link getCellClassName}. */
+  getCellAttributes?: GetCellAttributes<unknown>;
   /** Forwarded to each cell's click handler; see {@link DataGridRootProps.onCellClick} in root.tsx. */
   onCellClick?: OnCellClick<unknown>;
   /** Forwarded alongside `onCellClick`; see {@link DataGridRootProps.onRowClick} in root.tsx. */

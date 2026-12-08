@@ -212,6 +212,16 @@ export type GetRowClassName<TData> = (row: TData, viewRowIndex: number) => strin
 /** Grid-level cell class callback; same stable-identity guidance as {@link GetRowClassName}. */
 export type GetCellClassName<TData> = (ctx: CellClassNameCtx<TData, unknown>) => string | undefined;
 
+/**
+ * Grid-level cell `data-*` attribute callback — same per-cell context and stable-identity guidance
+ * as {@link GetCellClassName}. `undefined` values are omitted from the DOM. Used by consumers that
+ * must address a cell from outside the grid (e.g. a field-path deep link) without forking the cell
+ * renderer.
+ */
+export type GetCellAttributes<TData> = (
+  ctx: CellClassNameCtx<TData, unknown>,
+) => Record<`data-${string}`, string | number | boolean | undefined> | undefined;
+
 /** Context passed to `onCellClick`. Same shape as {@link CellClassNameCtx} plus the column's real index (not just its view row). */
 export type CellClickCtx<TData, TValue> = {
   value: TValue;

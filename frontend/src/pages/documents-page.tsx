@@ -35,7 +35,7 @@ const SourcePage = deferredView(() => import('@/features/documents/source-page')
 import { ReviewField } from "@/features/documents/review-field";
 import { ProposalForm } from "@/features/documents/proposal-form";
 import { BatchProposals, type QueuedProposal } from '@/features/documents/batch-proposals';
-import { requestErrorPointer, requestFieldLabel, focusRequestField } from '@/features/documents/request-fields';
+import { requestErrorPointer, requestFieldLabel, focusRequestFieldAfterOpen } from '@/features/documents/request-fields';
 import "@/styles/documents.css";
 
 const statusLabels = {
@@ -178,6 +178,8 @@ export function DocumentsPage() {
 }
 
 function DocumentWorkspace({ did }: { did: string }) {
+  const cancelFieldFocus = useRef<() => void>(undefined);
+  useEffect(() => () => cancelFieldFocus.current?.(), [did]);
   const { theme, search, navigate } = usePageTheme(),
     cache = useQueryClient();
   const eid = text(search.extraction),
@@ -554,7 +556,10 @@ function DocumentWorkspace({ did }: { did: string }) {
               key={index}
               size="compact"
               variant="ghost"
-              onClick={() => focusRequestField(requestErrorPointer(issue))}
+              onClick={() => {
+                cancelFieldFocus.current?.();
+                cancelFieldFocus.current = focusRequestFieldAfterOpen(requestErrorPointer(issue));
+              }}
             >
               定位{requestFieldLabel(requestErrorPointer(issue))}
             </Button>

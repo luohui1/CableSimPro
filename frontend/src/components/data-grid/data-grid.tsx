@@ -9,6 +9,7 @@ import type {
   DensityMode,
   FilterJoinOperator,
   FilterSpec,
+  GetCellAttributes,
   GetCellClassName,
   GetRowClassName,
   GridSelection,
@@ -253,6 +254,7 @@ export type {
   ColumnLayout,
   GetRowClassName,
   GetCellClassName,
+  GetCellAttributes,
   CellClassNameCtx,
   OnCellClick,
   OnRowClick,
@@ -392,6 +394,8 @@ export type DataGridProps<TData> = {
   getRowClassName?: GetRowClassName<TData>;
   /** Cell class hook, merged via `cn()` after the built-in cell classes. Pass a stable identity. */
   getCellClassName?: GetCellClassName<TData>;
+  /** Per-cell `data-*` attributes (e.g. a field-path deep link). Pass a stable identity. */
+  getCellAttributes?: GetCellAttributes<TData>;
   /** Fired on a plain click on any cell — see {@link OnCellClick}. Attached to the cell's own existing click handler, no new subscription. Pass a stable identity. */
   onCellClick?: OnCellClick<TData>;
   /** Fired alongside `onCellClick` once per click regardless of column — see {@link OnRowClick}. */
@@ -466,6 +470,7 @@ export function DataGrid<TData>(props: DataGridProps<TData>): ReactNode {
     columnOverscan,
     getRowClassName,
     getCellClassName,
+    getCellAttributes,
     onCellClick,
     onRowClick,
     emptyState,
@@ -479,6 +484,7 @@ export function DataGrid<TData>(props: DataGridProps<TData>): ReactNode {
   // originated from this DataGrid's own TData-typed `data`.
   const erasedRowClassName = getRowClassName as GetRowClassName<unknown> | undefined;
   const erasedCellClassName = getCellClassName as GetCellClassName<unknown> | undefined;
+  const erasedCellAttributes = getCellAttributes as GetCellAttributes<unknown> | undefined;
   const erasedOnCellClick = onCellClick as OnCellClick<unknown> | undefined;
   const erasedOnRowClick = onRowClick as OnRowClick<unknown> | undefined;
 
@@ -541,6 +547,7 @@ export function DataGrid<TData>(props: DataGridProps<TData>): ReactNode {
         loading={loading}
         getRowClassName={erasedRowClassName}
         getCellClassName={erasedCellClassName}
+        getCellAttributes={erasedCellAttributes}
         onCellClick={erasedOnCellClick}
         onRowClick={erasedOnRowClick}
         onRowWindowChange={onRowWindowChange}
