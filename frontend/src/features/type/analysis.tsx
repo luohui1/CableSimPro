@@ -6,13 +6,15 @@ import { inputContractQuery } from '@/api/input-contracts';
 import type { components } from '@/api/generated/schema';
 import { DataTable } from '@/components/data-table';
 import { SourceBadge } from '@/components/source-badge';
-import { PageHeader } from '@/components/page-layout';
+import { InputPageLayout, PageHeader } from '@/components/page-layout';
 import { StatusMark, type StatusKind } from '@/components/status-mark';
 import { InlineEmpty, ErrorState, LoadingState, StaleBanner } from '@/components/states';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/disclosure';
 import { FieldDescription } from '@/components/ui/field';
+import { CableSection } from '@/features/drawing/cable-section';
 import { engineeringQuantity, formatNumber } from '@/lib/format';
 import { chooseEvidence, currentEvidence, methodLabel, useTypeResultEvidence } from './evidence';
 import { useTypeWorkspace } from './provider';
@@ -126,28 +128,165 @@ export function TypeAnalysis({ module, tab }: { module: 'electrical' | 'short-ci
   const parameterContractPending=tab==='parameters' && (currentParameters && installed.isPending || !!selectedMethod && contracts.isPending);
   const bodyState = tab==='parameters' && (bodyError || contractError) ? 'error' : running || currentParameters && studies.isPending || parameterContractPending || !independentParameters && evidence.isPending ? 'loading' : bodyError ? 'error' : independentParameters ? 'success' : !saved ? 'empty' : current ? 'success' : 'historical';
   const displayedRows:(AnalysisRow&{members:AnalysisRow[]})[]=module==='short-circuit'?identicalCoreRows(rows,state.document?.cable_types[0]?.cores.map(core=>core.id)||[]):rows.map(row=>({...row,members:[row]}));
-  return <div className="type-page" data-type-page={module + '-results'} data-type-state={bodyState}>
+  const selectedCable =
+    state.document?.cable_types.find(item => item.id === String(values.cable_type_id || '')) ||
+    state.document?.cable_types[0];
+  const headerNode = (
     <PageHeader
       step={module === 'electrical' ? '步骤 4 / 8 · 分析' : '步骤 5 / 8 · 分析'}
       title={name}
       description={module === 'electrical' ? '按固定方法契约计算导体交流电阻、电感、电容与充电电流，支持临时试算与保存运行。' : '校核导体与金属护层绝热/非绝热允许短路电流及持续时间曲线。'}
+      status={tab === 'parameters' && state.readOnly ? <Badge variant="secondary">只读快照</Badge> : undefined}
       nextStep={module === 'electrical'
         ? { label: '下一步：短路容量', onClick: () => navigation.navigate(typePath(state.workspace!.id, 'short-circuit', 'results', navigation.location.theme)) }
         : { label: '下一步：载流量表', onClick: () => navigation.navigate(typePath(state.workspace!.id, 'rating-table', 'results', navigation.location.theme)) }}
     />
-    {tab==='parameters'&&!state.readOnly&&<div className="type-result-toolbar"><Button size="compact" variant={state.dirty?'outline':'primary'} loading={trying} disabled={!study||studies.isPending||!!studies.error||!contracts.data||state.inputDirty||state.busy||!!contractError} onClick={()=>void preview()}>试算</Button><Button size="compact" loading={state.busy} disabled={(!state.methodDrafts[module]&&!!study)||studies.isPending||!!studies.error||!contracts.data||trying||!!contractError||!installed.data} onClick={()=>{if(!state.methodDrafts[module])state.setMethodDraft(module,()=>draft());void state.save();}}>保存方法条件</Button>{!study&&<FieldDescription>填写参数并保存条件后试算</FieldDescription>}{state.inputDirty&&<FieldDescription>请先保存结构修改</FieldDescription>}</div>}
-    {tab !== 'parameters' && <CommandAction><TypeRunControl channel={module} label={'计算' + name} definition={definition} onBusy={setRunning} unavailable={!study ? '请先在方法参数页填写并保存条件' : undefined} /></CommandAction>}
-    {bodyState === 'loading' ? <LoadingState title={'正在读取或计算' + name} /> : bodyState === 'error' && !!bodyError ? <><ErrorState title={name + '不可用'} description={methodErrorText(bodyError)} action={<Button onClick={() => {void evidence.refetch();if(currentParameters)void studies.refetch();}}>重新读取</Button>} /><MethodErrorDetail value={bodyError} /></> : tab === 'parameters' ? <>
-      {!!contractError ? <><ErrorState title="方法参数不可用" description={methodErrorText(contractError)} action={<Button onClick={() => void Promise.all([contracts.refetch(), installed.refetch()])}>重新读取方法</Button>} /><MethodErrorDetail value={contractError} /></> : selectedMethod && contracts.data ? <><FieldDescription className="type-meta">{state.readOnly ? '固定运行的方法条件' : '当前方法条件'}</FieldDescription><TypeMethodFields schema={contracts.data.parameter_schema} document={state.document!} namespace={module} values={state.readOnly ? parameters : values} readOnly={state.readOnly || state.busy || trying} sources={state.readOnly ? optionalRecord(savedDefinition.input_sources) as Record<string,{kind?:string}> : state.methodDrafts[module]?.definition.input_sources || study?.definition.input_sources} fields={state.methodDrafts[module]?.fields} onChange={change} onDraftChange={(field, key) => {if(state.readOnly)return;state.setMethodDraft(module, current => { const next = current || draft(), fields = { ...next.fields }; if (field) fields[key] = field; else delete fields[key]; const baseline = next.study?.definition.parameters || { cable_type_id: state.document!.cable_types[0]?.id }; return !Object.keys(fields).length && JSON.stringify(next.definition.parameters) === JSON.stringify(baseline) && JSON.stringify(next.definition.input_sources) === JSON.stringify(next.study?.definition.input_sources) ? null : { ...next, fields }; });}} /></> : <LoadingState title="正在读取方法契约" />}
-    </> : !saved ? <InlineEmpty title={study ? '尚无' + name + '结果；按当前方法条件运行。' : '尚无' + name + '结果；先填写方法参数。'} action={!study && !state.readOnly ? <Button onClick={() => navigation.navigate(typePath(state.workspace!.id, module, 'parameters', navigation.location.theme))}>在方法页填写参数</Button> : undefined} /> : <>
+  );
+
+  if (tab === 'parameters') {
+    const trialStatus = state.readOnly
+      ? <Badge variant="secondary">固定运行的方法条件（只读）</Badge>
+      : state.inputDirty
+        ? <StatusMark kind="draft" label="请先保存结构修改后再试算" />
+        : !study
+          ? <Badge variant="outline">填写参数并保存条件后试算</Badge>
+          : state.methodDrafts[module]
+            ? <StatusMark kind="draft" label="方法条件已修改，尚未保存" />
+            : trial
+              ? <Badge variant="secondary">试算 · 未保存 · 不作为发布依据</Badge>
+              : <StatusMark kind="saved" label="方法条件已保存" />;
+
+    const parameterInspector = bodyState === 'loading' ? (
+      <div className="type-param-state"><LoadingState title={'正在读取' + name + '参数'} /></div>
+    ) : bodyState === 'error' && !!bodyError ? (
+      <div className="type-param-state">
+        <ErrorState title={name + '不可用'} description={methodErrorText(bodyError)} action={<Button onClick={() => { void evidence.refetch(); if (currentParameters) void studies.refetch(); }}>重新读取</Button>} />
+        <MethodErrorDetail value={bodyError} />
+      </div>
+    ) : contractError ? (
+      <div className="type-param-state">
+        <ErrorState title="方法参数不可用" description={methodErrorText(contractError)} action={<Button onClick={() => void Promise.all([contracts.refetch(), installed.refetch()])}>重新读取方法</Button>} />
+        <MethodErrorDetail value={contractError} />
+      </div>
+    ) : selectedMethod && contracts.data ? (
+      <TypeMethodFields
+        schema={contracts.data.parameter_schema}
+        document={state.document!}
+        namespace={module}
+        values={state.readOnly ? parameters : values}
+        readOnly={state.readOnly || state.busy || trying}
+        sources={state.readOnly ? optionalRecord(savedDefinition.input_sources) as Record<string, { kind?: string }> : state.methodDrafts[module]?.definition.input_sources || study?.definition.input_sources}
+        fields={state.methodDrafts[module]?.fields}
+        onChange={change}
+        onDraftChange={(field, key) => {
+          if (state.readOnly) return;
+          state.setMethodDraft(module, current => {
+            const next = current || draft(), fields = { ...next.fields };
+            if (field) fields[key] = field; else delete fields[key];
+            const baseline = next.study?.definition.parameters || { cable_type_id: state.document!.cable_types[0]?.id };
+            return !Object.keys(fields).length && JSON.stringify(next.definition.parameters) === JSON.stringify(baseline) && JSON.stringify(next.definition.input_sources) === JSON.stringify(next.study?.definition.input_sources) ? null : { ...next, fields };
+          });
+        }}
+      />
+    ) : (
+      <div className="type-param-state"><LoadingState title="正在读取方法契约" /></div>
+    );
+
+    return (
+      <div className="type-page" data-type-page={module + '-results'} data-type-layout="input" data-type-state={bodyState}>
+        <InputPageLayout
+          header={headerNode}
+          canvasLabel={`${name}结构截面预览`}
+          inspectorLabel={`${name}方法参数`}
+          canvas={
+            <div className="type-param-canvas">
+              {selectedCable && state.document ? (
+                <div className="type-param-drawing">
+                  <CableSection
+                    cableType={selectedCable}
+                    materials={state.document.materials}
+                    editable={false}
+                    label={`${state.document.name} 结构截面`}
+                  />
+                </div>
+              ) : (
+                <InlineEmpty title="暂无可预览的电缆结构截面" />
+              )}
+              {independentParameters && resultError && (
+                <div className="type-param-feedback">
+                  <ErrorState title="保存结果不可用" description={methodErrorText(resultError)} action={<Button onClick={() => void evidence.refetch()}>重新读取结果</Button>} />
+                  <MethodErrorDetail value={resultError} />
+                </div>
+              )}
+              {trialError && (
+                <div className="type-param-feedback">
+                  <Alert variant="destructive" role="alert"><AlertDescription>{methodErrorText(trialError)}</AlertDescription></Alert>
+                  <MethodErrorDetail value={trialError} />
+                </div>
+              )}
+              {trial && (
+                <section aria-label="试算结果" className="type-trial-results">
+                  <DataTable
+                    label="试算结果"
+                    showGroups={false}
+                    rowLabel={row => text(row.title)}
+                    groups={[{ id: 'preview', label: '试算', rows: array(trial.rows).map((value, index) => ({ ...optionalRecord(value), id: String(index) } as Record<string, unknown> & { id: string })) }]}
+                    columns={[
+                      { id: 'title', label: '参数', render: row => text(row.title) },
+                      { id: 'value', label: '数值', numeric: true, render: row => analysisValue(row) },
+                      { id: 'status', label: '状态', render: row => <StatusMark {...analysisStatus(row)} /> },
+                      { id: 'reason', label: '缺项与范围', wrap: true, render: row => text(row.reason) || '—' },
+                    ]}
+                  />
+                </section>
+              )}
+            </div>
+          }
+          inspector={parameterInspector}
+          trialBar={
+            <>
+              <div className="trial-bar-status" role="status">{trialStatus}</div>
+              {!state.readOnly && (
+                <div className="trial-bar-actions">
+                  <Button
+                    size="compact"
+                    variant="outline"
+                    loading={state.busy}
+                    disabled={(!state.methodDrafts[module] && !!study) || studies.isPending || !!studies.error || !contracts.data || trying || !!contractError || !installed.data}
+                    onClick={() => {
+                      if (!state.methodDrafts[module]) state.setMethodDraft(module, () => draft());
+                      void state.save();
+                    }}
+                  >
+                    保存方法条件
+                  </Button>
+                  <Button
+                    size="compact"
+                    variant={state.dirty ? 'outline' : 'primary'}
+                    loading={trying}
+                    disabled={!study || studies.isPending || !!studies.error || !contracts.data || state.inputDirty || state.busy || !!contractError}
+                    onClick={() => void preview()}
+                  >
+                    试算
+                  </Button>
+                </div>
+              )}
+            </>
+          }
+        />
+      </div>
+    );
+  }
+
+  return <div className="type-page" data-type-page={module + '-results'} data-type-state={bodyState}>
+    {headerNode}
+    <CommandAction><TypeRunControl channel={module} label={'计算' + name} definition={definition} onBusy={setRunning} unavailable={!study ? '请先在方法参数页填写并保存条件' : undefined} /></CommandAction>
+    {bodyState === 'loading' ? <LoadingState title={'正在读取或计算' + name} /> : bodyState === 'error' && !!bodyError ? <><ErrorState title={name + '不可用'} description={methodErrorText(bodyError)} action={<Button onClick={() => {void evidence.refetch();}}>重新读取</Button>} /><MethodErrorDetail value={bodyError} /></> : !saved ? <InlineEmpty title={study ? '尚无' + name + '结果；按当前方法条件运行。' : '尚无' + name + '结果；先填写方法参数。'} action={!study && !state.readOnly ? <Button onClick={() => navigation.navigate(typePath(state.workspace!.id, module, 'parameters', navigation.location.theme))}>在方法页填写参数</Button> : undefined} /> : <>
       {!current && <StaleBanner description="输入或方法已变化，以下为原运行保存的结果。" />}
       <div className="type-result-summary" title={methodLabel(saved.run) + '；统计来自保存的结果行'}><strong>{rows.filter(row => row.status === 'available').length} 项已计算</strong><span>{rows.filter(row => row.status === 'missing').length} 项待补数据</span><span>{rows.filter(row => row.status === 'uncovered' || row.status === 'not_applicable').length} 项未覆盖或拒绝</span></div>
       {module==='electrical'&&<FieldDescription className="type-meta">交叉互联与护套损耗：转到研究工作台，按实际敷设与接地工况计算。</FieldDescription>}
       <DataTable label={name} selectedId={selected} onSelect={select} rowLabel={row => row.title} showGroups={false} groups={[{ id: 'results', label: '结果', rows:displayedRows }]} columns={[{ id: 'title', label: '参数 / 组件', render: row => <>{row.title}{row.members.length>1&&<Disclosure title="分芯明细">{row.members.map(item=><FieldDescription key={item.id}>{item.title} · {analysisValue(item)}</FieldDescription>)}</Disclosure>}</> }, { id: 'value', label: '数值', numeric: true, render: row => analysisValue(row) }, { id: 'basis', label: '性质', render: row => basis[text(row.basis)] || '未声明' }, { id: 'status', label: '状态', render: row => <StatusMark {...analysisStatus(row)} /> }, {id:'reason',label:'缺项 / 未覆盖原因',wrap:true,render:row => row.status==='available' ? '—' : (()=>{const issue=issuePresentation(row,module,state.document!.cable_types[0].id);if(issue.layer)issue.layer=layerFor(row);return <span><strong>{issue.label}</strong> · {issue.reason}<Button variant="ghost" size="compact" onClick={()=>navigation.navigate(typePath(state.workspace!.id,issue.module,issue.tab,navigation.location.theme)+(issue.layer?'&layer='+encodeURIComponent(issue.layer):'')+(issue.field?'&field='+encodeURIComponent(issue.field):''))}>{issue.action}</Button></span>;})()}, { id: 'source', label: '依据', render: row => <SourceBadge kind="standard" detail={[text(row.standard), text(row.clause), numeric(row.printed_page) === null ? '本库暂未收录' : '正文 ' + numeric(row.printed_page)].join(' · ')} /> }]} />
       {module === 'short-circuit' && <Disclosure className="type-curve-disclosure" open={curveOpen} onOpenChange={setCurveOpen} title="电流—持续时间曲线">{curveOpen && <ShortCircuitCurve artifact={saved.artifact} rows={rows} onSelect={select} onConfigure={()=>navigation.navigate(typePath(state.workspace!.id,module,'parameters',navigation.location.theme)+'&field='+encodeURIComponent('/duration_s'))} />}</Disclosure>}
     </>}
-    {independentParameters&&resultError&&<><ErrorState title="保存结果不可用" description={methodErrorText(resultError)} action={<Button onClick={()=>void evidence.refetch()}>重新读取结果</Button>} /><MethodErrorDetail value={resultError} /></>}
-    {tab==='parameters'&&trialError&&<><Alert variant="destructive" role="alert" className="type-notice-alert"><AlertDescription>{methodErrorText(trialError)}</AlertDescription></Alert><MethodErrorDetail value={trialError} /></>}
-    {tab==='parameters'&&trial&&<section aria-label="试算结果" className="type-trial-results"><FieldDescription className="type-meta">试算 · 未保存 · 不作为发布依据</FieldDescription><DataTable label="试算结果" showGroups={false} rowLabel={row=>text(row.title)} groups={[{id:'preview',label:'试算',rows:array(trial.rows).map((value,index)=>({...optionalRecord(value),id:String(index)} as Record<string,unknown>&{id:string}))}]} columns={[{id:'title',label:'参数',render:row=>text(row.title)},{id:'value',label:'数值',numeric:true,render:row=>analysisValue(row)},{id:'status',label:'状态',render:row=><StatusMark {...analysisStatus(row)} />},{id:'reason',label:'缺项与范围',wrap:true,render:row=>text(row.reason)||'—'}]} /></section>}
   </div>;
 }

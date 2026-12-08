@@ -25,7 +25,12 @@ import {
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
+import { Icon } from "@/components/icon";
 import { IconPlaceholder } from "@/components/icon-placeholder";
+import { SourceBadge, sourceKinds, type SourceKind } from "@/components/source-badge";
+import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/tooltip";
+import { isDimensionlessUnit } from "@/lib/format";
 import { cn } from "@/lib/cn";
 
 interface NumberUi {
@@ -74,7 +79,13 @@ export function NumberField() {
   const step = field.step ?? 1;
   const variant = ui?.variant ?? "default";
   const prefix = ui?.prefix;
-  const suffix = ui?.suffix;
+  const rawSuffix = ui?.suffix;
+  const suffix = rawSuffix && !isDimensionlessUnit(rawSuffix) ? rawSuffix : undefined;
+  const metaSource = field.meta?.source as { kind?: string; detail?: string } | undefined;
+  const validSourceKind =
+    metaSource?.kind && Object.hasOwn(sourceKinds, metaSource.kind)
+      ? (metaSource.kind as SourceKind)
+      : undefined;
   const hideSteppers = ui?.hideSteppers || variant === "plain";
   const thousandSeparator = ui?.thousandSeparator;
   const copyable = ui?.copyable;
@@ -433,23 +444,33 @@ export function NumberField() {
     >
       <Field data-invalid={isInvalid} data-disabled={isDisabled}>
         {label && (
-          <FieldLabel
-            title={
-              typeof description === "string" && description
-                ? typeof label === "string" && label.length > 8
-                  ? `${label}\n${description}`
-                  : description
-                : typeof label === "string" && label.length > 8
-                  ? label
-                  : undefined
-            }
-            htmlFor={fieldApi.name}
-          >
-            {isRequired && ui?.asterisk !== false && (
-              <span className="text-destructive mr-1">*</span>
+          <div className="parameter-label-row">
+            <FieldLabel
+              title={typeof label === "string" && label.length > 8 ? label : undefined}
+              htmlFor={fieldApi.name}
+            >
+              {isRequired && ui?.asterisk !== false && (
+                <span className="text-destructive mr-1">*</span>
+              )}
+              {label}
+            </FieldLabel>
+            {validSourceKind && (
+              <SourceBadge kind={validSourceKind} detail={metaSource?.detail} />
             )}
-            {label}
-          </FieldLabel>
+            {description && (
+              <Tooltip content={description}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="parameter-help-button"
+                  aria-label={typeof description === "string" ? `参数说明：${description}` : "查看参数说明"}
+                >
+                  <Icon name="status/info" />
+                </Button>
+              </Tooltip>
+            )}
+          </div>
         )}
 
         <FieldContent>{renderInputContent()}</FieldContent>

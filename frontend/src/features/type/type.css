@@ -245,10 +245,9 @@ p.type-meta{font-size:var(--text-note)}
 .type-curve-readout{display:flex;gap:var(--space-4);padding:var(--space-3) var(--space-4);font-variant-numeric:tabular-nums;flex-wrap:wrap}
 .type-curve-readout button{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--border);padding:var(--space-2);border-radius:var(--radius-pill);cursor:pointer}
 .type-rating-number{width:calc(var(--space-12)*1.3);min-width:0;text-align:right;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius-input);font:inherit;font-variant-numeric:tabular-nums;padding:var(--space-2)}
-.type-rating-scope [data-slot="alert-description"] ul{display:grid;gap:var(--space-1);margin:var(--space-2) 0 0;padding-left:1.25rem;list-style:disc}
-.type-rating-scope [data-slot="alert-description"] li{display:list-item;padding-left:var(--space-1);line-height:1.5}
+.type-rating-parameters{padding:var(--space-3);min-width:0}
 .type-rating-parameters .parameter-form>.source-line{display:none}
-.type-rating-parameters .parameter-advanced-disclosure{margin-top:var(--space-4)}
+.type-rating-parameters .parameter-advanced-disclosure{margin-top:var(--space-3)}
 .type-rating-edit{border-top:1px solid var(--line);padding:var(--space-3) var(--space-4);flex-shrink:0}
 .type-rating-edit summary{cursor:pointer;font-size:var(--text-note)}
 .type-rating-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-4);padding-block:var(--space-4)}
@@ -316,8 +315,7 @@ p.type-meta{font-size:var(--text-note)}
 .type-root .data-table[aria-label="型号分层"] td{white-space:normal;overflow-wrap:anywhere;padding:var(--space-2)}
 .type-root .type-resource-cell{flex-wrap:wrap;gap:var(--space-1)}
 .type-root .type-resource-cell .object-link{flex-basis:100%}
-.type-method-fields .number-input{min-width:calc(var(--space-12)*3.5)}
-.type-method-fields .buzzform-contract{grid-column:1/-1}
+.type-method-fields .buzzform-contract{grid-column:1/-1;min-width:0}
 .type-method-fields .buzzform-contract .parameter-group{display:block}
 .type-root .data-table[aria-label="型号分层"] td{height:var(--control-standard)}
 .type-root .type-resource-cell{white-space:normal;overflow-wrap:anywhere;align-items:flex-start}
@@ -326,10 +324,18 @@ p.type-meta{font-size:var(--text-note)}
 .type-root .type-layer-input>span{white-space:nowrap;flex-shrink:0}
 @media(max-width:1180px){.type-check-summary{grid-template-columns:minmax(0,1fr)}}
 .type-root .type-name-input:is(textarea){height:auto;min-height:calc(var(--control-compact)*2);width:100%;font:inherit;padding:var(--space-2);resize:vertical;color:var(--text)}
-.type-method-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-4);padding:var(--space-4);overflow:auto;min-height:0}
-.type-method-fields>.parameter-fields{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-4)}
+.type-method-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-3);padding:var(--space-3);min-width:0;min-height:0}
+.type-method-fields>.parameter-fields{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-3)}
+.type-method-fields .number-input{min-width:0;width:100%}
 .type-method-fields .parameter-field,.type-method-fields .select-field{min-width:0}
-.type-trial-results{max-height:calc(var(--space-12)*6);overflow:auto;flex:none;border-top:1px solid var(--line)}
+.type-root .workbench-dock-body:has(>[data-type-layout="input"]){padding:0;overflow:hidden;display:flex;flex-direction:column}
+.type-root .workbench-dock-body>[data-type-layout="input"]{flex:1 1 0;min-height:0;height:100%;display:flex;flex-direction:column}
+.type-param-canvas{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0}
+.type-param-drawing{display:flex;flex:1 1 0;min-height:280px;min-width:0;padding:var(--space-3)}
+.type-param-drawing>.drawing-frame{flex:1 1 0;height:auto;min-height:0;width:100%;border:0}
+.type-param-feedback{padding:var(--space-2) var(--space-3);border-top:1px solid var(--line);background:var(--panel)}
+.type-param-state{padding:var(--space-4)}
+.type-trial-results{max-height:calc(var(--space-12)*5);overflow:auto;flex:none;border-top:1px solid var(--line);background:var(--panel)}
 .type-specification-layout{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
 .type-specification-layout nav{display:flex;flex-wrap:wrap;border:0;border-bottom:1px solid var(--line);gap:var(--space-1);max-height:calc(var(--space-12)*2);overflow:auto}
 .type-specification-layout nav button{width:auto;padding:var(--space-2)}
@@ -352,7 +358,7 @@ p.type-meta{font-size:var(--text-note)}
 .type-root .workbench-dock-body>.type-page{flex:none;min-height:auto}
 .type-root .workbench-dock-body .table-scroll{flex:none;min-height:auto;max-height:none;overflow:visible}
 .type-root .workbench-dock-body [data-slot=table-container]{overflow:visible}
-.type-root .workbench-dock-body :is(.type-method-fields,.type-trial-results,.type-comparison-tables,.type-comparison-sections,.type-material-comparison){flex:none;max-height:none;overflow:visible}
+.type-root .workbench-dock-body :is(.type-comparison-tables,.type-comparison-sections,.type-material-comparison){flex:none;max-height:none;overflow:visible}
 .type-curve-disclosure{flex:none;border-top:1px solid var(--line)}
 .type-curve-disclosure>summary{cursor:pointer;padding:var(--space-3) var(--space-4);font-size:var(--text-note)}
 .type-result-trace{padding:var(--space-3) var(--space-4);border-top:1px solid var(--line);font-size:var(--text-note);font-variant-numeric:tabular-nums}

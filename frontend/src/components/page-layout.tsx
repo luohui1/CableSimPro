@@ -255,6 +255,8 @@ export function InputPageLayout({
   trialBar,
   canvasLabel = "模型画布",
   inspectorLabel = "参数输入",
+  inspectorId,
+  inspectorCollapsed = false,
   className,
 }: {
   header?: ReactNode;
@@ -263,16 +265,27 @@ export function InputPageLayout({
   trialBar?: ReactNode;
   canvasLabel?: string;
   inspectorLabel?: string;
+  inspectorId?: string;
+  inspectorCollapsed?: boolean;
   className?: string;
 }) {
   return (
-    <div data-slot="input-page-layout" className={cn("input-page-layout", className)}>
+    <div
+      data-slot="input-page-layout"
+      data-inspector-collapsed={inspectorCollapsed || undefined}
+      className={cn("input-page-layout", className)}
+    >
       {header}
       <div className="input-page-main">
         <section className="input-page-canvas" aria-label={canvasLabel}>
           {canvas}
         </section>
-        <aside className="input-page-inspector" aria-label={inspectorLabel}>
+        <aside
+          id={inspectorId}
+          className="input-page-inspector"
+          aria-label={inspectorLabel}
+          inert={inspectorCollapsed || undefined}
+        >
           {inspector}
         </aside>
       </div>

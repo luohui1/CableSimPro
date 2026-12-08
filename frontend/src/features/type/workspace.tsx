@@ -252,10 +252,15 @@ export function TypeWorkspace() {
   const workspaceState = state.loading ? <LoadingState title="正在读取型号输入" />
     : !document && state.error ? <ErrorState title="型号读取失败" description={state.error} action={<Button onClick={state.reload}>重新读取</Button>} />
       : !document ? <EmptyState title="尚无型号输入" description="从型号列表选择型号。" action={<Button variant="primary" onClick={() => navigate('/types?theme=' + location.theme)}>选择型号</Button>} /> : null;
+  const isParameterInputPage =
+    (location.module === 'electrical' ||
+      location.module === 'short-circuit' ||
+      location.module === 'rating-table') &&
+    activeTab === 'parameters';
   return <TypeCommandSlot.Provider value={setPrimaryAction}><TypeInspectorContext.Provider value={{ show: showProperty, clear: clearProperty }}><Tabs className="type-root" data-save-validation={state.fieldError ? 'error' : undefined} value={dockTab} onValueChange={tab => go(location.module, tab)} onKeyDown={shortcut}><AppShell title={title} status={<StatusMark kind={status} label={statusLabel + (demo ? ' · 演示' : '')} detail={state.error || (demo ? '型号基准含演示来源，请核对各字段工程依据。' : state.readOnly ? '所选输入快照只读；基准版本与来源见型号名片。' : state.dirty ? '保存后更新型号输入；原运行结果保留并标为过期。' : '当前编辑已保存；各模块保存结果的状态见型号浏览器。')} />}
     activeNavigation="型号" theme={location.theme} onTheme={onTheme} onUnavailable={name => setInfo(name + '入口尚未接入')}
     actions={<><IconButton icon="action/edit" label="修改型号名称" disabled={state.busy || state.readOnly || !document} onClick={() => { setNewName(document?.name || ''); setRenaming(true); }} /></>}
-    property={inspector}>
+    property={isParameterInputPage && inspectorView !== 'agent' ? undefined : inspector}>
     {commandBar}
     <div className="workbench-frame">{explorer}
     <div className="workbench" data-dock={dockMax ? 'max' : undefined}>

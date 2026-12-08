@@ -8,6 +8,7 @@ import { Redirect } from "@/components/redirect";
 import { studyModuleRoute, studyRootRoute } from "@/router";
 import { useStudy } from "@/components/study-provider";
 import { AppShell } from "@/components/app-shell";
+import { InputPageLayout } from "@/components/page-layout";
 import { Badge } from "@/components/ui/badge";
 import { Button, IconButton } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -245,19 +246,49 @@ function StudyCanvasPreview({
   );
   const status = preview.result
     ? dirty ? "试算 · 未保存" : "试算"
-    : currentSaved ? "已保存" : "已修改未计算";
-  if (!preview.result && !preview.error && !currentSaved && !dirty) return null;
-  return <div className="study-canvas-preview-chip" role="status" aria-label="研究输入预览">
-    <Badge variant="secondary" className="study-canvas-preview-status">{status}</Badge>
-    {(preview.result || currentSaved) && <>
-      <strong>允许电流 {ampacity ? formatNumber(Number(ampacity.display_value), 1) : "—"} {ampacity ? text(ampacity.display_unit) || text(ampacity.unit) || "A" : "A"}</strong>
-      <strong>最高导体温度 {temperature ? formatNumber(Number(temperature.display_value), 1) : "—"} {temperature ? text(temperature.display_unit) || text(temperature.unit) || "°C" : "°C"}</strong>
-    </>}
-    {preview.result && !ampacity && !temperature && <FieldDescription>{preview.result.status === "failed" ? "插件未得出结果，见运行明细。" : "实时试算未返回允许电流或最高导体温度；请预检并运行。"}</FieldDescription>}
-    {preview.error && <FieldDescription title={preview.error}>试算未完成</FieldDescription>}
-    {dirty && !preview.result && <Button size="compact" variant="outline" onClick={onPreflight}>预检并运行</Button>}
-    {(preview.result || currentSaved) && <Button size="compact" variant="ghost" onClick={onViewResults}>查看结果</Button>}
-  </div>;
+    : currentSaved ? "已保存" : dirty ? "已修改未计算" : "就绪";
+  return (
+    <>
+      <div className="trial-bar-status" role="status" aria-label="研究输入预览">
+        <Badge variant="secondary">{status}</Badge>
+        {preview.result && !ampacity && !temperature && (
+          <span>
+            {preview.result.status === "failed"
+              ? "插件未得出结果，见运行明细。"
+              : "实时试算未返回允许电流或最高导体温度；请预检并运行。"}
+          </span>
+        )}
+        {preview.error && <span title={preview.error}>试算未完成</span>}
+        {!preview.result && !preview.error && !currentSaved && !dirty && (
+          <span>在右侧编辑参数后可实时试算或预检运行</span>
+        )}
+      </div>
+      {(preview.result || currentSaved) && (
+        <div className="trial-bar-metrics">
+          <strong>
+            允许电流 {ampacity ? formatNumber(Number(ampacity.display_value), 1) : "—"}{" "}
+            {ampacity ? text(ampacity.display_unit) || text(ampacity.unit) || "A" : "A"}
+          </strong>
+          <strong>
+            最高导体温度 {temperature ? formatNumber(Number(temperature.display_value), 1) : "—"}{" "}
+            {temperature ? text(temperature.display_unit) || text(temperature.unit) || "°C" : "°C"}
+          </strong>
+        </div>
+      )}
+      <div className="trial-bar-actions">
+        {(dirty || !currentSaved) && !preview.result && (
+          <Button size="compact" variant="outline" onClick={onPreflight}>
+            预检并运行
+          </Button>
+        )}
+        {(preview.result || currentSaved) && (
+          <Button size="compact" variant="ghost" onClick={onViewResults}>
+            查看结果
+          </Button>
+        )}
+      </div>
+    </>
+  );
 }
 
 export function StudyWorkspace(): ReactElement {
@@ -588,27 +619,37 @@ export function StudyWorkspace(): ReactElement {
   },[fieldView,fieldValues,fullFieldDomain]);
   const savedInputReady = !!run && !context.loadingRuns && !context.runError && !pendingRun && run.integrity === 'verified';
   const hasInspector = module !== "report" && !(snapshotInput && !savedInputReady);
+  const useInputPageLayout = studyMode === "input" && hasInspector;
+  const showResizableInspector = hasInspector && !useInputPageLayout;
   const explorerRef = usePanelRef();
   const inspectorRef = usePanelRef();
   const panelLayout = useDefaultLayout({
-    id: hasInspector ? "cablesim:study-workspace:3pane" : "cablesim:study-workspace:2pane",
-    panelIds: hasInspector ? ["explorer", "workspace", "inspector"] : ["explorer", "workspace"],
+    id: showResizableInspector ? "cablesim:study-workspace:3pane" : "cablesim:study-workspace:2pane",
+    panelIds: showResizableInspector ? ["explorer", "workspace", "inspector"] : ["explorer", "workspace"],
     storage: safeLayoutStorage,
   });
   const [explorerCollapsed, setExplorerCollapsed] = useState(() => panelLayout.defaultLayout?.explorer === 0);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(() => panelLayout.defaultLayout?.inspector === 0);
+  const [inputInspectorCollapsed, setInputInspectorCollapsed] = useState(false);
+  const effectiveInspectorCollapsed = useInputPageLayout ? inputInspectorCollapsed : inspectorCollapsed;
   useLayoutEffect(() => {
     if (panelLayout.defaultLayout?.explorer !== undefined) return;
     const panel = explorerRef.current;
     if (panel && !panel.isCollapsed() && panel.getSize().inPixels < 240) panel.resize(240);
   }, [explorerRef, panelLayout.defaultLayout]);
   useEffect(() => {
+    if (useInputPageLayout) {
+      if (search.inspector === "method" || search.inspector === "agent" || inspectorSelection) {
+        setInputInspectorCollapsed(false);
+      }
+      return;
+    }
     const panel = inspectorRef.current;
     if (hasInspector && (inputModule || search.inspector === "method" || search.inspector === "agent" || inspectorSelection) && panel?.isCollapsed()) {
       panel.expand();
       setInspectorCollapsed(panel.isCollapsed());
     }
-  }, [hasInspector, inputModule, search.inspector, inspectorSelection, inspectorRef]);
+  }, [hasInspector, useInputPageLayout, inputModule, search.inspector, inspectorSelection, inspectorRef]);
   useEffect(() => {
     if (!pendingInspectorFocus) return;
     if (
@@ -619,18 +660,25 @@ export function StudyWorkspace(): ReactElement {
     }
     if (pendingInspectorFocus.expand) {
       if (!hasInspector) return;
-      const panel = inspectorRef.current;
-      if (!panel) return;
-      if (panel.isCollapsed()) {
-        panel.expand();
-        const stillCollapsed = panel.isCollapsed();
-        setInspectorCollapsed(stillCollapsed);
-        if (!stillCollapsed && inspectorCollapsed) {
+      if (useInputPageLayout) {
+        if (inputInspectorCollapsed) {
+          setInputInspectorCollapsed(false);
           return;
         }
-      } else if (inspectorCollapsed) {
-        setInspectorCollapsed(false);
-        return;
+      } else {
+        const panel = inspectorRef.current;
+        if (!panel) return;
+        if (panel.isCollapsed()) {
+          panel.expand();
+          const stillCollapsed = panel.isCollapsed();
+          setInspectorCollapsed(stillCollapsed);
+          if (!stillCollapsed && inspectorCollapsed) {
+            return;
+          }
+        } else if (inspectorCollapsed) {
+          setInspectorCollapsed(false);
+          return;
+        }
       }
     }
     const { field, scrollId } = pendingInspectorFocus;
@@ -649,6 +697,8 @@ export function StudyWorkspace(): ReactElement {
     module,
     tab,
     hasInspector,
+    useInputPageLayout,
+    inputInspectorCollapsed,
     inspectorCollapsed,
     search.inspector,
     search.view,
@@ -979,6 +1029,10 @@ export function StudyWorkspace(): ReactElement {
   });
 
   function expandInspector() {
+    if (useInputPageLayout) {
+      setInputInspectorCollapsed(false);
+      return;
+    }
     const panel = inspectorRef.current;
     if (hasInspector && panel?.isCollapsed()) {
       panel.expand();
@@ -1382,10 +1436,14 @@ export function StudyWorkspace(): ReactElement {
                 <Button
                   variant="ghost"
                   size="compact"
-                  aria-expanded={!inspectorCollapsed}
+                  aria-expanded={!effectiveInspectorCollapsed}
                   aria-controls="inspector"
-                  aria-label={inspectorCollapsed ? "展开检查器" : "收起检查器"}
+                  aria-label={effectiveInspectorCollapsed ? "展开检查器" : "收起检查器"}
                   onClick={() => {
+                    if (useInputPageLayout) {
+                      setInputInspectorCollapsed((value) => !value);
+                      return;
+                    }
                     const panel = inspectorRef.current;
                     if (!panel) return;
                     if (panel.isCollapsed()) {
@@ -1431,6 +1489,7 @@ export function StudyWorkspace(): ReactElement {
                     }
                     setCanvasExpanded(true);
                     setDockMax(false);
+                    setInputInspectorCollapsed(false);
                     expandInspector();
                     void navigate({
                       params: { sid, module: "section", tab: "coordinates" },
@@ -1482,8 +1541,8 @@ export function StudyWorkspace(): ReactElement {
           }
           customBody={
             <ResizablePanelGroup
-              key={hasInspector ? "3pane" : "2pane"}
-              id={hasInspector ? "study-workspace-3pane" : "study-workspace-2pane"}
+              key={showResizableInspector ? "3pane" : "2pane"}
+              id={showResizableInspector ? "study-workspace-3pane" : "study-workspace-2pane"}
               orientation="horizontal"
               className="workbench-frame study-resizable-frame"
               defaultLayout={panelLayout.defaultLayout}
@@ -1521,10 +1580,92 @@ export function StudyWorkspace(): ReactElement {
               <ResizableHandle id="study-explorer-handle" aria-label="调整工程树宽度" />
               <ResizablePanel
                 id="workspace"
-                defaultSize={hasInspector ? "59%" : "83%"}
-                minSize={720}
+                defaultSize={showResizableInspector ? "59%" : "83%"}
+                minSize={useInputPageLayout ? 360 : 720}
               >
                 <main className="main-content">
+          {useInputPageLayout ? (
+            <div className={`workbench study-workbench ${showCanvas ? "" : "workbench-no-canvas"}`} data-analysis={module} data-mode={studyMode} data-canvas={showCanvas && canvasMax ? 'max' : undefined}>
+              <InputPageLayout
+                className="study-input-layout"
+                canvasLabel="模型"
+                inspectorLabel="研究参数检查器"
+                inspectorId="inspector"
+                inspectorCollapsed={inputInspectorCollapsed}
+                canvas={mountCanvas ? (
+                  <section className="workbench-canvas study-input-canvas" aria-label="模型">
+                    <div className="workbench-views study-canvas-toolbar" role="toolbar" aria-label="视图与绘图工具">
+                      <div className="study-view-switch" role="group" data-slot="toggle-group" aria-label="模型视图">
+                      {([["field", "calc/thermal-field", missingTemperatureField ? "温度场 · 无数据" : fieldView?.kind === "iec" ? "土壤温度场" : "温度场"], ...modelViews.map(item => [item.id, item.icon, item.label]), ["three", "result/field", "三维"]] as ["field" | "section" | "cable" | "three", string, string][]).map(([value, icon, label]) => (
+                        <Button key={value} type="button" size="compact" variant="ghost" aria-label={label} title={label} disabled={value === 'field' && missingTemperatureField} aria-pressed={canvasView === value} onClick={() => navigate({ search: { ...currentSearch(), view: value }, replace: true })}>
+                          <Icon name={icon} /><span className="study-view-label">{label}</span>
+                        </Button>
+                      ))}
+                      </div>
+                      <Button size="compact" variant="ghost" className="study-model-size" aria-pressed={canvasMax} onClick={() => setCanvasMax(value => !value)}>{canvasMax ? '还原模型布局' : '放大模型'}</Button>
+                      <div data-drawing-toolbar-slot />
+                      {canvasView==='field' && fieldView?.kind==='fem' && <Button size="compact" variant="ghost" onClick={()=>setFullFieldDomain(value=>!value)}>{fullFieldDomain ? '对准电缆区域' : '适配全域'}</Button>}
+                    </div>
+                    {canvasView === 'three' && !!run?.id && !!reportImage?.runId && reportImage.runId === run.id && <div className="study-report-image-status"><StatusMark kind="saved" label="三维图已选入计算书" /></div>}
+                    {canvasView === "field" && fieldView ? (
+                      <div className="study-field-slot" data-run-id={text((needsFieldProjection ? fieldRun : shownRun)?.id)} data-case-id={text(fieldView.case.case_id)} data-field-digest={text(optionalRecord(fieldView.case.artifact_digests)['x-cablesim.temperature-field'])}><FieldView
+                        label={fieldView.kind === "iec" ? `土壤温度场（IEC 解析） · ${fieldLoadLabel(fieldView.case)}` : "温度场"}
+                        key={`${activeRunKey}:${fullFieldDomain ? 'full-domain' : 'cable-region'}`}
+                        points={focusedField!.points}
+                        triangles={focusedField!.triangles}
+                        values={focusedField!.values}
+                        samplePoint={optionalRecord(fieldView.field.convergence).display_decimated === true ? async point => {
+                          const value = await hpcJson(`/workspaces/${text(run?.workspace)}/fields/${text(run?.id)}/sample?case_id=${encodeURIComponent(text(fieldView.case.case_id))}`, {
+                            method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([point])});
+                          const kelvin = numeric((Array.isArray(value.temperature_k) ? value.temperature_k : [])[0]);
+                          if (kelvin === null) throw Error('该取样点没有有效温度，请选择计算域内的位置。');
+                          return kelvin - 273.15;
+                        } : undefined}
+                        maskObjects={fieldView.kind === "iec"}
+                        circles={fieldView.excluded.length
+                          ? fieldView.excluded.map((region) => ({ x: region.x, z: region.z, r: region.r, label: canvasDocument ? entityLabel(canvasDocument, region.label) : region.label }))
+                          : (fieldView.geometry?.cables || []).map((cable) => ({ x: cable.x, z: cable.z, r: cable.shape.radiusM, label: cable.label }))}
+                        groundZ={fieldView.geometry ? 0 : undefined}
+                        hotspot={{ point: fieldView.hotspot.point, value: fieldView.hotspot.temperature - 273.15, label: fieldView.kind === "iec" ? "土壤最高" : "最高" }}
+                        limit={conductorLimit === undefined || fieldView.kind === "iec" ? undefined : { value: conductorLimit, label: `${conductorLimit.toFixed(0)} 限值` }}
+                      />
+                      {fieldView.kind === "iec" && <FieldDescription className="field-basis" title={`${fieldLoadLabel(fieldView.case)}的保存温度场；允许电流是温限下的能力。查看额定温升，请按允许电流另行运行。${fieldView.limitations.join("；")}`}>{fieldLoadLabel(fieldView.case)} · 额定温升需按允许电流另行运行</FieldDescription>}
+                      </div>
+                    ) : canvasView === 'field' && needsFieldProjection && fieldProjection.isPending ? <LoadingState title="正在读取保存场图" />
+                      : canvasView === 'field' && fieldProjection.error ? <ErrorState title="场图读取失败" description={message(fieldProjection.error)} action={<Button onClick={() => void fieldProjection.refetch()}>重新读取</Button>} />
+                      : canvasView === 'field' ? <InlineEmpty title="该工况没有温度场" />
+                      : useSavedCanvasInput && savedCaseResolution.status === "loading" ? <LoadingState title="正在读取该工况保存输入" />
+                      : useSavedCanvasInput && savedCaseResolution.status === "unavailable" ? <ErrorState title="该工况输入未取得" description="保存工况输入缺失或未通过摘要核验，不能显示基础模型作为替代。" action={historicalCaseInputEnabled ? <Button onClick={() => void historicalCaseInput.refetch()}>重新读取</Button> : undefined} />
+                      : needsDrawingInput && drawingInput.isFetching && !drawingInput.data ? <LoadingState title="正在读取保存工况的模型输入" />
+                      : needsDrawingInput && drawingInput.error ? <ErrorState description={message(drawingInput.error)} action={<Button onClick={() => void drawingInput.refetch()}>重新读取</Button>} />
+                      : savedCandidateDrawing && !drawingDocument ? <ErrorState title="保存候选模型不可用" description="所选工况没有可核对的模型输入，不能显示当前工程作为替代。" action={<Button onClick={() => void drawingInput.refetch()}>重新读取</Button>} /> : (
+                      <StudyDrawing document={savedCandidateDrawing ? drawingDocument! : canvasView === 'cable' || context.dirty ? canvasDocument! : drawingDocument!} historical={viewingOldInput} readOnly={canvasReadOnly} kind={canvasView === "cable" ? "cable" : canvasView === "three" ? "scene" : "section"} run={drawingRun} fieldCase={drawingCase} onSelect={inputProps.onSelect} annotations={annotations}
+                        preview={capabilityEntry?.preview === true && !methodInfo.hpc && !canvasReadOnly && !independentInput ? geometryPreview : undefined}
+                        onPropose={canvasReadOnly || independentInput ? undefined : changes => { if(context.dirty) throw Error('请先保存当前修改，再审核几何方案。'); setGeometryProposal({changes,revision:Number(workspace.revision),studyRevision:study.revision}); }} onExport={async image => {
+                        if (!run || context.dirty || image.metadata.field?.provisional || image.metadata.field?.runId !== run.id) throw Error('请从所选保存运行的三维结果导出，试算图不能进入计算书。');
+                        setReportImage({runId: text(run.id), image});
+                        downloadBlob(image.blob, '三维视图.png');
+                      }} />
+                    )}
+                  </section>
+                ) : (
+                  <InlineEmpty title="当前输入视图没有可预览模型" />
+                )}
+                inspector={inspectorNode}
+                trialBar={
+                  <StudyCanvasPreview
+                    preview={preview}
+                    saved={run?.headlines || (overallRun.id === run?.id ? overallRun.headlines : undefined)}
+                    caseId={activeRun.caseId}
+                    dirty={context.dirty}
+                    currentSaved={!!run && ["succeeded", "partial"].includes(text(run.status)) && !context.dirty && !activeRun.isHistorical && !activeRun.isStaleRun && run.integrity === "verified"}
+                    onViewResults={() => void navigate({ params: { sid, module: calculatedModule, tab: studyEntryTab(calculatedModule) }, search: { ...currentSearch(), run: preview.result ? "" : activeRun.runId, case: undefined, delivery: "" } })}
+                    onPreflight={() => void navigate({ params: { sid, module: calculatedModule, tab: studyEntryTab(calculatedModule) }, search: { ...currentSearch(), run: "", case: undefined, delivery: "", preflight: true } })}
+                  />
+                }
+              />
+            </div>
+          ) : (
           <div className={`workbench study-workbench ${showCanvas ? "" : "workbench-no-canvas"} ${answer || preview.result || preview.error ? "has-answer" : ""}`} data-analysis={module} data-mode={studyMode} data-dock={studyMode === "result" && dockMax ? "max" : undefined} data-canvas={showCanvas && canvasMax ? 'max' : undefined}>
           {studyMode === "result" && (answer || preview.result || preview.error) && <section className="answer-bar" aria-label="结论">{answer}<PreviewStrip preview={preview} saved={run?.headlines || (overallRun.id === run?.id ? overallRun.headlines : undefined)} /></section>}
           {mountCanvas && (
@@ -1541,15 +1682,6 @@ export function StudyWorkspace(): ReactElement {
                 <div data-drawing-toolbar-slot />
                 {canvasView==='field' && fieldView?.kind==='fem' && <Button size="compact" variant="ghost" onClick={()=>setFullFieldDomain(value=>!value)}>{fullFieldDomain ? '对准电缆区域' : '适配全域'}</Button>}
               </div>
-              {studyMode === "input" && <div className="study-canvas-preview-overlay"><StudyCanvasPreview
-                preview={preview}
-                saved={run?.headlines || (overallRun.id === run?.id ? overallRun.headlines : undefined)}
-                caseId={activeRun.caseId}
-                dirty={context.dirty}
-                currentSaved={!!run && ["succeeded", "partial"].includes(text(run.status)) && !context.dirty && !activeRun.isHistorical && !activeRun.isStaleRun && run.integrity === "verified"}
-                onViewResults={() => void navigate({ params: { sid, module: calculatedModule, tab: studyEntryTab(calculatedModule) }, search: { ...currentSearch(), run: preview.result ? "" : activeRun.runId, case: undefined, delivery: "" } })}
-                onPreflight={() => void navigate({ params: { sid, module: calculatedModule, tab: studyEntryTab(calculatedModule) }, search: { ...currentSearch(), run: "", case: undefined, delivery: "", preflight: true } })}
-              /></div>}
               {canvasView === 'three' && !!run?.id && !!reportImage?.runId && reportImage.runId === run.id && <div className="study-report-image-status"><StatusMark kind="saved" label="三维图已选入计算书" /></div>}
               {canvasView === "field" && fieldView ? (
                 <div className="study-field-slot" data-run-id={text((needsFieldProjection ? fieldRun : shownRun)?.id)} data-case-id={text(fieldView.case.case_id)} data-field-digest={text(optionalRecord(fieldView.case.artifact_digests)['x-cablesim.temperature-field'])}><FieldView
@@ -1882,9 +2014,10 @@ export function StudyWorkspace(): ReactElement {
           </TabsContent>
           </section>
           </div>
+          )}
                 </main>
               </ResizablePanel>
-              {hasInspector && (
+              {showResizableInspector && (
                 <>
                   <ResizableHandle id="study-inspector-handle" aria-label="调整检查器宽度" />
                   <ResizablePanel

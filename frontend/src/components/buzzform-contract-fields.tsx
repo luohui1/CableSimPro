@@ -227,7 +227,17 @@ export function BuzzformContractFields(props: Props) {
     const fields = plain.map(entry => {
       let error=fieldErrors[entry.path];
       if(draftFields[module+entry.path])try{stored(entry,defaults[entry.name]);}catch{error=`请填写有效的${entry.ownLabel}；请核对必填项和范围。`;}
-      return {...entry.field!,meta:{...entry.field!.meta,...(error?{error}:{})}};
+      const sourceRecord = optionalRecord(props.sources?.['/parameters' + entry.path] ?? props.sources?.[entry.path]);
+      const sourceKindValue = text(sourceRecord.kind);
+      const sourceRef = text(sourceRecord.reference);
+      return {
+        ...entry.field!,
+        meta: {
+          ...entry.field!.meta,
+          ...(sourceKindValue ? { source: { kind: sourceKindValue, detail: sourceRef || undefined } } : {}),
+          ...(error ? { error } : {}),
+        },
+      };
     });
     return <>
       {extras.length > 0 && <div className="parameter-extra-fields">{extras.map(item => item.node)}</div>}
