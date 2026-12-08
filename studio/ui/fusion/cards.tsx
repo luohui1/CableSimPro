@@ -4,10 +4,12 @@ import type { CardRef, ChatStep } from '@shared/types';
 import type { SavedRunView } from '@shared/fusion-types';
 import { useEffect, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { CardAction, CardFrame, FileCard, OpenInWorkbench, RatingCard, RefusalCard } from '@/kit/chat/cards';
 import { Metric } from '@/kit/metric';
 import { TierMark } from '@/kit/marks';
+import { SAVED_RUN_ACTION, TRUST_UNDECLARED, TYPE_ACTION, freshnessLabel } from './evidence';
 import { useOpen } from './open';
 import { ProposalBlock } from './proposal';
 import { SavedRatingTable } from './rating-table';
@@ -16,19 +18,22 @@ import { SavedStructureCheck, SavedStructureImport, SavedStructurePreview } from
 function SavedRun({ view, href }: { view: SavedRunView; href: string }) {
   const open = useOpen();
   const { limiting } = view;
-  const title = view.freshness === 'current' ? view.title : `${view.title} · ${view.freshness === 'historical' ? '历史输入' : '时效未确认'}`;
-  const basis = [view.basis, view.method].filter(Boolean).join(' · ');
-  const actions = <OpenInWorkbench onClick={() => open(href)} />;
+  const actions = <OpenInWorkbench label={SAVED_RUN_ACTION} onClick={() => open(href)} />;
+  const freshness = freshnessLabel(view.freshness);
+  const facts = <>{view.basis && <span>{view.basis}</span>}{view.method && <span>{view.method}</span>}<span>{freshness}</span></>;
+  // The platform's saved records declare no engineering trust tier. Say so instead of claiming one; a record that declares a
+  // tier keeps its own mark.
+  const trust = view.tier_note ? <Badge variant="secondary">{TRUST_UNDECLARED}</Badge> : <TierMark tier={view.tier} />;
   const limitation = view.tier_note && <p className="m-0 text-sm text-ink-2">{view.tier_note}</p>;
   // The temperature gauge needs the limit and the ambient; a record that does not give them is shown without it, not with a guess.
   if (limiting.conductor !== null && limiting.limit !== null && limiting.ambient !== null) {
-    return <><RatingCard title={title} tier={view.tier} current={view.current} basis={basis}
+    return <><RatingCard title={view.title} tier={view.tier} current={view.current} basis={view.basis} method={view.method} freshness={freshness} trust={trust}
       limiting={{ name: limiting.name, conductor: limiting.conductor, limit: limiting.limit, ambient: limiting.ambient, load: limiting.load ?? '—', margin: limiting.margin ?? '—' }}
       actions={actions} />{limitation}</>;
   }
-  return <><CardFrame icon="calc/ampacity" title={title} aside={<TierMark tier={view.tier} />} actions={actions} data-card="rating">
+  return <><CardFrame icon="calc/ampacity" title={view.title} aside={trust} actions={actions} data-card="rating">
     <div className="grid grid-cols-2 items-start gap-6">
-      <Metric label="允许电流" value={view.current} unit="A" detail={basis} />
+      <Metric label="允许电流" value={view.current} unit="A" detail={facts} />
       <div className="flex min-w-0 flex-col">
         <span className="text-sm text-ink-2">先到温限</span>
         <span className="truncate text-h3 text-ink">{limiting.name}</span>
@@ -38,12 +43,12 @@ function SavedRun({ view, href }: { view: SavedRunView; href: string }) {
   </CardFrame>{limitation}</>;
 }
 
-/** A button that takes the engineer to something the agent read, in the words the sidecar gave it. */
+/** A button that takes the engineer to something the agent read, named by the record type it opens. */
 function OpenResult({ card }: { card: Extract<CardRef, { kind: 'open' }> }) {
   const open = useOpen();
-  return <div className="flex min-w-0"><CardAction icon="action/external" title={`在工作台打开 · ${card.label}`}
+  return <div className="flex min-w-0"><CardAction icon="action/external" title={card.label}
     className="h-auto min-h-8 w-full min-w-0 items-start justify-start py-2 text-left whitespace-normal" onClick={() => open(card.href)}>
-    <span className="line-clamp-2 min-w-0 break-words whitespace-normal">在工作台打开 · {card.label}</span>
+    <span className="line-clamp-2 min-w-0 break-words whitespace-normal">{card.label}</span>
   </CardAction></div>;
 }
 
@@ -98,7 +103,7 @@ function SavedFile({ card }: { card: Extract<CardRef, { kind: 'saved_file' }> })
 
 function SavedType({ card }: { card: Extract<CardRef, { kind: 'saved_type' }> }) {
   const open = useOpen();
-  return <CardFrame icon="resource/cable-type" title={card.view.title} data-card="type" actions={<OpenInWorkbench onClick={() => open(card.href)} />}>
+  return <CardFrame icon="resource/cable-type" title={card.view.title} data-card="type" actions={<OpenInWorkbench label={TYPE_ACTION} onClick={() => open(card.href)} />}>
     <dl className="m-0 grid grid-cols-label gap-x-4 gap-y-3">
       {card.view.fields.map((field, index) => <div className="contents" key={`${index}/${field.label}`}>
         <dt className="text-sm text-ink-2">{field.label}</dt>

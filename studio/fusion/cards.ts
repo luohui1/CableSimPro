@@ -52,6 +52,27 @@ const href = (kind: string, id: string, extra: Record<string, string | undefined
   return `cablesim:${kind}/${encodeURIComponent(id)}${query ? '?' + query : ''}`;
 };
 
+/** The version the saved record itself declares. The installed method's version is never substituted for a missing saved one. */
+export function savedMethodVersion(method: { version?: unknown } | null | undefined): string | undefined {
+  const version = method?.version;
+  return typeof version === 'string' && version.trim() ? version.trim() : undefined;
+}
+
+export const MISSING_METHOD_VERSION = '保存记录未声明方法版本，无法确认数值对应的保存方法，请在工作台查看保存运行。';
+
+export type SavedCardDecision = { numeric: true; version: string } | { numeric: false; reason: string };
+
+/** A numeric card needs the saved record's own method version; without it the record is only the existing jump card. */
+export function savedCardDecision(method: { version?: unknown } | null | undefined): SavedCardDecision {
+  const version = savedMethodVersion(method);
+  return version ? { numeric: true, version } : { numeric: false, reason: MISSING_METHOD_VERSION };
+}
+
+/** The jump card for a saved run, carrying the saved workspace and run — the address is never re-derived elsewhere. */
+export function savedRunJump(workspace: string, study: string, run: string, reason: string): { card: CardRef; notes: string[] } {
+  return { card: { kind: 'open', label: '查看已保存运行', href: href('study', study, { workspace, run }) }, notes: [reason] };
+}
+
 interface Headline { key: string; case_id?: string; condition?: string; entity?: string; display_value?: number; display_unit?: string }
 interface Factor { key: string; entity?: string; condition?: string; value?: number; unit?: string; source?: { run_id?: string; case_id?: string } }
 interface Quantity {
@@ -78,10 +99,12 @@ async function savedRun(backend: Backend, workspace: string, result: ToolResult,
   if (!data.study_id || !data.run_id) return undefined;
   const study = String(data.study_id);
   const run = String(data.run_id);
-  const open = (reason = '请在工作台查看此运行的完整保存结果。'): { card: CardRef; notes: string[] } => ({
-    card: { kind: 'open', label: '查看已保存运行', href: href('study', study, { workspace, run }) }, notes: [reason],
-  });
+  const open = (reason = '请在工作台查看此运行的完整保存结果。'): { card: CardRef; notes: string[] } => savedRunJump(workspace, study, run, reason);
   if (data.method?.plugin_id !== IEC || data.method?.capability !== STEADY || data.status !== 'succeeded') return open();
+  // The saved record's own method version must be present and non-empty before any number is drawn. A record that declares none
+  // keeps its existing jump card and states the reason; the installed method's version is never printed in its place.
+  const decision = savedCardDecision(data.method);
+  if (!decision.numeric) return open(decision.reason);
   const headlines: Headline[] = data.headlines ?? [];
   const ampacity = only(headlines.filter(item => item.key === 'ampacity'));
   const kase = only<SavedCase>(data.cases ?? []);
@@ -159,7 +182,7 @@ async function savedRun(backend: Backend, workspace: string, result: ToolResult,
     title: `${studyName} · 第 ${summary.sequence} 条记录`,
     // The platform's saved evidence has no engineering confidence classification. Geometry and today's installed method are not
     // evidence that this historic result is deliverable. Keep it explicitly reference-only until the saved contract supplies a tier.
-    tier: 'reference', tier_note: '保存记录未声明工程可信分档，按参考结果展示；不据结构推定可交付。', method: `${method.name} ${String(data.method.version)}`,
+    tier: 'reference', tier_note: '保存记录未声明工程可信分档，按参考结果展示；不据结构推定可交付。', method: `${method.name} ${decision.version}`,
     current: fixed(ampacity.display_value), basis, freshness: summary.freshness,
     limiting: {
       name, conductor: celsius, limit: Math.round((limit - KELVIN) * 10) / 10,

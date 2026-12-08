@@ -2,6 +2,7 @@
 // column without a bubble, in 15 px prose, and its work appears as steps and cards between its sentences.
 import { useLayoutEffect, useRef, type ComponentProps, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { Icon, Spinner } from '../icon';
 
 /** The scrolling area of a conversation: what scrolls under its top edge fades in. For ThreadPrimitive.Viewport's className. */
 export const threadViewportClass = 'flex min-h-0 flex-1 flex-col overflow-y-auto fade-top';
@@ -64,6 +65,22 @@ export function Typing({ className }: { className?: string }) {
   return <span role="status" aria-label="Agent 正在回答" className={cn('inline-flex h-6 items-center gap-1', className)}>
     {['', 'animation-delay-150', 'animation-delay-300'].map(delay => <span key={delay} className={cn('size-1.5 animate-pulse rounded-full bg-ink-2 motion-reduce:animate-none', delay)} />)}
   </span>;
+}
+
+/**
+ * Where one turn of the conversation stands, said in words rather than left to an animation: 正在生成回答, 等待你审阅,
+ * 正在停止, 已停止, 已中断, 出错. One fixed place answers "现在在等谁".
+ */
+export function StatusLine({ tone = 'plain', className, children }: { tone?: 'plain' | 'working' | 'waiting' | 'attention' | 'error'; className?: string; children: ReactNode }) {
+  const mark = tone === 'working' ? <Spinner className="size-3.5" />
+    : tone === 'waiting' ? <Icon name="status/pending" className="size-3.5" />
+    : tone === 'attention' ? <Icon name="status/warning" className="size-3.5" />
+    : tone === 'error' ? <Icon name="status/error" className="size-3.5" />
+    : null;
+  return <p role="status" className={cn('m-0 flex items-center gap-2 text-xs',
+    tone === 'error' ? 'text-error' : tone === 'attention' ? 'text-attention-ink' : tone === 'waiting' ? 'text-agent-ink' : 'text-ink-2', className)}>
+    {mark}{children}
+  </p>;
 }
 
 /** The end of an answer that is still arriving: a caret after the last word. Inline, inside the last paragraph. */

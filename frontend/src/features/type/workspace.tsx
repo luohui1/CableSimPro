@@ -247,7 +247,7 @@ export function TypeWorkspace() {
       <Select label="电缆结构" value={cable?.id} disabled={state.busy} options={document.cable_types.map(item => ({ value: item.id, label: cleanLabel(item.label), group: '电缆结构' }))} onChange={value => { setCableId(value); choose(null); }} />
     </section>}
     {property}{location.module === 'structure' && cable && <StructureSourceInput cableId={cable.id} />}</>}
-    {agentOpened && state.workspace && <div className="type-agent-panel" hidden={inspectorView !== 'agent'}><AgentPanel key={state.workspace.id} workspaceId={state.workspace.id} context={cleanLabel(document?.name || '型号设计')} suggestions={['检查这个型号的问题', '绝缘厚度改到 15.8 mm 会怎样？', '检查规格书还缺哪些来源与结果']} /></div>}
+    {agentOpened && state.workspace && <div className="type-agent-panel" hidden={inspectorView !== 'agent'}><AgentPanel key={state.workspace.id} workspaceId={state.workspace.id} context={cleanLabel(document?.name || '型号设计')} objectKind="type" objectTitle={cleanLabel(document?.name || '型号设计')} /></div>}
   </div>;
   const workspaceState = state.loading ? <LoadingState title="正在读取型号输入" />
     : !document && state.error ? <ErrorState title="型号读取失败" description={state.error} action={<Button onClick={state.reload}>重新读取</Button>} />

@@ -5,7 +5,6 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import type { ComponentProps, ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -15,6 +14,7 @@ import { Disclosure } from '../disclosure';
 import { Icon } from '../icon';
 import { LimitMeter, Metric } from '../metric';
 import { ReviewMark, TierMark, VERDICT, type Review, type Tier, type Verdict } from '../marks';
+import { EXECUTION_LABELS, decisionControls, diffDisclosureLabel, executionState, type ProposalExecutionState, type ProposalPhase } from './proposal-state';
 
 // ---- The frame every card shares ----
 
@@ -46,8 +46,8 @@ export function CardAction({ icon, children, ...props }: { icon: string; childre
   return <Button variant="ghost" size="sm" {...props}><Icon name={icon} data-icon="inline-start" />{children}</Button>;
 }
 
-export const OpenInWorkbench = (props: Omit<ComponentProps<typeof Button>, 'children'>) =>
-  <CardAction icon="action/external" {...props}>在工作台打开</CardAction>;
+export const OpenInWorkbench = ({ label = '在工作台打开', ...props }: Omit<ComponentProps<typeof Button>, 'children'> & { label?: string }) =>
+  <CardAction icon="action/external" {...props}>{label}</CardAction>;
 
 // ---- 载流量结果卡 ----
 
@@ -59,6 +59,12 @@ export interface RatingCardProps {
   current: string;
   /** What the current means: 单回路能力. */
   basis: string;
+  /** The saved method's name and version, from the record itself. */
+  method?: string;
+  /** Where the record stands against the project's present inputs: 读取时与输入一致 / 历史输入 / 时效未确认. */
+  freshness?: string;
+  /** Overrides the tier mark: a record that declares no tier says so instead of claiming one. */
+  trust?: ReactNode;
   limiting: {
     /** The cable that reaches its limit first: 三芯电缆 · 回路 1. */
     name: string;
@@ -75,12 +81,13 @@ export interface RatingCardProps {
   actions?: ReactNode;
 }
 
-export function RatingCard({ title, tier, current, basis, limiting, figure, actions }: RatingCardProps) {
-  return <CardFrame icon="calc/ampacity" title={title} aside={<TierMark tier={tier} />} actions={actions} data-card="rating">
+export function RatingCard({ title, tier, current, basis, method, freshness, trust, limiting, figure, actions }: RatingCardProps) {
+  const detail = <>{basis}{method && <span>{method}</span>}{freshness && <span>{freshness}</span>}</>;
+  return <CardFrame icon="calc/ampacity" title={title} aside={trust ?? <TierMark tier={tier} />} actions={actions} data-card="rating">
     <div className="flex items-stretch gap-6">
       {figure && <div className="flex w-44 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-subtle">{figure}</div>}
       <div className="grid min-w-0 flex-1 grid-cols-2 items-start gap-6 py-1">
-        <Metric label="允许电流" value={current} unit="A" detail={basis} />
+        <Metric label="允许电流" value={current} unit="A" detail={detail} />
         <div className="flex min-w-0 flex-col gap-3">
           <div className="flex min-w-0 flex-col">
             <span className="text-sm text-ink-2">先到温限</span>
@@ -157,13 +164,16 @@ export interface Change {
   after: string;
 }
 
-export type ProposalPhase = 'pending' | 'rejecting' | 'accepted' | 'rejected';
+export type { ProposalPhase };
 
-export function ProposalCard({ proposalId, action, subject, changes, phase, consequence, note, onNoteChange, onAccept, onReject, onConfirmReject, onCancelReject, busy, collapseChangesAfter }: {
+/** One surface for the whole review: the state, the summary, the full diff, the consequence and the decision at its bottom. */
+export function ProposalCard({ proposalId, action, operation, subject, changes, phase, consequence, note, onNoteChange, onAccept, onReject, onConfirmReject, onCancelReject, busy }: {
   /** The saved proposal identity remains stable while its human decision and execution state change. */
   proposalId?: string;
   /** The operation: 修改结构, 新建工程. */
   action: string;
+  /** The service's operation name (propose_study_run); the decision is named from it. */
+  operation?: string;
   /** What it acts on: YJV22-8.7/15 kV 3×240 · 第 1 版. */
   subject: string;
   changes: Change[];
@@ -177,58 +187,49 @@ export function ProposalCard({ proposalId, action, subject, changes, phase, cons
   onConfirmReject?: () => void;
   onCancelReject?: () => void;
   busy?: boolean;
-  /** Optional compact review for large proposals. Every change stays in the disclosure; decision buttons stay outside it. */
-  collapseChangesAfter?: number;
 }) {
-  const long = collapseChangesAfter !== undefined && changes.length > collapseChangesAfter;
-  const changeList = <ChangeList changes={changes} wrap={long} />;
-  const list = long && (phase === 'pending' || phase === 'rejecting')
-    ? <Disclosure title="完整改动" aside={<span className="text-sm text-ink-2">共 {changes.length} 项</span>} className="-mx-4">
+  const state = executionState(phase);
+  const controls = decisionControls(phase, operation, Boolean(busy));
+  const disclosure = diffDisclosureLabel(changes.length);
+  const changeList = <ChangeList changes={changes} wrap={Boolean(disclosure)} />;
+  const list = disclosure
+    ? <Disclosure title={disclosure} aside={<span className="text-sm text-ink-2">共 {changes.length} 项</span>} className="-mx-4">
       <div className="px-4 pb-3">{changeList}</div>
     </Disclosure>
     : changeList;
   const effects = consequence && <div className="flex items-start gap-2 rounded-lg bg-attention-fill px-3 py-2 text-sm text-ink"><Icon name="status/warning" className="mt-1 text-attention" /><div className="min-w-0 flex-1">{consequence}</div></div>;
-  if (phase === 'accepted' || phase === 'rejected') {
-    const accepted = phase === 'accepted';
-    return <Collapsible className="rounded-card border border-line bg-surface" data-card="proposal" data-phase={phase} data-proposal-id={proposalId} aria-busy={busy || undefined}>
-      <CollapsibleTrigger className="group flex min-h-12 w-full items-center gap-2 rounded-card px-4 text-left outline-none hover:bg-subtle focus-visible:ring-3 focus-visible:ring-ring">
-        <Icon name={accepted ? 'agent/approve' : 'agent/reject'} className={accepted ? 'text-success' : 'text-error'} />
-        <span className="min-w-0 flex-1 truncate text-sm">
-          <span className="font-medium text-ink">{accepted ? '已接受' : '已拒绝'} · {action}</span>
-          <span className="ml-2 text-ink-2">{subject}</span>
-        </span>
-        <span className="text-sm whitespace-nowrap text-ink-2">{accepted ? busy ? '正在执行，等待结果' : `${changes.length} 项已生效` : note ? `原因：${note}` : '没有改动'}</span>
-        <Icon name="action/chevron-right" className="text-ink-2 transition-transform duration-std group-data-panel-open:rotate-90" />
-      </CollapsibleTrigger>
-      <CollapsibleContent className="h-(--collapsible-panel-height) overflow-hidden transition-height data-ending-style:h-0 data-starting-style:h-0">
-        <div className="flex flex-col gap-3 border-t border-line px-4 py-3">{list}{effects}</div>
-      </CollapsibleContent>
-    </Collapsible>;
-  }
-  return <section className="flex min-w-0 flex-col overflow-hidden rounded-card border border-agent bg-surface" data-card="proposal" data-phase={phase} data-proposal-id={proposalId}>
-    <header className="flex min-h-12 items-center gap-2 px-4 pt-3">
-      <Badge variant="agent"><Icon name="agent/proposal" data-icon="inline-start" />待你审阅</Badge>
+  const tone = TONE[state];
+  return <section className="flex min-w-0 flex-col overflow-hidden rounded-card border border-line bg-surface" data-card="proposal"
+    data-phase={phase} data-execution={state} data-proposal-id={proposalId} aria-busy={busy || undefined}>
+    <header className="flex min-h-12 flex-wrap items-center gap-2 px-4 pt-3">
+      <Badge variant={tone.variant}><Icon name={tone.icon} data-icon="inline-start" />{EXECUTION_LABELS[state]}</Badge>
       <h3 className="m-0 min-w-0 flex-1 truncate text-h3 text-ink">{action}<span className="ml-2 font-normal text-ink-2">{subject}</span></h3>
     </header>
     <div className="flex flex-col gap-3 px-4 pt-3 pb-4">
       {list}
       {effects}
+      {phase === 'rejected' && note && <p className="m-0 break-words text-sm text-ink-2">拒绝原因：{note}</p>}
+      {phase === 'rejecting' && <Input value={note ?? ''} onChange={event => onNoteChange?.(event.target.value)} placeholder="拒绝的原因，Agent 会照此调整（可不写）"
+        aria-label="拒绝的原因" className="h-9 max-w-sm flex-1" />}
     </div>
-    <footer className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
-      {phase === 'pending'
-        ? <>
-          <Button onClick={onAccept} disabled={busy}><Icon name="agent/approve" data-icon="inline-start" />接受</Button>
-          <Button variant="outline" onClick={onReject} disabled={busy}>拒绝</Button>
-        </>
-        : <>
-          <Input value={note ?? ''} onChange={event => onNoteChange?.(event.target.value)} placeholder="拒绝的原因，Agent 会照此调整（可不写）"
-            aria-label="拒绝的原因" className="h-9 max-w-sm flex-1" />
-          <Button variant="outline" onClick={onConfirmReject} disabled={busy}>确认拒绝</Button>
-          <Button variant="ghost" onClick={onCancelReject}>取消</Button>
-        </>}
-    </footer>
+    {controls.length > 0 && <footer className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
+      {controls.map(control => <Button key={control.kind} disabled={control.disabled}
+        variant={control.kind === 'approve' ? 'default' : control.kind === 'confirm' ? 'destructive' : 'outline'}
+        onClick={control.kind === 'approve' ? onAccept : control.kind === 'reject' ? onReject : control.kind === 'confirm' ? onConfirmReject : onCancelReject}>
+        {control.kind === 'approve' && <Icon name="agent/approve" data-icon="inline-start" />}{control.label}
+      </Button>)}
+    </footer>}
   </section>;
 }
+
+const TONE: Record<ProposalExecutionState, { variant: 'agent' | 'secondary' | 'success' | 'attention' | 'error' | 'outline'; icon: string }> = {
+  pending: { variant: 'agent', icon: 'agent/proposal' },
+  running: { variant: 'agent', icon: 'status/pending' },
+  completed: { variant: 'success', icon: 'agent/approve' },
+  rejected: { variant: 'error', icon: 'agent/reject' },
+  incomplete: { variant: 'attention', icon: 'status/warning' },
+  unverified: { variant: 'outline', icon: 'status/pending' },
+};
 
 function ChangeList({ changes, wrap = false }: { changes: Change[]; wrap?: boolean }) {
   const edits = changes.some(change => change.before !== undefined && change.before !== '—');

@@ -367,7 +367,7 @@ function proposalCard(frame: Frame, id: string): Locator {
   return frame.locator(`[data-card="proposal"][data-proposal-id="${id}"]`);
 }
 async function canAccept(frame: Frame, id: string): Promise<boolean> {
-  const button = proposalCard(frame, id).getByRole('button', { name: '接受', exact: true });
+  const button = proposalCard(frame, id).getByRole('button', { name: /^批准/ });
   return await button.count() > 0 && await button.isEnabled({ timeout: 500 }).catch(() => false);
 }
 async function pendingReview(frame: Frame, match: (proposal: Proposal) => boolean = () => true): Promise<Proposal> {
@@ -388,7 +388,7 @@ async function pendingOperation(frame: Frame, operation: string): Promise<Locato
   return proposalCard(frame, review.id);
 }
 async function expandProposal(card: Locator): Promise<void> {
-  const trigger = card.getByRole('button', { name: /^完整改动/ });
+  const trigger = card.getByRole('button', { name: /^查看全部/ });
   if (await trigger.count() === 0) return;
   if (await trigger.getAttribute('aria-expanded') !== 'true') await trigger.click();
   const changes = card.locator('[data-proposal-changes]');
@@ -397,7 +397,7 @@ async function expandProposal(card: Locator): Promise<void> {
     return Boolean(panel && panel.clientHeight > 0 && panel.clientHeight >= panel.scrollHeight - 1
       && !panel.hasAttribute('data-starting-style') && !panel.hasAttribute('data-ending-style')
       && panel.getAnimations({ subtree: true }).every(animation => !animation.pending && animation.playState !== 'running'));
-  }).catch(() => false), '完整改动实际展开且动画结束');
+  }).catch(() => false), '查看全部的完整改动实际展开且动画结束');
   await card.evaluate(element => element.scrollIntoView({ block: 'start' }));
   await until(async () => changes.evaluate(element => {
     const panel = element.closest('[data-slot="collapsible-content"]')!.getBoundingClientRect();
@@ -410,7 +410,7 @@ async function expandProposal(card: Locator): Promise<void> {
 async function accept(frame: Frame, proposalId?: string): Promise<void> {
   const id = proposalId ?? (await pendingReview(frame)).id;
   assert.ok(!clickedProposalIds.has(id), '同一提案只能点击接受一次：' + id);
-  const button = proposalCard(frame, id).getByRole('button', { name: '接受', exact: true });
+  const button = proposalCard(frame, id).getByRole('button', { name: /^批准/ });
   await button.scrollIntoViewIfNeeded();
   const [response] = await Promise.all([
     frame.page().waitForResponse(reply => reply.request().method() === 'POST'
@@ -595,7 +595,7 @@ try {
         { frame: frame.url(), theme: 'dark', reloaded: false });
       await page.getByRole('button', { name: '本机用户' }).click();
       await page.getByRole('menuitem', { name: '切换浅色模式' }).click();
-      await rating.getByRole('button', { name: '在工作台打开', exact: true }).click();
+      await rating.getByRole('button', { name: '查看保存运行', exact: true }).click();
       await page.waitForURL(/\/studies\//);
       await until(() => page.locator('body').innerText().then(text => text.includes(current)), '工作台显示同一保存数值', 90_000);
       record(`${viewport.width}/same-workbench-result`, page.url().includes(source.run), { run: source.run, ampacityA: current, workbenchUrl: page.url() });
@@ -639,7 +639,7 @@ try {
         return runProposal.evaluate(element => {
           const input = document.querySelector('textarea[aria-label="给 Agent 的消息"]');
           const bottom = (input?.closest('form') ?? input)?.getBoundingClientRect().top ?? innerHeight;
-          const decisions = [...element.querySelectorAll('button')].filter(button => ['接受', '拒绝'].includes(button.textContent!.trim()));
+          const decisions = [...element.querySelectorAll('button')].filter(button => /^(批准|拒绝)/.test(button.textContent!.trim()));
           return decisions.length === 2 && decisions.every(button => { const box = button.getBoundingClientRect(); return box.top >= 0 && box.bottom <= bottom; });
         });
       }, '待审操作按钮在输入框上方完整可见');
@@ -710,7 +710,7 @@ try {
       await speak(frame, '先给我一份复制保存研究的提案。');
       await pending(frame);
       const reject = frame.locator('[data-card="proposal"][data-phase="pending"]').last();
-      await reject.getByRole('button', { name: '拒绝', exact: true }).click();
+      await reject.getByRole('button', { name: '拒绝提案', exact: true }).click();
       await frame.getByRole('textbox', { name: '拒绝的原因' }).fill('当前工况还需要人工核对。');
       await frame.getByRole('button', { name: '确认拒绝', exact: true }).click();
       await frame.locator('[data-card="proposal"][data-phase="rejected"]').waitFor();
@@ -724,12 +724,14 @@ try {
       await pending(frame);
       await accept(frame);
       await waitFlow(missingFlow, '缺数据拒算');
-      await frame.locator('[data-card="refusal"]').waitFor();
+      // An approved run the platform refused is the single decision card in its 已批准·执行未完成 state, reason included.
+      const refused = frame.locator('[data-card="proposal"][data-execution="incomplete"]').last();
+      await refused.waitFor();
       const refusedRuns = await json(backendUrl, `/api/workspaces/${source.workspace}/studies/${missing.id}/runs`);
-      const missingReason = await frame.locator('[data-card="refusal"]').innerText();
+      const missingReason = await refused.innerText();
       record(`${viewport.width}/missing-data-refuses`, refusedRuns.items.length === 0 && /R20|20\s*°C.*电阻/.test(missingReason) && /工作台|输入/.test(missingReason) && !/Input should be/.test(missingReason),
         { study: missing.id, runCount: refusedRuns.items.length, reason: missingReason });
-      await frame.locator('[data-card="refusal"]').scrollIntoViewIfNeeded();
+      await refused.scrollIntoViewIfNeeded();
       await shot(page, frame, 'missing-data-refusal', { study: missing.id, runCount: refusedRuns.items.length });
 
       stage = 'condition-workflow';
@@ -764,7 +766,7 @@ try {
         return request.method() === 'POST' && new URL(response.url()).pathname === `/api/workspaces/${source.workspace}/study-comparisons`
           && JSON.stringify(request.postDataJSON()?.run_ids) === JSON.stringify(comparedRuns) && await response.finished() === null;
       });
-      await frame.getByRole('button', { name: /^在工作台打开 · 两次保存运行对比/ }).click();
+      await frame.getByRole('button', { name: /^两次保存运行对比/ }).click();
       await page.waitForURL(url => url.pathname.endsWith('/method-compare/results')
         && url.searchParams.get('workspace') === source.workspace && url.searchParams.get('compare') === comparedRuns.join(','));
       const comparisonResponse = await comparisonRead;
@@ -784,7 +786,7 @@ try {
       await page.locator('.sidebar-mode').locator('button').filter({ hasText: /^Agent$/ }).click();
       frame = await agentFrame(page);
       const changedAmpacity = condition.result!.headlines.find((row: any) => row.key === 'ampacity').display_value.toFixed(1);
-      await frame.locator('[data-card="rating"]').last().getByRole('button', { name: '在工作台打开', exact: true }).click();
+      await frame.locator('[data-card="rating"]').last().getByRole('button', { name: '查看保存运行', exact: true }).click();
       await page.waitForURL(url => url.searchParams.get('run') === condition.run);
       const soilInput = page.getByRole('textbox', { name: '介质热阻率', exact: true });
       await until(async () => (await page.locator('body').innerText()).includes(changedAmpacity)
@@ -839,7 +841,7 @@ try {
         const response = await fetch('/agent-sidecar/api/chat/sessions/' + encodeURIComponent(session));
         return (await response.json()).waiting.at(-1)?.changes ?? [];
       }) as { label: string; before: string; after: string }[];
-      const allChanges = tableProposal.getByRole('button', { name: /^完整改动/ });
+      const allChanges = tableProposal.getByRole('button', { name: /^查看全部/ });
       assert.ok(changes.length > 8, '真实两工况提案应有完整条件与来源');
       assert.equal(await allChanges.getAttribute('aria-expanded'), 'false');
       assert.equal(await tableProposal.locator('[data-proposal-changes]').count(), 0);
@@ -856,10 +858,10 @@ try {
         return tableProposal.evaluate(element => {
           const input = document.querySelector('textarea[aria-label="给 Agent 的消息"]');
           const bottom = (input?.closest('form') ?? input)?.getBoundingClientRect().top ?? innerHeight;
-          const decisions = [...element.querySelectorAll('button')].filter(button => ['接受', '拒绝'].includes(button.textContent!.trim()));
+          const decisions = [...element.querySelectorAll('button')].filter(button => /^(批准|拒绝)/.test(button.textContent!.trim()));
           return decisions.length === 2 && decisions.every(button => { const box = button.getBoundingClientRect(); return box.top >= 0 && box.bottom <= bottom; });
         });
-      }, '收起完整改动后接受与拒绝完整可见');
+      }, '收起完整改动后批准与拒绝完整可见');
       record(`${viewport.width}/rating-table-review`, true, { changes: changes.length, initiallyCollapsed: true, allValuesAndSourcesPreserved: true, decisionsVisible: true });
       await shot(page, frame, 'rating-table-proposal', { changes: changes.length, type: type.workspace });
       await accept(frame);
@@ -891,7 +893,7 @@ try {
         rows: savedTable.rows.map((row: any) => ({ case_id: row.case_id, value_a: row.value_a, condition: row.condition, status: row.status })) });
       await tableCard.scrollIntoViewIfNeeded();
       await shot(page, frame, 'rating-table-card', { run: tableFlow.run });
-      await tableCard.getByRole('button', { name: '在工作台打开', exact: true }).click();
+      await tableCard.getByRole('button', { name: '打开载流量表运行', exact: true }).click();
       await page.waitForURL(url => url.pathname === `/types/${type.workspace}/rating-table/results` && url.searchParams.get('run') === tableFlow.run);
       const oldTable = page.getByRole('table', { name: '载流量表', exact: true });
       await oldTable.waitFor();
@@ -910,7 +912,7 @@ try {
       record(`${viewport.width}/unapproved-gb-study-does-not-write`, (await json(backendUrl, `/api/workspaces/${gb.workspace}/studies`)).length === gbStudyCount,
         { before: gbStudyCount, pending: gbStudyCount, baselineConfirmationFrom: 'explicit human message' });
       const gbProposal = frame.locator('[data-card="proposal"][data-phase="pending"]').last();
-      const gbChanges = gbProposal.getByRole('button', { name: /^完整改动/ });
+      const gbChanges = gbProposal.getByRole('button', { name: /^查看全部/ });
       await expandProposal(gbProposal);
       const gbReviewText = (await gbProposal.innerText()).replaceAll(/\s/g, '');
       assert.ok(gbReviewText.includes(gb.baselineSource.replaceAll(/\s/g, '')) && gbReviewText.includes(gb.baselineDigest)
@@ -929,7 +931,7 @@ try {
         && artifact.total_factor === 0.96 && correctedRun.snapshot.definition.parameters.baseline_sha256 === gb.baselineDigest,
       { run: correction.run, currentA: artifact.corrected_current_a, coefficients: artifact.coefficients, baselinePage: gb.baselinePage, baselineSha256: gb.baselineDigest, file: correction.file,
         report: correctionPdf });
-      await frame.getByRole('button', { name: '在工作台打开 · 查看已保存运行', exact: true }).last().click();
+      await frame.getByRole('button', { name: '查看已保存运行', exact: true }).last().click();
       await page.waitForURL(url => url.searchParams.get('run') === correction.run);
       await until(async () => (await page.getByLabel('GB 50217 校正结论', { exact: true }).innerText()).includes(gbValue), '旧工作台显示同一GB校正电流');
       await savedDrawing(page, backendUrl, gb.workspace, correction.study!, correction.run!, correction.result!);
@@ -1123,7 +1125,7 @@ try {
       await checked.evaluate(element => element.scrollIntoView({ block: 'start' }));
       await shot(page, frame, 'import-checked', { series: imported.imported!.series_id, runs: imported.checked!.items.map((item: any) => item.run_id) });
       const firstSpec = imported.imported!.specs[0];
-      await checked.getByRole('button', { name: '在工作台打开 · ' + firstSpec.name, exact: true }).click();
+      await checked.getByRole('button', { name: '打开型号草稿 · ' + firstSpec.name, exact: true }).click();
       await page.waitForURL(url => url.pathname.includes(firstSpec.workspace_id));
       await until(() => page.locator('body').innerText().then(text => text.includes(firstSpec.name) && text.includes('草稿')), '真实导入型号的旧工作台');
       await savedTypeDrawing(page, backendUrl, firstSpec.workspace_id);

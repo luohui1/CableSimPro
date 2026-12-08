@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon, ProductMark } from '../icon';
-import { formatContextRunLabel } from './context-chip-bar';
+import { formatContextRunLabel, formatObjectKind } from './context-chip-bar';
 
 export type AgentEmptyContext = {
   workspaceId?: string;
@@ -19,6 +19,10 @@ export type AgentEmptyContext = {
   caseId?: string;
   caseLabel?: string;
   isHistorical?: boolean;
+  /** Which object the host opened the page on. Absent means the host did not say — never guessed from the shape of the binding. */
+  objectKind?: 'project' | 'type' | 'study';
+  /** That object's own name, as the host names it. */
+  objectTitle?: string;
 };
 
 export function AgentEmpty({ title, lead, composer, groups, notice, context, className, compact = false }: {
@@ -55,8 +59,11 @@ export function AgentEmpty({ title, lead, composer, groups, notice, context, cla
           <dt className="text-ink-2">运行</dt><dd className="m-0 min-w-0 text-ink">{run}</dd>
           <dt className="text-ink-2">工况</dt><dd className="m-0 min-w-0 line-clamp-2 break-words text-ink wrap-anywhere" title={context.caseLabel}>{context.caseLabel || "—"}</dd>
         </dl> : hasWorkspace ? <dl className="m-0 grid min-w-0 grid-cols-label gap-x-4 gap-y-2 text-sm">
-          <dt className="text-ink-2">型号工作区</dt><dd className="m-0 min-w-0 line-clamp-2 break-words text-ink wrap-anywhere" title={context.modelLabel}>{context.modelLabel || context.label || "当前型号"}</dd>
-        </dl> : <p className="m-0 text-sm text-ink-2">未绑定研究，可从下方任务开始或在研究页打开 Agent</p>}
+          {/* Only a workspace is known here: the object type is said to be unchecked instead of guessed as 型号工作区. */}
+          <dt className="text-ink-2">对象类型</dt><dd className="m-0 min-w-0 text-ink">{formatObjectKind(context.objectKind)}</dd>
+          <dt className="text-ink-2">名称</dt><dd className="m-0 min-w-0 line-clamp-2 break-words text-ink wrap-anywhere" title={context.objectTitle || context.modelLabel}>{context.objectTitle || context.modelLabel || context.label || "—"}</dd>
+          <dt className="text-ink-2">运行</dt><dd className="m-0 min-w-0 text-ink">{run}</dd>
+        </dl> : <p className="m-0 text-sm text-ink-2">未绑定工作对象，可从下方任务开始，或在工程、型号、研究页打开 Agent</p>}
       </section>) : <div className={cn('flex flex-col gap-3', compact ? 'items-start text-left' : 'items-center text-center')}>
       <ProductMark className="hidden size-10 2xl:block" />
       {title && <h1 className={cn('m-0 text-ink', compact ? 'text-xl font-semibold' : 'text-display')}>{title}</h1>}

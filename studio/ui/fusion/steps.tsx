@@ -2,11 +2,31 @@
 // they read. The sidecar sends each step whole as the tool call's result, so one component draws them all.
 import { useAuiState } from '@assistant-ui/react';
 import type { ChatStep, StepStatus } from '@shared/types';
-import { StepTrace, type Step, type StepState } from '@/kit/chat/steps';
+import { isTraceChange } from '@shared/fusion-presentation';
+import { StepTrace, type Step, type StepParameter, type StepState } from '@/kit/chat/steps';
 import { StepCards } from './cards';
 import { repeatedOpens } from './repeated-opens';
 
 const STATE: Record<StepStatus, StepState> = { running: 'running', waiting_review: 'waiting', done: 'done', failed: 'failed', rejected: 'rejected', interrupted: 'interrupted' };
+
+/**
+ * The saved facts the conversation carries for one step. Raw tool arguments are not projected, so an empty list is said plainly
+ * rather than filled in. The fixed proposal diff, the target and a saved structure source are the parameters the contract does carry.
+ */
+export function stepParameters(step: ChatStep): StepParameter[] | undefined {
+  const facts: StepParameter[] = [];
+  if (step.target) facts.push({ label: '目标', value: step.target });
+  const changes = step.proposal?.changes ?? [];
+  for (const change of changes.filter(change => !isTraceChange(change))) facts.push({ label: change.label, value: change.after });
+  const trace = changes.filter(isTraceChange);
+  if (trace.length) facts.push({ label: '追溯信息', value: trace.map(change => `${change.label}：${change.after}`).join('；') });
+  if (step.card?.kind === 'structure_preview') {
+    const view = step.card.view;
+    if (view.file) facts.push({ label: '来源文件', value: view.file });
+    if (view.sheet) facts.push({ label: '工作表', value: view.sheet });
+  }
+  return facts.length ? facts : undefined;
+}
 
 export function toStep(step: ChatStep): Step {
   // StepCards/ProposalBlock already keep the full diagnostic in their refusal card. Passing it to StepTrace would repeat it in
@@ -18,6 +38,7 @@ export function toStep(step: ChatStep): Step {
     id: step.id, label: step.label, target: step.target, state: STATE[step.status], notes: step.notes,
     reason: hasFailureCard ? undefined : step.reason,
     seconds: step.duration_ms === undefined ? undefined : step.duration_ms / 1000,
+    parameters: stepParameters(step),
   };
 }
 

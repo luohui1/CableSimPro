@@ -10,10 +10,11 @@ const variants = {
 function Alert({
   variant = "info",
   icon,
+  action,
   className,
   children,
   ...props
-}: ComponentProps<"div"> & { variant?: keyof typeof variants; icon?: ReactNode }) {
+}: ComponentProps<"div"> & { variant?: keyof typeof variants; icon?: ReactNode; action?: ReactNode }) {
   return (
     <div
       role="note"
@@ -24,6 +25,14 @@ function Alert({
     >
       {icon && <span data-slot="alert-icon" className="mt-0.5 shrink-0">{icon}</span>}
       <div className="min-w-0 flex-1">{children}</div>
+      {action && (
+        <div
+          data-slot="alert-action"
+          className="flex shrink-0 flex-wrap items-center justify-end gap-2 [@container(max-width:28rem)]:order-last [@container(max-width:28rem)]:w-full [@container(max-width:28rem)]:justify-start"
+        >
+          {action}
+        </div>
+      )}
     </div>
   );
 }

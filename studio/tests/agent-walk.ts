@@ -57,9 +57,9 @@ export async function walkAgent(browser: Browser, base: string, app: App, faux: 
       ]);
       await page.getByRole('button', { name: /^算一款型号的直埋载流量/ }).click();
       await page.waitForURL('**/chat/**');
-      await page.getByText('待你审阅').first().waitFor();
+      await page.getByText('待审', { exact: true }).first().waitFor();
       await check('proposal');
-      await page.getByRole('button', { name: '接受', exact: true }).click();
+      await page.getByRole('button', { name: '批准此提案', exact: true }).click();
       await page.getByText('允许电流', { exact: true }).waitFor();
       // The card has its own button to the workbench; the agent opening the same record afterwards must not add a second one.
       await page.getByRole('button', { name: '在工作台打开', exact: true }).first().waitFor();
@@ -120,9 +120,9 @@ export async function walkAgent(browser: Browser, base: string, app: App, faux: 
       ]);
       await page.getByRole('button', { name: '新对话' }).first().click();
       await page.getByRole('button', { name: /^算一款型号的直埋载流量/ }).click();
-      await page.getByText('待你审阅').first().waitFor();
+      await page.getByText('待审', { exact: true }).first().waitFor();
       await app.studio.invoke('project.rename', { project: mine.id, name: `走查 工程师改名 ${width}` }, { by: 'human' });
-      await page.getByRole('button', { name: '接受', exact: true }).click();
+      await page.getByRole('button', { name: '批准此提案', exact: true }).click();
       await page.getByText('已接受，但没有执行').waitFor();
       await check('accepted-not-made');
       if (await page.locator('[data-card="proposal"][data-phase="accepted"]').count()) problems.push(`${width} agent: the card says the change was made when it was not`);

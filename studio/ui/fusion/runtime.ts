@@ -1,6 +1,6 @@
 // The conversation page's runtime: assistant-ui drives the thread, the sidecar owns the conversation. The page sends messages, stops
 // runs and switches conversations through the sidecar's API (reached through the platform), and reads the messages it rebuilds from its
-// session files.
+// session files. A stop is held here until the sidecar reports the turn ended, so the page can say 正在停止 while it waits.
 import { useNavigate } from '@tanstack/react-router';
 import { useExternalStoreRuntime, type AppendMessage, type ThreadMessageLike } from '@assistant-ui/react';
 import { useMutation } from '@tanstack/react-query';
@@ -13,11 +13,46 @@ import { chatQuery, queryClient, useChat, useChats, useStatus } from '@/state/qu
 import { ALL_STARTERS } from './starters';
 import { hostContextStore, MESSAGE_SOURCE, notifyPlatformChanged, toFusionChatContext } from './open';
 import { structureAttachments, type SelectedAttachments } from './attachments';
+import { attachmentLimitProblem, canResendTurn } from './turn-state';
 
 const stepFailed = (step: ChatStep) => step.status === 'failed' || step.status === 'rejected';
 
 const textOf = (message: AppendMessage) => message.content.map(part => (part.type === 'text' ? part.text : '')).join('').trim();
 interface MessageInput { text: string; files: StructureAttachmentInput[]; selected: string[] }
+
+/** The bytes behind a base64 payload: an attachment travels to the host encoded, so its size is counted from the text. */
+const base64Bytes = (encoded: string) => Math.floor(encoded.length / 4) * 3 - (encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0);
+
+/** A size in the unit it reads best in (1 MiB, 218 KiB). */
+export function sizeText(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KiB';
+  return bytes >= 1024 * 1024 ? `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MiB` : `${Math.max(1, Math.round(bytes / 1024))} KiB`;
+}
+
+/** What a failed read says. The sidecar's own message is kept; a conversation that is gone is named as such. */
+export function readFailureText(error: unknown): string {
+  const issue = (error as { issue?: { code?: unknown; message?: unknown } } | null | undefined)?.issue;
+  if (issue?.code === 'CHAT_UNKNOWN') return '没有这个对话，可能已被删除；请从左侧选择其他对话，或新建会话。';
+  if (typeof issue?.message === 'string' && issue.message) return issue.message;
+  if (error instanceof Error && error.message) return error.message;
+  return '读取会话失败，请重新读取。';
+}
+
+/** A stop the person asked for, before the sidecar has reported the turn ended. Read by the page to say 正在停止. */
+let stopAsked = false;
+const stopListeners = new Set<() => void>();
+export const stopRequest = {
+  getState: (): boolean => stopAsked,
+  setState: (value: boolean): void => {
+    if (stopAsked === value) return;
+    stopAsked = value;
+    for (const listener of stopListeners) listener();
+  },
+  subscribe: (listener: () => void): (() => void) => {
+    stopListeners.add(listener);
+    return () => { stopListeners.delete(listener); };
+  },
+};
 
 function convert(message: ChatMessage): ThreadMessageLike {
   const content = message.parts.map(part => (part.type === 'text'
@@ -45,9 +80,19 @@ export function useAgentRuntime(sessionId: string | undefined) {
   const selected = useRef<SelectedAttachments>(new Map());
   const attachments = useMemo(() => structureAttachments(selected.current), []);
   useSyncExternalStore(hostContextStore.subscribe, hostContextStore.getState, hostContextStore.getState);
+  const items = view.data?.items ?? [];
+  const running = Boolean(view.data?.running);
   useEffect(() => {
     window.parent.postMessage({ source: MESSAGE_SOURCE, type: 'session', session: sessionId || null }, window.location.origin);
   }, [sessionId]);
+  useEffect(() => {
+    // A stop belongs to the conversation it was asked on: another conversation does not inherit it.
+    stopRequest.setState(false);
+  }, [sessionId]);
+  useEffect(() => {
+    // A stop is what the person is waiting on until the sidecar reports the conversation ended; the turn then keeps its own 已停止.
+    if (!running) stopRequest.setState(false);
+  }, [running]);
   useEffect(() => {
     // Recovered conversations can contain an accepted write whose original HTTP callback was lost.
     // These are platform step states, never conclusions parsed out of model text.
@@ -77,14 +122,15 @@ export function useAgentRuntime(sessionId: string | undefined) {
 
   const toSend = (message: AppendMessage): MessageInput => {
     const ids = (message.attachments ?? []).map(item => item.id);
-    if (ids.length > STRUCTURE_ATTACHMENT_COUNT) throw new Error('每条消息最多附上 4 份结构表。');
     const files = ids.map(id => {
       const file = selected.current.get(id);
       if (!file) throw new Error('附件尚未读取或已失效，请重新选择文件。');
       return file;
     });
-    const bytes = files.reduce((total, file) => total + file.content_base64.length / 4 * 3 - (file.content_base64.endsWith('==') ? 2 : file.content_base64.endsWith('=') ? 1 : 0), 0);
-    if (bytes > STRUCTURE_ATTACHMENT_BYTES) throw new Error('每条消息的附件合计不能超过 1 MiB，请分开发送。');
+    // The sidecar's own rule for one message: at most four structure tables, together no more than 1 MiB.
+    const problem = attachmentLimitProblem(files.length, files.reduce((total, file) => total + base64Bytes(file.content_base64), 0),
+      { count: STRUCTURE_ATTACHMENT_COUNT, bytes: STRUCTURE_ATTACHMENT_BYTES });
+    if (problem) throw new Error(problem);
     return { text: textOf(message), files, selected: ids };
   };
   const enqueue = (message: AppendMessage) => {
@@ -93,9 +139,9 @@ export function useAgentRuntime(sessionId: string | undefined) {
   };
 
   return useExternalStoreRuntime<ChatMessage>({
-    messages: view.data?.items ?? [],
+    messages: items,
     convertMessage: convert,
-    isRunning: Boolean(view.data?.running) || send.isPending,
+    isRunning: running || send.isPending,
     isLoading: Boolean(sessionId) && view.isPending,
     // The first message of a new conversation is on its way; a second one sent now would start another conversation.
     isSendDisabled: status.data?.agent.configured !== true || (!sessionId && send.isPending),
@@ -107,14 +153,19 @@ export function useAgentRuntime(sessionId: string | undefined) {
       } catch (error) { reportFailure(error); }
     },
     onCancel: async () => {
-      if (sessionId) await api.stop(sessionId);
+      if (!sessionId) return;
+      stopRequest.setState(true);
+      try { await api.stop(sessionId); } catch (error) { stopRequest.setState(false); reportFailure(error); }
     },
-    // The sidecar's conversation only grows: a retry is the last request asked again, below the answer that went wrong.
+    // The sidecar's conversation only grows: a retry is the last request asked again, below the answer that went wrong. Only the
+    // last turn that broke off may be asked again; a later message is what the conversation's last request now is.
     onReload: async () => {
-      const last = [...(view.data?.items ?? [])].reverse().find(item => item.role === 'user');
-      const text = last?.parts.map(part => (part.type === 'text' ? part.text : '')).join('').trim();
-      if (last && (text || last.attachments?.length)) await send.mutateAsync({ text: text || '', selected: [],
-        files: (last.attachments ?? []).map(item => ({ id: item.upload })) }).catch(() => undefined);
+      const last = items[items.length - 1];
+      if (!last || !canResendTurn({ status: last.status, isLast: true })) return;
+      const ask = [...items].reverse().find(item => item.role === 'user');
+      const text = ask?.parts.map(part => (part.type === 'text' ? part.text : '')).join('').trim();
+      if (ask && (text || ask.attachments?.length)) await send.mutateAsync({ text: text || '', selected: [],
+        files: (ask.attachments ?? []).map(item => ({ id: item.upload })) }).catch(() => undefined);
     },
     // With a queue adapter every send goes through it, idle or not. The sidecar does the queueing: a message sent while the agent works
     // is held until the current step is done and shown on the page as waiting, so this adapter only passes the message on.

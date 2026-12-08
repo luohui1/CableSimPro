@@ -2,8 +2,11 @@
 // the mark on a running one); the kit's sidebar parts hold the look. The host has no rename, archive or delete, so none is offered.
 import { ThreadListPrimitive, useAui, useAuiState } from '@assistant-ui/react';
 import { useState } from 'react';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ChatGroup, ChatItem, ChatListEmpty, ChatSearch, ChatSidebar, NewChatButton } from '@/kit/chat/sidebar';
+import { Icon } from '@/kit/icon';
 import { useChats } from '@/state/queries';
 
 const GROUPS = ['今天', '昨天', '近 7 天', '更早'] as const;
@@ -30,11 +33,17 @@ function updatedLabel(updated: string, now: Date): string {
   return `${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}`;
 }
 
+/** What the host said when the list could not be read; its own words are kept. */
+function readFailure(chats: { error: unknown }): string {
+  const error = chats.error;
+  return error instanceof Error && error.message ? error.message : '读取会话列表失败，请重新读取。';
+}
+
 export function ConversationList() {
   const chats = useChats();
   const [search, setSearch] = useState('');
   const ids = useAuiState(state => state.threads.threadIds);
-  const loading = useAuiState(state => state.threads.isLoading);
+  const loading = chats.isPending;
   const needle = search.trim().toLowerCase();
   const now = new Date();
   const rows = (chats.data ?? []).filter(item => ids.includes(item.id) && (!needle || item.title.toLowerCase().includes(needle)));
@@ -45,14 +54,27 @@ export function ConversationList() {
     </>}>
       {loading
         ? <div role="status" aria-label="正在载入对话" className="flex flex-col gap-1">{Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-9 w-full rounded-nav" />)}</div>
-        : rows.length === 0
-          ? needle ? <p className="m-0 px-3 py-2 text-sm text-ink-2">没有找到对话</p> : <ChatListEmpty />
-          : GROUPS.map(label => {
-            const inGroup = rows.filter(item => groupOf(item.updated, now) === label);
-            return inGroup.length === 0 ? null : <ChatGroup key={label} label={label}>
-              {inGroup.map(item => <ThreadListPrimitive.ItemByIndex key={item.id} index={ids.indexOf(item.id)} components={{ ThreadListItem: Conversation }} />)}
-            </ChatGroup>;
-          })}
+        : chats.isError
+          // A list that could not be read is neither an empty history nor an empty search: say what failed and read it again.
+          ? <Alert variant="destructive">
+            <Icon name="status/error" />
+            <AlertTitle>读取会话列表失败</AlertTitle>
+            <AlertDescription>{readFailure(chats)}</AlertDescription>
+            <Button variant="outline" size="xs" className="col-start-2 mt-2 justify-self-start" onClick={() => void chats.refetch()}>重新读取会话</Button>
+          </Alert>
+          : rows.length === 0
+            ? needle
+              ? <div className="flex flex-col items-start gap-2 px-3 py-2">
+                <p className="m-0 text-sm text-ink-2">没有找到与“{search.trim()}”匹配的会话。</p>
+                <Button variant="outline" size="xs" onClick={() => setSearch('')}>清除搜索</Button>
+              </div>
+              : <ChatListEmpty />
+            : GROUPS.map(label => {
+              const inGroup = rows.filter(item => groupOf(item.updated, now) === label);
+              return inGroup.length === 0 ? null : <ChatGroup key={label} label={label}>
+                {inGroup.map(item => <ThreadListPrimitive.ItemByIndex key={item.id} index={ids.indexOf(item.id)} components={{ ThreadListItem: Conversation }} />)}
+              </ChatGroup>;
+            })}
     </ChatSidebar>
   </ThreadListPrimitive.Root>;
 }

@@ -5,9 +5,17 @@ import {
   Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceDescription, TraceIcon, TraceLine, TraceTitle,
 } from '@/components/ui/trace';
 import { cn } from '@/lib/utils';
+import { Disclosure } from '../disclosure';
 import { Icon, Spinner } from '../icon';
+import { NO_PARAMETERS, NO_RESULTS, isLongTrace } from './step-facts';
 
 export type StepState = 'running' | 'done' | 'failed' | 'waiting' | 'rejected' | 'interrupted';
+
+/** One saved fact the step used: the target, the fixed proposal diff, the saved input or a source field. */
+export interface StepParameter {
+  label: string;
+  value: string;
+}
 
 export interface Step {
   id: string;
@@ -16,6 +24,8 @@ export interface Step {
   /** What it acted on, in a few words: 工程「YJV22-8.7/15 3×240 直埋载流量校核」. */
   target?: string;
   state: StepState;
+  /** What the step used, when the conversation carries it. Absent is said plainly, never filled in. */
+  parameters?: StepParameter[];
   /** Facts from the result, shown when the step is opened. */
   notes?: string[];
   /** Why it failed or was refused. Always shown. */
@@ -46,12 +56,35 @@ function StepLine({ step }: { step: Step }) {
     {duration(step.seconds) && <TraceDescription>{duration(step.seconds)}</TraceDescription>}
   </TraceLine>;
   const reason = step.reason && <p className="m-0 mt-1 ml-6 text-sm text-error">{step.reason}</p>;
-  if (!step.notes?.length) return <div data-step={step.state}>{head}{reason}</div>;
+  const parameters = step.parameters?.length ? step.parameters : undefined;
+  if (!parameters && !step.notes?.length) return <div data-step={step.state}>{head}{reason}</div>;
   return <TraceCollapsible data-step={step.state}>
     <TraceCollapsibleTrigger>{head}</TraceCollapsibleTrigger>
     {reason}
     <TraceCollapsibleContent>
-      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-sm">{step.notes.map((note, index) => <li key={index}>{note}</li>)}</ul>
+      <div className="flex flex-col">
+        <Disclosure title="使用的参数">
+          {parameters ? <dl className="m-0 grid grid-cols-label gap-x-3 gap-y-2 px-3 pt-1 pb-3">
+            {parameters.map((fact, index) => <div className="contents" key={`${index}/${fact.label}`}>
+              <dt className="min-w-0 break-words text-sm text-ink-2">{fact.label}</dt>
+              <dd className="m-0 min-w-0 break-words text-sm text-ink">
+                {isLongTrace(fact.value)
+                  ? <Disclosure title="完整值" className="border-b-0"><p className="m-0 px-3 pt-1 pb-3 break-words whitespace-pre-wrap text-sm text-ink-2">{fact.value}</p></Disclosure>
+                  : fact.value}
+              </dd>
+            </div>)}
+          </dl> : <p className="m-0 px-3 pt-1 pb-3 text-sm text-ink-2">{NO_PARAMETERS}</p>}
+        </Disclosure>
+        <Disclosure title="返回结果">
+          {step.notes?.length ? <ul className="m-0 flex list-none flex-col gap-1 px-3 pt-1 pb-3 text-sm">
+            {step.notes.map((note, index) => <li key={index}>
+              {isLongTrace(note)
+                ? <Disclosure title="完整追溯信息" className="border-b-0"><p className="m-0 px-3 pt-1 pb-3 break-words whitespace-pre-wrap text-sm text-ink-2">{note}</p></Disclosure>
+                : note}
+            </li>)}
+          </ul> : <p className="m-0 px-3 pt-1 pb-3 text-sm text-ink-2">{NO_RESULTS}</p>}
+        </Disclosure>
+      </div>
     </TraceCollapsibleContent>
   </TraceCollapsible>;
 }

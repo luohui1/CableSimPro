@@ -6,6 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { CardAction, CardFrame } from '@/kit/chat/cards';
 import { Disclosure } from '@/kit/disclosure';
 import { importFieldSource, importFieldValue } from './import-facts';
+import { TYPE_DRAFT_ACTION } from './evidence';
 import { useOpen } from './open';
 
 const PREVIEW_STATUS: Record<string, string> = { ready: '可保存 · 待核对', incomplete: '缺项草稿', error: '错误行' };
@@ -88,7 +89,7 @@ export function SavedStructureImport({ card }: { card: Extract<CardRef, { kind: 
   return <CardFrame icon="resource/cable-type" title={`已保存 ${view.created} 个型号草稿`} data-card="structure-import">
     <p className="mb-3 mt-0 text-sm text-ink-2">来源与缺项随草稿保存；没有审核或发布型号，核对需要另行接受。</p>
     <ul className="m-0 list-none space-y-2 p-0">{view.specs.map(spec => <li key={spec.id} data-structure-spec={spec.id}>
-      <CardAction icon="action/external" onClick={() => open(typeHref(spec.workspace_id))}>在工作台打开 · {spec.name}</CardAction>
+      <CardAction icon="action/external" onClick={() => open(typeHref(spec.workspace_id))}>{TYPE_DRAFT_ACTION} · {spec.name}</CardAction>
       <p className="mb-0 mt-1 text-xs text-ink-2">第 {spec.version} 版 · {spec.state === 'draft' ? '草稿' : spec.state}</p>
     </li>)}</ul>
     <p className="mb-0 mt-3 text-sm text-ink-2">{view.skipped_rows.length ? `明确跳过原表第 ${view.skipped_rows.join('、')} 行。` : '未跳过错误行。'}</p>
@@ -107,7 +108,7 @@ export function SavedStructureCheck({ card }: { card: Extract<CardRef, { kind: '
       {item.message && <p className="mb-0 mt-2 break-words text-sm text-ink-2">{item.message}</p>}
       {item.method_name && <p className="mb-0 mt-1 text-xs text-ink-2">{item.method_name} {item.method_version}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
-        {item.workspace_id && <CardAction icon="action/external" onClick={() => open(typeHref(item.workspace_id!))}>在工作台打开 · {item.name}</CardAction>}
+        {item.workspace_id && <CardAction icon="action/external" onClick={() => open(typeHref(item.workspace_id!))}>{TYPE_DRAFT_ACTION} · {item.name}</CardAction>}
         {item.workspace_id && item.study_id && item.run_id && <CardAction icon="action/external" onClick={() => open(`cablesim:study/${encodeURIComponent(item.study_id!)}?workspace=${encodeURIComponent(item.workspace_id!)}&run=${encodeURIComponent(item.run_id!)}`)}>查看保存核对 · {item.name}</CardAction>}
       </div>
       <Disclosure title={`完整核对记录 · ${item.name}`}><SavedDetails value={item} /></Disclosure>

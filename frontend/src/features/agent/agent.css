@@ -1,13 +1,21 @@
-/* Agent 的独立对话页：所有入口复用同一个 iframe，主题取 design/tokens.css。 */
+/* Agent 工作区：紧凑页头 + 对话框架。所有入口复用同一个 iframe，主题取 design/tokens.css。 */
 .main-content:has(> .agent-page) { padding: 0; overflow: hidden; }
 .agent-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .agent-embed { flex: 1; min-height: 0; width: 100%; border: 0; display: block; background: var(--panel); }
+
+/* 连接失败提示直接放在对话位置，恢复动作跟在同一条提示里。 */
+.agent-page > [data-slot="alert"] { flex: none; margin: var(--space-3); }
+.agent-connection-title { display: block; font-weight: var(--weight-strong); }
+.agent-connection-detail { display: block; margin-top: var(--space-1); color: var(--text-secondary); }
+
+/* 工作台内嵌的紧凑面板：模型状态一行，下面整块给对话。 */
 .agent-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; height: 100%; }
+.agent-panel-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); flex: none; min-width: 0; }
 .agent-panel-model { color: var(--text-secondary); font-size: var(--text-note); overflow-wrap: anywhere; }
-.agent-explain-card { display: flex; flex-direction: column; gap: var(--space-2); margin: var(--space-2) var(--space-3); padding: var(--space-3); border: 1px solid var(--control-border); border-radius: var(--radius-surface); background: var(--fill); flex: none; }
-.agent-explain-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); font-size: var(--text-note); }
-.agent-explain-head strong { color: var(--text); font-weight: var(--weight-strong); }
-.agent-explain-meta { color: var(--text-secondary); font-size: var(--text-note); }
+
+/* 解释卡用共享 Card 组件，这里只负责放置与数值排版。 */
+.agent-explain-card { flex: none; margin: var(--space-2) var(--space-3); }
+.agent-explain-body { display: flex; flex-direction: column; gap: var(--space-2); }
 .agent-explain-value { margin: 0; color: var(--text); font-size: var(--text-body); font-weight: var(--weight-strong); font-variant-numeric: tabular-nums; }
-.agent-explain-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .agent-explain-status { color: var(--text-secondary); font-size: var(--text-note); }
+.agent-explain-actions { flex-wrap: wrap; gap: var(--space-2); }

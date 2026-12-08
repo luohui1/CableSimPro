@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { EmptyState, InlineEmpty } from '@/components/states';
+import { InlineEmpty } from '@/components/states';
+import { Icon } from '@/components/icon';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { FieldDescription, FieldError } from '@/components/ui/field';
 import { AGENT_MESSAGE_SOURCE as SOURCE, readAgentMessage, refreshAgentFacts } from '@/lib/agent-cache';
 import { message as errorMessage } from '@/api/client';
@@ -12,6 +15,9 @@ const PAGE = '/agent-app/fusion.html';
 type Theme = 'light' | 'dark';
 interface SidecarStatus { agent: { configured: boolean; model?: string; provider?: string; hint?: string } }
 interface SidecarError extends Error { starting?: boolean }
+
+/** Which saved object the conversation is anchored to. Never guessed: the page that opens the panel says so. */
+export type AgentObjectKind = 'project' | 'type' | 'study';
 
 export type AgentActiveRunMeta = {
   studyTitle?: string;
@@ -61,7 +67,9 @@ export const useAgentSidecarStatus = () => useQuery({
   queryFn: ({ signal }) => sidecarStatus(signal),
   retry: (failureCount, error) => Boolean((error as SidecarError)?.starting) && failureCount < 60,
   retryDelay: 500,
-  staleTime: 30_000,
+  // A cheap local probe: a model configured in the settings page must not read as "未配置" for half a minute.
+  staleTime: 5_000,
+  refetchOnMount: 'always',
 });
 
 export type AgentChatContext = {
@@ -102,6 +110,8 @@ export function buildAgentEmbedQuery({
   context,
   compact = false,
   activeRun,
+  objectKind,
+  objectTitle,
 }: {
   theme: Theme;
   workspaceId?: string;
@@ -109,12 +119,16 @@ export function buildAgentEmbedQuery({
   context?: string;
   compact?: boolean;
   activeRun?: AgentActiveRunMeta;
+  objectKind?: AgentObjectKind;
+  objectTitle?: string;
 }): URLSearchParams {
   const query = new URLSearchParams({ theme });
   if (workspaceId) query.set('workspace', workspaceId);
   if (studyId) query.set('study', studyId);
   if (context) query.set('context', context);
   if (compact) query.set('compact', '1');
+  if (objectKind) query.set('objectKind', objectKind);
+  if (objectTitle) query.set('objectTitle', objectTitle);
   if (activeRun?.module) query.set('module', activeRun.module);
   if (activeRun?.runId) query.set('run', activeRun.runId);
   if (activeRun?.caseId) query.set('case', activeRun.caseId);
@@ -133,6 +147,8 @@ export function AgentEmbed({
   activeRun,
   explainRequest,
   onClearExplain,
+  objectKind,
+  objectTitle,
 }: {
   theme: Theme;
   workspaceId?: string;
@@ -143,12 +159,15 @@ export function AgentEmbed({
   activeRun?: AgentActiveRunMeta;
   explainRequest?: AgentExplainRequest | null;
   onClearExplain?: () => void;
+  objectKind?: AgentObjectKind;
+  objectTitle?: string;
 }) {
   const navigate = useNavigate();
   const queries = useQueryClient();
   const frame = useRef<HTMLIFrameElement>(null);
   const status = useAgentSidecarStatus();
   const [copiedId, setCopiedId] = useState('');
+  const [copyFailedId, setCopyFailedId] = useState('');
   const storageKey = `cablesim.agent.navigation:${workspaceId || 'all'}:${studyId || ''}`;
   const [activeSession, setActiveSession] = useState<string | undefined>(() => {
     let last = sessionId;
@@ -157,7 +176,7 @@ export function AgentEmbed({
   });
   // Theme and active-run updates travel as messages, so a running conversation is never reloaded unnecessarily.
   const [src, setSrc] = useState(() => {
-    const query = buildAgentEmbedQuery({ theme, workspaceId, studyId, context, compact, activeRun });
+    const query = buildAgentEmbedQuery({ theme, workspaceId, studyId, context, compact, activeRun, objectKind, objectTitle });
     return `${PAGE}?${query}${activeSession ? `#/chat/${encodeURIComponent(activeSession)}` : ''}`;
   });
   const syncFrameState = () => {
@@ -170,6 +189,8 @@ export function AgentEmbed({
       workspaceId,
       studyId,
       context,
+      objectKind,
+      objectTitle,
       studyTitle: activeRun?.studyTitle,
       modelLabel: activeRun?.modelLabel,
       activeRun,
@@ -181,6 +202,8 @@ export function AgentEmbed({
     workspaceId,
     studyId,
     context,
+    objectKind,
+    objectTitle,
     activeRun?.studyTitle,
     activeRun?.modelLabel,
     activeRun?.module,
@@ -195,12 +218,14 @@ export function AgentEmbed({
   const sendExplain = useMutation({
     retry: false,
     mutationFn: async (request: AgentExplainRequest) => {
+      // The card shows one saved run; the request must answer THAT run even if the workbench has since
+      // selected another one. Never fall back to the currently selected run.
       const chatContext = buildAgentChatContext({
         workspaceId,
         studyId,
         context,
-        runId: activeRun?.runId || request.runId,
-        caseId: activeRun?.caseId || request.caseId,
+        runId: request.runId,
+        caseId: request.caseId,
       });
       const response = await fetch('/agent-sidecar/api/chat/messages', {
         method: 'POST',
@@ -221,7 +246,7 @@ export function AgentEmbed({
       if (reply?.session) {
         setActiveSession(reply.session);
         try { sessionStorage.setItem(storageKey, reply.session); } catch { /* Optional storage. */ }
-        const query = buildAgentEmbedQuery({ theme, workspaceId, studyId, context, compact, activeRun });
+        const query = buildAgentEmbedQuery({ theme, workspaceId, studyId, context, compact, activeRun, objectKind, objectTitle });
         setSrc(`${PAGE}?${query}#/chat/${encodeURIComponent(reply.session)}`);
       }
       onClearExplain?.();
@@ -261,7 +286,7 @@ export function AgentEmbed({
       }
       else if (match[1] === 'document') void navigate({ to: '/resources/cables/imports', search: { theme, document: id } });
       else if (match[1] === 'delivery') void navigate({ to: '/deliveries', search: { theme, workspace: query.get('workspace') || '', delivery: id } });
-      else if (match[1] === 'settings') void navigate({ to: '/settings', search: { theme } });
+      else if (match[1] === 'settings') void navigate({ to: '/settings', search: { theme, section: match[2] === 'model' ? 'ai' : undefined } });
       else if (match[1] === 'inbox') void navigate({ to: '/inbox', search: { theme } });
     };
     window.addEventListener('message', listen);
@@ -269,32 +294,54 @@ export function AgentEmbed({
   }, [navigate, queries, theme, storageKey]);
 
   const sidecarReady = status.isSuccess && status.data?.agent.configured === true;
+  // Copying reports success only once the clipboard promise has settled.
+  async function copyExplain(request: AgentExplainRequest) {
+    setCopyFailedId('');
+    try {
+      await navigator.clipboard.writeText(request.prompt);
+      setCopiedId(request.id);
+    } catch {
+      setCopyFailedId(request.id);
+    }
+  }
 
   return (
     <>
       {explainRequest && (
-        <section
+        <Card
           className="agent-explain-card"
           aria-label="Agent 解释请求"
           data-run-id={explainRequest.runId || undefined}
           data-case-id={explainRequest.caseId || undefined}
         >
-          <div className="agent-explain-head">
-            <strong>{explainRequest.metricName}</strong>
-            <span className="agent-explain-meta">
+          <CardHeader>
+            <CardTitle>{explainRequest.metricName}</CardTitle>
+            <CardDescription>
               {explainRequest.sequence !== null
                 ? `第 ${explainRequest.sequence} 次运行${explainRequest.isHistorical ? '（历史）' : ''}`
                 : explainRequest.isHistorical
-                  ? '历史运行'
+                  ? '历史运行（序号未提供）'
                   : '当前运行'}
               {explainRequest.caseLabel ? ` · ${explainRequest.caseLabel}` : ''}
-            </span>
-          </div>
-          <p className="agent-explain-value">
-            {explainRequest.valueText}
-            {explainRequest.unit && explainRequest.unit !== '—' ? ` ${explainRequest.unit}` : ''}
-          </p>
-          <div className="agent-explain-actions">
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="agent-explain-body">
+            <p className="agent-explain-value">
+              {explainRequest.valueText}
+              {explainRequest.unit && explainRequest.unit !== '—' ? ` ${explainRequest.unit}` : ''}
+            </p>
+            {sendExplain.error && (
+              <FieldError className="field-error">
+                {errorMessage(sendExplain.error)}
+              </FieldError>
+            )}
+            {!sidecarReady && !status.isPending && (
+              <FieldDescription className="agent-explain-status">
+                Agent 对话服务未就绪；本机计算、型号和报告不受影响。
+              </FieldDescription>
+            )}
+          </CardContent>
+          <CardFooter className="agent-explain-actions">
             {sidecarReady && (
               <Button
                 size="compact"
@@ -308,39 +355,29 @@ export function AgentEmbed({
             <Button
               size="compact"
               variant="ghost"
-              onClick={() => {
-                void navigator.clipboard?.writeText(explainRequest.prompt).catch(() => undefined);
-                setCopiedId(explainRequest.id);
-              }}
+              disabled={copiedId === explainRequest.id}
+              onClick={() => void copyExplain(explainRequest)}
             >
-              {copiedId === explainRequest.id ? '已复制提问' : '复制提问'}
+              {copiedId === explainRequest.id ? '已复制提问' : copyFailedId === explainRequest.id ? '复制失败，请手动选择' : '复制提问'}
             </Button>
             {onClearExplain && (
               <Button size="compact" variant="ghost" onClick={onClearExplain}>
                 收起
               </Button>
             )}
-          </div>
-          {sendExplain.error && (
-            <FieldError className="field-error">
-              {errorMessage(sendExplain.error)}
-            </FieldError>
-          )}
-          {!sidecarReady && !status.isPending && (
-            <FieldDescription className="agent-explain-status">
-              登录云端账户即可使用 Agent；本机计算、型号和报告不受影响。
-            </FieldDescription>
-          )}
-        </section>
+          </CardFooter>
+        </Card>
       )}
       {status.isPending ? (
         <InlineEmpty title="正在连接 Agent" />
       ) : status.isError ? (
-        <EmptyState
-          title="Agent 对话服务未连接"
-          description={status.error.message}
-          action={<Button size="compact" onClick={() => void status.refetch()}>重试</Button>}
-        />
+        <Alert variant="destructive" role="alert" icon={<Icon name="status/error" />}
+          action={<Button size="compact" variant="outline" onClick={() => void status.refetch()}>重新连接</Button>}>
+          <AlertDescription>
+            <strong className="agent-connection-title">Agent 对话服务未连接</strong>
+            <span className="agent-connection-detail">{status.error.message}</span>
+          </AlertDescription>
+        </Alert>
       ) : (
         <iframe
           ref={frame}

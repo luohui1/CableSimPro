@@ -21,7 +21,7 @@ import { LayingSection } from "@/features/drawing/laying-section";
 import { entityLabel, type DomainDocument } from "@/lib/domain-fields";
 import { rootModule, studyEntryTab } from "@/lib/study-config";
 import { projectStudiesQuery, workspaceQuery } from "@/lib/study-queries";
-import { modelViews, projectSuggestions } from '@/components/study-workbench-config';
+import { modelViews } from '@/components/study-workbench-config';
 import { readableCableVersion } from '@/components/study-workbench-config';
 import { RelationPanel } from '@/components/relation-panel';
 import { ObjectChip } from '@/components/object-link';
@@ -96,7 +96,7 @@ export function ProjectHome({ workspaceId, theme }: { workspaceId: string; theme
       <Button type="button" variant="ghost" size="compact" role="tab" aria-selected={inspector === "project"} onClick={() => setInspector("project")}><Icon name="object/folder" />工程</Button>
       <Button type="button" variant="ghost" size="compact" role="tab" aria-selected={inspector === "agent"} onClick={() => setInspector("agent")}><Icon name="agent/agent" />Agent</Button>
     </div>
-    {inspector === "agent" ? <div className="inspector-agent"><AgentPanel key={workspaceId} workspaceId={workspaceId} context={name} suggestions={projectSuggestions} /></div> : <>
+    {inspector === "agent" ? <div className="inspector-agent"><AgentPanel key={workspaceId} workspaceId={workspaceId} context={name} objectKind="project" objectTitle={name} /></div> : <>
       <section className="inspector-block" aria-label="工程">
         <header><Icon name="object/folder" /><h2>工程</h2></header>
         <dl className="inspector-list">

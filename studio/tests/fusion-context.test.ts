@@ -93,15 +93,19 @@ test('ContextChipBar renders single-line study and run summary while compact Age
   const workspaceChipHtml = renderToStaticMarkup(
     createElement(ContextChipBar, { context: workspaceOnly }),
   );
-  assert.match(workspaceChipHtml, /型号工作区：YJQ02-64\/110 kV/);
-  assert.doesNotMatch(workspaceChipHtml, /第 2 次运行|当前研究|直埋单回/);
+  // 只给了 workspace 时不再猜成“型号工作区”：对象类型如实标为待核对，名称与运行照实显示。
+  assert.match(workspaceChipHtml, /对象类型待核对/);
+  assert.match(workspaceChipHtml, /YJQ02-64\/110 kV/);
+  assert.match(workspaceChipHtml, /第 2 次运行/);
+  assert.doesNotMatch(workspaceChipHtml, /型号工作区：/);
   const workspaceEmptyHtml = renderToStaticMarkup(
     createElement(AgentEmpty, {
       context: workspaceOnly,
       groups: [],
     }),
   );
-  assert.match(workspaceEmptyHtml, /型号工作区/);
+  assert.match(workspaceEmptyHtml, /对象类型待核对/);
   assert.match(workspaceEmptyHtml, /YJQ02-64\/110 kV/);
-  assert.doesNotMatch(workspaceEmptyHtml, /第 2 次运行|直埋单回|当前研究/);
+  assert.match(workspaceEmptyHtml, /第 2 次运行/);
+  assert.doesNotMatch(workspaceEmptyHtml, /型号工作区/);
 });

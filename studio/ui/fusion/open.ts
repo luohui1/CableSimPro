@@ -2,6 +2,15 @@
 // where to go, in the address form the sidecar gave (cablesim:study/<id>?workspace=…), and the old page turns that into its own route.
 export const MESSAGE_SOURCE = 'cablesim-agent';
 
+/** The object kinds the host can open the Agent on. A kind the host did not state stays unknown and is shown as such, never guessed. */
+export type ActiveObjectKind = 'project' | 'type' | 'study';
+
+const OBJECT_KINDS: readonly string[] = ['project', 'type', 'study'];
+
+function asObjectKind(value: unknown): ActiveObjectKind | undefined {
+  return typeof value === 'string' && OBJECT_KINDS.includes(value) ? (value as ActiveObjectKind) : undefined;
+}
+
 export interface HostActiveContext {
   workspaceId?: string;
   studyId?: string;
@@ -15,6 +24,29 @@ export interface HostActiveContext {
   caseId?: string;
   caseLabel?: string;
   isHistorical?: boolean;
+  /** Which object the host opened this page on: 工程, 型号设计 or 研究. */
+  objectKind?: ActiveObjectKind;
+  /** That object's own name, as the host names it (工程名, 型号名, 研究名). */
+  objectTitle?: string;
+}
+
+/** What a saved run is called on screen. A record that gives no sequence is named as such; none is ever inferred. */
+export interface SavedRunIdentity {
+  runId?: string;
+  sequence?: number;
+  isHistorical?: boolean;
+}
+
+/**
+ * The run's name in one line. Defined here, beside the context fields it reads, so the label can be checked without a browser;
+ * the chat kit re-exports it for the parts that already import the chip bar.
+ */
+export function formatContextRunLabel(context?: SavedRunIdentity): string {
+  if (context?.sequence && context.sequence > 0) {
+    return `第 ${context.sequence} 次运行${context.isHistorical ? '（历史）' : ''}`;
+  }
+  if (context?.runId) return '运行序号未提供';
+  return '尚无保存运行';
 }
 
 export interface FusionChatContext {
@@ -35,6 +67,8 @@ export function hostContextFromSearch(search: string): HostActiveContext {
     runId: query.get('run') || undefined,
     caseId: query.get('case') || undefined,
     isHistorical: query.get('historical') === '1',
+    objectKind: asObjectKind(query.get('objectKind')),
+    objectTitle: query.get('objectTitle') || undefined,
   };
 }
 
@@ -93,6 +127,16 @@ export function hostContextFromMessage(
         ? activeRun.caseLabel || undefined
         : undefined,
     isHistorical: activeRun?.isHistorical === true,
+    // The bound object's kind and name are sticky like the workspace: a message that does not state one keeps the last the host
+    // stated. A kind outside the closed set is dropped (undefined), never passed on as if it named an object.
+    objectKind:
+      typeof message.objectKind === 'string'
+        ? asObjectKind(message.objectKind)
+        : previous.objectKind,
+    objectTitle:
+      typeof message.objectTitle === 'string'
+        ? message.objectTitle || undefined
+        : previous.objectTitle,
   };
 }
 

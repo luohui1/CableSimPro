@@ -1407,6 +1407,8 @@ export function StudyWorkspace(): ReactElement {
           activeSummary={agentContext.summary}
           explainRequest={agentExplain}
           onClearExplain={() => setAgentExplain(null)}
+          objectKind="study"
+          objectTitle={agentContext.contextLabel}
         />
       }
       onView={(value) => navigate({ search: { ...currentSearch(), inspector: value }, replace: true })}
