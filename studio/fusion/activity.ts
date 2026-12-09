@@ -9,7 +9,7 @@ export type Activity =
   | { kind: 'preview'; rows: { label: string; value: string }[] }
   | { kind: 'comparison'; names: string[]; quantities: ComparedQuantity[]; conditions?: {name: string; input: string; parameters: string; method: string}[]; crosschecks?: ComparedQuantity[]; interpretation: string };
 
-export interface ComparedQuantity { name?: string; label: string; quantity?: string; scope?: string; unit: string; baseline: number; value: number; difference: number }
+export interface ComparedQuantity { name?: string; label: string; quantity?: string; scope?: string; unit: string; baseline: number | null; value: number | null; difference: number | null }
 
 export function comparedActivity(comparison: Record<string,any>, requested:string[]): Extract<Activity,{kind:'comparison'}> | undefined {
   const sources = comparison.sources, diffs = comparison.differences;
@@ -18,12 +18,12 @@ export function comparedActivity(comparison: Record<string,any>, requested:strin
       !Array.isArray(diffs) || diffs.length !== sources.length-1 ||
       !diffs.every((d,i)=>d.baseline_run_id === requested[0] && d.run_id === requested[i+1])) return;
   const names = sources.map(s=>[s.snapshot.definition.title,s.created && new Date(s.created).toLocaleString('zh-CN')].filter(Boolean).join(' · '));
-  const quantities = (list:any[]|undefined,name:string) => (list ?? []).filter(q=>q.unit &&
-    [q.baseline,q.value,q.difference].every(Number.isFinite)).map(q=>{
+  const quantities = (list:any[]|undefined,name:string) => (list ?? []).filter(q=>q.unit).map(q=>{
     const quantity = quantityName(q.key, q.title);
     const scope = [caseName(q.case_id, q.case_label), entityName(q.entity, q.entity_label), conditionName(q.condition)].filter(Boolean).join(' · ');
+    const value = (raw: unknown) => typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
     return {name, quantity, scope, label: [quantity, scope].filter(Boolean).join(' · '),
-      unit:q.unit,baseline:q.baseline,value:q.value,difference:q.difference};
+      unit:q.unit,baseline:value(q.baseline),value:value(q.value),difference:value(q.difference)};
   });
   const same = (v:boolean)=>v ? '相同' : '不同';
   return {kind:'comparison',names,interpretation:comparison.interpretation ?? '',

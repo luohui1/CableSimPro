@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { comparedActivity, type Activity, type ComparedQuantity } from '../../fusion/activity';
-import { caseName, conditionName, displayQuantity, entityName, quantityName, quantityValue } from '@shared/fusion-presentation';
+import { caseName, conditionName, entityName, quantityName, quantityValue } from '@shared/fusion-presentation';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -24,10 +24,15 @@ function comparisonRow(q: ComparedQuantity) {
   const rawScope = q.scope ?? details.map(detail => /^case-\d+$/.test(detail) ? caseName(detail) : conditionName(entityName(detail))).join(' · ');
   const phase = rawScope.match(/(?:^| · )([ABC]) 相$/)?.[1] ?? '';
   const scope = rawScope.replace(/(?: · )?[ABC] 相$/, '').trim();
-  const {value, unit} = displayQuantity(q.value, q.unit);
-  return {name:q.name, quantity, scope, phase, unit:unit ?? '', value,
-    baseline:displayQuantity(q.baseline,q.unit).value, difference:displayQuantity(q.difference,q.unit).value};
+  const scale = ['ohm/m', 'Ω/m'].includes(q.unit) ? 1000 : 1;
+  const unit = ['ohm/m', 'Ω/m'].includes(q.unit) ? 'Ω/km' : q.unit;
+  const convert = (value: number | null) => value === null ? null : value * scale;
+  return {name:q.name, quantity, scope, phase, unit,
+    value:convert(q.value), baseline:convert(q.baseline), difference:convert(q.difference)};
 }
+
+type NumericComparisonRow = Omit<ReturnType<typeof comparisonRow>, 'value' | 'baseline' | 'difference'>
+  & {value:number; baseline:number; difference:number};
 
 function quantityIcon(quantity: string) {
   if (/温度/.test(quantity)) return Thermometer;
@@ -42,7 +47,8 @@ export function ComparedRuns({activity}: {activity: Extract<Activity,{kind:'comp
   const [selection,setSelection] = useState<string>();
   const selected = groups.find(([key]) => key === selection) ?? groups.find(([,row]) => row.quantity === '允许电流') ?? groups[0];
   const unit = selected?.[1].unit;
-  const chart = rows.filter(q => q.quantity === selected?.[1].quantity && q.unit === unit);
+  const chart = rows.filter((q): q is NumericComparisonRow => q.quantity === selected?.[1].quantity && q.unit === unit
+    && q.baseline !== null && q.value !== null && q.difference !== null);
   const comparisonNames = activity.names.slice(1);
   const buildRows = (groupRows: ReturnType<typeof comparisonRow>[]) => {
     const byScope = new Map<string, {scope:string;phase:string;baseline:number|null;deltas:Map<string,number|null>} >();
@@ -105,10 +111,10 @@ export function ComparedRuns({activity}: {activity: Extract<Activity,{kind:'comp
       <TabsContent value="results" className="space-y-4">{grouped.map(group => {
         const Icon = quantityIcon(group.quantity);
         const columns = [{key:'scope',label:'工况与回路',priority:'primary' as const}, {key:'phase',label:'相',format:{kind:'phase' as const},sortable:false},
-          {key:'baseline',label:`基准 · ${activity.names[0] || '保存运行'}`,format:{kind:'number' as const,decimals:group.unit === 'mΩ/km' ? 2 : 4,unit:group.unit || undefined},nowrap:true},
+            {key:'baseline',label:`基准 · ${activity.names[0] || '保存运行'}`,format:{kind:'number' as const,decimals:4,unit:group.unit || undefined},nowrap:true},
           ...comparisonNames.flatMap(name => [
-            {key:'run:'+name,label:name,format:{kind:'number' as const,decimals:group.unit === 'mΩ/km' ? 2 : 4,unit:group.unit || undefined},nowrap:true},
-            {key:'delta:'+name,label:'Δ '+name,format:{kind:'delta' as const,decimals:group.unit === 'mΩ/km' ? 2 : 4,unit:group.unit || undefined},nowrap:true},
+            {key:'run:'+name,label:name,format:{kind:'number' as const,decimals:4,unit:group.unit || undefined},nowrap:true},
+            {key:'delta:'+name,label:'Δ '+name,format:{kind:'delta' as const,decimals:4,unit:group.unit || undefined,upIsGood:/允许电流|温度余量/.test(group.quantity)},nowrap:true},
           ])];
         return <section key={group.key} className="space-y-2 border-t border-line pt-3 first:border-t-0 first:pt-0">
           <div className="flex items-center gap-2"><Icon className="size-4 text-primary" /><h3 className="text-sm font-semibold">{group.quantity}{group.unit ? ` · ${group.unit}` : ''}</h3><Badge variant="secondary">{group.rows.length} 项</Badge></div>

@@ -82,11 +82,13 @@ export function SwapLabel({
   children: [React.ReactNode, React.ReactNode];
   className?: string;
 }) {
-  const layers = [useRef<HTMLSpanElement>(null), useRef<HTMLSpanElement>(null)];
+  const firstLayer = useRef<HTMLSpanElement>(null);
+  const secondLayer = useRef<HTMLSpanElement>(null);
+  const activeLayer = active === 0 ? firstLayer : secondLayer;
   const [width, setWidth] = useState<number | null>(null);
 
   useIsomorphicLayoutEffect(() => {
-    const target = layers[active]?.current;
+    const target = activeLayer.current;
     if (!target) return undefined;
     const measure = () =>
       setWidth(Math.ceil(target.getBoundingClientRect().width));
@@ -94,7 +96,7 @@ export function SwapLabel({
     const observer = new ResizeObserver(measure);
     observer.observe(target);
     return () => observer.disconnect();
-  }, [active]);
+  }, [activeLayer]);
 
   return (
     <span
@@ -107,7 +109,7 @@ export function SwapLabel({
       {children.map((layer, index) => (
         <span
           key={index}
-          ref={layers[index]}
+          ref={index === 0 ? firstLayer : secondLayer}
           aria-hidden={active !== index}
           className={cn(
             labelSwap,
