@@ -9,7 +9,7 @@ from math import sqrt
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, model_validator
 
 from .presets import presets
 from backend.domain.guards import check_locks, pointer
@@ -363,9 +363,24 @@ def check_pitch(spacing, minimum, object_label):
         raise HTTPException(422, f'中心距 {spacing * 1000:g} mm 小于{object_label}外径，建议至少 {minimum * 1000:.1f} mm。')
 
 
-def apply_layout(document, kind, depth=0.8, spacing=None, preserve_soil_layers=False, duct_clearance_ratio=1.5):
+class DuctGrid(StrictModel):
+    rows: int = Field(ge=1, le=6)
+    columns: int = Field(ge=1, le=6)
+    occupied_cells: list[tuple[int, int]] = Field(min_length=1, max_length=9)
+
+    @model_validator(mode='after')
+    def check_cells(self):
+        if len(set(self.occupied_cells)) != len(self.occupied_cells):
+            raise ValueError('穿缆孔位不能重复。')
+        if any(not (0 <= row < self.rows and 0 <= column < self.columns)
+               for row, column in self.occupied_cells):
+            raise ValueError('穿缆孔位必须在排管行列范围内。')
+        return self
+
+
+def apply_layout(document, kind, depth=0.8, spacing=None, preserve_soil_layers=False, duct_clearance_ratio=1.5, duct_grid=None):
     if kind.startswith('three_core_'):
-        return apply_three_core_layout(document,kind,depth,spacing,preserve_soil_layers,duct_clearance_ratio)
+        return apply_three_core_layout(document,kind,depth,spacing,preserve_soil_layers,duct_clearance_ratio,duct_grid)
     document = deepcopy(document)
     circuit, section = document['circuits'][0], document['sections'][0]
     cable = next(t for t in document['cable_types'] if t['id'] == circuit['cable_type'])
@@ -459,7 +474,7 @@ def apply_layout(document, kind, depth=0.8, spacing=None, preserve_soil_layers=F
     return DomainDocument.model_validate(document).model_dump(mode='json')
 
 
-def apply_three_core_layout(document,kind,depth,spacing=None,preserve_soil_layers=False,duct_clearance_ratio=1.5):
+def apply_three_core_layout(document,kind,depth,spacing=None,preserve_soil_layers=False,duct_clearance_ratio=1.5,duct_grid=None):
     """One physical cable per balanced circuit; empty ducts are not heat sources."""
     d=deepcopy(document);first=d['circuits'][0];section=d['sections'][0]
     cable=next(t for t in d['cable_types'] if t['id']==first['cable_type'])
@@ -468,9 +483,15 @@ def apply_three_core_layout(document,kind,depth,spacing=None,preserve_soil_layer
     if any(c['id'] not in {f'circuit/template{i}' for i in range(2,10)} for c in d['circuits'][1:]):
         raise HTTPException(422,'模板不能覆盖手工新增回路，请保留当前截面。')
     diameter=2*CableType.model_validate(cable).radius()
-    ducted=kind in ('three_core_ducts_horizontal','three_core_ducts_2x3','three_core_ducts_3x3')
+    ducted=kind.startswith('three_core_ducts_')
     rows=2 if kind=='three_core_ducts_2x3' else 3 if kind=='three_core_ducts_3x3' else 1
-    count=3*rows if ducted else 1 if kind=='three_core_buried_single' else 3
+    columns=1 if kind=='three_core_buried_single' else 3
+    if kind == 'three_core_ducts_custom':
+        duct_grid = duct_grid or DuctGrid(rows=2, columns=3, occupied_cells=[(0, 0), (0, 1), (0, 2)])
+        rows, columns = duct_grid.rows, duct_grid.columns
+    cells = [(row, column) for row in range(rows) for column in range(columns)]
+    occupied = sorted(duct_grid.occupied_cells) if kind == 'three_core_ducts_custom' else cells
+    count = len(occupied)
     inner, outer = duct_dimensions(diameter, duct_clearance_ratio, True) if ducted else (diameter, diameter)
     spacing=max(.25,1.5*diameter,outer) if spacing is None else spacing
     check_pitch(spacing, outer, '排管' if ducted else '电缆')
@@ -492,17 +513,24 @@ def apply_three_core_layout(document,kind,depth,spacing=None,preserve_soil_layer
                     load[key][other['id']] = deepcopy(load[key][first['id']])
     section.update(kind='ground',enclosures=[],placements=[],backfill=None,
                    soil_layers=section['soil_layers'] if preserve_soil_layers else [])
-    labels={'three_core_buried_single':'三芯直埋 · 单回','three_core_buried_horizontal':'三芯直埋 · 三回水平','three_core_ducts_horizontal':'三芯排管 · 三回水平','three_core_ducts_2x3':'三芯排管 · 2×3','three_core_ducts_3x3':'三芯排管 · 3×3'}
+    labels={'three_core_buried_single':'三芯直埋 · 单回','three_core_buried_horizontal':'三芯直埋 · 三回水平','three_core_ducts_horizontal':'三芯排管 · 三回水平','three_core_ducts_2x3':'三芯排管 · 2×3','three_core_ducts_3x3':'三芯排管 · 3×3',
+            'three_core_ducts_custom':f'三芯排管 · {rows}×{columns}'}
     section['label']=labels[kind]
     if ducted and not any(m['id']=='material/duct' for m in d['materials']):d['materials'].append({'id':'material/duct','label':'PVC管','category':'duct','thermal_resistivity':6.})
-    for i,c in enumerate(d['circuits']):
-        x=(i%3-1)*spacing if count>1 else 0.;z=-depth+(i//3-(rows-1)/2)*spacing
-        cid=c['cables'][0]['id'];eid=f'enclosure/three-core-{i+1}' if ducted else None
-        section['placements'].append({'cable':cid,'x':x,'z':z,'enclosure':eid})
-        if ducted:section['enclosures'].append({'id':eid,'type':'duct','material':'material/duct','x':x,'z':z,'inner_diameter':inner,'outer_diameter':outer,'contains':[cid]})
+    cables = dict(zip(occupied, (c['cables'][0]['id'] for c in d['circuits'])))
+    for i, (row, column) in enumerate(cells, 1):
+        x = (column - (columns - 1) / 2) * spacing
+        z = -depth + (row - (rows - 1) / 2) * spacing
+        cid = cables.get((row, column))
+        eid = f'enclosure/three-core-{i}' if ducted else None
+        if cid:
+            section['placements'].append({'cable':cid,'x':x,'z':z,'enclosure':eid})
+        if ducted:
+            section['enclosures'].append({'id':eid,'type':'duct','material':'material/duct','x':x,'z':z,
+                                          'inner_diameter':inner,'outer_diameter':outer,'contains':[cid] if cid else []})
     section['layout_template']={'id':'system.'+kind,'version':'1.0.0','kind':kind,'depth':depth,'spacing':spacing,
-        'duct_grid':[2,3] if kind.endswith('2x3') else [3,3] if kind.endswith('3x3') else None,
-        'occupied_cells':[[i//3,i%3] for i in range(count)] if ducted else []}
+        'duct_grid':[rows,columns] if ducted and kind != 'three_core_ducts_horizontal' else None,
+        'occupied_cells':[list(cell) for cell in occupied] if ducted else []}
     source={'kind':'demo','reference':f'三芯截面模板{kind}；位置、负荷与土壤按现场条件确认。','reviewed':False}
     for q in section['placements']:
         for axis in ('x','z'):d['provenance'][pointer('sections',section['id'],'placements',q['cable'],axis)]=source
@@ -528,11 +556,12 @@ class BindModel(ChooseModel, Revision):
 
 class LayoutPreview(Revision):
     document: DomainDocument
-    kind: Literal['trefoil','flat','double_trefoil','double_flat','ducts','ducts_2x3','ducts_3x3','duct_bank','backfill','tunnel','tray','three_core_buried_single','three_core_buried_horizontal','three_core_ducts_horizontal','three_core_ducts_2x3','three_core_ducts_3x3']
+    kind: Literal['trefoil','flat','double_trefoil','double_flat','ducts','ducts_2x3','ducts_3x3','duct_bank','backfill','tunnel','tray','three_core_buried_single','three_core_buried_horizontal','three_core_ducts_horizontal','three_core_ducts_2x3','three_core_ducts_3x3','three_core_ducts_custom']
     depth: float = Field(default=0.8, gt=0)
     spacing: float | None = Field(default=None, gt=0)
     preserve_soil_layers: bool = True
     duct_clearance_ratio: float = Field(default=1.5, gt=1, description='Duct bore / cable outside diameter.')
+    duct_grid: DuctGrid | None = None
 
 
 class SectionOpsPreview(Revision):
@@ -580,7 +609,8 @@ def make_router(store,research=None):
             raise HTTPException(422, f'所选模板需要一个敷设截面，首回路包含{requirement}。')
         check_locks(state, document)
         try:
-            result = apply_layout(document, body.kind, body.depth, body.spacing, body.preserve_soil_layers, body.duct_clearance_ratio)
+            result = apply_layout(document, body.kind, body.depth, body.spacing, body.preserve_soil_layers,
+                                  body.duct_clearance_ratio, body.duct_grid)
         except ValidationError as error:
             from cablesim_sdk.validation import validation_error
             raise HTTPException(422, validation_error(error, 'SECTION_TEMPLATE_INVALID')) from None

@@ -86,6 +86,22 @@ def test_large_single_core_template_scales_duct_and_keeps_soil_profile():
         apply_layout(document, 'ducts', 1.2, spacing=diameter)
 
 
+def test_custom_three_core_duct_grid_keeps_spare_holes_without_loads():
+    from backend.kernel.scenarios import DuctGrid
+
+    grid = DuctGrid(rows=2, columns=4, occupied_cells=[(1, 3), (0, 0)])
+    result = apply_layout(design(), 'three_core_ducts_custom', depth=1.2, duct_grid=grid)
+    section = result['sections'][0]
+    assert section['layout_template']['occupied_cells'] == [[0, 0], [1, 3]]
+    assert len(section['enclosures']) == 8
+    assert sum(not duct['contains'] for duct in section['enclosures']) == 6
+    assert len(result['circuits']) == len(section['placements']) == 2
+    load = result['load_cases'][0]['currents']
+    assert set(load) == {circuit['id'] for circuit in result['circuits']}
+    with pytest.raises(ValueError, match='穿缆孔位'):
+        DuctGrid(rows=2, columns=4, occupied_cells=[(2, 1)])
+
+
 def test_section_operations_keep_placements_and_loads_in_sync():
     from backend.domain.section_ops import apply_section_ops
 
@@ -133,6 +149,26 @@ def test_section_operations_add_remove_environment_objects():
     remove = [{'op': edit['op'].replace('add', 'remove', 1), 'section_id': sid,
                'object_id': edit['value']['id']} for edit in operations]
     assert apply_section_ops(result, remove) == original
+
+
+def test_section_operations_add_explicit_circuit_and_current():
+    from backend.domain.section_ops import apply_section_ops
+
+    original = design()
+    section = original['sections'][0]
+    load = original['load_cases'][0]
+    circuit = deepcopy(original['circuits'][0])
+    circuit.update(id='circuit/second', label='独立回路')
+    circuit['cables'][0]['id'] = 'cable/second'
+    target = {'op': 'add_circuit', 'section_id': section['id'], 'unit': 'm', 'circuit': circuit,
+              'placements': [{'cable': 'cable/second', 'x': 2.0, 'z': -1.0}],
+              'load_currents': {load['id']: 250}}
+    draft = apply_section_ops(original, [target])
+    DomainDocument.model_validate(draft)
+    assert draft['circuits'][-1]['id'] == 'circuit/second'
+    assert draft['sections'][0]['placements'][-1]['cable'] == 'cable/second'
+    assert draft['load_cases'][0]['currents']['circuit/second'] == 250
+    assert 'circuit/second' not in load['currents']
 
 
 @pytest.mark.parametrize('kind,count,ducts',[

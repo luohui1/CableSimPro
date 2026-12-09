@@ -33,7 +33,11 @@ import { SectionObjectDialog } from "@/features/drawing/section-object-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { SectionThumbnail } from "@/features/drawing/section-thumbnail";
 import { Checkbox } from "./ui/checkbox";
+import { Toggle } from "./ui/toggle";
 import { useQuery } from "@tanstack/react-query";
+
+type DuctGrid = components['schemas']['DuctGrid'];
+const DEFAULT_DUCT_GRID: DuctGrid = { rows: 2, columns: 3, occupied_cells: [[0, 0], [0, 1], [0, 2]] };
 
 function sectionPath(section: Section, field: string): string {
   if (["enclosures", "backfill", "soil_layers", "placements"].includes(field)) return pointer("sections", section.id, field);
@@ -118,6 +122,7 @@ export function StudyDrawing({
   const [chosen, setChosen] = useState("");
   const [preserveSoil, setPreserveSoil] = useState(true);
   const [templateOpen, setTemplateOpen] = useState(false), [templateId, setTemplateId] = useState('');
+  const [ductGrid, setDuctGrid] = useState(DEFAULT_DUCT_GRID);
   const [templateDepth, setTemplateDepth] = useState<number | null>(0.8);
   const [templateSpacing, setTemplateSpacing] = useState<number | null>(null);
   const spacingInput = useRef<HTMLInputElement | null>(null);
@@ -185,6 +190,7 @@ export function StudyDrawing({
           { id: "three_core_ducts_horizontal", label: "三芯排管" },
           { id: "three_core_ducts_2x3", label: "三芯排管 · 2 行 × 3 列" },
           { id: "three_core_ducts_3x3", label: "三芯排管 · 3 行 × 3 列" },
+          { id: "three_core_ducts_custom", label: "三芯排管 · 自定义孔位" },
         ]
       : [
           { id: "trefoil", label: "单回品字" },
@@ -202,13 +208,20 @@ export function StudyDrawing({
   const centerDepth = section?.placements.length
     ? Math.abs(section.placements.reduce((sum, placement) => sum + placement.z, 0) / section.placements.length) : 0.8;
   const revision = context.domainDraft?.revision ?? numeric(context.workspace.revision)!;
-  async function templateDocument(id: typeof templates[number]['id'], depth: number, spacing?: number, keepSoil = false, signal?: AbortSignal, ratio?: number) {
+  function resizeDuctGrid(key: 'rows' | 'columns', value: number | null) {
+    if (value == null || !Number.isInteger(value)) return;
+    setDuctGrid(previous => {
+      const next = { ...previous, [key]: value };
+      return { ...next, occupied_cells: next.occupied_cells.filter(([row, column]) => row < next.rows && column < next.columns) };
+    });
+  }
+  async function templateDocument(id: typeof templates[number]['id'], depth: number, spacing?: number, keepSoil = false, signal?: AbortSignal, ratio?: number, grid?: DuctGrid) {
     const result = record(await responseData(api.POST('/api/design/workspaces/{wid}/section-template', {
       params: {path:{wid:context.study.workspace}}, body:{
         expected_revision: revision,
         document: context.domainDraft ? commitFields(context.domainDraft) : document,
         kind: id, depth, preserve_soil_layers: keepSoil, ...(spacing === undefined ? {} : { spacing }),
-        duct_clearance_ratio: ratio,
+        duct_clearance_ratio: ratio, duct_grid: grid,
       }, signal,
     })), '敷设模板');
     if (result.schema_version !== 'cablesim.domain/1') throw new ApiError(502, '模板缺少领域输入');
@@ -227,7 +240,9 @@ export function StudyDrawing({
     if (!editable) throw new ApiError(409, '当前敷设只读');
     const option = templates.find(item => item.id === id);
     if (!option || !Number.isFinite(depth) || depth <= 0) throw new ApiError(422, '请选择敷设模板并填写正的中心埋深');
-    const result = await templateDocument(option.id, depth, spacing, preserveSoil, undefined, ratio);
+    const grid = option.id === 'three_core_ducts_custom' ? ductGrid : undefined;
+    if (grid && !grid.occupied_cells.length) throw new ApiError(422, '请至少选择一个穿缆孔。');
+    const result = await templateDocument(option.id, depth, spacing, preserveSoil, undefined, ratio, grid);
     editDocument(result, 'section', [pointer('sections'), pointer('circuits'), pointer('load_cases')]);
     selectSection(null);
   }
@@ -279,7 +294,7 @@ export function StudyDrawing({
       }
     >
       {kind !== 'cable' && editable && <div className="study-template-action"><Button size="compact" variant="ghost" onClick={() => {
-        setTemplateId(templates[0]?.id || ''); setTemplateDepth(centerDepth); setTemplateSpacing(null); setClearanceRatio(1.5); setTemplateError(''); setTemplateOpen(true);
+        setTemplateId(templates[0]?.id || ''); setTemplateDepth(centerDepth); setTemplateSpacing(null); setClearanceRatio(1.5); setDuctGrid(DEFAULT_DUCT_GRID); setTemplateError(''); setTemplateOpen(true);
       }}>敷设模板</Button></div>}
       <Dialog open={templateOpen} onOpenChange={open => {if(!templatePending.current) setTemplateOpen(open);}} title="敷设模板" description={context.study.definition.input_source === 'study' ? '应用到本研究草稿，核对截面后保存。' : '应用到工程共用模型草稿，保存后供本工程各研究使用。'} initialFocus="form"
         actions={<Button variant="primary" loading={templateBusy} onClick={() => void confirmTemplate()}>应用模板</Button>}>
@@ -311,6 +326,29 @@ export function StudyDrawing({
         {templateId.includes('duct') && <NumberField label="管内径 / 电缆外径" unit="倍" value={clearanceRatio}
           min={1} minExclusive required precision={2} onCommit={setClearanceRatio}
           inputRef={clearanceInput} disabled={templateBusy} submitOnEnter />}
+        {templateId === 'three_core_ducts_custom' && <div className="grid gap-2">
+          <div className="grid grid-cols-2 gap-2">
+            <NumberField label="排管行数" unit="行" value={ductGrid.rows} min={1} max={6} integer precision={0} onCommit={value => resizeDuctGrid('rows', value)} disabled={templateBusy} />
+            <NumberField label="排管列数" unit="列" value={ductGrid.columns} min={1} max={6} integer precision={0} onCommit={value => resizeDuctGrid('columns', value)} disabled={templateBusy} />
+          </div>
+          <p className="text-muted-foreground">已选 {ductGrid.occupied_cells.length} / 9 个穿缆孔，其余为备用空管。</p>
+          <div role="group" aria-label="穿缆孔位" className="grid gap-1">
+            {Array.from({ length: ductGrid.rows }, (_, row) => <div className="flex gap-1" key={row}>
+              {Array.from({ length: ductGrid.columns }, (_, column) => {
+                const occupied = ductGrid.occupied_cells.some(cell => cell[0] === row && cell[1] === column);
+                return <Toggle key={column} variant="outline" size="sm" pressed={occupied} disabled={templateBusy || (!occupied && ductGrid.occupied_cells.length >= 9)}
+                  aria-label={`第 ${row + 1} 行，第 ${column + 1} 列`} onPressedChange={pressed => setDuctGrid(previous => ({
+                    ...previous,
+                    occupied_cells: pressed
+                      ? [...previous.occupied_cells, [row, column]]
+                      : previous.occupied_cells.filter(cell => cell[0] !== row || cell[1] !== column),
+                  }))}>
+                  {row + 1}·{column + 1}
+                </Toggle>;
+              })}
+            </div>)}
+          </div>
+        </div>}
         {templateError && <StudyErrorState title="敷设模板未应用" description={templateError} />}
       </Dialog>
       {(kind === "cable" ? document.cable_types : document.sections).length >

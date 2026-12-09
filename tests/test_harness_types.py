@@ -84,6 +84,32 @@ def test_type_diagnostics_identify_units_range_locks_and_revision_conflict(clien
     assert h.tasks.record(tid)['proposals'][0]['status']=='pending'
 
 
+def test_type_layer_operations_use_mm_and_require_approval(client):
+    w, _ = design(client)
+    h = client.app.state.harness
+    cable = w['domain']['cable_types'][0]
+    outer = cable['common_layers'][-1]
+    roles = {layer['role'] for layer in cable['common_layers']}
+    role = next(candidate for candidate in ('binder', 'separator', 'bedding') if candidate not in roles)
+    path = pointer('cable_types', cable['id'], 'common_layers', role, 'thickness')
+    task = h.tasks.record(session(client, w))
+    add = h.proposals.type_changes(task, w['id'], [], '审核新增结构层', layer_ops=[
+        {'op': 'insert_layer', 'role': role, 'before_role': outer['role'], 'material': outer['material'],
+         'thickness': .6, 'unit': 'mm'}])
+    change = next(row for row in add['changes'] if row['path'] == path)
+    assert (change['before'], change['after'], change['unit']) == (None, .6, 'mm')
+    assert client.app.state.workspace_store.snapshot(w['id'])['revision'] == w['revision']
+    assert client.post('/api/agent/proposals/' + add['id'] + '/approve').status_code == 200
+    saved = client.app.state.workspace_store.snapshot(w['id'])
+    assert value_at(saved['domain'], path) == pytest.approx(.0006)
+    task = h.tasks.record(session(client, saved))
+    remove = h.proposals.type_changes(task, w['id'], [], '审核删除结构层',
+                                      layer_ops=[{'op': 'remove_layer', 'role': role}])
+    assert client.post('/api/agent/proposals/' + remove['id'] + '/approve').status_code == 200
+    with pytest.raises(ValueError, match='对象不存在'):
+        value_at(client.app.state.workspace_store.snapshot(w['id'])['domain'], path)
+
+
 def test_type_read_pages_saved_input_and_readonly_recipe_runs_before_one_answer(client,fake_model,monkeypatch):
     script,requests=fake_model;w,path=design(client);h=client.app.state.harness;tid=session(client,w);task=h.tasks.record(tid)
     monkeypatch.setattr(h.research.executor,'run',lambda *a,**k:pytest.fail('readonly recipe invoked solver'))

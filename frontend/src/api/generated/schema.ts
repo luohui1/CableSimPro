@@ -3988,6 +3988,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Home */
+        get: operations["home__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4007,6 +4024,28 @@ export interface components {
              */
             unit: "m";
             value: components["schemas"]["Backfill"];
+        };
+        /** AddCircuit */
+        AddCircuit: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "add_circuit";
+            /** Section Id */
+            section_id: string;
+            /**
+             * Unit
+             * @constant
+             */
+            unit: "m";
+            circuit: components["schemas"]["Circuit-Input"];
+            /** Placements */
+            placements: components["schemas"]["Placement"][];
+            /** Load Currents */
+            load_currents: {
+                [key: string]: number;
+            };
         };
         /** AddDuct */
         AddDuct: {
@@ -6658,6 +6697,18 @@ export interface components {
              */
             source: string;
         };
+        /** DuctGrid */
+        DuctGrid: {
+            /** Rows */
+            rows: number;
+            /** Columns */
+            columns: number;
+            /** Occupied Cells */
+            occupied_cells: [
+                number,
+                number
+            ][];
+        };
         /** Edit */
         Edit: {
             /** Expected Revision */
@@ -7741,7 +7792,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "trefoil" | "flat" | "double_trefoil" | "double_flat" | "ducts" | "ducts_2x3" | "ducts_3x3" | "duct_bank" | "backfill" | "tunnel" | "tray" | "three_core_buried_single" | "three_core_buried_horizontal" | "three_core_ducts_horizontal" | "three_core_ducts_2x3" | "three_core_ducts_3x3";
+            kind: "trefoil" | "flat" | "double_trefoil" | "double_flat" | "ducts" | "ducts_2x3" | "ducts_3x3" | "duct_bank" | "backfill" | "tunnel" | "tray" | "three_core_buried_single" | "three_core_buried_horizontal" | "three_core_ducts_horizontal" | "three_core_ducts_2x3" | "three_core_ducts_3x3" | "three_core_ducts_custom";
             /**
              * Depth
              * @default 0.8
@@ -7760,6 +7811,7 @@ export interface components {
              * @default 1.5
              */
             duct_clearance_ratio?: number;
+            duct_grid?: components["schemas"]["DuctGrid"] | null;
         };
         /** Load */
         Load: {
@@ -10157,7 +10209,7 @@ export interface components {
             expected_revision: number;
             document: components["schemas"]["DomainDocument-Input"];
             /** Section Ops */
-            section_ops: (components["schemas"]["CircuitOperation"] | components["schemas"]["RemoveObject"] | components["schemas"]["AddBackfill"] | components["schemas"]["AddSoilLayer"] | components["schemas"]["AddDuct"])[];
+            section_ops: (components["schemas"]["AddCircuit"] | components["schemas"]["CircuitOperation"] | components["schemas"]["RemoveObject"] | components["schemas"]["AddBackfill"] | components["schemas"]["AddSoilLayer"] | components["schemas"]["AddDuct"])[];
         };
         /**
          * SectionReportImage
@@ -21547,6 +21599,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    home__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
                 };
             };
         };

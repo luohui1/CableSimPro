@@ -11,13 +11,22 @@ from cablesim_sdk.environment import Backfill, SoilLayer
 from cablesim_sdk.validation import validation_error
 from backend.schemas import StrictModel
 from .guards import pointer
-from .models import CableType, Enclosure
+from .models import CableType, Circuit, Enclosure, Placement
 
 
 class CircuitOperation(StrictModel):
     op: Literal['duplicate_circuit', 'remove_circuit']
     section_id: str
     circuit_id: str
+
+
+class AddCircuit(StrictModel):
+    op: Literal['add_circuit']
+    section_id: str
+    unit: Literal['m']
+    circuit: Circuit
+    placements: list[Placement] = Field(min_length=1)
+    load_currents: dict[str, Annotated[float, Field(ge=0)]]
 
 
 class RemoveObject(StrictModel):
@@ -47,7 +56,7 @@ class AddDuct(StrictModel):
     value: Enclosure
 
 
-SectionOp = Annotated[CircuitOperation | RemoveObject | AddBackfill | AddSoilLayer | AddDuct, Field(discriminator='op')]
+SectionOp = Annotated[AddCircuit | CircuitOperation | RemoveObject | AddBackfill | AddSoilLayer | AddDuct, Field(discriminator='op')]
 SECTION_OPS = TypeAdapter(Annotated[list[SectionOp], Field(min_length=1, max_length=24)])
 
 
@@ -56,6 +65,28 @@ def find(items, identity, label):
     if item is None:
         raise HTTPException(422, f'{label}不存在：{identity}')
     return item
+
+
+def add_circuit(document, section, operation):
+    circuit = operation.circuit.model_dump(mode='json')
+    cable_ids = {item['id'] for item in circuit['cables']}
+    existing = {cable['id'] for loop in document['circuits'] for cable in loop['cables']}
+    if any(loop['id'] == circuit['id'] for loop in document['circuits']) or existing & cable_ids:
+        raise HTTPException(422, '新增回路和电缆须使用新的 ID。')
+    placements = [item.model_dump(mode='json') for item in operation.placements]
+    if len(placements) != len(cable_ids) or {p['cable'] for p in placements} != cable_ids:
+        raise HTTPException(422, '每根新增电缆须提供一个坐标。')
+    loads = {item['id']: item for item in document['load_cases']}
+    if set(operation.load_currents) != loads.keys():
+        raise HTTPException(422, '请为每个现有负荷工况提供新增回路电流（A）。')
+    for placement in placements:
+        if placement['enclosure'] is not None:
+            enclosure = find(section['enclosures'], placement['enclosure'], '构筑物')
+            enclosure['contains'].append(placement['cable'])
+    for load_id, amps in operation.load_currents.items():
+        loads[load_id]['currents'][circuit['id']] = amps
+    document['circuits'].append(circuit)
+    section['placements'].extend(placements)
 
 
 def circuit_operation(document, section, operation):
@@ -131,7 +162,9 @@ def apply_section_ops(document, args):
     for operation in operations:
         section = find(result['sections'], operation.section_id, '截面')
         layers, enclosures = section['soil_layers'], section['enclosures']
-        if isinstance(operation, CircuitOperation):
+        if isinstance(operation, AddCircuit):
+            add_circuit(result, section, operation)
+        elif isinstance(operation, CircuitOperation):
             circuit_operation(result, section, operation)
         elif isinstance(operation, RemoveObject):
             if operation.op == 'remove_backfill':
