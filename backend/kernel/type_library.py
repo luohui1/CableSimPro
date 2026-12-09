@@ -212,8 +212,11 @@ class TypeLibrary:
         built = build_rows(upload, body.sheet, rows, declaration, body.mapping)
         if not built:
             tables.fail('TABLE_NO_ROWS', '没有可预览的规格行，请核对工作表、起始行和列映射。')
+        sheet = next(s for s in tables.inspect(upload)['sheets'] if s['name'] == body.sheet)
+        columns = {column['index']: column['header'] for column in sheet.get('columns', [])}
         payload = {'upload_id': str(body.upload_id), 'file': upload['file'], 'sha256': upload['sha256'],
                    'sheet': body.sheet, 'first_data_row': body.first_data_row, 'mapping': body.mapping, 'series': declaration,
+                   'headers': {key: columns[index] for key, index in body.mapping.items() if columns.get(index)},
                    'rows': built, 'skipped': skipped, 'method': tables.IMPORT_METHOD,
                    'execution_standards': execution_standards,
                    'valid_count': sum(r['status'] != 'error' for r in built),

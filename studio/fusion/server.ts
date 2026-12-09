@@ -118,7 +118,11 @@ export function createSidecar(options: { backendUrl: string; token: string; home
         || typeof decision.session !== 'string' || !decision.session) {
         throw new StudioError({ code: 'INPUT_INVALID', message: '请选择接受或拒绝，并填写有效的说明。' }, 422);
       }
-      return send(response, 200, await agent.decide(id, decision.accept, decision.note, decision.session));
+      if (decision.selected_items !== undefined && (!decision.accept || !Array.isArray(decision.selected_items)
+        || !decision.selected_items.length || decision.selected_items.length > 12 || decision.selected_items.some((item: unknown) => typeof item !== 'string'))) {
+        throw new StudioError({ code: 'INPUT_INVALID', message: '请选择待接受的阶段子项。' }, 422);
+      }
+      return send(response, 200, await agent.decide(id, decision.accept, decision.note, decision.session, decision.selected_items));
     }
     throw new StudioError({ code: 'NOT_FOUND', message: '没有这个接口。' }, 404);
   }

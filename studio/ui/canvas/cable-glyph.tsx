@@ -13,8 +13,9 @@ const FILL: Record<Tone, string> = {
 const EDGE = 'color-mix(in oklab, var(--text) 38%, transparent)';
 export const TONE_FILL = FILL;
 
-export function CableGlyph({ shape, x, y, scale, conductor }: { shape: CableShape; x: number; y: number; scale: number; conductor?: string }) {
+export function CableGlyph({ shape, x, y, scale, conductor, selectedRing }: { shape: CableShape; x: number; y: number; scale: number; conductor?: string; selectedRing?: string }) {
   const radius = shape.radius * scale;
+  const selected = shape.rings.find(ring => ring.id === selectedRing);
   const common = shape.rings.filter(ring => !ring.core);
   const cores = Map.groupBy(shape.rings.filter(ring => ring.core), ring => ring.core as string);
   const colour = (ring: Ring) => ring.role === 'conductor' && conductor ? conductor : FILL[ring.tone];
@@ -44,5 +45,7 @@ export function CableGlyph({ shape, x, y, scale, conductor }: { shape: CableShap
     {stack(common)}
     {[...cores.values()].map(rings => <g key={rings[0].id}>{stack(rings)}</g>)}
     <circle cx={x} cy={y} r={radius} fill="none" stroke={EDGE} strokeWidth={0.75} />
+    {selected && <circle data-selected-ring={selected.id} cx={x+selected.cx*scale} cy={y-selected.cz*scale}
+      r={(selected.outer+selected.inner)*scale/2} fill="none" stroke="var(--focus, var(--text))" strokeDasharray="3 2" strokeWidth={2.5} />}
   </g>;
 }

@@ -1,48 +1,25 @@
-// The Agent page as the platform shows it: the conversations on the left, the conversation in the middle, the inspector on the
-// right — over one white ground, with the platform's own sidebar and top bar around this frame and nothing here repeating them.
-// The frame is only as wide as the platform leaves it, so the layout is decided from this element's own measured width, never
-// from the window. Width, drawers and theme change wrapper classes only: the runtime and the thread stay the same instances.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AssistantRuntimeProvider } from '@assistant-ui/react';
-import type { ChatMessage } from '@shared/types';
-import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { AssistantRuntimeProvider, ThreadListPrimitive } from '@assistant-ui/react';
 import { Button } from '@/components/ui/button';
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
+import { Card } from '@/components/ui/card';
+import { ItemDescription } from '@/components/ui/item';
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { ContextChipBar } from '@/kit/chat/context-chip-bar';
-import { ChatNotice } from '@/kit/chat/empty';
+import { Split } from '@/kit/workbench/page';
 import { Icon } from '@/kit/icon';
-import { SidebarContent } from '@/components/ui/sidebar';
-import { Card, CardContent } from '@/components/ui/card';
-import { Panel } from '@/kit/workbench/page';
-import { cn } from '@/lib/utils';
-import { useChat, useStatus } from '@/state/queries';
+import { useChat, useChats, useStatus } from '@/state/queries';
+import { CurrentObject, useCurrentRun } from './current-object';
+import { FilePreview } from './cards';
+import { ComparedRuns } from './run-comparison';
+import { ShowInStage, type StageSelection } from './stage-selection';
 import { ConversationList } from './conversations';
-import { Inspector, proposalRows, scrollToProposal } from './inspector';
-import { agentPaneIsDrawer, resolveAgentLayout, type AgentTier } from './layout';
-import { hostContextStore, useOpen } from './open';
+import { EvidenceSources, proposalRows, scrollToProposal } from './inspector';
+import { resolveAgentLayout } from './layout';
+import { hostContextStore } from './open';
+import { ObjectCommand, RecentObjects } from './object-index';
 import { useAgentRuntime } from './runtime';
 import { Thread } from './thread';
 
-/**
- * The fixed column widths each layout tier decides, named by the theme's 4 px scale and written out because Tailwind reads
- * literals: 208 px = w-52, 240 px = w-60, 320 px = w-80, 384 px = w-96 (layout.ts). A single-column tier has no such column.
- */
-const COLUMNS: Record<AgentTier, { sidebar: string; inspector: string }> = {
-  compact: { sidebar: '', inspector: '' },
-  // 800–1239 px: the list is a column, the inspector a drawer.
-  sheet: { sidebar: 'w-52', inspector: 'w-80' },
-  // 1240–1479 px: three columns, 208 + 320.
-  three: { sidebar: 'w-52', inspector: 'w-80' },
-  // 1480 px and up: the wider pair, 240 + 384.
-  wide: { sidebar: 'w-60', inspector: 'w-96' },
-};
-
-/** A frame with no room for a half-width drawer: the sheet takes it, at the side width the shared sheet would otherwise fix. */
-const SHEET_FILLS = 'data-[side=left]:w-full data-[side=right]:w-full data-[side=left]:sm:max-w-none data-[side=right]:sm:max-w-none';
-
-const EMPTY_MESSAGES: ChatMessage[] = [];
-
-/** The workbench's narrow panel opens this address with `compact=1`; a frame is not re-addressed in place, so it is read once. */
 const COMPACT = typeof window === 'undefined' ? false : new URLSearchParams(window.location.search).get('compact') === '1';
 
 /** The frame's own usable width, measured on this element: the platform's navigation is outside it and does not count. */
@@ -64,85 +41,58 @@ function useFrameWidth() {
   return [frame, width] as const;
 }
 
-export function AgentPage({ sessionId }: { sessionId?: string }) {
+export function AgentPage({sessionId}: {sessionId?:string}) {
   const runtime = useAgentRuntime(sessionId);
-  const status = useStatus();
-  const open = useOpen();
-  const chat = useChat(sessionId);
-  const context = useSyncExternalStore(hostContextStore.subscribe, hostContextStore.getState, hostContextStore.getState);
-  const [frame, width] = useFrameWidth();
-  const [collapsed, setCollapsed] = useState(false);
-  const [listOpen, setListOpen] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
-  const layout = resolveAgentLayout({ width, compact: COMPACT });
-  const columns = COLUMNS[layout.tier];
-  const messages = chat.data?.items ?? EMPTY_MESSAGES;
-  const pending = useMemo(() => proposalRows(messages).filter(row => row.status === 'pending'), [messages]);
-  const listIsDrawer = agentPaneIsDrawer(layout, 'sidebar');
-  const inspectorIsDrawer = agentPaneIsDrawer(layout, 'inspector');
-  // A pane that became a column again must not come back as an open drawer; the drawer state belongs to the panel it had.
-  useEffect(() => { if (!listIsDrawer) setListOpen(false); }, [listIsDrawer]);
-  useEffect(() => { if (!inspectorIsDrawer) setInspectorOpen(false); }, [inspectorIsDrawer]);
-  const agent = status.data?.agent;
-  // What stops the Agent from working: the sidecar cannot be reached (with a way to ask again), or no model is configured.
-  // Both sit next to the composer, where the work stops; the destructive one takes the alert's own action slot.
-  const notice = status.isError
-    ? <Alert variant="destructive">
-      <Icon name="status/error" />
-      <AlertTitle>Agent 对话服务未连接</AlertTitle>
-      <AlertDescription>{status.error.message}</AlertDescription>
-      <AlertAction>
-        <Button variant="outline" size="sm" onClick={() => void status.refetch()}><Icon name="agent/retry" data-icon="inline-start" />重新连接</Button>
-      </AlertAction>
-    </Alert>
-    : agent && !agent.configured
-      ? <ChatNotice>Agent 暂时不能用：{agent.hint} <Button variant="outline" size="sm" onClick={() => open('cablesim:settings/model')}>打开模型设置</Button></ChatNotice>
-      : undefined;
-  const firstPending = pending[0];
-  // The header line: the object summary, the entry to what waits for a decision, and each pane's drawer entry.
-  const headerActions = <>
-    {listIsDrawer && <Sheet open={listOpen} onOpenChange={setListOpen}>
-      <SheetTrigger render={<Button type="button" variant="ghost" size="xs" />}>
-        <Icon name="nav/sidebar" data-icon="inline-start" />会话
-      </SheetTrigger>
-      <SheetContent side="left" closeLabel="关闭会话列表" className={cn('gap-0', layout.sheetFillsWidth && SHEET_FILLS)}>
-        <SheetHeader className="pr-12">
-          <SheetTitle>会话</SheetTitle>
-          <SheetDescription>选择一场对话，或新建一场。</SheetDescription>
-        </SheetHeader>
-        <SidebarContent><ConversationList sessionId={sessionId} /></SidebarContent>
-      </SheetContent>
-    </Sheet>}
-    {firstPending && <Button type="button" variant="ghost" size="xs" onClick={() => scrollToProposal(firstPending.id)}>
-      <Icon name="agent/proposal" data-icon="inline-start" />查看待审{pending.length > 1 ? `（${pending.length}）` : ''}
-    </Button>}
-    {!inspectorIsDrawer && <Button size="xs" variant="ghost" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>{collapsed ? "展开检查器" : "收起检查器"}</Button>}
-    {inspectorIsDrawer && <Sheet open={inspectorOpen} onOpenChange={setInspectorOpen}>
-      <SheetTrigger render={<Button type="button" variant="ghost" size="xs" />}>
-        <Icon name="object/overview" data-icon="inline-start" />检查器
-      </SheetTrigger>
-      <SheetContent side="right" closeLabel="关闭检查器" aria-label="检查器" className={cn('gap-0', layout.sheetFillsWidth && SHEET_FILLS)}>
-        <Inspector context={context} messages={messages} className="min-h-0 flex-1" />
-      </SheetContent>
-    </Sheet>}
+  const chat = useChat(sessionId), chats = useChats(), status = useStatus();
+  const context = useSyncExternalStore(hostContextStore.subscribe,hostContextStore.getState,hostContextStore.getState);
+  const [frame,width] = useFrameWidth();
+  const {stageDrawer,narrow} = resolveAgentLayout({width,compact:COMPACT});
+  const [listOpen,setListOpen] = useState(false), [stageOpen,setStageOpen] = useState(false);
+  const [collapsed,setCollapsed] = useState(false);
+  const [selection,setSelection] = useState<{target:StageSelection; session?:string; workspace?:string}>();
+  const active = selection?.session === sessionId && selection?.workspace === context.workspaceId ? selection?.target : undefined;
+  const stageContext = active?.kind === 'run' ? active.context : context;
+  const saved = useCurrentRun(stageContext);
+  const messages = chat.data?.items ?? [];
+  const pending = proposalRows(messages).filter(row => row.status === 'pending');
+  const hasStage = Boolean(stageContext.workspaceId || active || messages.length);
+  const show = useCallback((target: StageSelection) => {
+    setSelection({target,session:sessionId,workspace:context.workspaceId});
+    setCollapsed(false);
+    if (stageDrawer) setStageOpen(true);
+  },[stageDrawer,sessionId,context.workspaceId]);
+  const stage = <>
+    {active && <Button variant="ghost" size="xs" className="self-start" onClick={() => setSelection(undefined)}>返回当前对象</Button>}
+    {active?.kind === 'file' ? <FilePreview key={active.card.href + active.card.title} card={active.card} />
+      : active?.kind === 'comparison' ? <div className="min-h-0 overflow-auto p-4"><ComparedRuns activity={active.activity} /></div>
+      : stageContext.workspaceId ? <CurrentObject key={[stageContext.workspaceId,stageContext.studyId,stageContext.runId,stageContext.caseId].join('/')} context={stageContext} />
+      : <div className="p-4"><RecentObjects /></div>}
   </>;
-  return <AssistantRuntimeProvider runtime={runtime}>
-    <Card ref={frame} data-slot="agent-workspace" className="h-dvh min-h-0 flex-row gap-0 rounded-none bg-surface py-0 text-ink ring-0">
-      {!listIsDrawer && <Panel title="会话" className={cn('flex-none border-r border-line', columns.sidebar)}
-        bodyClassName="flex min-h-0 flex-col overflow-hidden">
-        <ConversationList sessionId={sessionId} />
-      </Panel>}
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <ContextChipBar context={context} action={headerActions} />
-        {/* The conversation and its composer share one centred column, capped at the layout's threadMax (840 px = max-w-210).
-            The gutter inside it comes from the conversation column itself — 24 px, or 12 px in a single-column frame, which is
-            the layout's own gutter — so the page does not add a second one. One column scrolls; the root never scrolls sideways. */}
-        <CardContent className="mx-auto flex min-h-0 w-full max-w-210 flex-1 flex-col">
-          <Thread sessionId={sessionId} notice={notice} compact={layout.tier === 'compact'} />
-        </CardContent>
-      </main>
-      {!inspectorIsDrawer && !collapsed && <Inspector context={context} messages={messages}
-        className={cn('flex-none border-l border-line', columns.inspector)} />}
+  const notice = status.isError ? <ItemDescription role="alert">{status.error.message}
+    <Button size="xs" variant="link" onClick={() => void status.refetch()}>重新连接</Button></ItemDescription> : undefined;
+  const thread = <Thread key={sessionId || 'new'} sessionId={sessionId} notice={notice} compact={narrow} />;
+  const leading = <div className="flex shrink-0 items-center gap-1">
+    <Sheet open={listOpen} onOpenChange={setListOpen}><SheetTrigger render={<Button variant="ghost" size="xs" />}>
+      <Icon name="nav/sidebar" />会话{chats.data?.length ? ' (' + chats.data.length + ')' : ''}</SheetTrigger>
+      <SheetContent side="left" closeLabel="关闭会话列表" className="gap-0">
+        <SheetHeader><SheetTitle>会话</SheetTitle></SheetHeader><ConversationList sessionId={sessionId} onSwitch={() => setListOpen(false)} />
+      </SheetContent></Sheet>
+    <ThreadListPrimitive.New render={<Button size="icon-xs" variant="ghost" aria-label="新对话" title="新对话" />}><Icon name="action/add" /></ThreadListPrimitive.New>
+  </div>;
+  const actions = <>
+    <EvidenceSources messages={messages} saved={saved.data} />
+    {pending.length > 0 && <Button size="xs" variant="outline" onClick={() => scrollToProposal(pending[0].id)}>待审 ({pending.length})</Button>}
+    {hasStage && (stageDrawer ? <Sheet open={stageOpen} onOpenChange={setStageOpen}>
+      <SheetTrigger render={<Button size="xs" variant="ghost" />}>工程舞台</SheetTrigger>
+      <SheetContent side="right" closeLabel="关闭工程舞台" className="w-full gap-0 sm:max-w-2xl"><SheetTitle className="sr-only">工程舞台</SheetTitle>{stage}</SheetContent>
+    </Sheet> : <Button size="xs" variant="ghost" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>{collapsed ? '展开工程舞台' : '收起工程舞台'}</Button>)}
+  </>;
+  return <AssistantRuntimeProvider runtime={runtime}><ShowInStage.Provider value={show}>
+    <Card ref={frame} data-slot="agent-workspace" className="h-dvh min-h-0 min-w-0 gap-0 overflow-hidden rounded-none bg-surface py-0 text-ink ring-0">
+      <ContextChipBar context={context} leading={leading} action={actions} picker={COMPACT ? undefined : close => <ObjectCommand onSelect={close} />} />
+      {hasStage && !stageDrawer && !collapsed ? <Split panes={[
+        {id:'conversation',size:40,min:28,children:thread}, {id:'engineering',size:60,min:42,children:stage},
+      ]} /> : thread}
     </Card>
-  </AssistantRuntimeProvider>;
+  </ShowInStage.Provider></AssistantRuntimeProvider>;
 }

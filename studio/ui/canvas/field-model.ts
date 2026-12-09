@@ -5,7 +5,7 @@
 // Drawn from the grid alone, isotherms near a cable would be polygons. So the display evaluates the stated
 // model at every pixel, and before doing so compares it with every published node. If any node differs,
 // the display falls back to the published nodes with linear interpolation. No temperature is invented here.
-import { TEMPERATURE_FIELD, type RunRecord, type TemperatureField } from '@shared/types';
+import { TEMPERATURE_FIELD, type CableState, type RunRecord, type TemperatureField } from '@shared/types';
 
 export interface FieldSource { x: number; z: number; /** Soil resistivity × loss / 2π, in kelvin. */ k: number }
 
@@ -37,15 +37,19 @@ export function fieldModel(record: RunRecord | undefined): FieldModel | null {
   const field = record?.result.cases[0]?.artifacts[TEMPERATURE_FIELD] as TemperatureField | undefined;
   const summary = record?.summary;
   if (!field || !summary?.operating || summary.ambient_c === undefined) return null;
-  const ambient = summary.ambient_c;
+  return modelFromField(field, summary.ambient_c, summary.operating.cables);
+}
+
+export function modelFromField(field: TemperatureField, ambient: number, cables: CableState[]): FieldModel | null {
+  if (!field.mesh?.points?.length || !field.mesh.triangles?.length || field.temperature_k?.length !== field.mesh.points.length) return null;
   const published = field.temperature_k.map(value => value - 273.15);
   const view = field.analytical_soil_view;
   let sources: FieldSource[] = [];
   let deviation = Number.POSITIVE_INFINITY;
   if (view?.model === 'kennelly-image-line-sources' && view.condition === 'operating') {
-    sources = summary.operating.cables.flatMap(cable => cable.x === null || cable.z === null ? [] :
+    sources = cables.flatMap(cable => cable.x === null || cable.z === null ? [] :
       [{ x: cable.x, z: cable.z, k: view.soil_thermal_resistivity_k_m_w * cable.losses_w_m.total / (2 * Math.PI) }]);
-    if (sources.length === summary.operating.cables.length) {
+    if (sources.length && sources.length === cables.length) {
       deviation = 0;
       field.mesh.points.forEach(([x, z], index) => {
         deviation = Math.max(deviation, Math.abs(temperatureAt(ambient, sources, x, z) - published[index]));

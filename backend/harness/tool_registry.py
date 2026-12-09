@@ -66,8 +66,8 @@ class Tool:
                 definition['function']['parameters'].pop('oneOf',None)
             # Keep a complete purpose clause. Repeated authority/usage prose is
             # in the system prompt; the full descriptions remain in /tools.
-            authority={'read':'只读','propose':'方案须人批准','run':'须宿主许可'}[self.kind]
-            definition['function']['description']=self.title+'（'+authority+'）'
+            authority={'read':'只读','propose':'人工批准','run':'宿主许可'}[self.kind]
+            definition['function']['description']=self.title+' · '+authority
             if self.name=='recipe_execute':
                 definition['function']['description']+='；参数见platform_capabilities。'
         if self.plugin_id and len(json.dumps(definition,ensure_ascii=False).encode())>4096:
@@ -221,7 +221,7 @@ def host_tools():
             **STUDY,'changes':PATCH,'title':TEXT},['changes'])),
         ('study_preflight','预检研究','run','复用研究预检；需要原生或超算的能力不在本机替代执行。',object_schema(STUDY)),
         ('study_preview','快速预览试算','run','复用本机快速预览；可试算未批准方案，不保存输入、不创建Run、不批准结果。',object_schema({**STUDY,
-            'proposal_id':TEXT,'run_id':TEXT,'case_id':TEXT})),
+            'proposal_id':TEXT,'run_id':TEXT,'case_id':TEXT,'draft_id':TEXT})),
     ]
     return [Tool(*spec) for spec in specs]
 

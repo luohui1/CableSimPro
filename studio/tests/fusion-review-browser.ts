@@ -80,10 +80,10 @@ if (process.argv.includes('--serve')) {
       assert.deepEqual(requests.find(r => r.path.endsWith('/chat/messages'))?.body?.context, original);
       for (const width of [1440, 390]) {
         await page.setViewportSize({width,height:850});
-        await page.getByRole('button', { name: width === 390 ? '检查器' : '收起检查器', exact:true }).waitFor();
+        await page.getByRole('button', { name: width === 390 ? '工程舞台' : '收起工程舞台', exact:true }).waitFor();
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
         if (width === 390) {
-          await page.getByRole('button',{name:'检查器',exact:true}).click();
+          await page.getByRole('button',{name:'工程舞台',exact:true}).click();
           await page.getByRole('dialog').waitFor();
           assert.ok(await page.getByRole('dialog').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
         }

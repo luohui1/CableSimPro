@@ -8,8 +8,10 @@ from copy import deepcopy
 from hashlib import sha256
 
 from backend.kernel.formal_contracts import DocumentMetadata, ExportRequest, PreviewRequest, filename
-from backend.kernel.formal_deliveries import FormalDeliveries
+from backend.kernel.formal_deliveries import FormalDeliveries, MIME
 from backend.kernel.workspace import stamp
+
+XLSX_MEDIA_TYPE = MIME['xlsx']
 
 
 def document_schema():
@@ -42,7 +44,7 @@ class AgentFormalDeliveries:
     def review(action, change, checks):
         preview = action['formal_preview']
         metadata = preview['metadata']
-        change('文件格式', preview['title'] + ' PDF（含签栏与追溯页）')
+        change('文件格式', preview['title'] + (' PDF + Excel' if action.get('include_excel') else ' PDF') + '（含签栏与追溯页）')
         for key, label in (('organization', '单位名称'), ('number', '文件编号'), ('revision', '文件版次'),
                            ('header', '页眉'), ('footer', '页脚'), ('issued_on', '签发日期')):
             if metadata.get(key):
@@ -81,7 +83,14 @@ class AgentFormalDeliveries:
         from .external_actions import fail
         if row['media_type'] != 'application/pdf' or sha256(bytes(row['content'])).hexdigest() != row['sha256']:
             fail('FORMAL_FILE_INTEGRITY', '已接受文件完整性校验未通过；不会重复导出覆盖原记录。', status=409)
-        return self.receipt(task['workspace_id'], proposal['id'], proposal['action'], proposal['arguments'], row['sha256'])
+        result = self.receipt(task['workspace_id'], proposal['id'], proposal['action'], proposal['arguments'], row['sha256'])
+        if proposal['arguments'].get('include_excel'):
+            excel = db.execute('SELECT * FROM agent_external_files WHERE proposal_id=? AND workspace=?',
+                               (proposal['id'] + '/xlsx', task['workspace_id'])).fetchone()
+            if not excel or excel['media_type'] != XLSX_MEDIA_TYPE or sha256(bytes(excel['content'])).hexdigest() != excel['sha256']:
+                fail('FORMAL_FILE_INTEGRITY', '已接受的 Excel 文件完整性校验未通过。', status=409)
+            result.update(xlsx_url=result['download_url'] + '?format=xlsx', xlsx_digest=excel['sha256'])
+        return result
 
     def execute(self, task, proposal):
         from .external_actions import fail, initialize
@@ -91,6 +100,9 @@ class AgentFormalDeliveries:
         request = ExportRequest.model_validate({**args['formal_request'], 'format': 'pdf',
                                                'expected_model_digest': args['formal_model_digest']})
         model, content = self.service.export(request)
+        workbook = None
+        if args.get('include_excel'):
+            workbook = self.service.render(model, 'xlsx')
         digest = sha256(content).hexdigest()
         initialize(self.store)
         with self.store.db(True) as db:
@@ -102,6 +114,10 @@ class AgentFormalDeliveries:
             db.execute('INSERT OR IGNORE INTO agent_external_files VALUES (?,?,?,?,?,?,?)',
                        (proposal['id'], task['workspace_id'], filename(model, 'pdf'), 'application/pdf',
                         digest, content, stamp()))
+            if workbook is not None:
+                db.execute('INSERT OR IGNORE INTO agent_external_files VALUES (?,?,?,?,?,?,?)',
+                           (proposal['id'] + '/xlsx', task['workspace_id'], filename(model, 'xlsx'),
+                            XLSX_MEDIA_TYPE, sha256(workbook).hexdigest(), workbook, stamp()))
             receipt = self.recover(task, proposal, db)
             if receipt is None or receipt['digest'] != digest:
                 fail('FORMAL_FILE_IDENTITY', '同一人工决定已关联其他文件，不会覆盖已保存文件。', status=409)

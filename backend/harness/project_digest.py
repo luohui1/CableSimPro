@@ -182,8 +182,9 @@ def study_baseline(research, task, args):
         study=research.definition(db, task['workspace_id'], sid)
         current,_=research.store.load(db,task['workspace_id'])
         if not rid:
-            row = db.execute('SELECT id FROM study_runs WHERE workspace=? AND study=? ORDER BY sequence DESC LIMIT 1',
-                (task['workspace_id'],sid)).fetchone()
+            row = db.execute("""SELECT id FROM study_runs WHERE workspace=? AND study=?
+                AND json_extract(snapshot,'$.module') IS ? ORDER BY sequence DESC LIMIT 1""",
+                (task['workspace_id'],sid,args.get('module'))).fetchone()
             rid = row['id'] if row else None
     if not rid:
         return invalid_baseline(research,task,sid,None,[{'code':'NO_SAVED_RUN','message':'此研究尚无保存运行'}],args.get('module'))
@@ -234,5 +235,6 @@ def study_baseline(research, task, args):
         raise HTTPException(422, {'code':'BASELINE_CASE_INVALID','message':'请选择原保存运行中成功的主工况，不能用交叉校核或失败工况试算。','path':'/case_id'})
     points = run_points(research,run,cid)
     return ToolResult(status='ok',summary='已绑定当前保存工况；后续试算保持其方法与工况身份。',
-        data={**points,'source_run_id':rid,'source_case_id':cid},
+        data={**points,'source_run_id':rid,'source_case_id':cid,'input_digest':run['input_digest'],
+              'output_digest':run['output_digest'],'engineering_approval':False},
         execution_ref={'run_id':rid,'study_id':sid,'case_id':cid,'status':run['status']})

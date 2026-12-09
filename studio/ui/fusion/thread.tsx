@@ -13,7 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { Field, FieldDescription, FieldError } from '@/components/ui/field';
 import { InputGroupAddon, InputGroupTextarea } from '@/components/ui/input-group';
 import { ChatNotice } from '@/kit/chat/empty';
-import { EmptyState, EmptyStateGreeting } from '@/components/ui/assistant-ui/elements/empty-state';
+import { EmptyState } from '@/components/ui/assistant-ui/elements/empty-state';
 import { Suggestions } from '@/components/ui/assistant-ui/elements/suggestions';
 import { ErrorState } from '@/components/ui/assistant-ui/elements/error-state';
 import { StoppedRun } from '@/components/ui/assistant-ui/elements/stopped-run';
@@ -23,12 +23,18 @@ import { Thread as ConversationThread } from '@/components/ui/assistant-ui/eleme
 import { MessageActions } from '@/components/ui/assistant-ui/elements/message-actions';
 import { ScrollAnchor } from '@/components/ui/assistant-ui/elements/scroll-anchor';
 import { ItemActions } from '@/components/ui/item';
-import { CurrentObject } from './current-object';
+import { Disclosure } from '@/kit/disclosure';
+import { AgentEmpty, TaskStarter } from '@/kit/chat/empty';
+import { ItemTitle, ItemDescription } from '@/components/ui/item';
+import { SectionField, CableSection } from '@/pages/gallery/figures';
+import { RecentObjects } from './object-index';
+import { AgentPlan } from '@/components/ui/assistant-ui/elements/agent-plan';
+import type { Activity } from '../../fusion/activity';
 import { ComposerAttach, ComposerFrame, ComposerSend, ComposerStop, FileChip } from '@/kit/chat/composer';
 import { AssistantMessage, ThreadColumn, Typing, UserMessage } from '@/kit/chat/messages';
-import { useChat } from '@/state/queries';
+import { useChat, useStatus } from '@/state/queries';
 import { MarkdownText } from '@/components/ui/assistant-ui/elements/markdown-text';
-import { ALL_STARTERS } from './starters';
+import { STARTERS } from './starters';
 import { StepGroup } from './steps';
 import { hostContextStore } from './open';
 import { readFailureText, sizeText, stopRequest } from './runtime';
@@ -59,19 +65,37 @@ export function Thread({ notice, compact = false, sessionId }: { notice?: ReactN
   const failed = view.isError;
   const loading = !failed && Boolean(sessionId) && view.isPending && count === 0;
   const empty = !failed && !loading && count === 0;
-  return <ConversationThread compact={compact} message={ThreadMessage}
-    welcome={empty && <EmptyState className="mx-auto max-w-full items-stretch p-4">
-      <EmptyStateGreeting>载流量工程助手</EmptyStateGreeting>
-      {context.workspaceId && <CurrentObject context={context} />}
-      <Suggestions className="max-w-full" suggestions={ALL_STARTERS.map(task => task.title)} cycle={0} selectedSuggestion={null}
-        onSuggestion={title => { const task = ALL_STARTERS.find(item => item.title === title); if (task) aui.composer().setText(task.prompt); }} />
+  const configured = useStatus().data?.agent.configured === true;
+  const bound = Boolean(context.workspaceId);
+  const group = STARTERS[context.objectKind === 'type' ? 1 : 0];
+  const showLanding = empty && !bound;
+  const lastAssistant = view.data?.items.at(-1);
+  const latestPlan = lastAssistant?.role === 'assistant' && lastAssistant.parts.flatMap(part => {
+    const activity = part.type === 'step' && (part as ChatStep & {activity?: Activity}).activity;
+    return activity && activity.kind === 'plan' ? [activity] : [];
+  }).at(-1);
+  const launch = (prompt: string) => configured ? aui.thread().append(prompt) : aui.composer().setText(prompt);
+  const taskButton = (task: typeof group.tasks[number]) => <TaskStarter key={task.title} icon={task.icon} title={task.title} result={task.result} onClick={() => launch(task.prompt)} />;
+  const draft = <><ComposerDraft key={draftId} identity={draftId} />
+    <Composer placeholder={bound ? '问当前工况，或交办下一步' : '交办工程任务，或拖入厂家结构表'} /></>;
+  return <><ConversationThread compact={compact} message={ThreadMessage}
+    pinned={latestPlan && <AgentPlan className="shrink-0" title="执行计划" steps={latestPlan.goals}
+      activeIndex={latestPlan.goals.findIndex(goal => !goal.satisfied)} />}
+    welcome={showLanding ? <AgentEmpty className="my-0 max-w-page py-4" compact={compact}
+      composer={<>{notice}{draft}<RecentObjects /></>} groups={STARTERS.map((item,i) => ({
+        label:item.label, icon:item.icon, figure:i ? <CableSection /> : <SectionField />,
+        tasks:<Suggestions suggestions={item.tasks.map(task => task.title)} cycle={0} selectedSuggestion={null}
+          onSuggestion={title => {const task = item.tasks.find(x => x.title === title); if (task) aui.composer().setText(task.prompt);}} />,
+      }))} /> : empty && <EmptyState className="items-stretch gap-3 px-4 py-5 text-left">
+      <ItemTitle>{group.label}任务</ItemTitle>
+      <ItemDescription>{configured ? '选择任务立即交办，或在下方描述工况。' : '选择任务可编辑提问。工程试算可直接使用。'}</ItemDescription>
+      <div className="divide-y divide-line">{group.tasks.slice(0,5).map(taskButton)}</div>
+      {group.tasks.length > 5 && <Disclosure title="更多工程任务">{group.tasks.slice(5).map(taskButton)}</Disclosure>}
     </EmptyState>}
     failure={failed && <ThreadColumn className={compact ? 'px-3 py-6' : 'py-6'}><ErrorState title="读取会话失败"
       detail={readFailureText(view.error)} retrying={view.isFetching} onRetry={() => void view.refetch()} /></ThreadColumn>}
     beforeMessages={<><OpenAtLatestTurn />{loading && <AgentStatus state="working" label="正在打开对话…" />}</>}
-    footer={<>{notice}{!empty && !failed && <ScrollAnchor />}
-      <ComposerDraft key={draftId} identity={draftId} />
-      <Composer placeholder={empty ? '问研究结论，或描述要完成的任务' : '接着问，或交办下一步'} /></>} />;
+    footer={showLanding ? undefined : <>{notice}{!empty && !failed && <ScrollAnchor />}{draft}</>} /></>;
 }
 
 /** A conversation that is opened shows its latest turn from the person's words on. The history arrives after the page is mounted, so

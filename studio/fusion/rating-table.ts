@@ -10,7 +10,7 @@ const record = (value: unknown): RecordValue => value !== null && typeof value =
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const number = (value: unknown): number | null => finite(value) ? value : null;
 
-export async function savedRatingTable(backend: Backend, resource: RecordValue, signal?: AbortSignal): Promise<{ card: CardRef; notes: string[] } | undefined> {
+export async function savedRatingTable(backend: Pick<Backend,'read'>, resource: RecordValue, signal?: AbortSignal): Promise<{ card: CardRef; notes: string[] } | undefined> {
   const { workspace_id: workspace, study_id: study, run_id: run } = resource;
   if (resource.kind !== 'rating_table' || typeof workspace !== 'string' || typeof study !== 'string' || typeof run !== 'string') return undefined;
   const href = `cablesim:type_rating/${encodeURIComponent(workspace)}?run=${encodeURIComponent(run)}`;
@@ -43,6 +43,7 @@ export async function savedRatingTable(backend: Backend, resource: RecordValue, 
     rows.push({ case_id: row.case_id, name: row.name, depth_m: number(condition.depth_m),
       soil_rho_k_m_w: number(condition.soil_rho_k_m_w), ambient_temperature_c: number(condition.ambient_temperature_c),
       value_a: number(row.value_a), status: row.status, reason: typeof row.reason === 'string' ? row.reason : null,
+      layout: typeof condition.layout === 'string' ? condition.layout : undefined,
       rating_basis: typeof condition.rating_basis_name === 'string' ? condition.rating_basis_name : '口径未声明' });
   }
   if (typeof method.plugin_id !== 'string' || typeof resource.title !== 'string') return open('保存记录缺少准确的方法身份，请在工作台查看。');
@@ -52,6 +53,6 @@ export async function savedRatingTable(backend: Backend, resource: RecordValue, 
   return { card: { kind: 'saved_rating_table', href, view: {
     title: resource.title, method: `${named.name} ${version}`,
     freshness: saved.freshness === 'current' || saved.freshness === 'historical' ? saved.freshness : 'unknown',
-    rows: rows.slice(0, 8), total: rows.length,
+    pin: {run_id:run,input_digest:resource.input_digest,output_digest:resource.output_digest}, rows, total: rows.length,
   } }, notes: ['各工况来自同一保存运行；缺项或失败行保留原原因，未插值或重新计算。'] };
 }

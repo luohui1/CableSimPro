@@ -4,21 +4,20 @@ import type { CardRef, ChatStep } from '@shared/types';
 import type { SavedRunView } from '@shared/fusion-types';
 import { DocumentReference } from '@/components/ui/assistant-ui/elements/document-reference';
 import { ItemActions, ItemTitle, ItemDescription } from '@/components/ui/item';
-import { ResultSection } from './current-object';
-import { useEffect, useState } from 'react';
+import { useCurrentRun } from './current-object';
+import { CableGlyph } from '@/canvas/cable-glyph';
+import { Badge } from '@/components/ui/badge';
+import { ShowInStage, runTarget } from './stage-selection';
+import { TypeReview } from './type-review';
+import { useContext, useEffect, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
-import { CardAction, CardFrame, OpenInWorkbench } from '@/kit/chat/cards';
+import { CardAction, CardFrame, OpenInWorkbench, RatingCard } from '@/kit/chat/cards';
 import { SpecSheet } from '@/components/ui/assistant-ui/elements/spec-sheet';
-import { AgentPlan } from '@/components/ui/assistant-ui/elements/agent-plan';
-import { DataTable } from '@/components/ui/assistant-ui/elements/data-table';
-import { ComparisonCard } from '@/components/ui/assistant-ui/elements/comparison-card';
-import { Chart } from '@/components/ui/assistant-ui/elements/chart';
 import { JobProgress } from '@/components/ui/assistant-ui/elements/job-progress';
 import { ToolError } from '@/components/ui/assistant-ui/elements/tool-error';
 import { ArtifactCard } from '@/components/ui/assistant-ui/elements/artifact-card';
 import type { Activity } from '../../fusion/activity';
-import { LimitMeter, Metric } from '@/kit/metric';
+import { Metric } from '@/kit/metric';
 import { SAVED_RUN_ACTION, TRUST_UNDECLARED, TYPE_ACTION, freshnessLabel } from './evidence';
 import { useOpen } from './open';
 import { ProposalBlock } from './proposal';
@@ -27,15 +26,22 @@ import { SavedStructureCheck, SavedStructureImport, SavedStructurePreview } from
 
 function SavedRun({ view, href, caseId }: { view: SavedRunView; href: string; caseId?: string }) {
   const open = useOpen();
-  const { limiting } = view;
-  const actions = <OpenInWorkbench label={SAVED_RUN_ACTION} onClick={() => open(href)} />;
-  const freshness = freshnessLabel(view.freshness);
-  const rows = [{label:'口径',value:view.basis || '未声明'}, {label:'方法',value:view.method}, {label:'保存状态',value:freshness},
-    {label:'限制对象',value:limiting.name}, {label:'负荷电流',value:limiting.load || '未提供'}, {label:'电流余量',value:limiting.margin || '未提供'}];
-  return <><SpecSheet title={view.title} subtitle={view.tier_note || TRUST_UNDECLARED} rows={rows} visibleCount={rows.length} />
-    <Metric label="允许电流" value={view.current} unit="A" />
-    {limiting.conductor !== null && limiting.ambient !== null && limiting.limit !== null && <LimitMeter label="导体温度" value={limiting.conductor} from={limiting.ambient} limit={limiting.limit} unit="°C" />}
-    <ResultSection href={href} caseId={caseId} />{actions}</>;
+  const show = useContext(ShowInStage);
+  const target = runTarget(href,view.title,caseId);
+  const saved = useCurrentRun(target.context).data;
+  const current = saved?.verdict.current?.toLocaleString('zh-CN',{maximumFractionDigits:2}) ?? view.current;
+  const shape = saved?.scene?.shape;
+  const figure = shape && <svg viewBox="0 0 96 96" className="w-full" role="img" aria-label="保存型号断面">
+    <CableGlyph shape={shape} x={48} y={48} scale={44 / shape.radius} /></svg>;
+  const actions = <><CardAction icon="action/visible" onClick={() => show(target)}>在工程舞台查看</CardAction>
+    <OpenInWorkbench label={SAVED_RUN_ACTION} onClick={() => open(href)} /></>;
+  const l = view.limiting;
+  if (l.conductor != null && l.limit != null && l.ambient != null) return <RatingCard title={view.title} tier={view.tier}
+    current={current} figure={figure} compact basis={view.basis || '口径未声明'} method={view.method} freshness={freshnessLabel(view.freshness)}
+    trust={view.tier_note ? <Badge variant="secondary" title={view.tier_note}>参考结果</Badge> : undefined} limiting={{name:l.name,conductor:l.conductor,limit:l.limit,ambient:l.ambient,
+      load:l.load || '未提供',margin:l.margin || '未提供'}} actions={actions} />;
+  return <CardFrame icon="calc/ampacity" title={view.title} aside={view.tier_note || TRUST_UNDECLARED} actions={actions}>
+    <Metric label="允许电流" value={current} unit="A" detail={view.basis} /></CardFrame>;
 }
 
 /** A button that takes the engineer to something the agent read, named by the record type it opens. */
@@ -56,14 +62,13 @@ function artifactUrl(value: string | undefined): string | undefined {
   } catch { return undefined; }
 }
 
-function SavedFile({ card }: { card: Extract<CardRef, { kind: 'saved_file' }> }) {
-  const open = useOpen();
-  const [previewing, setPreviewing] = useState(false);
+export function FilePreview({ card }: { card: Extract<CardRef, { kind: 'saved_file' }> }) {
+
   const [file, setFile] = useState<{ url?: string; pdf?: boolean; error?: string }>({});
   const download = artifactUrl(card.download_url);
   const preview = artifactUrl(card.preview_url) || download;
   useEffect(() => {
-    if (!previewing || !preview) return;
+    if (!preview) return;
     const controller = new AbortController();
     let objectUrl: string | undefined;
     setFile({});
@@ -78,22 +83,20 @@ function SavedFile({ card }: { card: Extract<CardRef, { kind: 'saved_file' }> })
       setFile({ url: objectUrl, pdf });
     }).catch(error => { if (!controller.signal.aborted) setFile({ error: error instanceof Error ? error.message : '文件未能打开。' }); });
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [preview, previewing, card.format]);
-  return <>
-    <ArtifactCard title={card.title} meta={card.document_kind + ' · ' + card.format.toUpperCase()} />
-    {preview && <CardAction icon="action/external" onClick={() => setPreviewing(true)}>预览</CardAction>}
-    {download && <CardAction icon="action/download" onClick={() => { const link = document.createElement('a'); link.href = download; link.download = ''; link.click(); }}>下载</CardAction>}
-    <OpenInWorkbench onClick={() => open(card.href)} />
-    {preview && <Dialog open={previewing} onOpenChange={setPreviewing}>
-      <DialogContent className="flex h-5/6 flex-col gap-3 sm:max-w-5xl">
-        <DialogTitle>{card.title}</DialogTitle>
-        {/* Chromium's native PDF viewer is a plugin and cannot render inside a sandboxed frame. Only validated host PDF bytes
-            use that viewer; historical HTML stays in the script-free sandbox. */}
-        {file.url ? <iframe title={card.title} src={file.url} sandbox={file.pdf ? undefined : ''} className="min-h-0 w-full flex-1 rounded-lg border border-line bg-surface" />
-          : <Alert variant={file.error ? 'destructive' : 'default'}><AlertDescription>{file.error || '正在打开保存的文件…'}</AlertDescription></Alert>}
-      </DialogContent>
-    </Dialog>}
-  </>;
+  }, [preview, card.format]);
+  return file.url ? <iframe title={card.title} src={file.url} sandbox={file.pdf ? undefined : ''} className="min-h-40 w-full flex-1 border-0 bg-surface" />
+    : <Alert variant={file.error ? 'destructive' : 'default'}><AlertDescription>{file.error || '正在打开保存的文件…'}</AlertDescription></Alert>;
+}
+
+function SavedFile({card}: {card:Extract<CardRef,{kind:'saved_file'}>}) {
+  const show = useContext(ShowInStage);
+  const open = useOpen();
+  const download = artifactUrl(card.download_url), excel = artifactUrl(card.xlsx_url);
+  return <><ArtifactCard title={card.title} meta={card.document_kind + ' · ' + card.format.toUpperCase()} />
+    {(download || artifactUrl(card.preview_url)) && <CardAction icon="action/visible" onClick={() => show({kind:'file',card})}>在工程舞台预览</CardAction>}
+    {download && <CardAction icon="action/download" render={<a href={download} download />}>下载 {card.format.toUpperCase()}</CardAction>}
+    {excel && <CardAction icon="action/download" render={<a href={excel} download />}>下载 Excel</CardAction>}
+    <OpenInWorkbench onClick={() => open(card.href)} /></>;
 }
 
 function SavedType({ card }: { card: Extract<CardRef, { kind: 'saved_type' }> }) {
@@ -103,24 +106,22 @@ function SavedType({ card }: { card: Extract<CardRef, { kind: 'saved_type' }> })
     {card.view.source && <p className="mb-0 mt-3 break-words text-sm text-ink-2">{card.view.source}</p>}
     {card.view.checks.length > 0 && <ul className="mb-0 mt-3 list-disc space-y-1 pl-4 text-sm text-ink-2">{card.view.checks.map((check, index) => <li key={index}>{check}</li>)}</ul>}
     {!card.view.complete && <p className="mb-0 mt-3 text-sm text-attention">这里只显示已读取的部分字段，完整结构与缺项请在工作台查看。</p>}
+    <TypeReview workspace={decodeURIComponent(new URL(card.href).pathname.slice('type/'.length))} />
   </CardFrame>;
 }
 
 function ActivityResult({ activity }: { activity: Activity }) {
+  const show = useContext(ShowInStage);
   if (activity.kind === 'document') return <DocumentReference title={activity.title} anchors={activity.quote ? [{page:activity.page,quote:activity.quote}] : []} activePage={activity.page} />;
   if (activity.kind === 'sheet') return <SpecSheet title={activity.title} rows={activity.rows} visibleCount={activity.rows.length} />;
   if (activity.kind === 'jobs' && !activity.jobs.length) return <ItemDescription>此研究没有保存的超算作业。</ItemDescription>;
-  if (activity.kind === 'plan') return <AgentPlan title="执行计划" steps={activity.goals.map(g=>({ id:g.id, label:g.label, satisfied:g.satisfied }))} activeIndex={activity.goals.filter(g=>g.satisfied).length} />;
+  if (activity.kind === 'plan') return null;
   if (activity.kind === 'jobs') return <>{activity.jobs.map(job=><JobProgress key={job.job_id} title="Slurm 有限元复核" recordedStatus={job.job_status + ' · 已记录 ' + job.completed_levels + ' 级'} stages={[]} stageIndex={0} stageProgress={0} eta="" />)}</>;
   if (activity.kind === 'preview') return <SpecSheet title="试算预览（未保存）" rows={activity.rows} visibleCount={activity.rows.length} />;
-  const first = activity.quantities.find(q=>q.unit==='A') ?? activity.quantities[0];
-  return <><ComparisonCard traitLabels={[]} recommendedId="" reason={activity.interpretation}
-    options={activity.names.map((name,i)=>({ id:String(i), name, headline:i ? '对照运行' : '基准运行', traits:[] }))} />
-    {first && <Chart label={first.label + ' (' + first.unit + ')'} value={String(first.value)} points={[first.baseline,first.value]} visibleCount={2} variant="bars" />}
-    <DataTable locale="zh-CN" columns={[{key:'label',label:'工况与量值'},{key:'baseline',label:'基准'},{key:'value',label:'对照'},{key:'difference',label:'差值'},{key:'unit',label:'单位'}]} rows={activity.quantities} />
-  </>;
+  return <CardAction icon="action/compare" onClick={() => show({kind:'comparison',activity})}>查看 {activity.names.length} 个保存方案的对比</CardAction>;
 }
 export function StepCards({ step }: { step: ChatStep }) {
+  const show = useContext(ShowInStage);
   const activity = (step as ChatStep & { activity?: Activity }).activity;
   const unfinishedCheck = step.proposal?.status === 'accepted' && step.card?.kind === 'structure_check'
     && ['running', 'interrupted'].includes(step.card.view.status);
@@ -135,7 +136,7 @@ export function StepCards({ step }: { step: ChatStep }) {
     {card?.kind === 'structure_preview' && <SavedStructurePreview card={card} />}
     {card?.kind === 'structure_import' && <SavedStructureImport card={card} />}
     {card?.kind === 'structure_check' && <SavedStructureCheck card={card} />}
-    {card?.kind === 'open' && <OpenResult card={card} />}
+    {card?.kind === 'open' && <>{card.href.startsWith('cablesim:study/') && new URL(card.href).searchParams.has('run') && <CardAction icon="action/visible" onClick={() => show(runTarget(card.href,card.label))}>在工程舞台查看</CardAction>}<OpenResult card={card} /></>}
     {!step.proposal && step.status === 'failed' && step.reason && <ToolError name={step.label} target={step.target || step.tool} message={step.reason} retrying={false} />}
   </>;
 }

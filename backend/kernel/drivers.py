@@ -149,7 +149,9 @@ def compare(runs):
                                            for k in sorted(set(values) & set(baseline))]})
     return {'kind': 'method-comparison', 'interpretation': '绝对数值对照；不同输入、边界或方法不代表优化收益。',
             'sources': [{'run_id': r['id'], 'sequence': r.get('sequence'), 'created': r.get('created'),
+                         'input_digest': r.get('input_digest'), 'output_digest': r.get('output_digest'),
                          'status': r.get('status'), 'snapshot': r['snapshot'],
+                         'crosscheck': (r['output'].get('crosscheck') or {}).get('quantities', []),
                          'headlines': r.get('headlines', []),
                          'limiting_objects': [dict(row, case_id=case['case_id'])
                             for case in r['output']['cases'] if case['status']=='succeeded'

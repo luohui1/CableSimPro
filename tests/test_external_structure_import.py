@@ -141,6 +141,23 @@ def test_four_real_decisions_preserve_source_rows_and_run_standard_checks(client
         'propose_structure_upload', 'propose_structure_preview', 'propose_structure_import', 'propose_structure_check'))
 
 
+def test_preview_can_reuse_a_saved_template_by_matching_source_headers(client):
+    current, upload = uploaded(client, scope(client))
+    arguments = preview_args(upload)
+    current_preview = decide(client, propose(client, current, 'propose_structure_preview', arguments))['receipt']['preview']
+    assert current_preview['headers']['area']
+    template = {'name': '厂家截面列', 'mapping': {'area': current_preview['mapping']['area']},
+                'headers': {'area': current_preview['headers']['area']}}
+    saved = client.post('/api/type-library/mappings', headers={'X-CableSim-Actor': 'human'}, json=template)
+    assert saved.status_code == 200, saved.text
+    current = resume(client, current)
+    del arguments['request']['mapping']
+    arguments['mapping_template'] = template['name']
+    reviewed = propose(client, current, 'propose_structure_preview', arguments)
+    assert any(change['label'] == '列映射模板' and change['after'] == template['name'] for change in reviewed['changes'])
+    assert next(c['after'] for c in reviewed['changes'] if c['label'] == '列映射') == template['mapping']
+
+
 @pytest.mark.parametrize('style', ['changes', 'full-copy'])
 def test_recognised_original_declaration_is_the_reviewed_series(client, style):
     """The original's declaration is the series; at import only its name can differ."""

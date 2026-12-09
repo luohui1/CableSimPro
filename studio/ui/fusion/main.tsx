@@ -5,13 +5,14 @@ import '@fontsource-variable/noto-sans-sc';
 import '@fontsource/ibm-plex-mono/400.css';
 import '../styles/app.css';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { createHashHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
+import { createHashHistory, createRootRoute, createRoute, createRouter, RouterProvider, useRouterState } from '@tanstack/react-router';
 import { createRoot } from 'react-dom/client';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { queryClient } from '@/state/queries';
 import { useTheme } from '@/state/theme';
 import { HostConnection } from './connection';
+import { useView } from '@/canvas/view';
 import { AgentPage } from './agent-page';
 import { applyHostMessage, MESSAGE_SOURCE } from './open';
 
@@ -23,6 +24,7 @@ function setTheme(theme: Theme) {
   document.documentElement.dataset.theme = theme;
   useTheme.setState({ theme });
 }
+useView.getState().setLens('cluster');
 setTheme(asTheme(new URLSearchParams(window.location.search).get('theme')));
 
 function handleHostMessage(event: MessageEvent) {
@@ -35,16 +37,13 @@ function handleHostMessage(event: MessageEvent) {
 window.addEventListener('message', handleHostMessage);
 
 function Root() {
-  return <><HostConnection /><Outlet /><Toaster position="top-right" /></>;
+  const sessionId = useRouterState({ select: state => (state.matches.at(-1)?.params as {sessionId?: string})?.sessionId });
+  return <><HostConnection /><AgentPage sessionId={sessionId} /><Toaster position="top-right" /></>;
 }
 
 const rootRoute = createRootRoute({ component: Root });
-const landingRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', component: () => <AgentPage key="new" /> });
-const chatRoute = createRoute({ getParentRoute: () => rootRoute, path: '/chat/$sessionId', component: ChatPage });
-function ChatPage() {
-  const { sessionId } = chatRoute.useParams();
-  return <AgentPage key={sessionId} sessionId={sessionId} />;
-}
+const landingRoute = createRoute({ getParentRoute: () => rootRoute, path: '/' });
+const chatRoute = createRoute({ getParentRoute: () => rootRoute, path: '/chat/$sessionId' });
 // A hash history: the page is a static file the platform serves, so the address of a conversation lives after the #. The routes are the
 // ones Cable Studio's router registers, so its page code (which navigates by those addresses) is typed against them as it is.
 const router = createRouter({ routeTree: rootRoute.addChildren([landingRoute, chatRoute]), history: createHashHistory() });

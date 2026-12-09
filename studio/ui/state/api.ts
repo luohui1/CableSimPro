@@ -44,7 +44,7 @@ export const api = {
   send: (text: string, session?: string, attachments?: ChatAttachment[] | StructureAttachmentInput[], context?: { workspace_id: string; study_id?: string; label?: string; run_id?: string; case_id?: string }) =>
     post<{ session: string; accepted: 'started' | 'steered' }>('/api/chat/messages', { session, text, attachments, context }),
   stop: (session: string) => post(`/api/chat/sessions/${session}/stop`),
-  decide: (proposal: string, accept: boolean, note?: string, session?: string) => post<Proposal>(`/api/proposals/${proposal}/decision`, { accept, note, session }),
+  decide: (proposal: string, accept: boolean, note?: string, session?: string, selectedItems?: string[]) => post<Proposal>(`/api/proposals/${proposal}/decision`, { accept, note, session, selected_items:selectedItems }),
   /** A structure table, kept on the host; the agent reads it by the identifier it gets back. */
   upload: async (file: File) => {
     const reply = await request<{ upload: string; file: string; size: number }>(`/api/uploads?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });

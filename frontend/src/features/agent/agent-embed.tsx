@@ -273,7 +273,12 @@ export function AgentEmbed({
       const query = new URLSearchParams(match[3] || '');
       if (['study', 'study_comparison', 'project', 'type', 'type_rating', 'delivery'].includes(match[1]))
         void refreshAgentFacts(queries, ['project', 'type', 'type_rating'].includes(match[1]) ? id : query.get('workspace') || undefined);
-      if (match[1] === 'study') void navigate({ to: '/studies/$sid', params: { sid: id }, search: { theme, workspace: query.get('workspace') || '', run: query.get('run') || '', delivery: '' } });
+      if (match[1] === 'agent') {
+        const kind = query.get('kind');
+        if (kind === 'project' || kind === 'type' || kind === 'study') void navigate({to:'/agent',
+          search:{theme, workspace:id, kind, context:query.get('context') || undefined, study:query.get('study') || undefined}});
+      }
+      else if (match[1] === 'study') void navigate({ to: '/studies/$sid', params: { sid: id }, search: { theme, workspace: query.get('workspace') || '', run: query.get('run') || '', delivery: '' } });
       else if (match[1] === 'study_comparison') void navigate({ to: '/studies/$sid/$module/$tab', params: { sid: id, module: 'method-compare', tab: 'results' }, search: { theme, workspace: query.get('workspace') || '', compare: query.get('compare') || '', run: '', delivery: '' } });
       else if (match[1] === 'project') void navigate({ to: '/studies', search: { theme, workspace: id } });
       else if (match[1] === 'type') void navigate({ to: '/types/$wid/$module/$tab', params: { wid: id, module: 'structure', tab: 'section' }, search: { theme } });

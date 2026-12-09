@@ -94,12 +94,15 @@ def update(tasks, registry, task, arguments):
     if len({goal['id'] for goal in goals}) != len(goals):
         raise HTTPException(422, {'code': 'TASK_GOAL_DUPLICATE', 'path': '/goals',
                                   'message': '目标ID须唯一；保留用户全部目标，不重复建项。'})
-    record = tasks.record(task['id'], model_context=True)
-    available = registry.visible(record)
-    if any(row['type'] == 'external.session.opened' for row in record['events']):
-        from .external_actions import tools
+    available = registry.visible(tasks.record(task['id'],model_context=True))
+    with tasks.db() as db:
+        external = db.execute("SELECT 1 FROM agent_events WHERE task_id=? AND type='external.session.opened' LIMIT 1",
+                              (task['id'],)).fetchone()
+    if external:
         from .external import TOOL_SCOPES
-        available = {name: tool for name, tool in {**available, **tools()}.items() if name in TOOL_SCOPES}
+        from .external_actions import tools
+        available = {tool.name: tool for tool in registry.hosts if tool.name in TOOL_SCOPES}
+        available.update(tools())
     for index, goal in enumerate(goals):
         for required in goal['requires']:
             if required['tool'] not in available or required['tool'] in ('task_plan', 'recipe_execute'):

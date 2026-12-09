@@ -19,6 +19,7 @@ import ssl
 import re
 from pathlib import Path
 from threading import Lock
+from typing import Literal
 from time import perf_counter
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -47,10 +48,12 @@ READ_TOOLS = {
     'workspace_read': 'workspace', 'study_list': 'workspace', 'project_digest': 'workspace', 'study_read': 'workspace',
     'run_list': 'workspace', 'run_read': 'workspace', 'type_read': 'type',
     'plugin_inspect': 'workspace', 'plugin_query': 'workspace',
-    'task_plan': 'workspace', 'fem_comparison_read': 'workspace',
+    'draft_read': 'workspace', 'draft_update': 'workspace', 'draft_geometry': 'workspace',
+    'simulation_prepare': 'workspace', 'study_preflight': 'workspace', 'study_preview': 'workspace',
+    'study_baseline': 'workspace', 'task_plan': 'workspace', 'fem_comparison_read': 'workspace',
 }
-PROPOSAL_TOOLS = {'propose_domain_changes': 'workspace', 'propose_method_parameters': 'workspace',
-                  'propose_type_changes': 'type', 'propose_fem_verification': 'workspace'}
+PROPOSAL_TOOLS = {'propose_domain_changes': 'workspace', 'propose_method_parameters': 'workspace', 'propose_type_changes': 'type',
+                  'draft_propose': 'workspace', 'propose_fem_verification': 'workspace'}
 TOOL_SCOPES = {**READ_TOOLS, **PROPOSAL_TOOLS, **ACTION_SCOPES}
 # What a call outside any session reads has no session to hold: the cards and type structures it returns carry their own identity.
 STATELESS_TASK = {'id': 'external-stateless', 'workspace_id': None, 'workspace_revision': None, 'study_id': None, 'study_revision': None,
@@ -157,11 +160,12 @@ class ExternalTools:
         self.session_locks = {}
 
     def catalog(self):
+        from .external_actions import approval_level
         rows = []
         for name, scope in TOOL_SCOPES.items():
             tool = self.hosts[name]
             definition = tool.model()['function']
-            rows.append({'name': name, 'title': tool.title, 'kind': tool.kind, 'scope': scope,
+            rows.append({'name': name, 'title': tool.title, 'kind': tool.kind, 'scope': scope, 'approval_level': approval_level(name),
                          'description': definition['description'], 'parameters': external_results.parameters(tool, definition['parameters'])})
         return rows
 
@@ -465,15 +469,21 @@ def make_router(harness, link):
     def proposal(pid: UUID, session: UUID):
         return tools.proposal(str(pid), str(session))
 
+    @router.post('/api/agent/proposals/{pid}/type-impact')
+    def impact(pid: UUID):
+        from .type_impact import type_impact
+        return type_impact(harness, str(pid))
+
     @router.get('/api/agent/files/{pid}')
-    def file(pid: UUID):
+    def file(pid: UUID, format: Literal['pdf', 'xlsx'] = 'pdf'):
         from hashlib import sha256
         from fastapi.responses import Response
         from urllib.parse import quote
         with harness.research.store.db() as db:
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_external_files'").fetchone():
                 raise HTTPException(404, '没有此已生成文件。')
-            row = db.execute('SELECT * FROM agent_external_files WHERE proposal_id=?', (str(pid),)).fetchone()
+            key = str(pid) if format == 'pdf' else str(pid) + '/xlsx'
+            row = db.execute('SELECT * FROM agent_external_files WHERE proposal_id=?', (key,)).fetchone()
         if not row: raise HTTPException(404, '没有此已生成文件。')
         with harness.tasks.db() as db:
             task, _, decision = harness.tasks.proposal(db, str(pid))
@@ -481,7 +491,8 @@ def make_router(harness, link):
             raise HTTPException(403, '文件尚未完成此会话的人工接受。')
         content = bytes(row['content'])
         if sha256(content).hexdigest() != row['sha256']: raise HTTPException(409, '文件完整性校验未通过。')
-        headers = {'Content-Disposition': 'inline; filename="CableSimPro.pdf"; filename*=UTF-8\'\'' + quote(row['filename'], safe=''),
+        disposition = 'attachment' if format == 'xlsx' else 'inline'
+        headers = {'Content-Disposition': f'{disposition}; filename="CableSimPro.{format}"; filename*=UTF-8\'\'' + quote(row['filename'], safe=''),
                    'X-Artifact-SHA256': row['sha256'], 'Cache-Control': 'no-store'}
         receipt = decision.get('receipt') or {}
         for field, header in (('source_digest', 'X-Delivery-Source-SHA256'), ('model_digest', 'X-Delivery-Model-SHA256')):

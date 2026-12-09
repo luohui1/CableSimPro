@@ -33,6 +33,7 @@ export interface SavedStructurePreviewView {
   skipped: unknown[];
   series?: Record<string, unknown>;
   mapping?: Record<string, number>;
+  headers?: Record<string, string>;
   sheet?: string;
   first_data_row?: number;
   method?: unknown;
@@ -99,6 +100,7 @@ export interface SavedTypeView {
 
 /** Rows of an authenticated platform rating-table run. Nulls and refusal reasons are retained, never filled by the model. */
 export interface SavedRatingTableView {
+  pin?: { run_id: string; input_digest: string; output_digest: string };
   title: string;
   /** The saved method's display name and version. */
   method: string;
@@ -113,6 +115,7 @@ export interface SavedRatingTableView {
     status: string;
     reason: string | null;
     rating_basis: string;
+    layout?: string;
   }[];
   total: number;
 }

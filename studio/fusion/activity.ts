@@ -6,7 +6,26 @@ export type Activity =
   | { kind: 'document'; title: string; page: number; quote?: string }
   | { kind: 'sheet'; title: string; rows: { label: string; value: string }[] }
   | { kind: 'preview'; rows: { label: string; value: string }[] }
-  | { kind: 'comparison'; names: string[]; quantities: { label: string; unit: string; baseline: number; value: number; difference: number }[]; interpretation: string };
+  | { kind: 'comparison'; names: string[]; quantities: ComparedQuantity[]; conditions?: {name: string; input: string; parameters: string; method: string}[]; crosschecks?: ComparedQuantity[]; interpretation: string };
+
+export interface ComparedQuantity { name?: string; label: string; unit: string; baseline: number; value: number; difference: number }
+
+export function comparedActivity(comparison: Record<string,any>, requested:string[]): Extract<Activity,{kind:'comparison'}> | undefined {
+  const sources = comparison.sources, diffs = comparison.differences;
+  if (!Array.isArray(sources) || sources.length !== requested.length ||
+      !sources.every((s,i)=>s.run_id === requested[i] && savedMethodVersion(s.snapshot?.definition?.method)) ||
+      !Array.isArray(diffs) || diffs.length !== sources.length-1 ||
+      !diffs.every((d,i)=>d.baseline_run_id === requested[0] && d.run_id === requested[i+1])) return;
+  const names = sources.map(s=>[s.snapshot.definition.title,s.created && new Date(s.created).toLocaleString('zh-CN')].filter(Boolean).join(' · '));
+  const quantities = (list:any[]|undefined,name:string) => (list ?? []).filter(q=>q.unit &&
+    [q.baseline,q.value,q.difference].every(Number.isFinite)).map(q=>({name,label:[q.title || q.key,q.case_id,q.entity,q.condition,q.method?.plugin_id].filter(Boolean).join(' · '),
+    unit:q.unit,baseline:q.baseline,value:q.value,difference:q.difference}));
+  const same = (v:boolean)=>v ? '相同' : '不同';
+  return {kind:'comparison',names,interpretation:comparison.interpretation ?? '',
+    quantities:diffs.flatMap((d,i)=>quantities(d.quantities,names[i+1])),
+    conditions:diffs.map((d,i)=>({name:names[i+1],input:same(d.same_input),parameters:same(d.same_parameters),method:same(d.same_method)})),
+    crosschecks:sources.flatMap((s,i)=>quantities(s.crosscheck,names[i]))};
+}
 
 export function activityFor(name: string, data: Record<string, any>): Activity | undefined {
   if (name === 'fem_comparison_read' && Array.isArray(data.comparisons)) {

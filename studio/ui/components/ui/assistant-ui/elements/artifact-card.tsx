@@ -26,7 +26,7 @@ export function ArtifactCard({
       data-slot="artifact-card"
       className={cn(
         paper,
-        "group flex w-full max-w-xs items-center gap-3 rounded-card p-3.5 transition-transform duration-150 hover:-translate-y-px active:scale-95",
+        "group flex w-full max-w-full items-center gap-3 rounded-card p-3.5 transition-transform duration-150 hover:-translate-y-px active:scale-95",
         className,
       )}
 

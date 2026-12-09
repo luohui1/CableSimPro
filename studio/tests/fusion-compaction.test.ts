@@ -466,7 +466,11 @@ test('pinned compaction state stays bounded over twelve and hundreds of complete
   assert.equal(state.unresolved_accepted[0].original_tool_error, originalError);
   assert.equal(state.unresolved_accepted[0].result_confirmed, false);
   assert.equal(JSON.stringify(entries), snapshot);
-  assert.deepEqual(compactionSettings({ contextWindow: 64000, maxTokens: 16384 }), { enabled: true, reserveTokens: 24576, keepRecentTokens: 8000 });
+  const model = { contextWindow: 64000, maxTokens: 16384 };
+  const base = compactionSettings(model, []);
+  assert.deepEqual(base, { enabled: true, reserveTokens: 24576, keepRecentTokens: 8000 });
+  const wide = compactionSettings(model, [{...CATALOG[0], description:'a'.repeat(64000)}]);
+  assert.ok(wide.reserveTokens > base.reserveTokens && wide.keepRecentTokens < base.keepRecentTokens);
   t.diagnostic(JSON.stringify({ rounds: [12, 400], stateBytes: sizes, stateByteLimit: COMPACTION_STATE_MAX_BYTES,
     stateCharacterLimit: COMPACTION_STATE_MAX_CHARS, unresolvedAccepted: state.unresolved_accepted.length }));
 });

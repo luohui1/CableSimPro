@@ -146,6 +146,7 @@ class ProposalChange(StrictModel):
 
 
 class Proposal(StrictModel):
+    approval_level: Literal['L1','L2'] | None = None
     id: UUID
     title: str
     changes: list[ProposalChange]
@@ -156,6 +157,11 @@ class Proposal(StrictModel):
     action: str | None = None
     type_id: UUID | None = None
     base_revision: int | None = None
+    items: list[dict[str,JsonValue]] = Field(default_factory=list)
+
+
+class StageSelection(StrictModel):
+    selected_items: list[str] | None = Field(default=None, min_length=1, max_length=12)
 
 
 class ProposalDecision(StrictModel):
@@ -230,6 +236,7 @@ class ToolResultEvent(StrictModel):
 
 
 class ProposalCreated(StrictModel):
+    approval_level: Literal['L1','L2'] | None = None
     type: Literal['proposal.created']
     id: UUID
     title: str
@@ -240,6 +247,7 @@ class ProposalCreated(StrictModel):
     action: str | None = None
     type_id: UUID | None = None
     base_revision: int | None = None
+    items: list[dict[str,JsonValue]] = Field(default_factory=list)
 
 
 class StreamError(StrictModel):

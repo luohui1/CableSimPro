@@ -1,6 +1,6 @@
 // The one line above a conversation that says which object it works on. It names the object kind the host stated and never
 // infers one: a frame the host did not label stays 对象类型待核对 until the host says what it is.
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -36,18 +36,21 @@ export function formatObjectKind(kind?: ActiveObjectKind): string {
 
 export function ContextChipBar({
   context,
-  action,
+  action, leading, picker,
   className,
 }: {
   context?: ContextChipContext | null;
+  leading?: ReactNode;
+  picker?: (close: () => void) => ReactNode;
   action?: ReactNode;
   className?: string;
 }) {
+  const [opened,setOpened] = useState(false);
   const bound = Boolean(context?.workspaceId || context?.studyId);
   const kindLabel = formatObjectKind(context?.objectKind);
   // The object's own name as the host named it; each fallback is a fact the host stated for this same object, never a guess.
   const title = context?.objectTitle || context?.studyTitle || context?.modelLabel || context?.label;
-  const summary = bound ? [kindLabel, title].filter(Boolean).join(' · ') : '未绑定工作对象';
+  const summary = bound ? [kindLabel, title].filter(Boolean).join(' · ') : '@ 绑定工作对象';
   const hasRun = Boolean(context?.runId || context?.sequence);
   const runLabel = formatContextRunLabel(context ?? undefined);
   const description = bound
@@ -65,7 +68,8 @@ export function ContextChipBar({
         className,
       )}
     >
-      <Popover>
+      {leading}
+      <Popover open={opened} onOpenChange={setOpened}>
         <PopoverTrigger
           render={
             <Button
@@ -73,7 +77,7 @@ export function ContextChipBar({
               variant="ghost"
               size="xs"
               className="min-w-0 max-w-full justify-start gap-2 rounded-field px-2 text-ink"
-              aria-label="查看当前上下文与权限详情"
+              aria-label={picker ? "选择工作对象" : "查看当前上下文与权限详情"}
             />
           }
         >
@@ -89,7 +93,7 @@ export function ContextChipBar({
             )}
           />
           {/* The button keeps its own children on one line; this one is allowed to run to two, and no further. */}
-          <span className="line-clamp-2 min-w-0 font-medium whitespace-normal text-ink break-words wrap-anywhere" title={summary}>
+          <span className="min-w-0 truncate font-medium text-ink" title={summary}>
             {summary}
           </span>
           {hasRun && (
@@ -100,7 +104,7 @@ export function ContextChipBar({
           <Icon name="action/chevron-down" className="text-ink-3" />
         </PopoverTrigger>
         <PopoverContent align="start" className="w-80">
-          <PopoverHeader>
+          {picker ? picker(() => setOpened(false)) : <><PopoverHeader>
             <PopoverTitle>当前上下文</PopoverTitle>
             <PopoverDescription>{description}</PopoverDescription>
           </PopoverHeader>
@@ -109,24 +113,22 @@ export function ContextChipBar({
             <dd className="m-0 min-w-0 break-words text-ink wrap-anywhere">{kindLabel}</dd>
             <dt className="text-ink-2">名称</dt>
             <dd className="m-0 min-w-0 break-words text-ink wrap-anywhere">{context?.objectTitle || '—'}</dd>
-            <dt className="text-ink-2">工程</dt>
-            <dd className="m-0 min-w-0 break-words text-ink wrap-anywhere">{context?.workspaceId || '—'}</dd>
             <dt className="text-ink-2">研究</dt>
-            <dd className="m-0 min-w-0 break-words text-ink wrap-anywhere">{context?.studyTitle || context?.studyId || '—'}</dd>
+            <dd className="m-0 min-w-0 break-words text-ink wrap-anywhere">{context?.studyTitle || '—'}</dd>
             <dt className="text-ink-2">型号</dt>
             <dd className="m-0 min-w-0 break-words text-ink wrap-anywhere">{context?.modelLabel || '—'}</dd>
             <dt className="text-ink-2">运行</dt>
             <dd className="m-0 min-w-0 text-ink">{runLabel}</dd>
             <dt className="text-ink-2">工况</dt>
-            <dd className="m-0 min-w-0 break-words text-ink wrap-anywhere">{context?.caseLabel || context?.caseId || '—'}</dd>
+            <dd className="m-0 min-w-0 break-words text-ink wrap-anywhere">{context?.caseLabel || '—'}</dd>
           </dl>
           <div className="flex flex-wrap gap-1 border-t border-line pt-2" aria-label="Agent 权限">
             <Badge variant="outline">只读查询：自动执行</Badge>
             <Badge variant="secondary">写入 / 重算 / 批准：需你确认</Badge>
-          </div>
+          </div></>}
         </PopoverContent>
       </Popover>
-      {action && <div className="flex shrink-0 items-center gap-1">{action}</div>}
+      {action && <div className="ml-auto flex shrink-0 items-center gap-1">{action}</div>}
     </header>
   );
 }

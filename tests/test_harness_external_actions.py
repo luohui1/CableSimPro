@@ -2,6 +2,7 @@
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from hashlib import sha256
 import json
 from uuid import uuid4
 
@@ -112,15 +113,20 @@ def test_create_run_export_requires_each_human_decision_and_resumes(client):
     comparison = call(client, 'study_compare', {'run_ids': [rid, latest]}, scope['session'], scope['turn']).json()
     assert comparison['status'] == 'ok' and comparison['data']['run_ids'] == [rid, latest], comparison
     rid = latest
-    delivery = propose(client, scope, 'propose_delivery', {'run_ids': [rid], 'document': DOCUMENT})
+    delivery = propose(client, scope, 'propose_delivery', {'run_ids': [rid], 'document': DOCUMENT, 'include_excel': True})
     assert counts(client)['deliveries'] == before['deliveries']
     assert counts(client)['agent_files'] == before['agent_files']
     exported = decide(client, delivery)
     assert exported['receipt']['kind'] == 'delivery', exported
     assert counts(client)['deliveries'] == before['deliveries']
-    assert counts(client)['agent_files'] == before['agent_files'] + 1
+    assert counts(client)['agent_files'] == before['agent_files'] + 2
     assert decide(client, delivery) == exported
     model, _ = formal_pdf(client, exported['receipt'])
+    excel = client.get(exported['receipt']['xlsx_url'])
+    assert excel.status_code == 200 and excel.content.startswith(b'PK')
+    assert sha256(excel.content).hexdigest() == excel.headers['x-artifact-sha256'] == exported['receipt']['xlsx_digest']
+    assert excel.headers['x-delivery-model-sha256'] == model['model_digest']
+    assert excel.headers['x-delivery-source-sha256'] == model['source_digest']
     assert model['source_identity']['pins'][0]['run_id'] == rid
     assert exported['receipt']['source']['study_id'] == saved['study_id']
     assert exported['receipt']['source']['run_id'] == rid

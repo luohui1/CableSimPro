@@ -32,7 +32,7 @@ export function Suggestions({
       key={cycle}
       className={cn(
         list
-          ? "flex w-full max-w-sm flex-col gap-2"
+          ? "flex w-full max-w-full flex-col gap-2"
           : "flex max-w-md flex-wrap justify-center gap-2",
         className,
       )}

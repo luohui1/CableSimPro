@@ -48,7 +48,7 @@ export function DocumentReference({
       data-slot="document-reference"
       className={cn(
         paper,
-        "flex w-full max-w-sm flex-col gap-3 rounded-2xl p-3.5",
+        "flex w-full max-w-full flex-col gap-3 rounded-2xl p-3.5",
         className,
       )}
 

@@ -86,7 +86,7 @@ export function ApprovalCard({
       aria-describedby={description ? descriptionId : undefined}
       className={cn(
         paper,
-        "flex w-full max-w-sm flex-col gap-3.5 rounded-card p-4",
+        "flex w-full max-w-full flex-col gap-3.5 rounded-card p-4",
         className,
       )}
     >

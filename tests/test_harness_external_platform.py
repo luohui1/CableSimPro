@@ -74,6 +74,11 @@ def test_study_proposal_discloses_confirmation_source_and_unitless_parameters_be
     scope = open_session(client, workspace)
     before = counts(client)
     pending = propose(client, scope, 'propose_study', {'title': '审阅真实基准和确认', 'source_study_id': original['id']})
+    assert pending['approval_level'] == 'L2'
+    stage_scope = open_session(client, workspace)
+    item = {'tool': 'propose_study', 'arguments': {'title': '阶段核对', 'source_study_id': original['id']}}
+    stage = call(client, 'propose_stage', {'items': [item, item]}, stage_scope['session'], stage_scope['turn']).json()
+    assert stage['status'] == 'error' and stage['diagnostics'][0]['code'] == 'SEPARATE_REVIEW_REQUIRED'
     assert counts(client) == before
     points = {point['path']: point for point in pending['changes']}
     _, capability = client.app.state.research.resolve(original['definition']['method'])

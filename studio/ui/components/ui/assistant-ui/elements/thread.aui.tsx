@@ -5,8 +5,9 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { ThreadColumn, threadViewportClass } from '@/kit/chat/messages';
 
 /** The registry Thread root, viewport, message and composer slots, bound to the loaded 8100 session. */
-export function Thread({ welcome, failure, message: Message, beforeMessages, footer, compact }: {
+export function Thread({ welcome, pinned, failure, message: Message, beforeMessages, footer, compact }: {
   welcome?: ReactNode;
+  pinned?: ReactNode;
   failure?: ReactNode;
   message: ComponentType;
   beforeMessages?: ReactNode;
@@ -14,6 +15,7 @@ export function Thread({ welcome, failure, message: Message, beforeMessages, foo
   compact: boolean;
 }) {
   return <ThreadPrimitive.Root className="aui-thread-root flex min-h-0 flex-1 flex-col">
+    {pinned}
     {welcome || failure ? <ScrollArea className="min-h-0 flex-1">{welcome || failure}</ScrollArea>
       : <ThreadPrimitive.Viewport data-slot="aui_thread-viewport" turnAnchor="top"
           scrollToBottomOnInitialize={false} scrollToBottomOnThreadSwitch={false} className={threadViewportClass}>
@@ -22,8 +24,8 @@ export function Thread({ welcome, failure, message: Message, beforeMessages, foo
             <ThreadPrimitive.Messages>{() => <Message />}</ThreadPrimitive.Messages>
           </ThreadColumn>
         </ThreadPrimitive.Viewport>}
-    <CardFooter className="shrink-0 rounded-none bg-surface py-3">
+    {footer && <CardFooter className="shrink-0 rounded-none bg-surface py-3">
       <ThreadColumn className={compact ? 'relative gap-3 px-3' : 'relative gap-3'}>{footer}</ThreadColumn>
-    </CardFooter>
+    </CardFooter>}
   </ThreadPrimitive.Root>;
 }

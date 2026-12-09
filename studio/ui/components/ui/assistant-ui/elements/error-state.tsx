@@ -30,7 +30,7 @@ export function ErrorState({
         key="retrying"
         role="status"
         className={cn(
-          "fade-in animate-in flex w-full max-w-sm items-center gap-2.5 text-sm duration-300 motion-reduce:animate-none",
+          "fade-in animate-in flex w-full max-w-full items-center gap-2.5 text-sm duration-300 motion-reduce:animate-none",
           className,
         )}
 
@@ -50,7 +50,7 @@ export function ErrorState({
       key="error"
       role="alert"
       className={cn(
-        "fade-in animate-in flex w-full max-w-sm items-start gap-2.5 rounded-2xl bg-error-fill px-4 py-3 text-sm duration-300 motion-reduce:animate-none dark:bg-error-fill",
+        "fade-in animate-in flex w-full max-w-full items-start gap-2.5 rounded-2xl bg-error-fill px-4 py-3 text-sm duration-300 motion-reduce:animate-none dark:bg-error-fill",
         className,
       )}
 

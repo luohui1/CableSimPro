@@ -68,10 +68,11 @@ def test_nothing_is_open_without_the_token(client, tmp_path, monkeypatch):
 def test_the_catalogue_offers_only_reads_and_reviewed_proposals(client):
     rows = client.get('/api/agent/external/tools', headers=AUTH).json()
     assert {row['name'] for row in rows} == set(TOOL_SCOPES)
-    assert all(row['kind'] in ('read', 'propose') for row in rows)
+    assert all(row['kind'] in ('read', 'propose', 'run') for row in rows)
     assert all(row['parameters']['type'] == 'object' and row['parameters']['additionalProperties'] is False for row in rows)
     registry = client.app.state.harness.registry.hosts
-    assert {tool.name for tool in registry if tool.kind != 'read'}.isdisjoint(READ_TOOLS)
+    assert {row['name'] for row in rows if row['approval_level'] != 'L0'}.isdisjoint(READ_TOOLS)
+    assert all(row['approval_level'] == 'L0' for row in rows if row['kind'] == 'run')
     assert {row['name']: row['scope'] for row in rows}['run_read'] == 'workspace'
     paging = {'result_view', 'result_offset', 'result_digest'}
     for row in rows:
@@ -81,7 +82,7 @@ def test_the_catalogue_offers_only_reads_and_reviewed_proposals(client):
     assert all(paging.isdisjoint(tool.parameters['properties']) for tool in registry)
 
 
-@pytest.mark.parametrize('tool', ['approve', 'study_preflight', 'study_preview', 'draft_update', 'platform_prepare',
+@pytest.mark.parametrize('tool', ['approve', 'platform_prepare',
                                   'recipe_execute', 'platform_read', 'publish', 'no_such_tool'])
 def test_an_unreviewed_write_or_arbitrary_tool_is_refused(client, tool):
     response = call(client, tool)

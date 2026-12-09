@@ -32,7 +32,7 @@ export function AgentPlan({
   return (
     <div
       data-slot="agent-plan"
-      className={cn("flex w-full max-w-sm flex-col gap-3", className)}
+      className={cn("flex w-full max-w-full flex-col gap-3", className)}
 
       {...props}
     >

@@ -39,10 +39,11 @@ export function MetricGroup({ children, columns = 'grid-cols-3', className }: { 
  * A value on its way to a limit: conductor 49.7 °C of 90 °C, from the ambient 25 °C. The bar is ink while the value is
  * inside the limit and the error colour past it; the limit is the end of the track.
  */
-export function LimitMeter({ label, value, limit, from = 0, unit, format = (n: number) => n.toFixed(1), caption, className }: {
+export function LimitMeter({ label, value, limit, from = 0, unit, format = (n: number) => n.toFixed(1), caption, className, prominent = false }: {
   label: ReactNode;
   value: number;
   limit: number;
+  prominent?: boolean;
   from?: number;
   unit: string;
   format?: (value: number) => string;
@@ -59,10 +60,10 @@ export function LimitMeter({ label, value, limit, from = 0, unit, format = (n: n
   return <div role="meter" aria-labelledby={labelId} aria-valuenow={bounded} aria-valuemin={from} aria-valuemax={limit}
     className={cn('flex min-w-0 flex-col gap-2', className)}
     aria-valuetext={`${format(value)} ${unit}，限值 ${limit} ${unit}`}>
-    <div className="flex items-baseline justify-between gap-3">
+    <div className={prominent ? "flex flex-col" : "flex items-baseline justify-between gap-3"}>
       <span id={labelId} className="truncate text-sm text-ink-2">{label}</span>
       <span className="text-sm whitespace-nowrap text-ink-2 tabular-nums">
-        <span className={cn('font-semibold', over ? 'text-error' : 'text-ink')}>{format(value)}</span> / {limit} {unit}
+        <span className={cn('font-semibold', over ? 'text-error' : 'text-ink', prominent && 'text-metric')}>{format(value)}</span> {prominent ? unit + ' / ' + format(limit) + ' ' + unit : '/ ' + limit + ' ' + unit}
       </span>
     </div>
     <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-subtle">

@@ -298,6 +298,8 @@ export interface Proposal {
   changes: Change[];
   /** The platform's checks, scope and effects; accepting a change never certifies an engineering result. */
   checks?: string[];
+  items?: { id: string; title: string; requires?: string[]; expected_revision?: number }[];
+  approval_level?: 'L0' | 'L1' | 'L2';
   /** The selected method's declared limitations, kept verbatim and separate from execution effects. */
   assumptions?: string[];
   preview?: Preview | null;
@@ -329,7 +331,7 @@ export type CardRef =
   | { kind: 'structure_preview'; view: import('./fusion-types.ts').SavedStructurePreviewView }
   | { kind: 'structure_import'; view: import('./fusion-types.ts').SavedStructureImportView }
   | { kind: 'structure_check'; view: import('./fusion-types.ts').SavedStructureCheckView }
-  | { kind: 'saved_file'; title: string; document_kind: '计算书' | '规格书'; format: 'pdf' | 'html'; href: string; download_url: string; preview_url?: string };
+  | { kind: 'saved_file'; title: string; document_kind: '计算书' | '规格书' | '研究报告'; format: 'pdf' | 'html'; href: string; download_url: string; preview_url?: string; xlsx_url?: string };
 
 export type StepStatus = 'running' | 'waiting_review' | 'done' | 'failed' | 'rejected' | 'interrupted';
 export interface ChatStep {

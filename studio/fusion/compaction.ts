@@ -20,12 +20,16 @@ const fitsState = (value: unknown) => {
   return text.length <= COMPACTION_STATE_MAX_CHARS && Buffer.byteLength(text) <= COMPACTION_STATE_MAX_BYTES;
 };
 
-export function compactionSettings(model: Pick<Model<any>, 'contextWindow' | 'maxTokens'>) {
-  // Provider usage excludes our framing allowance; the next bounded tool page
-  // also needs room before the SDK checks again. Do not inflate reported usage.
-  const reserveTokens = Math.min(model.contextWindow - 2048, model.maxTokens + 8192);
+export function compactionSettings(model: Pick<Model<any>, 'contextWindow' | 'maxTokens'>, catalog: readonly BackendTool[]) {
+  // After reopening a chat, Pi can lack upstream usage for the active branch.
+  // Its history estimate then misses much of the serialized tool catalogue.
+  const schemas = catalog.map(({name,description,parameters})=>({name,description,parameters}));
+  const schemaTokens = Math.ceil(Buffer.byteLength(JSON.stringify(schemas)) / 4);
+  const framing = 1024 + 64 * (catalog.length + 1);
+  const overhead = Math.max(8192, schemaTokens + framing);
+  const reserveTokens = Math.min(model.contextWindow - 2048, model.maxTokens + overhead);
   return { enabled: true, reserveTokens,
-    keepRecentTokens: Math.max(1024, Math.min(8000, Math.floor((model.contextWindow - reserveTokens) / 3))) };
+    keepRecentTokens: Math.max(1024, Math.min(8000, Math.floor((model.contextWindow - reserveTokens - framing) / 4))) };
 }
 
 export const COMPACTION_FOCUS = `请用中文压缩工程对话，保留六部分：用户目标、已完成事项、剩余步骤、当前对象、待审提案和已接受回执、关键数值与限制。
@@ -192,6 +196,9 @@ export async function engineeringCompaction(event: SessionBeforeCompactEvent, se
     session.agent.streamFunction, undefined, session.settingsManager.getRetrySettings());
   // The model may paraphrase narrative, but it cannot be the authority for a
   // pending/accepted decision or an exact saved number. Pin those originals.
-  return { ...summary, summary: `${summary.summary}\n\n${block}`,
+  // A split-turn compaction can carry the previous checkpoint verbatim in
+  // its narrative. Keep both narrative sections and only the current state.
+  const narrative = summary.summary.replace(/<cablesim-state>\s*\{[\s\S]*?\}\s*<\/cablesim-state>/g, '').trim();
+  return { ...summary, summary: `${narrative}\n\n${block}`,
     details: { ...(record(summary.details) ? summary.details : {}), cablesim_state: state } };
 }

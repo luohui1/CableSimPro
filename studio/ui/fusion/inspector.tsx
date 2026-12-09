@@ -1,20 +1,9 @@
-// The inspector beside the conversation: what this conversation is bound to, which decisions wait, and where its cards lead.
-// Everything here is read from facts the page already holds — the host's context and the loaded conversation — so the panel
-// never asks the sidecar for anything of its own, and never decides anything: approving stays on the card in the conversation.
-import { Sources } from '@/components/ui/assistant-ui/elements/sources';
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
-import { SidebarContent, SidebarGroup } from '@/components/ui/sidebar';
-import type { CardRef, ChatMessage, ChatStep, Proposal } from '@shared/types';
+import { Sources, type Source } from '@/components/ui/assistant-ui/elements/sources';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '@/components/ui/item';
-import { formatObjectKind } from '@/kit/chat/context-chip-bar';
-import { cn } from '@/lib/utils';
-import type { HostActiveContext } from './open';
-import { useOpen } from './open';
+import type { CardRef, ChatMessage, ChatStep, Proposal } from '@shared/types';
 import { repeatedOpens } from './repeated-opens';
-
-// ---- What the conversation asked a person to decide ----
+import { useOpen } from './open';
 
 export interface ProposalState {
   label: string;
@@ -162,29 +151,17 @@ export function referenceRows(messages: ChatMessage[]): ReferenceRow[] {
   });
 }
 
-// ---- The panel ----
-
-export function Inspector({ context, messages, className }: { context: HostActiveContext; messages: ChatMessage[]; className?: string }) {
+export function EvidenceSources({messages, saved}: {messages:ChatMessage[]; saved?: {ordinal:number; runId:string;
+  version?: string | null; run:{workspace:string;study:string;integrity:string;snapshot:{definition:{method:{plugin_id:string}}}}} | null}) {
   const open = useOpen();
-  const pending = proposalRows(messages).filter(row => row.status === 'pending');
-  const refs = referenceRows(messages);
-  const facts = [
-    ['对象', context.objectTitle || context.label], ['类型', formatObjectKind(context.objectKind)],
-    ['工程', context.workspaceId], ['研究', context.studyTitle || context.studyId],
-    ['运行', context.runId], ['工况', context.caseLabel || context.caseId],
-  ].filter((entry): entry is [string,string] => Boolean(entry[1]));
-  return <SidebarContent aria-label="检查器" className={cn('min-w-0 overflow-x-hidden', className)}>
-    <SidebarGroup><Card size="sm"><CardHeader><CardTitle>当前对象</CardTitle></CardHeader><CardContent>
-      {context.workspaceId ? <ItemGroup>{facts.map(([key,value]) => <Item key={key} size="sm"><ItemContent className="min-w-0"><ItemDescription>{key}</ItemDescription><ItemTitle className="block truncate" title={value}>{value}</ItemTitle></ItemContent></Item>)}</ItemGroup>
-      : <Empty><EmptyHeader><EmptyTitle>尚未绑定对象</EmptyTitle><EmptyDescription>从工程、型号或研究打开 Agent。</EmptyDescription></EmptyHeader>
-        <Button variant="outline" render={<a href="/studies" target="_top" />}>打开工程</Button></Empty>}
-    </CardContent></Card></SidebarGroup>
-    <SidebarGroup><Card size="sm"><CardHeader><CardTitle>待审</CardTitle></CardHeader><CardContent>
-      {pending.length ? pending.map(row => <Button key={row.id} variant="ghost" className="max-w-full truncate" title={row.subject} onClick={() => scrollToProposal(row.id)}>{row.action} · {row.state.label}</Button>) : <ItemDescription>没有待审改动</ItemDescription>}
-    </CardContent></Card></SidebarGroup>
-    <SidebarGroup><Card size="sm"><CardHeader><CardTitle>来源</CardTitle></CardHeader><CardContent>
-      {refs.length ? <><Sources sources={refs.map(row=>({ title: row.object, snippet: row.status }))} layout="list" locale="zh-CN" hideTrigger open onOpenChange={() => {}} />
-        {refs.filter(row=>row.href).map(row=><Button key={row.stepId} variant="link" title={row.object} onClick={()=>open(row.href!)}>{row.object}</Button>)}</> : <ItemDescription>尚无保存记录引用</ItemDescription>}
-    </CardContent></Card></SidebarGroup>
-  </SidebarContent>;
+  const rows: Source[] = [];
+  if (saved) {
+    const href = 'cablesim:study/' + encodeURIComponent(saved.run.study) + '?workspace=' + encodeURIComponent(saved.run.workspace) + '&run=' + encodeURIComponent(saved.runId);
+    rows.push({title:'保存运行 #' + saved.ordinal,snippet:saved.run.integrity === 'verified' ? '输入与输出已核验' : '待核验',onClick:() => open(href)});
+    if (saved.version) rows.push({title:saved.run.snapshot.definition.method.plugin_id + ' · ' + saved.version,snippet:'保存快照的方法版本',onClick:() => open(href)});
+  }
+  for (const ref of referenceRows(messages)) rows.push({title:ref.object,snippet:ref.status,onClick:ref.href ? () => open(ref.href!) : undefined});
+  if (!rows.length) return null;
+  return <Popover><PopoverTrigger render={<Button variant="ghost" size="xs" />}>证据源 ({rows.length})</PopoverTrigger>
+    <PopoverContent align="end" className="max-h-80 w-80 overflow-auto"><Sources sources={rows} layout="list" hideTrigger open locale="zh-CN" onOpenChange={() => {}} /></PopoverContent></Popover>;
 }

@@ -11,6 +11,7 @@ import { collapsePanel, fieldInteractive, mono, paper } from "./surfaces";
 import { hostOf, safeHref } from "../utils/href";
 
 export interface Source {
+  onClick?: () => void;
   domain?: string | undefined;
   title: string;
   url?: string | undefined;
@@ -77,7 +78,7 @@ export function Sources({
       data-layout={layout}
       open={open}
       onOpenChange={onOpenChange}
-      className={cn("w-full max-w-sm", className)}
+      className={cn("w-full max-w-full", className)}
     >
       {hideTrigger ? null : (
         <CollapsibleTrigger
@@ -196,6 +197,8 @@ export function Sources({
                 </>
               );
 
+            if (source.onClick) return <button key={index} type="button" data-slot="source-card"
+              onClick={source.onClick} className={cn(cardClassName, "text-left")}>{content}</button>;
             if (href) {
               return (
                 <a

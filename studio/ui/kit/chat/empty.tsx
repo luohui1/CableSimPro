@@ -64,7 +64,7 @@ export function AgentEmpty({ title, lead, composer, groups, notice, context, cla
           <dt className="text-ink-2">名称</dt><dd className="m-0 min-w-0 line-clamp-2 break-words text-ink wrap-anywhere" title={context.objectTitle || context.modelLabel}>{context.objectTitle || context.modelLabel || context.label || "—"}</dd>
           <dt className="text-ink-2">运行</dt><dd className="m-0 min-w-0 text-ink">{run}</dd>
         </dl> : <p className="m-0 text-sm text-ink-2">未绑定工作对象，可从下方任务开始，或在工程、型号、研究页打开 Agent</p>}
-      </section>) : <div className={cn('flex flex-col gap-3', compact ? 'items-start text-left' : 'items-center text-center')}>
+      </section>) : (title || lead) && <div className={cn('flex flex-col gap-3', compact ? 'items-start text-left' : 'items-center text-center')}>
       <ProductMark className="hidden size-10 2xl:block" />
       {title && <h1 className={cn('m-0 text-ink', compact ? 'text-xl font-semibold' : 'text-display')}>{title}</h1>}
       {lead && <p className="m-0 text-prose text-balance text-ink-2">{lead}</p>}

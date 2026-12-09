@@ -151,6 +151,7 @@ def tools():
         definitions = request.pop('$defs', {})
         request['properties'].pop('upload_id')
         request['required'].remove('upload_id')
+        request['required'].remove('mapping')
         if 'SeriesDeclaration' in definitions:
             # A recognised original declaration supplies the series; the model
             # may only rename it. No defaults here, so nothing is filled in.
@@ -160,7 +161,9 @@ def tools():
                        'description': '仅系列名称；工程值与依据以原件声明为准。'}
     except ImportError:
         request, definitions = object_schema(), {}
-    preview = object_schema({'upload_id': IDENTIFIER, 'sha256': DIGEST, 'request': request, 'series_changes': changes},
+    preview = object_schema({'upload_id': IDENTIFIER, 'sha256': DIGEST, 'request': request, 'series_changes': changes,
+                             'mapping_template': {'type': 'string', 'minLength': 1, 'maxLength': 80,
+                                                  'description': '按已保存模板名复用字段。逐列表头及单位必须能在所选工作表唯一匹配。'}},
                             ['upload_id', 'sha256', 'request'])
     if definitions:
         # Pydantic refs are rooted at the tool, not the nested request object.
@@ -398,8 +401,27 @@ class StructureImports:
             saved = self.saved(conversation, 'upload', args['upload_id'])
             if saved['sha256'] != args['sha256']:
                 fail('IMPORT_SOURCE_CHANGED', '上传原件摘要不一致，请重新读取。', 409)
-            series, candidate, deviations = declared_series(saved, args['request'], args.get('series_changes'))
-            request = Preview.model_validate({'upload_id': args['upload_id'], **args['request'], 'series': series})
+            values = dict(args['request'])
+            if 'mapping_template' in args:
+                template_name = args['mapping_template']
+                template = next((t for t in service.mappings() if t['name'] == template_name), None)
+                sheet = next((s for s in saved['sheets'] if s['name'].strip() == values['sheet'].strip()), {})
+                if not template or set(template.get('headers', {})) != set(template['mapping']):
+                    fail('IMPORT_TEMPLATE_HEADERS_MISSING', '模板缺少可核对的原表头，请明确指定列映射。')
+                mapping = {}
+                for field, header in template['headers'].items():
+                    matches = [column['index'] for column in sheet.get('columns', []) if header and column['header'] == header]
+                    if len(matches) != 1:
+                        fail('IMPORT_TEMPLATE_HEADER_CHANGED', '无法唯一匹配模板表头：' + header + '。请核对单位并指定列映射。')
+                    mapping[field] = matches[0]
+                if 'mapping' in values and values['mapping'] != mapping:
+                    fail('IMPORT_TEMPLATE_COLUMNS_CHANGED', '指定列与模板表头不一致。')
+                values['mapping'] = mapping
+                self.change(changes, '列映射模板', template_name)
+            if not values.get('mapping'):
+                fail('TABLE_MAPPING_INVALID', '请指定列映射或已保存的列映射模板名称。')
+            series, candidate, deviations = declared_series(saved, values, args.get('series_changes'))
+            request = Preview.model_validate({'upload_id': args['upload_id'], **values, 'series': series})
             action['request'] = request.model_dump(mode='json', exclude_none=True, exclude={'upload_id'})
             with self.store.db() as db: parsed = service._upload(db, args['upload_id'])
             rows, skipped = mapped_rows(parsed, request.sheet, request.first_data_row, request.mapping)

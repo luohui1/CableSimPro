@@ -14,7 +14,7 @@ const asObjectKind = (value: string | null): AgentObjectKind | undefined =>
  */
 export function AgentPage() {
   const { theme } = usePageTheme();
-  const search = useSearch({ strict: false }) as { workspace?: string; task?: string };
+  const search = useSearch({ strict: false }) as { workspace?: string; study?: string; task?: string };
   const status = useAgentSidecarStatus();
   const agent = status.data?.agent;
   // The object kind and label come from the entry that opened the page; nothing here guesses them.
@@ -43,9 +43,10 @@ export function AgentPage() {
           }
         />
         <AgentEmbed
-          key={`${search.workspace || 'all'}/${search.task || ''}`}
+          key={`${search.workspace || 'all'}/${search.study || ''}/${search.task || ''}`}
           theme={theme}
           workspaceId={search.workspace}
+          studyId={search.study}
           sessionId={search.task}
           objectKind={objectKind}
           objectTitle={objectTitle}

@@ -26,6 +26,10 @@ const INSET: Record<Lens, Inset> = {
   cluster: { top: 84, right: 48, bottom: 140, left: 48 },
   overview: { top: 36, right: 28, bottom: 36, left: 28 },
 };
+function lensInset(lens: Lens, size: Size): Inset {
+  const inset = INSET[lens];
+  return {...inset, top: Math.min(inset.top, size.height * 0.12), bottom: Math.min(inset.bottom, size.height * 0.15)};
+}
 const STEP_K = 5;
 const CHIP_HEIGHT = 26;
 const RAY_ANGLES = [34, 146, -34, -146, 90, -90, 62, 118].map(degrees => (degrees * Math.PI) / 180);
@@ -85,7 +89,7 @@ function compose(scene: Scene, field: FieldModel | null, camera: Camera, size: S
   const chips: Chip[] = [];
   const leaders: { id: string; x1: number; y1: number; x2: number; y2: number }[] = [];
   for (const cable of [...cables].sort((a, b) => Number(b.limiting) - Number(a.limiting))) {
-    const value = options.result && cable.state ? `${fixed(cable.state.conductor_c)} °C` : null;
+    const value = options.result && cable.state ? `${fixed(cable.state.conductor_c, 2)} °C` : null;
     const width = Math.ceil(18 + textWidth(cable.name) + (value ? 8 + textWidth(value, 13, 600) : 0) + (cable.limiting && value ? 8 + textWidth('最热', 13, 600) : 0));
     const dx = cable.x - centreX;
     const dz = cable.z - centreZ;
@@ -239,7 +243,7 @@ export function SectionCanvas({ scene, field, result, notice, status, edit }: {
     if (!from) return apply(to);
     motion.current = animate(0, 1, { duration: 0.32, ease: [0.2, 0, 0, 1], onUpdate: t => apply(mixCamera(from, to, t)) });
   };
-  const home = (which: Lens) => frame(lensBox(scene, which), size, INSET[which]);
+  const home = (which: Lens) => frame(lensBox(scene, which), size, lensInset(which,size));
   const limits = () => ({ min: home('overview').scale * 0.5, max: 9000 });
 
   useEffect(() => setRamp(readRamp()), [theme]);
@@ -255,7 +259,7 @@ export function SectionCanvas({ scene, field, result, notice, status, edit }: {
   useEffect(() => {
     if (!size.width || !size.height) return;
     const key = `${lens}/${scene.key}`;
-    const to = frame(lensBox(scene, lens), size, INSET[lens]);
+    const to = frame(lensBox(scene, lens), size, lensInset(lens,size));
     if (framed.current !== key) {
       framed.current = key;
       moved.current = false;

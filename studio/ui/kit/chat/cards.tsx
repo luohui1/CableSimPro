@@ -78,22 +78,23 @@ export interface RatingCardProps {
   };
   /** The section drawn to scale (the canvas's own drawing). */
   figure?: ReactNode;
+  compact?: boolean;
   actions?: ReactNode;
 }
 
-export function RatingCard({ title, tier, current, basis, method, freshness, trust, limiting, figure, actions }: RatingCardProps) {
+export function RatingCard({ title, tier, current, basis, method, freshness, trust, limiting, figure, compact = false, actions }: RatingCardProps) {
   const detail = <>{basis}{method && <span>{method}</span>}{freshness && <span>{freshness}</span>}</>;
   return <CardFrame icon="calc/ampacity" title={title} aside={trust ?? <TierMark tier={tier} />} actions={actions} data-card="rating">
-    <div className="flex items-stretch gap-6">
-      {figure && <div className="flex w-44 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-subtle">{figure}</div>}
-      <div className="grid min-w-0 flex-1 grid-cols-2 items-start gap-6 py-1">
+    <div className={cn("flex items-stretch", compact ? "gap-2" : "gap-6")}>
+      {figure && <div className={cn("flex shrink-0 items-center justify-center overflow-hidden rounded-lg bg-subtle", compact ? "w-12" : "w-44 border border-line")}>{figure}</div>}
+      <div className={cn("grid min-w-0 flex-1 items-start py-1", compact ? "gap-2" : "grid-cols-2 gap-6")}>
         <Metric label="允许电流" value={current} unit="A" detail={detail} />
         <div className="flex min-w-0 flex-col gap-3">
           <div className="flex min-w-0 flex-col">
             <span className="text-sm text-ink-2">先到温限</span>
             <span className="truncate text-h3 text-ink">{limiting.name}</span>
           </div>
-          <LimitMeter label="导体温度" value={limiting.conductor} limit={limiting.limit} from={limiting.ambient} unit="°C"
+          <LimitMeter label="导体温度" value={limiting.conductor} limit={limiting.limit} from={limiting.ambient} unit="°C" format={compact ? n => n.toLocaleString("zh-CN",{maximumFractionDigits:2}) : undefined}
             caption={<>保存负荷 <span className="text-ink tabular-nums">{limiting.load}</span>，余量 <span className="text-ink tabular-nums">{limiting.margin}</span></>} />
         </div>
       </div>

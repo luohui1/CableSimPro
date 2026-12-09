@@ -10,6 +10,10 @@ import { Disclosure } from '@/kit/disclosure';
 import { importFieldSource, importFieldValue } from './import-facts';
 import { TYPE_DRAFT_ACTION } from './evidence';
 import { useOpen } from './open';
+import { useState } from 'react';
+import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
+import { hostResponse } from './formal-export';
 
 const PREVIEW_STATUS: Record<string, string> = { ready: '可保存 · 待核对', incomplete: '缺项草稿', error: '错误行' };
 const CHECK_STATUS: Record<string, string> = { succeeded: '运行已完成', completed: '运行已完成', partial: '部分完成', failed: '失败', running: '仍在运行 · 未完成', interrupted: '已中断 · 未完成' };
@@ -67,6 +71,15 @@ function PreviewRow({ row }: { row: StructurePreviewRow }) {
 
 export function SavedStructurePreview({ card }: { card: Extract<CardRef, { kind: 'structure_preview' }> }) {
   const { view } = card;
+  const [name,setName] = useState(''), [message,setMessage] = useState(''), [busy,setBusy] = useState(false);
+  async function remember() {
+    setBusy(true);
+    try {
+      await hostResponse('/api/type-library/mappings',{name:name.trim(),mapping:view.mapping,headers:view.headers ?? {}},true);
+      setMessage('已保存，下次导入可复用此模板。');
+    } catch(e) {setMessage(e instanceof Error ? e.message : String(e));}
+    finally {setBusy(false);}
+  }
   return <CardFrame icon="result/table" title="结构表保存预览" data-card="structure-preview">
     <p className="m-0 break-words text-sm text-ink">{view.file}</p>
     <SpecSheet title={view.sheet || view.file} visibleCount={4} rows={[
@@ -79,6 +92,8 @@ export function SavedStructurePreview({ card }: { card: Extract<CardRef, { kind:
     <Disclosure title="来源与列映射">
       <SavedDetails value={{ file: view.file, sha256: view.sha256, preview_digest: view.preview_digest,
         sheet: view.sheet, first_data_row: view.first_data_row, series: view.series, mapping: view.mapping, method: view.method }} />
+      {view.mapping && <ItemContent><Input aria-label="映射模板名称" placeholder="映射模板名称" value={name} onChange={e=>{setName(e.target.value);setMessage('');}} />
+        <Button variant="outline" disabled={busy || !name.trim()} onClick={()=>void remember()}>保存列映射模板</Button><ItemDescription role="status">{message}</ItemDescription></ItemContent>}
     </Disclosure>
   </CardFrame>;
 }

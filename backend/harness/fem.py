@@ -20,8 +20,9 @@ def latest_ids(research,wid,plugin,study_id=None):
 
 
 def comparisons(research,task,args):
-    wid=task['workspace_id'];ids=[args['run_id']] if args.get('run_id') else latest_ids(research,wid,'cablesim.simulation',task.get('study_id'))[:1]
-    if not args.get('run_id'):
+    wid=task['workspace_id'];scope=task.get('study_id')
+    ids=[args['run_id']] if args.get('run_id') else latest_ids(research,wid,'cablesim.simulation',scope)[:1]
+    if not args.get('run_id') and not scope:
         # Prefer the final run explicitly pinned by a saved convergence workflow,
         # not a newer trial that happens to have no convergence proof.
         with research.store.db() as db:

@@ -17,10 +17,11 @@ const num = (row: object, key: string) => { const value = (row as Record<string,
  * place: the line breaks there, its tick stays, a dashed line marks it 拒算, and the tooltip gives the method's words
  * (`reasonKey`: the field of the row that holds them).
  */
-export function CurveChart<Row extends object>({ data, x, y, at, limit, reasonKey, className }: {
+export function CurveChart<Row extends object>({ data, x, y, second, at, limit, reasonKey, className }: {
   data: Row[];
   x: Axis;
   y: Axis;
+  second?: Axis;
   /** The value of the varied condition the project stands at: a vertical line and the point on the curve. */
   at?: { value: number; label: string };
   /** A level the result is compared with (the saved load): a dashed horizontal line. */
@@ -57,10 +58,12 @@ export function CurveChart<Row extends object>({ data, x, y, at, limit, reasonKe
             {num(row, y.key) === null
               ? <span className="text-error">{y.label} 拒算{reason(row) ? `：${reason(row)}` : ''}</span>
               : <span className="font-semibold text-ink tabular-nums">{y.label} {fy(num(row, y.key) as number)} {y.unit}</span>}
+            {second && <span>{second.label} {num(row, second.key) ?? '未输出'} {second.unit}</span>}
           </div>;
         }} />
         <Line type="monotone" connectNulls={false} dataKey={y.key} stroke={`var(--color-${y.key})`} strokeWidth={2} dot={{ r: 3, fill: 'var(--panel)', stroke: 'var(--text)', strokeWidth: 1.5 }}
           activeDot={{ r: 5, fill: 'var(--text)' }} isAnimationActive={false} />
+        {second && <Line dataKey={second.key} name={second.label} type="linear" connectNulls={false} stroke="var(--copper)" strokeDasharray="4 3" isAnimationActive={false} />}
         {at && point && <ReferenceDot ifOverflow="extendDomain" x={at.value} y={num(point, y.key) as number} r={5} fill="var(--copper)" stroke="var(--panel)" strokeWidth={2} />}
       </LineChart>
     </ChartContainer>

@@ -1,5 +1,6 @@
 import type { CableState, DomainDocument } from '@shared/types';
 import { CardContent } from '@/components/ui/card';
+import type { FieldModel } from '@/canvas/field-model';
 import { buildScene, type Scene } from '@/canvas/scene';
 import { lazy, Suspense } from 'react';
 const SectionCanvas = lazy(() => import('@/canvas/section-canvas').then(module => ({ default: module.SectionCanvas })));
@@ -12,6 +13,7 @@ interface TraceState {
 }
 
 export interface SavedTrace {
+  soil_view?: { reason?: string };
   operating?: { cable_states?: TraceState[]; hottest_cable?: string };
   goal_checks?: { key: string; margin: number; unit: string; entity?: string; condition?: string }[];
 }
@@ -45,8 +47,8 @@ export function savedScene(document: DomainDocument, trace?: SavedTrace) {
   catch { return undefined; } // Unsupported geometry remains available in the saved input.
 }
 
-export function SavedSection({ scene }: { scene: Scene }) {
+export function SavedSection({ scene, field = null, preview = false, fieldReason, className = 'h-80' }: { scene: Scene; field?: FieldModel | null; preview?: boolean; fieldReason?: string; className?: string }) {
   const hasTemperatures = scene.cables.some(c => c.state !== null);
-  return <CardContent className="flex h-80 min-w-0 flex-col p-0"><Suspense fallback="正在加载保存截面…"><SectionCanvas scene={scene} field={null} edit={null}
-    result={hasTemperatures} status="保存输入截面" notice={hasTemperatures ? '导体温度来自此工况的保存负荷点。' : '此工况仅展示保存几何。'} /></Suspense></CardContent>;
+  return <CardContent className={`flex min-w-0 flex-col p-0 ${className}`}><Suspense fallback="正在加载截面…"><SectionCanvas scene={scene} field={field} edit={null}
+    result={hasTemperatures} status={preview ? '试算截面 · 未保存' : '保存输入截面'} notice={field ? '负荷点温度场' : fieldReason || (hasTemperatures ? '导体温度来自此工况的负荷点。' : '此工况仅展示几何。')} /></Suspense></CardContent>;
 }

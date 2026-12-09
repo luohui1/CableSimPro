@@ -9,17 +9,17 @@ import { SidebarContent, SidebarHeader } from '@/components/ui/sidebar';
 import { ChatSearch, NewChatButton } from '@/kit/chat/sidebar';
 import { useChats } from '@/state/queries';
 
-export function ConversationList({ sessionId }: { sessionId?: string }) {
+export function ConversationList({ sessionId, onSwitch }: { sessionId?: string; onSwitch?: () => void }) {
   const chats = useChats();
   const aui = useAui();
   const [search, setSearch] = useState('');
   const rows = (chats.data ?? []).filter(row => row.title.toLowerCase().includes(search.toLowerCase()));
   return <ThreadListPrimitive.Root className="flex min-h-0 flex-1 flex-col">
-    <SidebarHeader><ThreadListPrimitive.New render={<NewChatButton />} /><ChatSearch value={search} onChange={e => setSearch(e.target.value)} /></SidebarHeader>
+    <SidebarHeader><ThreadListPrimitive.New onClick={onSwitch} render={<NewChatButton />} /><ChatSearch value={search} onChange={e => setSearch(e.target.value)} /></SidebarHeader>
     <SidebarContent><ScrollArea>
       {chats.isError ? <ErrorState title="读取会话列表失败" detail={chats.error.message} retrying={chats.isFetching} onRetry={() => void chats.refetch()} />
         : rows.length ? <ThreadList activeIndex={rows.findIndex(row => row.id === sessionId)}
-          onActiveIndexChange={i => void aui.threads().switchToThread(rows[i].id)}
+          onActiveIndexChange={i => { onSwitch?.(); void aui.threads().switchToThread(rows[i].id); }}
           threads={rows.map(row => {
             const meta = row as typeof row & { objectKind?: string; failed?: boolean };
             const Icon = meta.objectKind === 'study' ? FlaskConical : meta.objectKind === 'type' ? Cable : meta.objectKind === 'project' ? Folder : MessageSquare;

@@ -120,8 +120,6 @@ class Requirements:
 
     def resolve_basis(self, wid, body):
         """Persist read-only Executor receipts, never approve or edit engineering facts."""
-        from .type_versions import declared_execution_standards
-        from ..plugin_host.registry import PluginHostError
         with self.store.db() as db:
             row, state = self.store.load(db, wid, body.expected_revision, allow_domain=True)
             old = db.execute('SELECT * FROM requirement_basis_queries WHERE workspace=? AND request_id=?',(wid,str(body.request_id))).fetchone()
@@ -130,7 +128,19 @@ class Requirements:
                 payload=json.loads(old['payload'])
                 if fingerprint(payload)!=old['digest']: raise HTTPException(409,'依据查询记录摘要不一致。')
                 return payload
-        document=state.get('domain')
+        payload=self.document_basis(state.get('domain'),body.expected_revision)
+        with self.store.db(True) as db:
+            self.store.load(db,wid,body.expected_revision,allow_domain=True)
+            db.execute('INSERT OR IGNORE INTO requirement_basis_queries VALUES (?,?,?,?,?)',(wid,str(body.request_id),body.expected_revision,json.dumps(payload,ensure_ascii=False),fingerprint(payload)))
+            saved=db.execute('SELECT payload,digest FROM requirement_basis_queries WHERE workspace=? AND request_id=?',(wid,str(body.request_id))).fetchone()
+            payload=json.loads(saved['payload'])
+            if fingerprint(payload)!=saved['digest']:raise HTTPException(409,'依据查询记录摘要不一致。')
+        return payload
+
+    def document_basis(self, document, revision):
+        """Resolve exact clauses for a saved input or a proposal without archiving a receipt."""
+        from .type_versions import declared_execution_standards
+        from ..plugin_host.registry import PluginHostError
         if not document or not document.get('cable_types'): raise HTTPException(422,'请先补齐型号结构和执行标准。')
         registry=self.research.registry()
         try:
@@ -200,19 +210,12 @@ class Requirements:
                  'data_sha256':answer['data_sha256'],'query_sha256':answer['query_sha256'],'query':query,'record_id':record['id'],
                  'record_sha256':record['record_sha256'],'standard':record['standard'],'edition':record['edition'],'locator':record['table'] or record['clause'],
                  'printed_page':record['printed_page'],'pdf_page':record['pdf_page'],'source_sha256':record['source_sha256'],'record':record,
-                 'workspace_revision':body.expected_revision,'input_digest':planned.request_sha256,'request_sha256':result.request_sha256,
+                 'workspace_revision':revision,'input_digest':planned.request_sha256,'request_sha256':result.request_sha256,
                  'release_digest':self.research.pin(basis)['release_digest'],'artifact_digest':output.artifact_digests['x-cablesim.standards-basis']}
             resolved[key]=ref
-        payload={'parameters':{'basis_references':{**auxiliary,**{rid:resolved[fingerprint(q)] for rid,q in plans.items() if fingerprint(q) in resolved}},'basis_cable_sha256':artifact['basis_cable_sha256']},
-                 'workspace_revision':body.expected_revision,'missing':missing,'missing_fields':missing_fields,
+        return {'parameters':{'basis_references':{**auxiliary,**{rid:resolved[fingerprint(q)] for rid,q in plans.items() if fingerprint(q) in resolved}},'basis_cable_sha256':artifact['basis_cable_sha256']},
+                 'workspace_revision':revision,'missing':missing,'missing_fields':missing_fields,
                  'undeclared_standards':list(undeclared.values()),'unbound_standard_count':len(artifact['rows'])-len(plans)}
-        with self.store.db(True) as db:
-            self.store.load(db,wid,body.expected_revision,allow_domain=True)
-            db.execute('INSERT OR IGNORE INTO requirement_basis_queries VALUES (?,?,?,?,?)',(wid,str(body.request_id),body.expected_revision,json.dumps(payload,ensure_ascii=False),fingerprint(payload)))
-            saved=db.execute('SELECT payload,digest FROM requirement_basis_queries WHERE workspace=? AND request_id=?',(wid,str(body.request_id))).fetchone()
-            payload=json.loads(saved['payload'])
-            if fingerprint(payload)!=saved['digest']:raise HTTPException(409,'依据查询记录摘要不一致。')
-        return payload
 
     def source(self, wid, rid):
         run = self.research.get_run(wid, str(rid))

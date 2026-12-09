@@ -43,7 +43,7 @@ export function ToolError({
       data-slot="tool-error"
       className={cn(
         paper,
-        "flex w-full max-w-sm flex-col gap-3 rounded-2xl p-3.5",
+        "flex w-full max-w-full flex-col gap-3 rounded-2xl p-3.5",
         className,
       )}
 

@@ -1,18 +1,22 @@
 import { useMutation } from '@tanstack/react-query';
-import { useParams } from '@tanstack/react-router';
+import { useRouterState } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import type { ChatStep, Proposal } from '@shared/types';
 import { ApprovalCard } from '@/components/ui/assistant-ui/elements/approval-card';
 import { DataTable } from '@/components/ui/assistant-ui/elements/data-table';
+import { isTraceChange } from '@shared/fusion-presentation';
+import { Disclosure } from '@/kit/disclosure';
 import { Textarea } from '@/components/ui/textarea';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 
 import { approvalLabel, DIFF_LIMIT, executionState, EXECUTION_LABELS, proposalPhase } from '@/kit/chat/proposal-state';
 
 import { api } from '@/state/api';
 import { queryClient } from '@/state/queries';
 import { notifyPlatformChanged } from './open';
+import { TypeImpact, TypeReview } from './type-review';
 
 /** Interrupted batch tools retain their full saved receipt for the model and result card; the warning itself stays readable. */
 function failureSummary(reason: string | undefined): string | undefined {
@@ -31,7 +35,7 @@ export function ProposalChanges({ changes }: { changes: Proposal['changes'] }) {
 }
 
 export function ProposalBlock({ proposal, step }: { proposal: Proposal; step: ChatStep }) {
-  const { sessionId } = useParams({ strict: false }) as { sessionId?: string };
+  const sessionId = useRouterState({select: state => (state.matches.at(-1)?.params as {sessionId?: string})?.sessionId});
   const key = 'fusion-decision/' + sessionId + '/' + proposal.id;
   const [sentHere, setSubmitted] = useState(() => sessionStorage.getItem(key) !== null);
   const submitted = sentHere || Boolean((proposal as Proposal & { decisionSent?: boolean }).decisionSent);
@@ -39,19 +43,22 @@ export function ProposalBlock({ proposal, step }: { proposal: Proposal; step: Ch
   const [expanded, setExpanded] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [note, setNote] = useState('');
+  const [items,setItems] = useState(()=>proposal.items?.map(item=>item.id));
   const decide = useMutation({
     retry: false,
-    mutationFn: (accept: boolean) => api.decide(proposal.id, accept, accept ? undefined : note.trim() || undefined, sessionId),
+    mutationFn: (accept: boolean) => api.decide(proposal.id, accept, accept ? undefined : note.trim() || undefined, sessionId, accept ? items : undefined),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['chat', sessionId] });
       notifyPlatformChanged(proposal.project_id);
     },
   });
-  const long = proposal.changes.length > DIFF_LIMIT;
+  const business = proposal.changes.filter(change => !isTraceChange(change));
+  const trace = proposal.changes.filter(isTraceChange);
+  const long = business.length > DIFF_LIMIT;
   const pending = proposal.status === 'pending';
   const enabled = Boolean(sessionId) && pending && !submitted && (!long || expanded);
   function submit(accept: boolean) {
-    if (!enabled || lock.current) return;
+    if (!enabled || lock.current || (accept && items?.length === 0)) return;
     lock.current = true;
     sessionStorage.setItem(key, 'submitted');
     setSubmitted(true);
@@ -60,15 +67,23 @@ export function ProposalBlock({ proposal, step }: { proposal: Proposal; step: Ch
   const phase = proposalPhase({ proposal: proposal.status, step: step.status,
     checkStatus: step.card?.kind === 'structure_check' ? step.card.view.status : undefined });
   const label = pending && submitted ? decide.isPending ? '正在提交决定' : '待核对' : EXECUTION_LABELS[executionState(phase)];
-  return <ApprovalCard data-proposal-id={proposal.id} className="max-w-full" state={pending ? 'request' : phase === 'rejected' ? 'denied' : phase === 'running' ? 'running' : 'done'}
+  return <ApprovalCard data-proposal-id={proposal.id} className={pending ? "border border-agent" : undefined} state={pending ? 'request' : phase === 'rejected' ? 'denied' : phase === 'running' ? 'running' : 'done'}
     title={proposal.title} subtitle={pending ? label : ''} statusLabel={label} disabled={!enabled}
     allowOnceLabel={rejecting ? '取消' : approvalLabel(proposal.operation)} denyLabel={rejecting ? '确认拒绝' : '拒绝提案'}
     onAllowOnce={pending && !submitted ? () => rejecting ? setRejecting(false) : submit(true) : undefined}
     onDeny={pending && !submitted ? () => { if (enabled) rejecting ? submit(false) : setRejecting(true); } : undefined}>
     {long && <Button variant="outline" size="sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      {expanded ? '收起完整差异' : '查看全部 ' + proposal.changes.length + ' 项'}
+      {expanded ? '收起完整差异' : '查看全部 ' + business.length + ' 项'}
     </Button>}
-    {(!long || expanded) && <ProposalChanges changes={proposal.changes} />}
+    {business.length > 0 && <ProposalChanges changes={long && !expanded ? business.slice(0, DIFF_LIMIT) : business} />}
+    {trace.length > 0 && <Disclosure title="核验摘要与追溯标识"><ProposalChanges changes={trace} /></Disclosure>}
+    {pending && proposal.items && <fieldset><legend>选择本次接受的子项</legend>
+      {proposal.items.map(item=><label key={item.id} className="flex items-center gap-2 py-1">
+        <Checkbox checked={items?.includes(item.id) ?? false} disabled={submitted} onCheckedChange={checked=>setItems(current=>checked ?
+          [...(current ?? []),item.id] : current?.filter(id=>id!==item.id))} />{item.title}</label>)}
+      {items?.length===0 && <AlertDescription>接受前请至少选择一项。</AlertDescription>}</fieldset>}
+    {proposal.operation === 'propose_type_changes' && (pending ? <TypeImpact id={proposal.id} /> :
+      proposal.status === 'accepted' && proposal.project_id && <TypeReview workspace={proposal.project_id} />)}
     {[...(proposal.checks ?? []), ...(proposal.assumptions ?? [])].map((line, index) => <AlertDescription key={index}>{line}</AlertDescription>)}
     {phase === 'incomplete' && <Alert variant="destructive"><AlertDescription>{failureSummary(step.reason) || '执行中断，请核对已保存记录。'}</AlertDescription></Alert>}
     {rejecting && enabled && <Textarea aria-label="拒绝原因" placeholder="拒绝原因（可选）" value={note} onChange={e => setNote(e.target.value)} />}
