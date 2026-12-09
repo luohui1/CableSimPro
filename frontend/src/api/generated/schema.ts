@@ -3971,6 +3971,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Home */
+        get: operations["home__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -7672,6 +7689,11 @@ export interface components {
             depth?: number;
             /** Spacing */
             spacing?: number | null;
+            /**
+             * Preserve Soil Layers
+             * @default false
+             */
+            preserve_soil_layers?: boolean;
         };
         /** Load */
         Load: {
@@ -8587,6 +8609,8 @@ export interface components {
         };
         /** Proposal */
         Proposal: {
+            /** Approval Level */
+            approval_level?: ("L1" | "L2") | null;
             /**
              * Id
              * Format: uuid
@@ -8617,6 +8641,10 @@ export interface components {
             type_id?: string | null;
             /** Base Revision */
             base_revision?: number | null;
+            /** Items */
+            items?: {
+                [key: string]: components["schemas"]["JsonValue"];
+            }[];
         };
         /** ProposalChange */
         ProposalChange: {
@@ -10449,6 +10477,11 @@ export interface components {
             specification_digest?: string | null;
             /** Runs */
             runs?: components["schemas"]["RunPin"][];
+        };
+        /** StageSelection */
+        StageSelection: {
+            /** Selected Items */
+            selected_items?: string[] | null;
         };
         /** Status */
         Status: {
@@ -21157,7 +21190,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StageSelection"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -21383,6 +21420,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    home__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
                 };
             };
         };

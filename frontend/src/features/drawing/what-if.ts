@@ -1,7 +1,8 @@
 import type { DomainDocument, Section } from './types';
 
 export type GeometryPreview = (document: DomainDocument) => Promise<Record<string, unknown>>;
-export interface GeometryChange { path: string; previousValue: number; value: number; unit: 'm' }
+export type GeometryChange = { path: string; previousValue: number; value: number; unit: 'm' }
+  | { path: string; previousValue: unknown; value: unknown; unit: 'object' };
 export interface WhatIfProps {
   preview?: GeometryPreview;
   onPropose?: (changes: readonly GeometryChange[]) => void | Promise<void>;
@@ -10,8 +11,6 @@ const escape = (value: string) => value.replace(/~/g, '~0').replace(/\//g, '~1')
 export function geometryChanges(base: DomainDocument, current: DomainDocument, sectionId: string): GeometryChange[] {
   const before = base.sections.find(s => s.id === sectionId), after = current.sections.find(s => s.id === sectionId);
   if (!before || !after) throw Error('试算截面已不存在，请退出试算后重新选择。');
-  if (before.placements.length !== after.placements.length || (before.enclosures || []).length !== (after.enclosures || []).length
-    || (before.soil_layers || []).length !== (after.soil_layers || []).length || !!before.backfill !== !!after.backfill) throw Error('试算不支持增删几何对象。');
   const changes: GeometryChange[] = [], root = `/sections/${escape(sectionId)}`;
   function collect(a: object, b: object, path: string, keys: readonly string[]) {
     const left = a as Record<string, unknown>, right = b as Record<string, unknown>;
@@ -20,10 +19,24 @@ export function geometryChanges(base: DomainDocument, current: DomainDocument, s
       changes.push({ path: `${path}/${key}`, previousValue: left[key], value: right[key], unit: 'm' });
     }
   }
-  for (const p of before.placements) { const next = after.placements.find(v => v.cable === p.cable); if (!next) throw Error('试算不支持增删电缆。'); collect(p, next, `${root}/placements/${escape(p.cable)}`, ['x', 'z']); }
-  for (const p of before.enclosures || []) { const next = after.enclosures?.find(v => v.id === p.id); if (!next) throw Error('试算不支持增删排管。'); collect(p, next, `${root}/enclosures/${escape(p.id)}`, ['x', 'z', 'inner_diameter', 'outer_diameter', 'width', 'height']); }
-  if (before.backfill && after.backfill) collect(before.backfill, after.backfill, `${root}/backfill`, ['x', 'z', 'width', 'height']);
-  for (const p of before.soil_layers || []) { const next = after.soil_layers?.find(v => v.id === p.id); if (!next) throw Error('试算不支持增删土层。'); collect(p, next, `${root}/soil_layers/${escape(p.id)}`, ['top_z', 'bottom_z']); }
+  function object(path: string, previousValue: unknown, value: unknown) {
+    if (JSON.stringify(previousValue) !== JSON.stringify(value)) changes.push({ path, previousValue, value, unit: 'object' });
+  }
+  for (const p of before.placements) {
+    const next = after.placements.find(v => v.cable === p.cable);
+    if (!next) throw Error('试算不支持增删电缆。');
+    const path = `${root}/placements/${escape(p.cable)}`;
+    collect(p, next, path, ['x', 'z']);
+    object(`${path}/enclosure`, p.enclosure, next.enclosure);
+  }
+  const enclosures = before.enclosures || [], nextEnclosures = after.enclosures || [];
+  if (enclosures.map(p => p.id).join() !== nextEnclosures.map(p => p.id).join()) object(`${root}/enclosures`, before.enclosures, after.enclosures);
+  else enclosures.forEach((p, i) => collect(p, nextEnclosures[i], `${root}/enclosures/${escape(p.id)}`, ['x', 'z', 'inner_diameter', 'outer_diameter', 'width', 'height']));
+  if (before.backfill && after.backfill && before.backfill.id === after.backfill.id) collect(before.backfill, after.backfill, `${root}/backfill`, ['x', 'z', 'width', 'height']);
+  else object(`${root}/backfill`, before.backfill, after.backfill);
+  const layers = before.soil_layers || [], nextLayers = after.soil_layers || [];
+  if (layers.map(p => p.id).join() !== nextLayers.map(p => p.id).join()) object(`${root}/soil_layers`, before.soil_layers, after.soil_layers);
+  else layers.forEach((p, i) => collect(p, nextLayers[i], `${root}/soil_layers/${escape(p.id)}`, ['top_z', 'bottom_z']));
   return changes;
 }
 export function replaceSection(document: DomainDocument, section: Section): DomainDocument {

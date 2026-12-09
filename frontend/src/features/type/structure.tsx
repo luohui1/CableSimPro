@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { prewarmCad } from '@/features/cad';
 import { DataTable } from '@/components/data-table';
 import { SourceBadge } from '@/components/source-badge';
@@ -17,7 +17,8 @@ import { TypeGeometry } from './geometry';
 import { TypeQuantities } from './quantities';
 import { cleanLabel, materialLabel } from './labels';
 import { dimensionBasis } from './dimension-basis';
-import { StructureActions } from './structure-actions';
+import { StructureActions, type StructureCommand } from './structure-actions';
+import { StructurePreview } from './structure-preview';
 import { MaterialResourceCell } from './resource-bindings';
 import { MaterialBatchBindings, MaterialBatchDensity } from './material-batch';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -65,6 +66,7 @@ export const LayerTable = memo(function LayerTable({ rows, selected, onSelect, c
 });
 export function TypeStructure({ tab, cable, selected, onSelect }: { tab: string; cable: CableType | null; selected: LayerTarget | null; onSelect: (target: LayerTarget | null) => void }) {
   const state = useTypeWorkspace();
+  const commands = useRef<StructureCommand>(null);
   const displayMaterials = useMemo(() => state.document?.materials.map(material => {
     const label = materialLabel(material.label);
     return label === material.label ? material : { ...material, label };
@@ -77,16 +79,18 @@ export function TypeStructure({ tab, cable, selected, onSelect }: { tab: string;
   const incomplete = missingTypeInputs(state.document).some(item => !item.path.includes('/rating/'));
   let diagnostic = ''; if (!incomplete) { try { cableShape(cable, state.document.materials); } catch (error) { diagnostic = error instanceof Error ? error.message : String(error); } }
   const section = incomplete ? <InlineEmpty title="结构尺寸待补齐，请在分层表填写。" /> : diagnostic ? <StructureIssue cable={cable} diagnostic={diagnostic} /> : <CableSection cableType={cable} materials={displayMaterials} selectedObject={selected} onSelectionChange={onSelect}
+    onLayerCommand={(command, target) => commands.current?.(command, target)}
     state={state.workspace?.raw.historical ? 'historical' : 'success'} editable={!state.readOnly && !state.busy} selectedLayerOnly onCommand={command => { if (command === 'save') void state.save(); if (command === 'undo') void state.undo(); if (command === 'redo') void state.redo(); }}
     isLocked={target => { const row = rows.find(row => row.id === targetId(target)); return !row || state.locked(row.path); }}
     onDimensionChange={edit => { const row = rows.find(row => row.id === targetId(edit.target)); if (!row) throw new Error('所选结构层已不存在'); state.edit(row.path, edit.valueM); }} />;
-  return <><StructureActions cable={cable} selected={selected} onSelect={onSelect} />{state.workspace?.raw.historical === true && tab === 'table' && <StaleBanner description="历史型号输入保持只读。" />}
+  return <><StructurePreview cable={cable} rows={rows} /><StructureActions cable={cable} selected={selected} onSelect={onSelect} commandRef={commands} />{state.workspace?.raw.historical === true && tab === 'table' && <StaleBanner description="历史型号输入保持只读。" />}
     {tab === 'table' ? <LayerTable rows={rows} selected={selected} onSelect={onSelect} /> : <div className="type-structure-split">{section}<LayerTable rows={rows} selected={selected} onSelect={onSelect} compact /></div>}
   </>;
 }
 /** 工作窗口画布：电缆截面（可直接拖改尺寸）或三维剥切，上方是增删结构层的操作。 */
 export function TypeCanvas({ view, cable, selected, onSelect }: { view: 'section' | 'three'; cable: CableType | null; selected: LayerTarget | null; onSelect: (target: LayerTarget | null) => void }) {
   const state = useTypeWorkspace();
+  const commands = useRef<StructureCommand>(null);
   const displayMaterials = useMemo(() => state.document?.materials.map(material => {
     const label = materialLabel(material.label);
     return label === material.label ? material : { ...material, label };
@@ -102,9 +106,11 @@ export function TypeCanvas({ view, cable, selected, onSelect }: { view: 'section
   const incomplete = missingTypeInputs(state.document).some(item => !item.path.includes('/rating/'));
   let diagnostic = ''; if (!incomplete) { try { cableShape(cable, state.document.materials); } catch (error) { diagnostic = error instanceof Error ? error.message : String(error); } }
   return <CardContent className="type-canvas-frame">
-    <StructureActions cable={cable} selected={selected} onSelect={onSelect} />
+    <StructurePreview cable={cable} rows={rows} />
+    <StructureActions cable={cable} selected={selected} onSelect={onSelect} commandRef={commands} />
     {incomplete ? <InlineEmpty title="结构尺寸待补齐，请在分层表填写。" /> : view === 'three' ? <TypeGeometry cable={cable} selected={selected} onSelect={onSelect} /> : diagnostic ? <StructureIssue cable={cable} diagnostic={diagnostic} /> : <CableSection cableType={cable} materials={displayMaterials} selectedObject={selected} onSelectionChange={onSelect}
       state={state.workspace?.raw.historical ? 'historical' : 'success'} editable={!state.readOnly && !state.busy} selectedLayerOnly onCommand={command => { if (command === 'save') void state.save(); if (command === 'undo') void state.undo(); if (command === 'redo') void state.redo(); }}
+      onLayerCommand={(command, target) => commands.current?.(command, target)}
       isLocked={target => { const row = rows.find(row => row.id === targetId(target)); return !row || state.locked(row.path); }}
       onDimensionChange={edit => { const row = rows.find(row => row.id === targetId(edit.target)); if (!row) throw new Error('所选结构层已不存在'); state.edit(row.path, edit.valueM); }} />}
   </CardContent>;

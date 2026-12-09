@@ -129,3 +129,6 @@
 .drawing-temperature-ramp{display:inline-block;width:calc(var(--space-12)*3);height:var(--space-3);flex-shrink:0}
 .drawing-temperature-uniform{display:inline-flex;align-items:center;gap:var(--space-2);color:var(--text)}
 .drawing-temperature-dot{display:inline-block;width:calc(var(--space-2) + var(--space-1)/2);height:calc(var(--space-2) + var(--space-1)/2);flex-shrink:0}
+.drawing-isotherms { pointer-events: none; }
+.drawing-isotherms path { fill: none; stroke: var(--foreground); stroke-width: 1px; opacity: .65; }
+.drawing-isotherms text { fill: var(--foreground); stroke: var(--background); stroke-width: 3px; paint-order: stroke; font-size: var(--text-caption); }

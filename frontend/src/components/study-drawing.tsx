@@ -28,8 +28,15 @@ import { NumberField } from "./ui/number-field";
 import './study-drawing.css';
 import { StudyGeometry } from "./study-geometry";
 import type { InputSelection } from "./study-inputs";
+import { arrangeSection } from "@/features/drawing/section-arrangement";
+import { SectionObjectDialog } from "@/features/drawing/section-object-dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
+import { SectionThumbnail } from "@/features/drawing/section-thumbnail";
+import { Checkbox } from "./ui/checkbox";
+import { useQuery } from "@tanstack/react-query";
 
 function sectionPath(section: Section, field: string): string {
+  if (["enclosures", "backfill", "soil_layers", "placements"].includes(field)) return pointer("sections", section.id, field);
   for (const [collection, ids] of [
     ["placements", section.placements.map((item) => item.cable)],
     ["enclosures", (section.enclosures || []).map((item) => item.id)],
@@ -94,6 +101,7 @@ export function StudyDrawing({
   kind,
   onSelect,
   annotations,
+  sectionSelection,
   run, fieldCase, viewportRef, onExport, preview, onPropose,
 }: {
   document: DomainDocument;
@@ -102,11 +110,13 @@ export function StudyDrawing({
   kind: "cable" | "section" | "scene";
   onSelect: (selection: InputSelection) => void;
   annotations?: Record<string, { text: string; emphasis?: boolean }>;
+  sectionSelection?: SectionSelection;
 } & Pick<ComponentProps<typeof StudyGeometry>, 'run' | 'fieldCase' | 'viewportRef' | 'onExport' | 'preview' | 'onPropose'>) {
   const context = useStudy();
   const current = useRef(context);
   current.current = context;
   const [chosen, setChosen] = useState("");
+  const [preserveSoil, setPreserveSoil] = useState(true);
   const [templateOpen, setTemplateOpen] = useState(false), [templateId, setTemplateId] = useState('');
   const [templateDepth, setTemplateDepth] = useState<number | null>(0.8);
   const [templateSpacing, setTemplateSpacing] = useState<number | null>(null);
@@ -114,8 +124,7 @@ export function StudyDrawing({
   const [templateBusy, setTemplateBusy] = useState(false), [templateError, setTemplateError] = useState('');
   const templatePending = useRef(false);
   const templateDepthInput = useRef<HTMLInputElement | null>(null);
-  const [layer, setLayer] = useState<LayerTarget | null>(null),
-    [selection, setSelection] = useState<SectionSelection>(null);
+  const [layer, setLayer] = useState<LayerTarget | null>(null);
   const cable =
       document.cable_types.find((item) => item.id === chosen) ||
       document.cable_types[0],
@@ -132,8 +141,7 @@ export function StudyDrawing({
     } else void context[value]();
   }
   function selectSection(value: SectionSelection) {
-    setSelection(value);
-    if (!value || !section) return;
+    if (!value || !section) { onSelect({ id: '', title: '', groups: [], sectionObject: null }); return; }
     // 检查器里可直接修改的字段：都来自截面里该对象真实存在的尺寸，没有的不显示
     const at = (...parts: string[]) => pointer("sections", section.id, ...parts);
     const coordinate = (root: string[], axis: "x" | "z"): NumericInput => ({ path: at(...root, axis), label: axis === "x" ? "水平位置 x" : "高程 z", unit: "m", precision: 3, required: true });
@@ -158,6 +166,7 @@ export function StudyDrawing({
     }
     onSelect({
       id: value.id,
+      sectionObject: value,
       title,
       fields: fields.length ? fields : undefined,
       groups: [{ label: "敷设对象", items: [{ label: "类型", value: { cable: "电缆", enclosure: "构筑物", backfill: "回填", soil: "土壤层" }[value.kind] }] }],
@@ -185,23 +194,39 @@ export function StudyDrawing({
           { id: "ducts_3x3", label: "排管 · 3 行 × 3 列" },
           { id: "duct_bank", label: "混凝土包封 · 3 行 × 3 列" },
           { id: "backfill", label: "回填" },
+          { id: "tunnel", label: "电缆隧道" },
+          { id: "tray", label: "空气桥架" },
         ];
   const centerDepth = section?.placements.length
     ? Math.abs(section.placements.reduce((sum, placement) => sum + placement.z, 0) / section.placements.length) : 0.8;
+  const revision = context.domainDraft?.revision ?? numeric(context.workspace.revision)!;
+  async function templateDocument(id: typeof templates[number]['id'], depth: number, spacing?: number, keepSoil = false, signal?: AbortSignal) {
+    const result = record(await responseData(api.POST('/api/design/workspaces/{wid}/section-template', {
+      params: {path:{wid:context.study.workspace}}, body:{
+        expected_revision: revision,
+        document: context.domainDraft ? commitFields(context.domainDraft) : document,
+        kind: id, depth, preserve_soil_layers: keepSoil, ...(spacing === undefined ? {} : { spacing }),
+      }, signal,
+    })), '敷设模板');
+    if (result.schema_version !== 'cablesim.domain/1') throw new ApiError(502, '模板缺少领域输入');
+    return result as DomainDocument;
+  }
+  const thumbnails = useQuery({
+    queryKey: ['section-templates', context.study.workspace, revision, document, context.domainDraft?.fields],
+    enabled: templateOpen,
+    queryFn: async ({ signal }) => {
+      const outputs = await Promise.allSettled(templates.map(option => templateDocument(option.id, centerDepth, undefined, false, signal)));
+      return Object.fromEntries(templates.map((option, i) => [option.id, outputs[i]]));
+    },
+    retry: false,
+  });
   async function applyTemplate(id: string, depth = centerDepth, spacing?: number) {
     if (!editable) throw new ApiError(409, '当前敷设只读');
     const option = templates.find(item => item.id === id);
     if (!option || !Number.isFinite(depth) || depth <= 0) throw new ApiError(422, '请选择敷设模板并填写正的中心埋深');
-    const result = record(await responseData(api.POST('/api/design/workspaces/{wid}/section-template', {
-      params: {path:{wid:context.study.workspace}}, body:{
-        expected_revision: context.domainDraft?.revision ?? numeric(context.workspace.revision)!,
-        document: context.domainDraft ? commitFields(context.domainDraft) : document,
-        kind: option.id, depth, ...(spacing === undefined ? {} : { spacing }),
-      },
-    })), '敷设模板');
-    if (result.schema_version !== 'cablesim.domain/1') throw new ApiError(502, '模板缺少领域输入');
-    editDocument(result as DomainDocument, 'section', [pointer('sections')]);
-    setSelection(null);
+    const result = await templateDocument(option.id, depth, spacing, preserveSoil);
+    editDocument(result, 'section', [pointer('sections'), pointer('circuits'), pointer('load_cases')]);
+    selectSection(null);
   }
   async function confirmTemplate() {
     if (templatePending.current) return;
@@ -236,7 +261,27 @@ export function StudyDrawing({
       }}>敷设模板</Button></div>}
       <Dialog open={templateOpen} onOpenChange={open => {if(!templatePending.current) setTemplateOpen(open);}} title="敷设模板" description={context.study.definition.input_source === 'study' ? '应用到本研究草稿，核对截面后保存。' : '应用到工程共用模型草稿，保存后供本工程各研究使用。'} initialFocus="form"
         actions={<Button variant="primary" loading={templateBusy} onClick={() => void confirmTemplate()}>应用模板</Button>}>
-        <Select label="模板" value={templateId} options={templates.map(item => ({value:item.id,label:item.label,group:'内置布置模板'}))} onChange={setTemplateId} disabled={templateBusy} />
+        <Tabs defaultValue="ground">
+          <TabsList aria-label="模板分类"><TabsTrigger value="ground">直埋</TabsTrigger><TabsTrigger value="duct">排管包封</TabsTrigger><TabsTrigger value="air">隧道与桥架</TabsTrigger></TabsList>
+          {['ground', 'duct', 'air'].map(group => <TabsContent key={group} value={group} className="study-template-grid">
+            {templates.filter(option => (['tunnel', 'tray'].includes(option.id) ? 'air' : option.id.includes('duct') || option.id === 'backfill' ? 'duct' : 'ground') === group).map(option => {
+              const thumbnail = thumbnails.data?.[option.id];
+              const model = thumbnail?.status === 'fulfilled' ? thumbnail.value : undefined;
+              const previewError = thumbnail?.status === 'rejected' ? message(thumbnail.reason) : undefined;
+              return <Button key={option.id} variant={templateId === option.id ? 'primary' : 'outline'} className="study-template-option"
+                aria-pressed={templateId === option.id} disabled={templateBusy} onClick={() => setTemplateId(option.id)}>
+                {model && <SectionThumbnail document={model} sectionId={model.sections[0].id} label={option.label} />}
+                <span>{option.label}</span>
+                {previewError && <span className="study-template-error">{previewError}</span>}
+              </Button>;
+            })}
+            {group === 'air' && cable && cable.cores.length > 1 && <span>当前三芯模板适用于地下敷设。</span>}
+          </TabsContent>)}
+        </Tabs>
+        <label className="flex items-center gap-2"><Checkbox checked={preserveSoil && !['tunnel', 'tray'].includes(templateId)}
+          disabled={templateBusy || ['tunnel', 'tray'].includes(templateId)}
+          onCheckedChange={value => setPreserveSoil(value === true)} />保留地下模板中的现有土层</label>
+        {['tunnel', 'tray'].includes(templateId) && <p className="text-muted-foreground">隧道和桥架没有地下土层，应用模板会移除现有土层。</p>}
         <NumberField label="中心埋深" unit="m" value={templateDepth} min={0} minExclusive required precision={3} onCommit={setTemplateDepth} inputRef={templateDepthInput} disabled={templateBusy} submitOnEnter />
         {templateId !== 'three_core_buried_single' && <NumberField label="相邻中心距（留空用模板值）" unit="m"
           value={templateSpacing} min={0} minExclusive precision={3} onCommit={setTemplateSpacing}
@@ -255,7 +300,7 @@ export function StudyDrawing({
           onChange={(id) => {
             setChosen(id);
             setLayer(null);
-            setSelection(null);
+            selectSection(null);
           }}
         />
       )}
@@ -304,7 +349,7 @@ export function StudyDrawing({
           sectionId={section?.id || ""}
           historical={historical}
           readOnly={readOnly}
-          selected={selection}
+          selected={sectionSelection || null}
           onSelect={selectSection}
           run={run} fieldCase={fieldCase} viewportRef={viewportRef} onExport={onExport} preview={preview} onPropose={onPropose}
         />
@@ -317,17 +362,18 @@ export function StudyDrawing({
           sectionId={section?.id || ""}
           state={historical ? "historical" : section ? "success" : "empty"}
           editable={editable}
-          selectedObject={selection}
+          selectedObject={sectionSelection || null}
           onSelectionChange={selectSection}
           onCommand={command}
           canUndo={context.canUndo}
           canRedo={context.canRedo}
-          objectCommands={[]}
-          templates={templates}
-          isLocked={(field) =>
-            !section ||
-            isLocked(context.workspace.locks, sectionPath(section, field))
-          }
+          objectTools={(currentSection, _trial, commit) => <SectionObjectDialog document={document} section={currentSection} commit={commit} />}
+          onArrange={(currentSection, command, target) => arrangeSection(document, currentSection, command, target)}
+          isLocked={(field) => {
+            if (!section) return true;
+            const path = sectionPath(section, field), locks = context.workspace.locks;
+            return isLocked(locks, path) || Array.isArray(locks) && locks.some(lock => typeof lock === 'string' && lock.startsWith(path + '/'));
+          }}
           onChange={(next, edit) => {
             if (!editable || !section) throw new ApiError(409, "当前敷设只读");
             const paths = edit.fields.map((field) =>
@@ -346,7 +392,6 @@ export function StudyDrawing({
               updated = change(updated, path, at(temporary, path));
             editDocument(updated, "section", paths);
           }}
-          onTemplateRequest={applyTemplate}
         />
       )}
     </div>

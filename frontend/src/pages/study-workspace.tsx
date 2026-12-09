@@ -546,16 +546,20 @@ export function StudyWorkspace(): ReactElement {
   // temperatureView also checks its artifact receipt and source binding.
   const savedFieldView = useMemo(() => {
     if (!shownRun || pendingRun || !shownRun.output || selectionContext && !fieldCase) return undefined;
-    try { return temperatureView(shownRun, fieldCase); } catch { return undefined; }
+    try { return temperatureView(shownRun, shownRun.preview ? 'preview' : fieldCase); } catch { return undefined; }
   }, [shownRun, pendingRun, fieldCase, selectionContext]);
   const needsFieldProjection = !selectionError && (!selectionContext || !!fieldCase) && !!run && !pendingRun && (hasFemField && !savedFieldView || !run.output && text(optionalRecord(remoteMethod?.execution_policy).backend) === 'slurm');
   const fieldProjection = useQuery({...savedFieldViewQuery(text(run?.workspace),text(run?.id)), enabled:needsFieldProjection});
   const fieldRun = needsFieldProjection ? fieldProjection.data : run;
+  const previewFieldView = useMemo(() => {
+    if (!preview.result) return undefined;
+    try { return temperatureView(preview.result.view, 'preview'); } catch { return undefined; }
+  }, [preview.result]);
   const fieldView = useMemo(() => {
-    if (!needsFieldProjection) return savedFieldView;
+    if (!needsFieldProjection) return savedFieldView || previewFieldView;
     if (!fieldRun || pendingRun) return undefined;
     try { return temperatureView(fieldRun, fieldCase); } catch { return undefined; }
-  }, [fieldRun, pendingRun, fieldCase, savedFieldView, needsFieldProjection]);
+  }, [fieldRun, pendingRun, fieldCase, savedFieldView, needsFieldProjection, previewFieldView]);
   // 场值换算只做一次：每次渲染都新建数组会让场图重算等温线和定位网格，切换属性页时整页卡死
   const fieldValues = useMemo(() => fieldView?.temperatures.map((kelvin) => kelvin - 273.15), [fieldView]);
   const focusedField = useMemo(() => {
@@ -698,6 +702,7 @@ export function StudyWorkspace(): ReactElement {
     tab,
     document: inputDocument,
     historical: snapshotInput,
+    selection: inspectorSelection,
     onSelect: (value: InputSelection) => {
       setInputSelection({ scope: selectionScope, value });
       if (hasInspector && !useInputPageLayout) setInspectorCollapsed(false);
@@ -753,8 +758,9 @@ export function StudyWorkspace(): ReactElement {
   const requestedCanvasView = search.view || inputView;
   // A saved URL may request a field absent from this candidate/run. Keep its
   // saved geometry visible; never replace the complete canvas with a notice.
-  const missingTemperatureField = !fieldView && !needsFieldProjection;
-  const canvasView = requestedCanvasView === 'field' && missingTemperatureField && module !== 'ampacity' ? 'section' : requestedCanvasView;
+  const trialTrace = optionalRecord(optionalRecord(preview.result?.cases[0]?.artifacts)['x-cablesim.iec60287-trace']);
+  const fieldTrialError = preview.error || text(optionalRecord(trialTrace.soil_view).reason) || text(optionalRecord(preview.result?.cases[0]?.error).message);
+  const canvasView = requestedCanvasView;
   const drawingCase = fieldCase;
   const needsDrawingInput = ['three', 'section'].includes(canvasView) || savedCandidateDrawing && canvasView === 'cable';
   const drawingInput = useQuery({queryKey:['drawing-saved-input',text(run?.id),drawingCase],
@@ -1373,9 +1379,9 @@ export function StudyWorkspace(): ReactElement {
         <ToggleGroup type="single" value={canvasView} aria-label="模型视图" onValueChange={value => {
           if (value) void navigate({ search: { ...currentSearch(), view: value as typeof canvasView }, replace: true });
         }}>
-        {([["field", "calc/thermal-field", missingTemperatureField ? "温度场 · 无数据" : fieldView?.kind === "iec" ? "土壤温度场" : "温度场"], ...modelViews.map(item => [item.id, item.icon, item.label]), ["three", "result/field", "三维"]] as [string, string, string][]).map(([value, icon, label]) => (
-          <ToggleGroupItem key={value} value={value} aria-label={label} title={label} disabled={value === "field" && missingTemperatureField}>
-            <Icon name={icon} />{value === "field" && missingTemperatureField ? "温度场" : label}
+        {([["field", "calc/thermal-field", fieldView?.kind === "iec" ? "土壤温度场" : "温度场"], ...modelViews.map(item => [item.id, item.icon, item.label]), ["three", "result/field", "三维"]] as [string, string, string][]).map(([value, icon, label]) => (
+          <ToggleGroupItem key={value} value={value} aria-label={label} title={label}>
+            <Icon name={icon} />{label}
           </ToggleGroupItem>
         ))}
         </ToggleGroup>
@@ -1409,17 +1415,20 @@ export function StudyWorkspace(): ReactElement {
           // IEC 解析场只有土壤区域，导体温限画在色标上没有意义
           limit={conductorLimit === undefined || fieldView.kind === "iec" ? undefined : { value: conductorLimit, label: `${conductorLimit.toFixed(0)} 限值` }}
         />
-        {fieldView.kind === "iec" && <FieldDescription className="field-basis" title={`${fieldLoadLabel(fieldView.case)}的保存温度场；允许电流是温限下的能力。查看额定温升，请按允许电流另行运行。${fieldView.limitations.join("；")}`}>{fieldLoadLabel(fieldView.case)} · 额定温升需按允许电流另行运行</FieldDescription>}
+        {fieldView === previewFieldView && <Badge variant="outline" className="field-basis">试算 · 未保存</Badge>}
+        {fieldView.kind === "iec" && <FieldDescription className="field-basis" title={fieldView.limitations.join("；")}>{fieldLoadLabel(fieldView.case)} · 额定温升需按允许电流另行运行</FieldDescription>}
         </div>
       ) : canvasView === 'field' && needsFieldProjection && fieldProjection.isPending ? <LoadingState title="正在读取保存场图" />
         : canvasView === 'field' && fieldProjection.error ? <ErrorState title="场图读取失败" description={message(fieldProjection.error)} action={<Button onClick={() => void fieldProjection.refetch()}>重新读取</Button>} />
-        : canvasView === 'field' ? <InlineEmpty title="该工况没有温度场" />
+        : canvasView === 'field' ? <EmptyState title={preview.running ? '正在生成温度场' : '该工况没有温度场'}
+          description={fieldTrialError || (preview.result ? '当前试算没有返回可用土壤场。' : preview.available ? '按当前工况生成土壤温度场。' : '当前研究方法或输入范围不支持本机温度场试算。')}
+          action={preview.available && <Button size="compact" loading={preview.running} onClick={() => void preview.run()}>生成温度场（试算不保存）</Button>} />
         : useSavedCanvasInput && savedCaseResolution.status === "loading" ? <LoadingState title="正在读取该工况保存输入" />
         : useSavedCanvasInput && savedCaseResolution.status === "unavailable" ? <ErrorState title="该工况输入未取得" description="保存工况输入缺失或未通过摘要核验，不能显示基础模型作为替代。" action={historicalCaseInputEnabled ? <Button onClick={() => void historicalCaseInput.refetch()}>重新读取</Button> : undefined} />
         : needsDrawingInput && drawingInput.isFetching && !drawingInput.data ? <LoadingState title="正在读取保存工况的模型输入" />
         : needsDrawingInput && drawingInput.error ? <ErrorState description={message(drawingInput.error)} action={<Button onClick={() => void drawingInput.refetch()}>重新读取</Button>} />
         : savedCandidateDrawing && !drawingDocument ? <ErrorState title="保存候选模型不可用" description="所选工况没有可核对的模型输入，不能显示当前工程作为替代。" action={<Button onClick={() => void drawingInput.refetch()}>重新读取</Button>} /> : (
-        <StudyDrawing document={savedCandidateDrawing ? drawingDocument! : canvasView === 'cable' || context.dirty ? canvasDocument! : drawingDocument!} historical={viewingOldInput} readOnly={canvasReadOnly} kind={canvasView === "cable" ? "cable" : canvasView === "three" ? "scene" : "section"} run={drawingRun} fieldCase={drawingCase} onSelect={inputProps.onSelect} annotations={annotations}
+        <StudyDrawing document={savedCandidateDrawing ? drawingDocument! : canvasView === 'cable' || context.dirty ? canvasDocument! : drawingDocument!} historical={viewingOldInput} readOnly={canvasReadOnly} kind={canvasView === "cable" ? "cable" : canvasView === "three" ? "scene" : "section"} run={drawingRun} fieldCase={drawingCase} onSelect={inputProps.onSelect} annotations={annotations} sectionSelection={inspectorSelection?.sectionObject}
           preview={preview.available && !canvasReadOnly && (trialConfiguration?.input_source === 'domain' || trialConfiguration?.method_input?.schema_version === 'cablesim.domain/1') ? geometryPreview : undefined}
           onPropose={canvasReadOnly || independentInput ? undefined : changes => { if(context.dirty) throw Error('请先保存当前修改，再审核几何方案。'); setGeometryProposal({changes,revision:Number(workspace.revision),studyRevision:study.revision}); }} onExport={async image => {
           if (!run || context.dirty || image.metadata.field?.provisional || image.metadata.field?.runId !== run.id) throw Error('请从所选保存运行的三维结果导出，试算图不能进入计算书。');

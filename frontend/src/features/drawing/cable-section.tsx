@@ -8,6 +8,7 @@ import { CableShapes, LayerNumbers } from './cable-shapes';
 import { worldToScreen, zoomView } from './coordinates';
 import { DimensionEditor, DimensionInput } from './dimension-editor';
 import { Dialog } from '@/components/ui/dialog';
+import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from '@/components/ui/context-menu';
 import { useCanvasSize } from './use-canvas-size';
 import { drawingShortcut } from './use-drawing-shortcuts';
 import { sectorSize } from './cross-section-profile';
@@ -80,7 +81,11 @@ export function CableSection(props: CableSectionProps) {
       <IconButton icon="tool/zoom-in" label="放大电缆截面" disabled={!shape} onClick={() => setView(zoomView(camera, 1 / 1.2, { x: size.width / 2, y: size.height / 2 }, size))} />
       <Button size="compact" aria-pressed={showDimensions} disabled={!shape} onClick={() => setShowDimensions(value => !value)}>图上尺寸</Button>
     </CanvasToolbar>
-    <div ref={host} className="drawing-stage">
+    <ContextMenu><ContextMenuTrigger asChild><div ref={host} className="drawing-stage" onContextMenuCapture={event => {
+      const id = (event.target as Element).closest('[data-layer-id]')?.getAttribute('data-layer-id');
+      const ring = shape?.rings.find(item => item.id === id);
+      if (ring) select(ring.target);
+    }}>
       {state === 'loading' && !shape ? <LoadingState title="正在读取电缆结构" />
         : state === 'empty' || !props.cableType ? <EmptyState title="尚无电缆结构" description="选择型号或提供电缆结构后查看截面。" />
           : problem || !shape ? <ErrorState title="截面不可用" description={problem || '结构尚未提供。'}
@@ -118,7 +123,15 @@ export function CableSection(props: CableSectionProps) {
                 value={value.valueM * dimensionScale} unit="mm" onCancel={dismiss} onCommit={commitDimension} />}
             </svg>}
       {compact&&shape&&(!props.selectedLayerOnly||showDimensions||selected)&&<div className="drawing-compact-layers" aria-label="结构层标注">{shape.rings.filter(r=>(r.target.scope==='common'||r.target.coreId===displayedCoreId)&&(!props.selectedLayerOnly||showDimensions||r.id===selectedId)).map(r=><div key={r.id} className="drawing-compact-layer"><Button size="compact" variant="ghost" aria-pressed={selectedId===r.id} data-layer-number={r.number} onClick={()=>select(r.target)}>{r.number} {r.name}</Button><span>{props.materials.find(m=>m.id===r.materialId)?.label||r.materialRole}</span><span>{r.target.role==='conductor'?'直径':'厚度'} {layerMillimetres(r.target.role==='conductor'?r.outerM*2:r.outerM-r.innerM,r.target.role==='conductor')} mm</span></div>)}</div>}
-    </div>
+    </div></ContextMenuTrigger><ContextMenuContent>
+      {props.onLayerCommand && props.editable !== false && selected && <>
+        <ContextMenuItem onSelect={() => props.onLayerCommand?.('insert', selected.target)}>在此层前插入</ContextMenuItem>
+        <ContextMenuItem disabled={selected.target.role === 'conductor' || props.isLocked?.(selected.target)}
+          onSelect={() => props.onLayerCommand?.('remove', selected.target)}>删除本层</ContextMenuItem>
+      </>}
+      <ContextMenuItem disabled={!editable} onSelect={() => setEdit(true)}>编辑尺寸</ContextMenuItem>
+      <ContextMenuItem onSelect={() => setView(null)}>适应截面</ContextMenuItem>
+    </ContextMenuContent></ContextMenu>
     {compact && edit && selected && value && <Dialog open onOpenChange={open=>{if(!open)dismiss();}} title={`编辑${selected.name}${dimensionLabel}`}><DimensionInput label={`${selected.name}${dimensionLabel}`} value={value.valueM*dimensionScale} unit="mm" onCancel={dismiss} onCommit={commitDimension} /></Dialog>}
     {selected&&value&&<div className="drawing-layer-detail" aria-label="所选层尺寸与材料"><span>{selected.name} · {props.materials.find(m=>m.id===selected.materialId)?.label||'材料未提供'}</span><span>本层外径 Ø {formatNumber(selected.outerM*2000,1)} mm</span><Button size="compact" variant="ghost" disabled={!editable} onDoubleClick={()=>{if(editable)setEdit(true);}} onClick={()=>{if(editable)setEdit(true);}}>{dimensionLabel} {layerMillimetres(value.valueM*dimensionScale/1000,value.field==='diameter')} mm</Button></div>}
     <div className="drawing-status"><span>参数截面 · mm</span><span>{state === 'loading' ? '正在更新' : selected ? `${selected.number} ${selected.name}` : '选择结构层'}</span>

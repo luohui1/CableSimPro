@@ -116,7 +116,9 @@ export function moveSelection(section: Section, selection: SectionSelection, del
 export function validateSectionEdit(document: DomainDocument, section: Section, fields: readonly string[], isLocked?: (field: string) => boolean): void {
   const locked = fields.find(field => isLocked?.(field));
   if (locked) throw new Error(`${locked}：字段已锁定，整组改动未应用。`);
+  if (!section.placements.length) throw Error('敷设截面至少需要保留一根电缆。');
   const geometry = sectionGeometry(document, section);
+  if (section.kind !== 'ground' && (section.backfill || section.soil_layers?.length)) throw Error('回填和土层仅适用于地下截面。');
   if (section.kind === 'ground') {
     for (const cable of geometry.cables) if (cable.z + cable.shape.radiusM > 1e-9) {
       throw new Error(`placements.${cable.id}.z：电缆须完全位于地表下。`);
@@ -147,8 +149,8 @@ export function validateSectionEdit(document: DomainDocument, section: Section, 
       throw new Error(`placements.${cable.id}：电缆截面超出管道内径。`);
     }
   }
-  const layers = [...(section.soil_layers || [])].sort((a, b) => b.top_z - a.top_z);
-  for (let index = 1; index < layers.length; index += 1) if (layers[index].top_z > layers[index - 1].bottom_z + 1e-9) {
-    throw new Error(`soil_layers.${layers[index].id}.top_z：土壤层边界重叠。`);
+  const layers = section.soil_layers || [];
+  for (let index = 1; index < layers.length; index += 1) if (Math.abs(layers[index].top_z - layers[index - 1].bottom_z) > 1e-12) {
+    throw new Error(`soil_layers.${layers[index].id}.top_z：土层必须自上而下连续。`);
   }
 }

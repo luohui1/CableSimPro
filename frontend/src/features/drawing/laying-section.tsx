@@ -27,6 +27,8 @@ import { useSectionGesture } from './use-section-gesture';
 import type { DrawingView, LayingSectionProps, Section, SectionEdit, TemplateOption } from './types';
 import './drawing.css';
 import { CanvasToolbar } from './canvas-toolbar';
+import { contourLevels, contourSegments } from '../field/contours';
+import type { SectionCommand } from './types';
 
 const defaultTemplates: readonly TemplateOption[] = [
   { id: 'single', label: '单回' }, { id: 'double', label: '双回' }, { id: 'duct', label: '排管' },
@@ -36,7 +38,7 @@ export function LayingSection(input: LayingSectionProps) {
   const baseline = useMemo(() => { try { return input.thermal || (input.run && input.document ? savedThermal(input.run, input.document, input.sectionId, input.fieldCase) : undefined); } catch { return undefined; } }, [input.thermal, input.run, input.document, input.sectionId, input.fieldCase]);
   const trial = useWhatIf(input.document, input.sectionId, input, baseline, input.editable === false || input.state === 'historical' || input.state === 'empty' || input.state === 'error');
   const props: LayingSectionProps = trial.enabled ? { ...input, document: trial.document, onChange: (s, edit) => trial.commit(s, edit, input.isLocked),
-    onPreview: undefined, onTemplateRequest: undefined, onObjectCommand: undefined, objectCommands: [],
+    onPreview: undefined, onTemplateRequest: undefined, onObjectCommand: undefined, objectCommands: input.onArrange ? undefined : [],
     onCommand: trial.command, canUndo: trial.canUndo, canRedo: trial.canRedo } : input;
   const { host, size } = useCanvasSize();
   const section = props.document?.sections.find(item => item.id === props.sectionId) || null;
@@ -95,6 +97,34 @@ export function LayingSection(input: LayingSectionProps) {
   const annotations = showResults ? availableAnnotations : undefined;
   const projector = useMemo(() => ({ project: (x: number, _y: number, z: number) => worldToScreen({ x: x / 1000, z: z / 1000 }, objectCamera, size) }), [objectCamera.x, objectCamera.z, objectCamera.widthM, size.width, size.height]);
   const selected = props.selectedObject || null;
+  async function objectCommand(command: SectionCommand) {
+    if (!selected || !section || !editable) return;
+    if (!props.onArrange) { props.onObjectCommand?.(command, selected); return; }
+    try {
+      const next = props.onArrange(section, command, selected);
+      await commit(next.section, { gestureId: crypto.randomUUID(), kind: command === 'delete' ? 'delete' : 'arrange', selection: selected, fields: next.fields });
+      if (command === 'delete') props.onSelectionChange?.(null);
+      focusCanvas();
+    } catch (failure) { report(failure); }
+  }
+  const contours = useMemo(() => {
+    if (!thermal?.values.length) return [];
+    const extrema = thermal.values.reduce(([min, max], value) => [Math.min(min, value), Math.max(max, value)], [Infinity, -Infinity]);
+    return contourLevels(extrema[0], extrema[1], 6).map(level => ({
+      level, segments: contourSegments(thermal.points, thermal.triangles, thermal.values, level),
+    }));
+  }, [thermal]);
+  function isotherms() {
+    if (!showResults || gesture.dragging || !contours.length) return null;
+    return <g className="drawing-isotherms" aria-label="土壤等温线">{contours.map(({ level, segments }) => {
+      const visible = segments.map(segment => segment.map(([x, z]) => worldToScreen({ x, z }, objectCamera, size)));
+      const label = visible.find(([p]) => p.x > size.width * .2 && p.x < size.width * .8 && p.y > size.height * .2 && p.y < size.height * .8)?.[0];
+      return <g key={level}><path d={visible.map(([a, b]) => `M${a.x} ${a.y}L${b.x} ${b.y}`).join('')} />
+        {label && <text x={label.x} y={label.y - 3}>{formatNumber(level, 1)} °C</text>}</g>;
+    })}</g>;
+  }
+  const commands: SectionCommand[] = selected?.kind === 'cable' ? ['parallel', 'trefoil', 'align']
+    : selected?.kind === 'enclosure' ? ['duplicate', 'delete', 'align'] : ['delete'];
   const selectedName = selected?.kind==='cable' ? currentGeometry?.cables.find(c=>c.id===selected.id)?.label : selected?.kind==='enclosure' ? '排管 '+((section?.enclosures?.findIndex(e=>e.id===selected.id)??0)+1) : selected?.kind==='soil' ? section?.soil_layers?.find(s=>s.id===selected.id)?.label : '回填区';
   function editSelected(selection=selected) { if(!editable||!selection||!currentGeometry||!displayed)return;const d=sectionDimensions(displayed,currentGeometry,selection,objectCamera,size,true).find(d=>d.field==='depth')||sectionDimensions(displayed,currentGeometry,selection,objectCamera,size,true)[0];if(d)setEditing(d); }
   async function commitDimension(value: number) {
@@ -119,6 +149,9 @@ export function LayingSection(input: LayingSectionProps) {
     if (drawingShortcut(event, state === 'historical' ? undefined : props.onCommand)) return;
     if ((event.target as HTMLElement).closest('input,textarea,[role=combobox]')) return;
     if (event.key === 'Escape') { event.preventDefault(); gesture.cancel(); if (editing) dismiss(); else props.onSelectionChange?.(null); }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd' && selected?.kind === 'enclosure' && props.onArrange && editable) {
+      event.preventDefault(); void objectCommand('duplicate'); return;
+    }
     if (event.ctrlKey || event.metaKey) return;
     const key = event.key.toLowerCase();
     if (key === 'f') { event.preventDefault(); setView(null); }
@@ -126,7 +159,7 @@ export function LayingSection(input: LayingSectionProps) {
     if (key === 'h') setTool('pan');
     if (key === 's') setSnap(value => !value);
     if (['+', '=', '-'].includes(key)) { event.preventDefault(); setView(zoomView(camera, key === '-' ? 1.2 : 1 / 1.2, { x: size.width / 2, y: size.height / 2 }, size)); }
-    if (key === 'delete' && editable && selected && (!props.objectCommands || props.objectCommands.includes('delete'))) props.onObjectCommand?.('delete', selected);
+    if (key === 'delete' && editable && selected && (props.onArrange ? commands.includes('delete') : !props.objectCommands || props.objectCommands.includes('delete'))) void objectCommand('delete');
   }
   return <div className={`drawing-frame laying-section ${props.className || ''}`} aria-label={props.label || '敷设截面编辑器'}
     data-laying-section-state={error ? 'error' : state} aria-busy={busy || state === 'loading'} onKeyDown={keyDown}>
@@ -143,17 +176,18 @@ export function LayingSection(input: LayingSectionProps) {
       <IconButton icon="action/redo" label="重做 Ctrl+Y" disabled={!props.canRedo || !props.onCommand || state === 'historical'} onClick={() => props.onCommand?.('redo')} />
     </>}>
       {trial.controls}
+      {props.editable && section && props.objectTools?.(section, trial.enabled, commit)}
       <IconButton icon="tool/select" label="选择 V" aria-pressed={tool === 'select'} onClick={() => setTool('select')} />
       <IconButton icon="tool/pan" label="平移 H" aria-pressed={tool === 'pan'} onClick={() => setTool('pan')} />
       <IconButton icon="tool/fit" label="适配敷设截面 F" onClick={() => setView(null)} disabled={!currentGeometry} />
       <span className="spacer" />
       {/* 对象操作只在选中对象且宿主提供命令时出现，避免一排灰按钮占位 */}
-      {selected && !!props.onObjectCommand && (!props.objectCommands || props.objectCommands.length > 0) && <div className="drawing-object-tools" role="toolbar" aria-label="所选敷设对象操作">
+      {selected && (props.onArrange || props.onObjectCommand && (!props.objectCommands || props.objectCommands.length > 0)) && <div className="drawing-object-tools" role="toolbar" aria-label="所选敷设对象操作">
         <span className="drawing-selected-label">{selectedName}</span>
-        {(['duplicate', 'delete', 'parallel', 'trefoil', 'align'] as const).map(command => <Button key={command} size="compact"
-          disabled={!editable || !props.onObjectCommand || !!props.objectCommands && !props.objectCommands.includes(command)
+        {(props.onArrange ? commands : ['duplicate', 'delete', 'parallel', 'trefoil', 'align'] as const).map(command => <Button key={command} size="compact"
+          disabled={!editable || !!props.objectCommands && !props.objectCommands.includes(command)
             || ['parallel', 'trefoil'].includes(command) && selected.kind !== 'cable'}
-          onClick={() => props.onObjectCommand?.(command, selected)}>{({ duplicate: '复制', delete: '删除', parallel: '平排', trefoil: '品字', align: '对齐' })[command]}</Button>)}
+          onClick={() => void objectCommand(command)}>{({ duplicate: '复制', delete: '删除', parallel: '平排', trefoil: '品字', align: '对齐' })[command]}</Button>)}
       </div>}
     </CanvasToolbar>
     {trial.enabled && section && <div className="what-if-dimension-slot"><WhatIfDimensions section={section} selected={selected} commit={(next, edit) => trial.commit(next, edit, input.isLocked)} /></div>}
@@ -177,6 +211,7 @@ export function LayingSection(input: LayingSectionProps) {
                 <SectionGrid view={camera} size={size} />
                 <SectionObjects section={displayed} geometry={currentGeometry} view={camera} size={size} selected={selected}
                   onSelect={detail ? undefined : props.onSelectionChange} onPointer={detail ? undefined : gesture.begin} editable={!detail && editable} miniature={!!detail} showLabels={false} colors={temperatureColors} />
+                {!detail && isotherms()}
                 {detail && composition && <>
                   <rect className="drawing-detail-frame" x={detail.rect.x} y={detail.rect.y} width={detail.rect.width} height={detail.rect.height} />
                   <text className="drawing-text" x={detail.rect.x + 16} y={detail.rect.y + 24}>详图 A · 放大 {formatNumber(detail.factor, 1)} 倍</text>
@@ -187,6 +222,7 @@ export function LayingSection(input: LayingSectionProps) {
                     </div></foreignObject>}
                     <SectionObjects section={displayed} geometry={currentGeometry} view={objectCamera} size={size} selected={selected} showLabels={false}
                       onSelect={props.onSelectionChange} onPointer={gesture.begin} editable={editable} colors={temperatureColors} />
+                    {isotherms()}
                     {props.document && <SectionLabels document={props.document} section={displayed} geometry={currentGeometry} view={objectCamera} size={size} rect={detail.plot} annotations={annotations} />}
                   </g>
                   {(() => { const b = composition.group, center = worldToScreen({ x: (b.left + b.right) / 2, z: (b.top + b.bottom) / 2 }, camera, size);
@@ -219,7 +255,7 @@ export function LayingSection(input: LayingSectionProps) {
                   onCancel={dismiss} onCommit={commitDimension} />}
               </svg>
             </>}
-    </div></ContextMenuTrigger><ContextMenuContent><ContextMenuItem onSelect={()=>setView(null)}>适配敷设截面</ContextMenuItem><ContextMenuItem disabled={!selected||!editable} onSelect={()=>editSelected()}>编辑所选对象尺寸</ContextMenuItem><ContextMenuItem disabled={!selected} onSelect={()=>props.onSelectionChange?.(null)}>清除选择</ContextMenuItem>{selected&&props.onObjectCommand&&props.objectCommands?.includes('delete')&&<ContextMenuItem disabled={!editable} onSelect={()=>props.onObjectCommand?.('delete',selected)}>删除所选对象</ContextMenuItem>}</ContextMenuContent></ContextMenu>
+    </div></ContextMenuTrigger><ContextMenuContent><ContextMenuItem onSelect={()=>setView(null)}>适配敷设截面</ContextMenuItem><ContextMenuItem disabled={!selected||!editable} onSelect={()=>editSelected()}>编辑所选对象尺寸</ContextMenuItem><ContextMenuItem disabled={!selected} onSelect={()=>props.onSelectionChange?.(null)}>清除选择</ContextMenuItem>{selected && (props.onArrange ? commands.includes('delete') : props.onObjectCommand && props.objectCommands?.includes('delete')) && <ContextMenuItem disabled={!editable} onSelect={() => void objectCommand('delete')}>删除所选对象</ContextMenuItem>}</ContextMenuContent></ContextMenu>
     {!composition?.compact && dimensions.some(dimension => dimension.outside) && <div className="drawing-overflow-dimensions" aria-label="图外尺寸标注">{dimensions.filter(dimension => dimension.outside).map(dimension => <Button key={`${dimension.selection.kind}/${dimension.selection.id}/${dimension.field}`} size="compact" variant="ghost" disabled={!editable}
       onClick={() => setEditing(dimension)}>{currentGeometry?.cables.find(cable => cable.id === dimension.selection.id)?.label || dimension.selection.id} · {dimension.label} {formatNumber(dimension.valueM, 3)} m</Button>)}</div>}
     {composition?.compact && editing && editable && <Dialog open title={`编辑${editing.label}`} onOpenChange={open=>{if(!open)dismiss();}}><DimensionInput label={editing.label} value={editing.valueM} unit="m" onCommit={commitDimension} onCancel={dismiss} /></Dialog>}

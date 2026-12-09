@@ -714,5 +714,8 @@ export const endpoints = {
   ],
   "/api/presets": [
     "get"
+  ],
+  "/": [
+    "get"
   ]
 } as const;

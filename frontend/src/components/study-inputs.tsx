@@ -22,7 +22,7 @@ import { Table, TableBody, TableCell, TableRow } from "./ui/table";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "./ui/accordion";
 import { Tooltip } from "./ui/tooltip";
 import { Toolbar } from "./toolbar";
-import { DataTable, type Column } from "./data-table";
+import { DataTable } from "./data-table";
 import { EmptyState, StaleBanner, LoadingState } from "./states";
 import {
   formatNumber,
@@ -33,24 +33,33 @@ import type { PropertyGroup } from "./property-panel";
 import { StudyDrawing } from "./study-drawing";
 import { StudyCrossingInputs } from './study-crossing-inputs';
 import { displayName } from '@/lib/display-names';
+import { EngineeringGrid, type EngineeringColumn } from './engineering-grid';
+import { sectionGeometry } from '@/features/drawing/section-geometry';
+import type { SectionSelection } from '@/features/drawing/types';
+import { Icon } from './icon';
 
 export type InputSelection = {
   id: string;
   title: string;
   groups: PropertyGroup[];
   fields?: NumericInput[];
+  sectionObject?: SectionSelection;
 };
 type InputProps = {
   tab: string;
   document?: DomainDocument;
   historical: boolean;
   onSelect: (selection: InputSelection) => void;
+  selection?: InputSelection;
 };
 export type InputRow = {
   id: string;
   label: string;
   fields: NumericInput[];
   material?: string;
+  sectionObject?: SectionSelection;
+  diameter?: number;
+  phase?: string;
 };
 const positive = { min: 0, minExclusive: true, required: true };
 export function DomainNumber({
@@ -60,6 +69,7 @@ export function DomainNumber({
   readOnly,
   help,
   description,
+  compact,
 }: {
   spec: NumericInput;
   document: DomainDocument;
@@ -67,6 +77,7 @@ export function DomainNumber({
   readOnly: boolean;
   help?: ReactNode;
   description?: ReactNode;
+  compact?: boolean;
 }) {
   const context = useStudy();
   const field = readOnly ? undefined : context.domainDraft?.fields[spec.path];
@@ -76,7 +87,7 @@ export function DomainNumber({
       label={spec.label}
       path={spec.path}
       value={displayed(document, spec)}
-      unit={spec.unit}
+      unit={compact ? '' : spec.unit}
       precision={engineeringInputPrecision(
         spec.path,
         displayed(document, spec),
@@ -124,6 +135,7 @@ function selected(row: InputRow, document: DomainDocument): InputSelection {
   return {
     id: row.id,
     title: row.label,
+    sectionObject: row.sectionObject,
     fields: row.fields,
     groups: [
       {
@@ -149,6 +161,7 @@ function InputTable({
   scope,
   historical,
   onSelect,
+  selectedId,
 }: {
   label: string;
   rows: InputRow[];
@@ -156,40 +169,54 @@ function InputTable({
   scope: string;
   historical: boolean;
   onSelect: (selection: InputSelection) => void;
+  selectedId?: string;
 }) {
-  const columns: Column<InputRow>[] = [
+  const dimensions = new Map(rows.flatMap(row => row.fields.map(spec => [spec.label, spec] as const)));
+  if (rows.some(row => row.sectionObject?.kind === 'cable') && !dimensions.has('外径')) {
+    dimensions.set('外径', { path: '', label: '外径', unit: 'mm' });
+  }
+  const columns: EngineeringColumn<InputRow>[] = [
     {
       id: "name",
       label: "对象",
-      render: (row) => (
-        <Tooltip content={row.label}>
-          <span tabIndex={0}>{row.label}</span>
-        </Tooltip>
-      ),
+      minWidth: 136,
+      filterType: 'text',
+      sortValue: row => row.label,
+      render: (row) => {
+        const icon = { cable: 'object/cable', enclosure: 'tool/select', soil: 'object/conditions', backfill: 'object/section' }[row.sectionObject?.kind || 'soil'];
+        const phaseColor = { A: 'text-chart-1', B: 'text-chart-2', C: 'text-chart-3', L1: 'text-chart-1', L2: 'text-chart-2', L3: 'text-chart-3' }[row.phase || ''];
+        return <span className="flex items-center gap-2 font-medium" title={row.label}><Icon name={icon} className={phaseColor || 'text-primary'} width={14} height={14} />{row.label}</span>;
+      },
     },
-    ...Array.from(new Map(rows.flatMap(row => row.fields.map(spec => [spec.label, spec] as const))).values(), spec => ({
-      id: spec.label, label: spec.label, unit: spec.unit,
+    ...Array.from(dimensions.values(), spec => ({
+      id: spec.label, label: spec.label, unit: spec.unit, numeric: true, filterType: 'number' as const, minWidth: 112,
+      sortValue: (row: InputRow) => {
+        const field = row.fields.find(item => item.label === spec.label);
+        return field ? displayed(document, field) : spec.label === '外径' ? row.diameter : undefined;
+      },
       render: (row: InputRow) => {
         const field = row.fields.find(item => item.label === spec.label);
-        return field ? <DomainNumber spec={field} document={document} scope={scope} readOnly={historical} /> : '—';
+        return field ? <div className="section-grid-number" onFocusCapture={() => onSelect(selected(row, document))}><DomainNumber spec={field} document={document} scope={scope} readOnly={historical} compact /></div>
+          : spec.label === '外径' && row.diameter != null ? <strong>{formatNumber(row.diameter, 1)}</strong> : '不适用';
       },
     })),
     {
       id: "material",
       label: "材料 / 引用",
-      wrap: true,
+      minWidth: 155,
+      filterType: 'text',
       render: (row) =>
-        row.material ? entityLabel(document, row.material) : "—",
+        row.material ? entityLabel(document, row.material) : "待补材料",
     },
   ];
   return (
-    <DataTable
+    <EngineeringGrid
       label={label}
       columns={columns}
-      groups={[{ id: scope, label, rows }]}
+      rows={rows}
       rowLabel={(row) => row.label}
-      showGroups={false}
-      density="standard"
+      selectedId={selectedId}
+      historical={historical}
       onSelect={(row) => onSelect(selected(row, document))}
     />
   );
@@ -654,13 +681,23 @@ export function SectionInputs({
   document,
   historical,
   onSelect,
+  selection,
 }: InputProps) {
   if (!document) return <EmptyState description="" title="尚无敷设截面输入" />;
-  const coordinates: InputRow[] = document.sections.flatMap((section) => [
+  const coordinates: InputRow[] = document.sections.flatMap((section) => {
+    let cables: ReturnType<typeof sectionGeometry>['cables'] = [];
+    try { cables = sectionGeometry(document, section).cables; } catch { /* Keep input fields available to repair incomplete geometry. */ }
+    const number = (root: string[], key: string, label: string): NumericInput => ({
+      path: pointer('sections', section.id, ...root, key), label, unit: 'm', precision: 3, required: true,
+    });
+    return [
     ...section.placements.map((item) => ({
-      id: section.id + "/" + item.cable,
+      id: item.cable,
+      sectionObject: { kind: 'cable' as const, id: item.cable },
       label: entityLabel(document, item.cable),
-      material: undefined,
+      material: cables.find(cable => cable.id === item.cable)?.shape.rings.at(-1)?.materialId,
+      diameter: cables.find(cable => cable.id === item.cable)?.shape.radiusM! * 2000 || undefined,
+      phase: cables.find(cable => cable.id === item.cable)?.phase,
       fields: [
         {
           path: pointer("sections", section.id, "placements", item.cable, "x"),
@@ -680,9 +717,12 @@ export function SectionInputs({
     })),
     ...(section.enclosures || []).map((item) => ({
       id: item.id,
+      sectionObject: { kind: 'enclosure' as const, id: item.id },
       label: "围护 · " + displayName(item.type),
       material: item.material || undefined,
       fields: [
+        ...(item.width == null ? [] : [number(['enclosures', item.id], 'width', '宽度')]),
+        ...(item.height == null ? [] : [number(['enclosures', item.id], 'height', '高度')]),
         {
           path: pointer("sections", section.id, "enclosures", item.id, "x"),
           label: "x 坐标",
@@ -735,7 +775,17 @@ export function SectionInputs({
             ]),
       ],
     })),
-  ]);
+    ...(section.backfill ? [{
+      id: section.backfill.id, label: '回填区', material: section.backfill.material,
+      sectionObject: { kind: 'backfill' as const, id: section.backfill.id },
+      fields: [['x', 'x 坐标'], ['z', 'z 坐标'], ['width', '宽度'], ['height', '高度']].map(([key, label]) => number(['backfill'], key, label)),
+    }] : []),
+    ...(section.soil_layers || []).map(layer => ({
+      id: layer.id, label: layer.label, material: layer.material, sectionObject: { kind: 'soil' as const, id: layer.id },
+      fields: [['top_z', '上边界 z'], ['bottom_z', '下边界 z']].map(([key, label]) => number(['soil_layers', layer.id], key, label)),
+    })),
+  ];
+  });
   const materials: InputRow[] = document.materials
     .filter((material) =>
       ["soil", "backfill", "concrete", "duct", "fluid"].includes(
@@ -776,6 +826,7 @@ export function SectionInputs({
           scope="section"
           historical={historical}
           onSelect={onSelect}
+          selectedId={selection?.id}
         />
       ) : tab === "media" ? (
         <InputTable
@@ -785,6 +836,7 @@ export function SectionInputs({
           scope="section"
           historical={historical}
           onSelect={onSelect}
+          selectedId={selection?.id}
         />
       ) : (
         <>
@@ -798,6 +850,7 @@ export function SectionInputs({
             historical={historical}
             kind={tab === "three-dimensional" ? "scene" : "section"}
             onSelect={onSelect}
+            sectionSelection={selection?.sectionObject}
           />
         </>
       )}

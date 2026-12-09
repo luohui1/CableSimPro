@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useImperativeHandle, useState, type Ref } from 'react';
 import { message } from '@/api/client';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -16,7 +16,11 @@ const commonRoles = ['filler', 'bedding', 'separator', 'binder', 'metallic_scree
 const coreRoles = ['conductor_screen', 'insulation', 'insulation_screen', 'metallic_screen', 'metallic_sheath', 'separator', 'binder'];
 const measured = ['minimum_thickness', 'maximum_thickness', 'mean_thickness', 'minimum_tape_thickness', 'minimum_overlap', 'mean_wire_diameter'];
 
-export function StructureActions({ cable, selected, onSelect }: { cable: CableType; selected: LayerTarget | null; onSelect: (target: LayerTarget | null) => void }) {
+export type StructureCommand = (command: 'insert' | 'remove', target: LayerTarget) => void;
+
+export function StructureActions({ cable, selected, onSelect, commandRef }: {
+  cable: CableType; selected: LayerTarget | null; onSelect: (target: LayerTarget | null) => void; commandRef?: Ref<StructureCommand>;
+}) {
   const state = useTypeWorkspace();
   const [mode, setMode] = useState<'layer' | 'core' | null>(null), [error, setError] = useState('');
   const [scope, setScope] = useState('common'), [role, setRole] = useState(''), [material, setMaterial] = useState('');
@@ -32,11 +36,17 @@ export function StructureActions({ cable, selected, onSelect }: { cable: CableTy
   const deleteReason = state.readOnly ? '此版本只读，请先建立独立方案' : state.busy ? '正在保存或恢复修改' : !selected ? '先在截面或分层表选择结构层'
     : selected.role === 'conductor' ? '导体是线芯的必要结构，可在属性栏编辑' : state.locked(selectedPath) || childLocked ? '所选层含已锁定输入' : '';
   const selectedName = selected ? (selected.scope === 'core' ? `芯 ${cable.cores.findIndex(core => core.id === selected.coreId) + 1} · ` : '') + (layerNames[selected.role] || '结构层') : '';
-  function open(next: 'layer' | 'core') {
-    setError(''); setMode(next); setScope(selected?.scope === 'core' ? selected.coreId : 'common');
+  function open(next: 'layer' | 'core', target = selected) {
+    setError(''); setMode(next); setScope(target?.scope === 'core' ? target.coreId : 'common');
     setRole(''); setMaterial(''); setForm('unspecified'); setThickness(null); setX(null); setZ(null);
-    setSource(selected?.scope === 'core' ? selected.coreId : cable.cores[0].id);
+    setSource(target?.scope === 'core' ? target.coreId : cable.cores[0].id);
   }
+  useImperativeHandle(commandRef, () => (command, target) => {
+    if (disabled) return;
+    onSelect(target);
+    if (command === 'insert') open('layer', target);
+    else { setError(''); setRemoving(true); }
+  });
   function commit() {
     try {
       const document = state.draft ? commitFields(state.draft) : state.document!;

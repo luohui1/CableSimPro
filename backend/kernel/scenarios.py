@@ -351,9 +351,9 @@ def attach_model(state, model, *, preserve_layout=False):
     state['study_cable_reference']['bound_cable_type_id'] = cable['id']
 
 
-def apply_layout(document, kind, depth=0.8, spacing=None):
+def apply_layout(document, kind, depth=0.8, spacing=None, preserve_soil_layers=False):
     if kind.startswith('three_core_'):
-        return apply_three_core_layout(document,kind,depth,spacing)
+        return apply_three_core_layout(document,kind,depth,spacing,preserve_soil_layers)
     circuit, section = document['circuits'][0], document['sections'][0]
     cable = next(t for t in document['cable_types'] if t['id'] == circuit['cable_type'])
     diameter = 2*CableType.model_validate(cable).radius()
@@ -363,7 +363,8 @@ def apply_layout(document, kind, depth=0.8, spacing=None):
         raise HTTPException(422, '相邻中心距小于电缆外径。')
     section['enclosures'] = []
     section['backfill'] = None
-    section['soil_layers'] = []
+    if not preserve_soil_layers or kind in ('tunnel', 'tray'):
+        section['soil_layers'] = []
     section['kind'] = 'tunnel' if kind == 'tunnel' else 'air' if kind == 'tray' else 'ground'
     section['label'] = {'trefoil': '直埋单回 · 品字形', 'flat': '直埋单回 · 水平',
                         'double_trefoil': '直埋双回 · 留间隔品字形', 'double_flat': '直埋双回 · 水平',
@@ -440,7 +441,7 @@ def apply_layout(document, kind, depth=0.8, spacing=None):
     return DomainDocument.model_validate(document).model_dump(mode='json')
 
 
-def apply_three_core_layout(document,kind,depth,spacing=None):
+def apply_three_core_layout(document,kind,depth,spacing=None,preserve_soil_layers=False):
     """One physical cable per balanced circuit; empty ducts are not heat sources."""
     d=deepcopy(document);first=d['circuits'][0];section=d['sections'][0]
     cable=next(t for t in d['cable_types'] if t['id']==first['cable_type'])
@@ -464,7 +465,8 @@ def apply_three_core_layout(document,kind,depth,spacing=None):
     for i in range(2,count+1):
         other=deepcopy(first);other.update(id=f'circuit/template{i}',label=f'回路 {i}',cables=[{'id':f'cable/template{i}','phase':'L1L2L3'}]);d['circuits'].append(other)
         for load in d['load_cases']:load['currents'][other['id']]=load['currents'][first['id']]
-    section.update(kind='ground',enclosures=[],placements=[],backfill=None,soil_layers=[])
+    section.update(kind='ground',enclosures=[],placements=[],backfill=None,
+                   soil_layers=section['soil_layers'] if preserve_soil_layers else [])
     labels={'three_core_buried_single':'三芯直埋 · 单回','three_core_buried_horizontal':'三芯直埋 · 三回水平','three_core_ducts_horizontal':'三芯排管 · 三回水平','three_core_ducts_2x3':'三芯排管 · 2×3','three_core_ducts_3x3':'三芯排管 · 3×3'}
     section['label']=labels[kind]
     if ducted and not any(m['id']=='material/duct' for m in d['materials']):d['materials'].append({'id':'material/duct','label':'PVC管','category':'duct','thermal_resistivity':6.})
@@ -504,6 +506,7 @@ class LayoutPreview(Revision):
     kind: Literal['trefoil','flat','double_trefoil','double_flat','ducts','ducts_2x3','ducts_3x3','duct_bank','backfill','tunnel','tray','three_core_buried_single','three_core_buried_horizontal','three_core_ducts_horizontal','three_core_ducts_2x3','three_core_ducts_3x3']
     depth: float = Field(default=0.8, gt=0)
     spacing: float | None = Field(default=None, gt=0)
+    preserve_soil_layers: bool = False
 
 
 def make_router(store,research=None):
@@ -545,7 +548,7 @@ def make_router(store,research=None):
             requirement = '一根三芯电缆' if three_core else '三根单芯电缆'
             raise HTTPException(422, f'所选模板需要一个敷设截面，首回路包含{requirement}。')
         check_locks(state, document)
-        result = apply_layout(document, body.kind, body.depth, body.spacing)
+        result = apply_layout(document, body.kind, body.depth, body.spacing, body.preserve_soil_layers)
         check_locks(state, result)
         source = {'kind': 'demo', 'reference': f'系统截面模板 · {body.kind} · {VERSION}；位置与管材为演示输入', 'reviewed': False}
         for placement in result['sections'][0]['placements']:

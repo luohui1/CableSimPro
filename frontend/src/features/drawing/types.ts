@@ -10,6 +10,7 @@ export type DrawingState = 'empty' | 'loading' | 'error' | 'success' | 'historic
 export type DrawingCommand = 'undo' | 'redo' | 'save';
 export type LayerTarget = { scope: 'core'; coreId: string; role: string } | { scope: 'common'; role: string };
 export type SectionSelection = { kind: 'cable' | 'enclosure' | 'backfill' | 'soil'; id: string } | null;
+export type SectionCommand = 'duplicate' | 'delete' | 'parallel' | 'trefoil' | 'align';
 export type ResultAnnotation = { label: string; limiting?: boolean } | { text: string; emphasis?: boolean };
 
 export interface DrawingIssue { field: string; message: string }
@@ -31,6 +32,7 @@ export interface CableSectionProps {
   selectedObject?: LayerTarget | null;
   onSelectionChange?: (selection: LayerTarget | null) => void;
   onDimensionChange?: (edit: CableDimensionEdit) => void | Promise<void>;
+  onLayerCommand?: (command: 'insert' | 'remove', target: LayerTarget) => void;
   editable?: boolean;
   isLocked?: (target: LayerTarget) => boolean;
   state?: DrawingState;
@@ -47,7 +49,7 @@ export interface CableSectionProps {
 
 export interface SectionEdit {
   gestureId: string;
-  kind: 'move' | 'resize' | 'dimension' | 'soil-boundary' | 'delete' | 'arrange';
+  kind: 'move' | 'resize' | 'dimension' | 'soil-boundary' | 'delete' | 'arrange' | 'create';
   selection: SectionSelection;
   fields: readonly string[];
 }
@@ -64,10 +66,12 @@ export interface LayingSectionProps extends WhatIfProps {
   onSelectionChange?: (selection: SectionSelection) => void;
   onChange?: (section: Section, edit: SectionEdit) => void | Promise<void>;
   onPreview?: (section: Section | null, edit: SectionEdit) => void;
+  objectTools?: (section: Section, trial: boolean, commit: (section: Section, edit: SectionEdit) => Promise<void>) => React.ReactNode;
+  onArrange?: (section: Section, command: SectionCommand, selection: NonNullable<SectionSelection>) => { section: Section; fields: string[] };
   onTemplateRequest?: (templateId: string) => void | Promise<void>;
   templates?: readonly TemplateOption[];
-  onObjectCommand?: (command: 'duplicate' | 'delete' | 'parallel' | 'trefoil' | 'align', selection: SectionSelection) => void;
-  objectCommands?: readonly ('duplicate' | 'delete' | 'parallel' | 'trefoil' | 'align')[];
+  onObjectCommand?: (command: SectionCommand, selection: SectionSelection) => void;
+  objectCommands?: readonly SectionCommand[];
   onCommand?: (command: DrawingCommand) => void;
   canUndo?: boolean;
   canRedo?: boolean;

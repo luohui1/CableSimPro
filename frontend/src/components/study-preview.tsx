@@ -90,8 +90,10 @@ export function useStudyPreview({ module, available }: { module: string; availab
     try {
       const value = await requestPreview(abort.signal);
       if(abort.signal.aborted)return;
-      setResult({ status: text(value.status), elapsed_ms: numeric(value.elapsed_ms) ?? 0, headlines: headlinesOf(value.headlines), input_digest: text(value.input_digest), cases: (Array.isArray(value.cases) ? value.cases : []).map(optionalRecord),
-        view:{status:value.status,integrity:'verified',snapshot:value.snapshot,artifact_status:value.artifact_status,headlines:value.headlines,output:{cases:value.cases},preview:true} });
+      const result = { status: text(value.status), elapsed_ms: numeric(value.elapsed_ms) ?? 0, headlines: headlinesOf(value.headlines), input_digest: text(value.input_digest), cases: (Array.isArray(value.cases) ? value.cases : []).map(optionalRecord),
+        view:{id:value.execution_id,status:value.status,integrity:'verified',snapshot:value.snapshot,artifact_status:value.artifact_status,headlines:value.headlines,output:{cases:value.cases},preview:true} };
+      setResult(result);
+      return result;
     } catch (problem) {
       if (!abort.signal.aborted) setError(message(problem));
     } finally {
