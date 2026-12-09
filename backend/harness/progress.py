@@ -33,15 +33,24 @@ def state(record, tools):
     current = turn_steps(record)
     turn = next((row['data'].get('turn_id') for row in reversed(record['events'])
                  if row['type'] == 'chat.message' and row['data'].get('role') == 'user'), None)
+    # An external session represents one question on one workspace. Each human
+    # decision starts another turn for that question, retaining the original plan.
+    external = any(row['type'] == 'external.session.opened' for row in record['events'])
+    evidence = record['steps'] if external else current
+    accepted = {row['data']['id'] for row in record['events'] if row['type'] == 'proposal.decision'
+                and row['data']['status'] == 'approved' and row['data'].get('receipt')
+                and not row['data']['receipt'].get('error') and row['data']['receipt'].get('executed') is not False}
     plan = next((row['data']['goals'] for row in reversed(record['events'])
-                 if row['type'] == 'task.goals' and row['data']['turn_id'] == turn), [])
+                 if row['type'] == 'task.goals' and (external or row['data']['turn_id'] == turn)), [])
     goals = []
     for goal in plan:
         sources, missing = [], []
         for required in goal['requires']:
-            found = next((step for step in reversed(current) if step['tool'] == required['tool'] and
+            found = next((step for step in reversed(evidence) if step['tool'] == required['tool'] and
                           step.get('state') == 'succeeded' and
                           (step.get('result') or {}).get('status') == 'ok' and
+                          (not external or not step['result'].get('data', {}).get('proposal')
+                           or step['result']['data']['proposal']['id'] in accepted) and
                           contains(step.get('arguments') or {}, required.get('arguments', {}))), None)
             if found:
                 sources.append(found['node_id'])
@@ -75,6 +84,14 @@ def update(tasks, registry, task, arguments):
         raise HTTPException(422, {'code': 'TASK_GOAL_DUPLICATE', 'path': '/goals',
                                   'message': '目标ID须唯一；保留用户全部目标，不重复建项。'})
     available = registry.visible(tasks.record(task['id'],model_context=True))
+    with tasks.db() as db:
+        external = db.execute("SELECT 1 FROM agent_events WHERE task_id=? AND type='external.session.opened' LIMIT 1",
+                              (task['id'],)).fetchone()
+    if external:
+        from .external import TOOL_SCOPES
+        from .external_actions import tools
+        available = {tool.name: tool for tool in registry.hosts if tool.name in TOOL_SCOPES}
+        available.update(tools())
     for index, goal in enumerate(goals):
         for required in goal['requires']:
             if required['tool'] not in available or required['tool'] in ('task_plan', 'recipe_execute'):

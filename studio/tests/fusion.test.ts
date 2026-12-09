@@ -13,10 +13,33 @@ import { Backend, type ToolResult } from '../fusion/backend.ts';
 import { describeResult } from '../fusion/cards.ts';
 import { createSidecar, type Sidecar } from '../fusion/server.ts';
 import { backendTools, ScopeBook } from '../fusion/tools.ts';
+import { createdTypeScopes } from '../fusion/structure-import.ts';
 import { MODEL_RESULT_MAX_CHARS, MODEL_RESULT_MAX_BYTES } from '../fusion/model-result.ts';
 import { lastText, scriptedModel, steps, toolText } from './support.ts';
 
 const TOKEN = 'test-token-0123456789';
+
+test('proposal targets require an inspected opposite-kind workspace or a verified creation receipt', async () => {
+  const backend = { open: async (id: string) => ({ session: id, turn: 'turn', context: {
+    id, kind: id === 'model' ? 'type' : 'project',
+  } }) } as unknown as Backend;
+  const book = new ScopeBook(backend, '核对型号和工程', { workspace_id: 'origin' });
+  const write = { kind: 'propose', name: 'propose_study' } as const;
+  await assert.rejects(book.assertTarget('model', write as never));
+  await book.for('model');
+  book.inspected('model', { name: 'type_read' } as never);
+  await book.assertTarget('model', write as never);
+  await book.for('unrelated');
+  book.inspected('unrelated', { name: 'workspace_read' } as never);
+  await assert.rejects(book.assertTarget('unrelated', write as never));
+  const id = '01a02a41-aa76-4693-a17a-dc5f2d54e67f';
+  const receipt = { workspace_id: id, kind: 'project', workspace_revision: 1, input_digest: 'b'.repeat(64),
+    reference: { content_sha256: 'a'.repeat(64) } };
+  assert.deepEqual(createdTypeScopes('propose_project_create', { ...receipt, executed: false }), []);
+  assert.deepEqual(createdTypeScopes('propose_model_binding', receipt), []);
+  await book.adoptCreated(receipt, 'propose_project_create');
+  await book.assertTarget(id, write as never);
+});
 const STUDY = '城南线路 · 110 kV 直埋单回校核';
 const CATALOG = [
   { name: 'object_find', title: '查找对象', kind: 'read', scope: 'global', description: '按名称查名片。', parameters: { type: 'object', properties: { kind: { type: 'string' }, q: { type: 'string' } }, required: [], additionalProperties: false } },

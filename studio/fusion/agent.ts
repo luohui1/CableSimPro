@@ -272,7 +272,7 @@ export class FusionAgent {
       const missing = types.filter(type => !adopted.types.has(type));
       if (!missing.length) return;
       for (const type of missing) adopted.types.add(type);
-    } else if (recorded.proposal.operation === 'propose_study' && receipt.kind === 'study'
+    } else if (['draft_propose', 'propose_study', 'propose_fem_verification', 'propose_rating_table'].includes(recorded.proposal.operation) && receipt.kind === 'study'
       && typeof receipt.study_id === 'string' && receipt.study_id && typeof receipt.workspace_id === 'string' && receipt.workspace_id === recorded.proposal.project_id
       && (adopted.studies.has(receipt.workspace_id) || (context && context.workspace_id === receipt.workspace_id && context.study_id))) {
       if (adopted.studies.get(receipt.workspace_id) === receipt.study_id) return;
@@ -324,6 +324,7 @@ export class FusionAgent {
     const proposal: Proposal = scrubValue({
       id: call.proposal.id, session_id: live.id, step_id: call.id, project_id: call.workspace,
       operation: call.tool.name, title: call.proposal.title,
+      items: call.proposal.items, approval_level: call.proposal.approval_level ?? call.tool.approval_level,
       changes: call.proposal.changes.map(change => ({ part: '平台改动', field: change.path, label: change.label,
         before: proposalValueText(change.before, change.unit), after: proposalValueText(change.after, change.unit) })),
       checks: call.proposal.checks, assumptions: call.proposal.assumptions, status: 'pending',
@@ -349,14 +350,14 @@ export class FusionAgent {
   }
 
   /** This is called only by the human decision route. The model has no tool that can invoke it. */
-  async decide(id: string, accept: boolean, note: string | undefined, conversation: string): Promise<Proposal> {
+  async decide(id: string, accept: boolean, note: string | undefined, conversation: string, selectedItems?: string[]): Promise<Proposal> {
     const waiting = this.#waiting.get(id);
     if (!waiting || waiting.live.id !== conversation) throw new StudioError({ code: 'PROPOSAL_UNKNOWN', message: '这项改动不属于当前对话，或已经处理。' }, 404);
     if (waiting.deciding) return waiting.deciding;
     const perform = async (): Promise<Proposal> => {
       let decision;
       try {
-        decision = await this.#backend.decide(id, accept);
+        decision = await this.#backend.decide(id, accept, selectedItems);
       } catch (error) {
         // The request may have been accepted before its response was lost. Check the saved decision, never retry a business write.
         const known = await this.#backend.proposal(id, waiting.scope.session).catch(() => undefined);
@@ -384,7 +385,7 @@ export class FusionAgent {
       pi_.on('before_agent_start', event => {
         const current = context();
         return { systemPrompt: noPaths(event.systemPrompt) + (current
-          ? `\n当前工作台对象：${JSON.stringify(current)}。先用工具核对对象；只能向此对象或本任务中已接受创建的对象提出改动。`
+          ? `\n当前工作台对象：${JSON.stringify(current)}。跨型号和工程操作先读取用户指定的目标，在各自会话内提出改动，等待人工决定。`
           : '') };
       });
       pi_.on('tool_call', event => (names().has(event.toolName) ? undefined : { block: true, reason: `没有工具 ${event.toolName}。` }));

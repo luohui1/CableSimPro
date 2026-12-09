@@ -25,21 +25,29 @@ from .tool_registry import Tool, TEXT, object_schema
 from .external_parameters import review_points
 from .external_imports import ACTION_SCOPES as IMPORT_ACTIONS, READ_SCOPES as IMPORT_READS, StructureImports
 from .external_deliveries import AgentFormalDeliveries, document_schema
+from . import external_workflow as workflow
 
 
 READ_SCOPES = {
-    'method_list': 'global', 'type_creation_options': 'global',
+    'method_list': 'global', 'type_creation_options': 'global', **workflow.READS,
     'structure_import_inspect': 'global', 'study_compare': 'workspace', 'resource_read': 'workspace', **IMPORT_READS,
 }
 ACTION_SCOPES = {
-    'propose_study': 'workspace', 'propose_study_run': 'workspace',
+    'propose_study': 'workspace', 'propose_study_run': 'workspace', **workflow.ACTIONS,
     'propose_delivery': 'workspace', 'propose_type_create': 'workspace',
     'propose_standard_structure': 'workspace', 'propose_type_basis': 'type',
     'propose_type_specification': 'type', 'propose_rating_table': 'type', **IMPORT_ACTIONS,
 }
 SCOPES = {**READ_SCOPES, **ACTION_SCOPES}
-RUN_IDS = {'type': 'array', 'minItems': 1, 'maxItems': 2,
+RUN_IDS = {'type': 'array', 'minItems': 1, 'maxItems': 10,
            'uniqueItems': True, 'items': {'type': 'string', 'format': 'uuid'}}
+
+
+def approval_level(name):
+    if name in ('propose_delivery', 'propose_type_specification', 'propose_hpc_run', 'propose_hpc_convergence',
+                'propose_hpc_cancel', 'propose_structure_import'):
+        return 'L2'
+    return 'L1' if name.startswith('propose_') or name == 'draft_propose' else 'L0'
 
 
 def tools():
@@ -50,12 +58,12 @@ def tools():
         ('method_list', '读取计算方法', 'read', '读取已安装方法的准确版本和能力；参数须继续用 plugin_inspect 读取，不猜方法标识或缺失数据。', object_schema()),
         ('type_creation_options', '读取型号创建起点', 'read', '读取旧平台实际型号版本及其摘要、标准结构输入契约。不会新建型号。', object_schema()),
         ('structure_import_inspect', '检查结构表导入能力', 'read', '读取当前型号库实际结构表契约、字段与限制。必须实际选择附件，文件名不能代替文件。上传、预览、入库和核对分别须人接受。', object_schema({'filename': {'type': 'string', 'maxLength': 255}})),
-        ('study_compare', '比较保存运行', 'read', '比较同工程内两条真实保存运行，先看输入差异，再看同量纲结果；不重新计算。', object_schema({'run_ids': {**RUN_IDS, 'minItems': 2}}, ['run_ids'])),
+        ('study_compare', '比较保存运行', 'read', '比较同工程内 2 至 10 条保存运行的输入和同量纲结果。', object_schema({'run_ids': {**RUN_IDS, 'minItems': 2}}, ['run_ids'])),
         ('resource_read', '读取资源正文', 'read', '仅读取旧平台资产定义、厂家资料页或保存提取结果，以及本工作区的载流量表。固定资源白名单、准确对象标识、摘要与分页；不上传、不运行，不接受URL或任意接口。', resource_schema()),
         ('propose_rating_table', '提出保存载流量表研究', 'propose', '仅本型号：按旧平台工况契约编译并提议保存载流量表研究。逐行明确条件、口径、单位与来源，不补默认工程值。人接受只保存定义；运行与导出分别另行接受。', rating_schema()),
         ('propose_study', '提出新建研究', 'propose', '在当前工程或型号建立研究提案。source_study_id 可复制本工程准确保存的方法、参数和驱动；否则须明确 method 与 parameters。接受只保存研究，不运行。basis_request_id 只能引用本型号已接受的标准依据查询。', object_schema({
             'title': TEXT, 'source_study_id': TEXT, 'method': Method.model_json_schema(),
-            'parameters': {'type': 'object'}, 'basis_request_id': TEXT,
+            'parameters': {'type': 'object'}, 'basis_request_id': TEXT, **workflow.driver_fields(),
         }, ['title'])),
         ('propose_study_run', '提出运行研究', 'propose', '提出对当前保存修订预检并运行一次；接受后调用原研究执行服务。缺数据或范围不适用则拒绝，无结果替代；不支持本机原生求解。', object_schema({
             'study_id': TEXT, 'module': {'type': 'string', 'pattern': '^[a-z][a-z0-9-]{0,63}$'},
@@ -71,7 +79,7 @@ def tools():
         ('propose_type_basis', '提出查询型号标准依据', 'propose', '按当前型号声明的标准查询封签依据并保存查询回执；不批准标准要求、不修改结构、不运行核对研究。', object_schema()),
         ('propose_type_specification', '提出导出规格书', 'propose', '用当前型号五个通道的完整保存运行预览正式规格书；须提供用户明确给定的单位、文件编号和版次。人接受后导出含签栏与追溯页的 PDF；缺证据拒绝，草稿状态如实保留，不暗中建研究、重算或发布。', object_schema({'audience': {'enum': ['internal', 'customer']}, 'document': document_schema()}, ['audience', 'document'])),
     ]
-    return {**{entry[0]: Tool(*entry) for entry in definitions}, **import_tools()}
+    return {**{entry[0]: Tool(*entry) for entry in definitions}, **import_tools(), **workflow.tools()}
 
 
 def fail(code, message, path=None, status=422):
@@ -113,6 +121,8 @@ class ExternalActions:
         return study, selected
 
     def dispatch(self, task, name, args):
+        if name in workflow.READS:
+            return workflow.read(self, task, name, args)
         if name == 'structure_import_read':
             return StructureImports(self).read(task, args)
         if name == 'resource_read':
@@ -133,17 +143,17 @@ class ExternalActions:
             runs = self.research.verified_runs(task['workspace_id'], args['run_ids'])
             if task.get('study_id') and any(run['study'] != task['study_id'] for run in runs):
                 fail('SCOPE_VIOLATION', '比较运行必须属于此会话绑定的研究。', '/run_ids')
-            return ToolResult(status='ok', summary='已比较两条保存运行；历史输入与方法差异保持可见。',
+            return ToolResult(status='ok', summary=f'已比较 {len(runs)} 条保存运行。',
                 data={'comparison': self.research.comparison(task['workspace_id'], args['run_ids']),
-                      'workspace_id': task['workspace_id'], 'run_ids': args['run_ids']})
+                      'workspace_id': task['workspace_id'], 'run_ids': args['run_ids'], 'engineering_approval': False})
         return self.prepare(task, name, args)
 
-    def prepare(self, task, name, args):
+    def prepare(self, task, name, args, *, stage_item=False):
         if name not in ACTION_SCOPES:
             fail('TOOL_NOT_ALLOWED', '此动作不在已审查白名单。', '/tool', 403)
         if name in IMPORT_ACTIONS:
             return StructureImports(self).prepare(task, name, args)
-        _, state = self.current(task, mutable=name not in ('propose_delivery', 'propose_type_specification'))
+        _, state = self.current(task, mutable=name not in ('propose_project_create', 'propose_delivery', 'propose_type_specification'))
         if ACTION_SCOPES[name] == 'type' and not is_type(task):
             fail('SCOPE_VIOLATION', '此动作须在目标型号的会话中提出。', '/workspace_id')
         pid = str(uuid4())
@@ -154,7 +164,9 @@ class ExternalActions:
         title = tools()[name].title.removeprefix('提出')
         def change(label, after, unit=None, before=None, path=''):
             changes.append({'path': path, 'label': label, 'before': before, 'after': after, 'unit': unit})
-        if name == 'propose_study':
+        if name in workflow.ACTIONS:
+            action = workflow.prepare(self, task, name, args, change)
+        elif name == 'propose_study':
             if args.get('source_study_id'):
                 original, _ = self.study(task, args['source_study_id'])
                 definition = deepcopy(original['definition'])
@@ -164,7 +176,7 @@ class ExternalActions:
                     fail('STUDY_INPUT_REQUIRED', '请提供准确方法与明确参数，或指定本工程内要复制的保存研究；不会猜测缺失输入。')
                 definition = {'method': args['method'], 'parameters': args['parameters'], 'input_source': 'domain'}
             definition['title'] = args['title']
-            for field in ('method', 'parameters'):
+            for field in ('method', 'parameters', 'driver', 'crosschecks'):
                 if field in args: definition[field] = deepcopy(args[field])
             if args.get('basis_request_id'):
                 if not is_type(task): fail('SCOPE_VIOLATION', '标准依据回执仅能绑定本型号。')
@@ -184,6 +196,10 @@ class ExternalActions:
             validate_case(capability, {'input': document, 'parameters': configuration.parameters})
             action['definition'] = configuration.model_dump(mode='json', exclude={'expected_revision'})
             change('研究名称', args['title'])
+            if configuration.driver.kind != 'single':
+                change('研究驱动与比较条件', action['definition']['driver'])
+                if configuration.crosschecks:
+                    change('对照方法', action['definition']['crosschecks'])
             change('方法', plugin.manifest.name + ' ' + plugin.manifest.version + ' · ' + capability.title)
             for point in review_points(configuration.parameters, capability, document):
                 change(point['label'], point['value'], point['unit'], path=point['path'])
@@ -271,7 +287,16 @@ class ExternalActions:
             'arguments': action, 'workspace_revision': task['workspace_revision'], 'expires': time() + 3600,
             'public': {'id': pid, 'kind': 'external_action', 'action': name, 'title': title,
                        'base_revision': task['workspace_revision'], 'changes': changes, 'checks': checks,
-                       'assumptions': assumptions}}
+                       'assumptions': assumptions, 'approval_level': approval_level(name)}}
+        if name in ('propose_study', 'propose_study_driver', 'propose_rating_table') and workflow.confirms_baseline(action):
+            proposal['public']['approval_level'] = 'L2'
+            checks.append('此研究使用已核对的基准。须单独核对基准数值、温限、原件及页码。')
+        if stage_item:
+            if proposal['public'].get('approval_level') == 'L2':
+                fail('SEPARATE_REVIEW_REQUIRED', '此操作需要独立人工审阅。')
+            return proposal
+        if name == 'propose_stage':
+            proposal['public']['items'] = action['items']
         self.proposals.persist(task, proposal)
         return ToolResult(status='ok', summary='待审方案已生成；接受前没有执行业务写入。', data={'proposal': proposal['public']},
             next_actions=['等待人在对话中接受或拒绝；接受后根据真实回执继续下一步。'])
@@ -296,6 +321,8 @@ class ExternalActions:
                 if gap: fail('SPECIFICATION_EVIDENCE_REQUIRED', '客户规格书缺少保存证据：' + CHANNEL_NAMES[channel] + '：' + gap)
 
     def complete(self, task, proposal, decision, marker, receipt, db):
+        if receipt:
+            receipt = {**receipt, 'engineering_approval': False}
         fresh = self.tasks.load(db, task['id'])
         if fresh['active_turn'] != marker: fail('DECISION_IDENTITY_CHANGED', '人工决定执行身份已变化。', status=409)
         self.tasks.event(db, task['id'], 'proposal.decision', {'id': proposal['id'], 'status': decision,
@@ -358,6 +385,8 @@ class ExternalActions:
         if name in IMPORT_ACTIONS:
             return StructureImports(self).recover(task, proposal)
         with self.store.db() as db:
+            if name in workflow.hpc.ACTIONS:
+                return workflow.hpc.recover(self, task, proposal, db)
             if name == 'propose_study_run':
                 row = db.execute('SELECT id,study FROM study_runs WHERE workspace=? AND request_id=?', (wid, pid)).fetchone()
                 if row:
@@ -418,12 +447,14 @@ class ExternalActions:
             with self.store.db(True) as db: return self.complete(task, proposal, 'approved', marker, existing, db)
         if decision == 'rejected':
             with self.store.db(True) as db: return self.complete(task, proposal, decision, marker, {}, db)
-        self.current(task, mutable=proposal['action'] not in ('propose_delivery', 'propose_type_specification'))
+        self.current(task, mutable=proposal['action'] not in ('propose_project_create', 'propose_delivery', 'propose_type_specification'))
         name, args, wid = proposal['action'], proposal['arguments'], task['workspace_id']
         if name not in ACTION_SCOPES: fail('ACTION_NOT_ALLOWED', '此方案的操作不在已审查白名单。', status=403)
         if name in IMPORT_ACTIONS:
             receipt = StructureImports(self).execute(task, proposal)
             with self.store.db(True) as db: return self.complete(task, proposal, decision, marker, receipt, db)
+        if name in workflow.ACTIONS:
+            return workflow.apply(self, task, proposal, decision, marker)
         if name in ('propose_study', 'propose_rating_table'):
             if args.get('source_study_id'):
                 original, _ = self.study(task, args['source_study_id'])

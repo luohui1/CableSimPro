@@ -331,6 +331,9 @@ class Drafts:
         changed = fingerprint(document) != fingerprint(state['domain'])
         if not changed and not plan:
             reject('DRAFT_NO_CHANGE', '没有输入变化或待保存的研究配置。')
+        from .external_workflow import confirms_baseline
+        if plan and confirms_baseline(plan['definition']):
+            reject('SEPARATE_REVIEW_REQUIRED', '含基准确认的研究请使用 propose_study 独立审阅。')
         # Whole-document replacements are host-generated only, never model supplied.
         # Human reviewers see every changed top-level collection, including additions
         # and removals made by the ordinary template service.
@@ -342,6 +345,8 @@ class Drafts:
             'study_id': None, 'document': document, 'candidate_digest': fingerprint(document),
             'draft_id': draft['id'] if draft else None, 'simulation': plan, 'expires': time()+3600,
             'public': {'id': identifier, 'kind': 'draft_workflow', 'title': args['title'], 'changes': differences,
+                'items': ([{'id': 'input', 'title': '保存敷设和工况草稿'}] if changed else []) +
+                         ([{'id': 'study', 'title': plan['definition']['title'], 'requires': ['input'] if changed else []}] if plan else []),
                 'base_revision': task['workspace_revision'], **({'type_id': task['workspace_id']} if is_type(task) else {}),
                 'checks': ['草稿身份、输入结构、引用和锁校验通过。',
                     '批准仅保存输入及所列研究；不批准工程结果，不预检、不运行、不发布、不提交超算。']}}

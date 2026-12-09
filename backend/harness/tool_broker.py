@@ -329,6 +329,8 @@ class ToolBroker:
         if name=='fem_comparison_read':return comparisons(self.research,task,args)
         if name=='propose_fem_verification':return propose_fem(self.research,self.proposals,task,args)
         if name=='study_baseline':
+            if args.get('run_id') and not args.get('study_id'):
+                args = {**args, 'study_id': self.study_id(task, args)}
             return study_baseline(self.research,task,args)
         if name=='sensitivity_inputs':
             sid=self.study_id(task,args)
@@ -481,7 +483,8 @@ class ToolBroker:
             methods=[entry['method'] for entry in selected.get('crosschecks',[])]
             methods.extend(entry['method'] for entry in selected.get('candidate_completions',{}).values())
             remote_dependencies=any(hasattr(self.research.executor,'required') and self.research.executor.required(entry['plugin_id'],entry['capability']) for entry in methods)
-            if hpc or remote_dependencies or not cap.preview:
+            native_dependency = any(self.research.resolve(entry)[1].solver != 'local' for entry in methods)
+            if hpc or remote_dependencies or native_dependency or cap.solver != 'local' or not cap.preview:
                 return failure('HUMAN_EXECUTION_REQUIRED','此能力需要正式或超算运行，由人在工作台确认；未提交作业。',
                     actions=['在工作台核对方法范围与预算，人工批准正式运行。'])
             if name=='study_preflight':
@@ -493,7 +496,14 @@ class ToolBroker:
                     next_actions=[] if data['ready'] else ['根据预检路径读取输入，生成修正方案；不要猜测物性。']),
                     study_id=sid,workspace_id=wid,workspace_revision=task['workspace_revision'],study_revision=study['revision'],module=args.get('module'))
             overrides={}
-            if args.get('proposal_id') or args.get('run_id') or selected['driver']['kind']!='single':
+            if args.get('draft_id'):
+                if selected['input_source'] != 'domain' or selected['driver']['kind'] != 'single' or any(args.get(key) for key in ('proposal_id','run_id','case_id')):
+                    return failure('DRAFT_PREVIEW_SCOPE', '草稿试算需要单工况领域研究和唯一的输入来源。')
+                from .drafts import Drafts
+                _, document, _ = Drafts(self).document(task, args)
+                overrides['domain'] = document
+                overrides['parameters'] = args.get('parameters')
+            elif args.get('proposal_id') or args.get('run_id') or selected['driver']['kind']!='single':
                 overrides=self.proposals.preview_inputs(task,sid,args.get('module'),args.get('proposal_id'),args.get('run_id'),args.get('case_id'))
             else:overrides['parameters']=args.get('parameters')
             body=PreviewStudy(expected_revision=task['workspace_revision'],expected_study_revision=study['revision'],
@@ -505,6 +515,7 @@ class ToolBroker:
                 for case in data['cases'] for kind,digest in case.get('artifact_digests',{}).items()]
             result={key:data[key] for key in ('preview','persisted','engineering_approval','status','elapsed_ms','input_digest','headlines')}
             result['proposal_id']=args.get('proposal_id');result['source_run_id']=args.get('run_id');result['source_case_id']=args.get('case_id')
+            if args.get('draft_id'):result['draft_id']=args['draft_id']
             result['cases']=[{key:case.get(key) for key in ('case_id','status','results','error','warnings')} for case in data['cases']]
             errors=[case['error'] for case in data['cases'] if case.get('error')]
             return ToolResult(status='ok' if data['status']=='succeeded' else 'error',summary='快速预览已完成；未保存运行，未批准工程结果。' if data['status']=='succeeded' else '快速预览失败，未返回替代数值。',

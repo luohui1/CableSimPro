@@ -29,6 +29,8 @@ export class ScopeBook {
   #backend: Backend;
   #message: string;
   #open = new Map<string, Promise<Entry>>();
+  #kinds = new Map<string, 'project' | 'type'>();
+  #inspected = new Set<string>();
   #adopted: AdoptedScopes;
   #onAdopt: () => void;
   #conversation?: string;
@@ -50,7 +52,10 @@ export class ScopeBook {
     if (!entry) {
       // Only the session and turn: the call the platform's contract takes has no other field.
       const study = this.#adopted.studies.get(workspace) ?? (this.context?.workspace_id === workspace ? this.context.study_id : undefined);
-      entry = this.#backend.open(workspace, this.#message, study, this.#conversation).then(({ session, turn }) => ({ session, turn }));
+      entry = this.#backend.open(workspace, this.#message, study, this.#conversation).then(({ session, turn, context }) => {
+        if (context?.id === workspace) this.#kinds.set(workspace, context.kind);
+        return { session, turn };
+      });
       this.#open.set(workspace, entry);
       entry.catch(() => this.#open.delete(workspace));
     }
@@ -64,9 +69,19 @@ export class ScopeBook {
     entry.turn = next.turn;
   }
 
-  assertTarget(workspace: string, tool: BackendTool): void {
+  inspected(workspace: string, tool: BackendTool): void {
+    if (tool.name === 'workspace_read' || tool.name === 'type_read') this.#inspected.add(workspace);
+  }
+
+  async assertTarget(workspace: string, tool: BackendTool): Promise<void> {
     if (tool.kind !== 'read' && this.context && this.context.workspace_id !== workspace && !this.#adopted.types.has(workspace)) {
-      throw new BackendError('SCOPE_VIOLATION', '当前对话绑定了另一个工作台对象；请在目标工程或型号中另开对话后提出改动。', 403);
+      if (this.#inspected.has(workspace)) {
+        await this.for(this.context.workspace_id);
+        const origin = this.#kinds.get(this.context.workspace_id);
+        const target = this.#kinds.get(workspace);
+        if (origin && target && origin !== target) return;
+      }
+      throw new BackendError('SCOPE_VIOLATION', '当前对话绑定了另一个工作台对象。请先读取目标工程或型号再提出跨对象改动。同类对象请另开工作台会话。', 403);
     }
   }
 
@@ -147,11 +162,12 @@ export function backendTools(backend: Backend, catalog: readonly BackendTool[], 
         if ('type_id' in declared && type_id !== undefined) rest.type_id = type_id;
         const workspace = tool.scope === 'workspace' ? String(workspace_id ?? '') : tool.scope === 'type' ? String(type_id ?? '') : undefined;
         if (tool.scope !== 'global' && !workspace) throw new BackendError('INPUT_INVALID', '缺少工程 ID。', 422);
-        if (workspace) scopes().assertTarget(workspace, tool);
+        if (workspace) await scopes().assertTarget(workspace, tool);
         const scope = workspace ? await scopes().for(workspace) : undefined;
         const result = await backend.call({ tool: tool.name, arguments: rest, ...(scope ?? { discovery: scopes().discovery }) }, signal);
         remember(tool.name, result);
         if (result.status === 'error') throw new BackendError('TOOL_REFUSED', refusalText(result), 422);
+        if (workspace) scopes().inspected(workspace, tool);
         if (result.data.proposal) {
           if (!review || !workspace || !scope) throw new BackendError('REVIEW_UNAVAILABLE', '这项改动尚未批准；请在对话中审阅后再执行。', 409);
           const decision = await review({ id, tool, proposal: result.data.proposal as BackendProposal, workspace, scope, signal });

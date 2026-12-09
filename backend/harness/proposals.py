@@ -96,6 +96,10 @@ class Proposals:
             'schema_digest':fingerprint(schema),'edits':edits,'expires':time()+3600,
             'public':{'id':pid,'title':title,'changes':differences,'checks':[
                 '所选方法的封签参数契约与工程锁校验通过。','方法适用性仍需预检；未求解，未批准工程结果。']}}
+        if any(edit['path'].endswith('/baseline_reviewed') and edit['value'] is True for edit in edits):
+            if len(edits) != 1:
+                raise HTTPException(422,'基准确认须单独审阅；请先保存其他参数。')
+            proposal['public']['approval_level'] = 'L2'
         self.persist(task,proposal)
         return proposal['public']
 
@@ -161,6 +165,10 @@ class Proposals:
         return proposal['public']
 
     def persist(self,task,proposal):
+        from .external_actions import approval_level
+        proposal['public'].setdefault('approval_level', approval_level(proposal.get('action', 'draft_propose')))
+        if proposal.get('action') == 'propose_structure_import' and proposal['arguments']['skip_errors'] is False:
+            proposal['public']['approval_level'] = 'L1'
         self.tasks.add_plan(task['id'],{'kind':'proposal','proposal':proposal},proposal['id'])
         self.tasks.emit(task['id'],'proposal.created',proposal['public'])
 
@@ -237,13 +245,23 @@ class Proposals:
         validate_case(cap,{'input':document,'parameters':parameters})
         return {'domain' if selected['input_source']=='domain' else 'method_input':document,'parameters':parameters}
 
-    def decide(self,pid,decision):
+    def decide(self,pid,decision,selected_items=None):
         # The public human route is the only caller; no decision exists in the broker registry.
         marker='human-decision:'+pid
         with self.workspace.db(True) as db:
             task,proposal,previous=self.tasks.proposal(db,pid)
+            if selected_items is not None:
+                allowed = proposal['public'].get('items', [])
+                requested = set(selected_items)
+                if len(requested) != len(selected_items) or requested - {item['id'] for item in allowed}:
+                    raise HTTPException(422, '所选项须为本阶段方案中的唯一子项。')
+                selected_items = [item['id'] for item in allowed if item['id'] in requested]
+                if any(set(item.get('requires', [])) - requested for item in allowed if item['id'] in requested):
+                    raise HTTPException(422, '选中的子项依赖已剔除的输入。')
             if previous:
                 if previous['status']!=decision:raise HTTPException(409,'此方案已经完成另一项人工决定。')
+                if selected_items is not None and selected_items != previous.get('receipt', {}).get('selected_items'):
+                    raise HTTPException(409, '此阶段已按另一组选项执行。')
                 return {'status':decision,'receipt':previous.get('receipt',{
                     key:previous[key] for key in ('workspace_revision','study_id','study_revision','type_id') if key in previous})}
             if task['active_turn']:raise HTTPException(409,'请等待当前 Agent 消息处理完成后再决定方案。')
@@ -251,17 +269,20 @@ class Proposals:
             db.execute('UPDATE agent_tasks SET active_turn=?,owner_epoch=?,updated=? WHERE id=?',
                 (marker,self.tasks.owner_epoch,stamp(),task['id']))
             self.tasks.event(db,task['id'],'proposal.decision.intent',{'id':pid,'status':decision,
-                'operation_id':pid,'actor':getpass.getuser(),'source':'human.route','engineering_approval':False})
+                'operation_id':pid,'actor':getpass.getuser(),'source':'human.route','engineering_approval':False,
+                'selected_items':selected_items})
         try:
             if proposal['kind']=='external_action':
                 from .external_actions import ExternalActions
-                return ExternalActions(self.external_broker).apply(pid,decision,marker)
-            return self.apply_decision(pid,decision,marker)
+                actions = ExternalActions(self.external_broker)
+                actions.selected_items = selected_items
+                return actions.apply(pid,decision,marker)
+            return self.apply_decision(pid,decision,marker,selected_items)
         finally:
             with self.workspace.db(True) as db:
                 db.execute('UPDATE agent_tasks SET active_turn=NULL,updated=? WHERE active_turn=?',(stamp(),marker))
 
-    def apply_decision(self,pid,decision,marker):
+    def apply_decision(self,pid,decision,marker,selected_items=None):
         with self.workspace.db(True) as db:
             task,proposal,previous=self.tasks.proposal(db,pid)
             if previous:
@@ -277,6 +298,8 @@ class Proposals:
                     if fingerprint(document)!=proposal['candidate_digest']:
                         raise HTTPException(409,'草稿输入或派生规则已变化，请重新生成审核方案。')
                     planned=proposal.get('simulation')
+                    if selected_items is not None and 'study' not in selected_items:
+                        planned = None
                     if planned:
                         _,cap=self.research.resolve(planned['definition']['method'])
                         schema=cap.parameter_schema.model_dump(mode='json',by_alias=True,exclude_none=True)
@@ -289,11 +312,13 @@ class Proposals:
                         saved=save_domain(self.workspace,task['workspace_id'],SaveDomain(
                             expected_revision=revision,document=DraftDomainDocument.model_validate(document)),db)
                         revision=saved['revision']
-                    receipt={'workspace_revision':revision}
+                    receipt={'workspace_revision':revision, 'workspace_id':task['workspace_id'],
+                             'selected_items':selected_items or [item['id'] for item in proposal['public'].get('items', [])],
+                             'input_digest':fingerprint(document), 'engineering_approval':False}
                     if planned:
                         saved=self.research.save(task['workspace_id'],CreateStudy.model_validate({
                             **planned['definition'],'expected_revision':revision}),connection=db)
-                        receipt.update(study_id=saved['id'],study_revision=saved['revision'])
+                        receipt.update(kind='study',study_id=saved['id'],study_revision=saved['revision'])
                 elif proposal['kind']=='type':
                     from .type_design import candidate
                     if proposal['type_id']!=task['workspace_id']:raise HTTPException(409,'型号方案归属已变化。')
@@ -321,6 +346,9 @@ class Proposals:
                     request=CreateStudy.model_validate({**proposal['definition'],'expected_revision':proposal['workspace_revision']})
                     saved=self.research.save(task['workspace_id'],request,connection=db)
                     receipt={'study_id':saved['id'],'study_revision':saved['revision']}
+                    if proposal.get('source_ref'):
+                        receipt.update(kind='study', workspace_id=task['workspace_id'], source=proposal['source_ref'],
+                                       engineering_approval=False)
                 else:
                     study=self.research.definition(db,task['workspace_id'],proposal['study_id'],proposal['study_revision'])
                     definition=deepcopy(study['definition']);selected=self.research.module_definition(definition,proposal['module'])
@@ -336,7 +364,7 @@ class Proposals:
                     saved=self.research.save(task['workspace_id'],request,proposal['study_id'],connection=db)
                     receipt={'study_id':saved['id'],'study_revision':saved['revision']}
             self.tasks.event(db,task['id'],'proposal.decision',{'id':pid,'status':decision,'actor':getpass.getuser(),
-                'source':'human.route','engineering_approval':False,**receipt})
+                'source':'human.route','engineering_approval':False,**receipt,'receipt':receipt})
             if decision=='approved':
                 if proposal['kind']=='draft_workflow':
                     db.execute('UPDATE agent_tasks SET workspace_revision=? WHERE id=?',(receipt['workspace_revision'],task['id']))

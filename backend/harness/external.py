@@ -47,8 +47,12 @@ READ_TOOLS = {
     'workspace_read': 'workspace', 'study_list': 'workspace', 'project_digest': 'workspace', 'study_read': 'workspace',
     'run_list': 'workspace', 'run_read': 'workspace', 'type_read': 'type',
     'plugin_inspect': 'workspace', 'plugin_query': 'workspace',
+    'draft_read': 'workspace', 'draft_update': 'workspace', 'draft_geometry': 'workspace',
+    'simulation_prepare': 'workspace', 'study_preflight': 'workspace', 'study_preview': 'workspace',
+    'study_baseline': 'workspace', 'task_plan': 'workspace', 'fem_comparison_read': 'workspace',
 }
-PROPOSAL_TOOLS = {'propose_domain_changes': 'workspace', 'propose_method_parameters': 'workspace', 'propose_type_changes': 'type'}
+PROPOSAL_TOOLS = {'propose_domain_changes': 'workspace', 'propose_method_parameters': 'workspace', 'propose_type_changes': 'type',
+                  'draft_propose': 'workspace', 'propose_fem_verification': 'workspace'}
 TOOL_SCOPES = {**READ_TOOLS, **PROPOSAL_TOOLS, **ACTION_SCOPES}
 # What a call outside any session reads has no session to hold: the cards and type structures it returns carry their own identity.
 STATELESS_TASK = {'id': 'external-stateless', 'workspace_id': None, 'workspace_revision': None, 'study_id': None, 'study_revision': None,
@@ -155,11 +159,12 @@ class ExternalTools:
         self.session_locks = {}
 
     def catalog(self):
+        from .external_actions import approval_level
         rows = []
         for name, scope in TOOL_SCOPES.items():
             tool = self.hosts[name]
             definition = tool.model()['function']
-            rows.append({'name': name, 'title': tool.title, 'kind': tool.kind, 'scope': scope,
+            rows.append({'name': name, 'title': tool.title, 'kind': tool.kind, 'scope': scope, 'approval_level': approval_level(name),
                          'description': definition['description'], 'parameters': external_results.parameters(tool, definition['parameters'])})
         return rows
 

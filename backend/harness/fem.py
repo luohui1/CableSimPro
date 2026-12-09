@@ -12,16 +12,17 @@ def saved(research,wid,rid):
     return run
 
 
-def latest_ids(research,wid,plugin):
+def latest_ids(research,wid,plugin,study=None):
     with research.store.db() as db:
         return [row[0] for row in db.execute("""SELECT r.id FROM study_runs r
             WHERE r.workspace=? AND json_extract(r.snapshot,'$.definition.method.plugin_id')=?
-            ORDER BY r.created DESC LIMIT 20""",(wid,plugin))]
+            AND (? IS NULL OR r.study=?) ORDER BY r.created DESC LIMIT 20""",(wid,plugin,study,study))]
 
 
 def comparisons(research,task,args):
-    wid=task['workspace_id'];ids=[args['run_id']] if args.get('run_id') else latest_ids(research,wid,'cablesim.simulation')[:1]
-    if not args.get('run_id'):
+    wid=task['workspace_id'];scope=task.get('study_id')
+    ids=[args['run_id']] if args.get('run_id') else latest_ids(research,wid,'cablesim.simulation',scope)[:1]
+    if not args.get('run_id') and not scope:
         # Prefer the final run explicitly pinned by a saved convergence workflow,
         # not a newer trial that happens to have no convergence proof.
         with research.store.db() as db:
@@ -34,6 +35,8 @@ def comparisons(research,task,args):
     if not ids:return ToolResult(status='ok',summary='尚无有限元保存运行；未推算偏差。',data={'comparisons':[],
         'limitations':['需先生成复核研究方案，由人在工作台保存、预检、确认核时并提交超算。']})
     run=saved(research,wid,ids[0]);method=run['snapshot']['definition']['method']
+    if scope and run['study']!=scope:
+        raise HTTPException(403,'有限元运行不在当前研究范围内。')
     if method['plugin_id']!='cablesim.simulation':raise HTTPException(422,{'code':'FEM_RUN_REQUIRED','message':'请选择有限元保存运行。','path':'/run_id'})
     base={'run_id':run['id'],'study_id':run['study'],'method':method,'freshness':run['freshness'],
         'status':run['status'],'input_digest':run['input_digest'],'output_digest':run.get('output_digest'),'engineering_approval':False}

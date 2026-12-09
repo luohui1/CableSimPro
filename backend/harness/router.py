@@ -10,6 +10,7 @@ from starlette.background import BackgroundTask
 
 from .contracts import AgentStatus,ToolInfo,RecipeInfo,CreateSession,SessionId,SessionSummary,ModelSettingsUpdate,ModelSettingsTest,Message,SessionRecord,ProposalDecision,StreamEvent,PlanNode
 from .memory_contracts import MemorySettings, MemoryEdit
+from .contracts import StageSelection
 
 
 def make_router(harness):
@@ -117,7 +118,8 @@ def make_router(harness):
             background=BackgroundTask(harness.close_stream,id,turn,iterator))
 
     @router.post('/proposals/{id}/approve',response_model=ProposalDecision)
-    def approve(id:str):return harness.proposals.decide(id,'approved')
+    def approve(id:str, body:StageSelection|None=None):
+        return harness.proposals.decide(id,'approved',body.selected_items if body else None)
 
     @router.post('/proposals/{id}/reject',response_model=ProposalDecision)
     def reject(id:str):return harness.proposals.decide(id,'rejected')

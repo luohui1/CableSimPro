@@ -298,6 +298,8 @@ export interface Proposal {
   changes: Change[];
   /** The platform's checks, scope and effects; accepting a change never certifies an engineering result. */
   checks?: string[];
+  items?: { id: string; title: string; requires?: string[]; expected_revision?: number }[];
+  approval_level?: 'L0' | 'L1' | 'L2';
   /** The selected method's declared limitations, kept verbatim and separate from execution effects. */
   assumptions?: string[];
   preview?: Preview | null;

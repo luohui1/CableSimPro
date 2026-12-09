@@ -22,6 +22,8 @@ function importedSpecs(receipt: Record<string, any>): ImportedStructureSpec[] | 
 /** A successful import authorizes its exact created workspaces, without choosing one as a replacement for the user's original scope. */
 export function createdTypeScopes(operation: string, receipt: Record<string, any>): string[] {
   if (receipt.error || receipt.executed === false || (receipt.status !== undefined && receipt.status !== 'succeeded')) return [];
+  if (operation === 'propose_project_create' && receipt.kind === 'project' && uuid(receipt.workspace_id)
+    && count(receipt.workspace_revision) && digest(receipt.input_digest) && digest(receipt.reference?.content_sha256)) return [receipt.workspace_id];
   if (operation === 'propose_type_create' && receipt.kind === 'type' && typeof receipt.type_id === 'string' && receipt.type_id && receipt.workspace_id === receipt.type_id) return [receipt.type_id];
   if (operation === 'propose_structure_import') return importedSpecs(receipt)?.map(spec => spec.workspace_id) ?? [];
   return [];
