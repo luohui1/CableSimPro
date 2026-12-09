@@ -27,7 +27,7 @@ import {
 } from "@/lib/study-config";
 import { useStudy } from "./study-provider";
 import { DataTable } from "./data-table";
-import { EngineeringGrid } from "./engineering-grid";
+import { EngineeringGrid, type EngineeringColumn } from "./engineering-grid";
 import { QueryState } from "./query-state";
 import { Toolbar } from "./toolbar";
 import { EngineeringValue } from "./engineering-value";
@@ -314,7 +314,7 @@ export function StudyCompare({
         comparisonRun: difference.run_id || (!ids.length ? run?.id : undefined),
         id: index + "/" + at })),
   );
-  type MatrixRow = { id: string; label: string; scope: string; key: string; unit: string; values: Map<string, number | null> };
+  type MatrixRow = { id: string; label: string; scope: string; key: string; unit: string; values: Map<string, number | null>; differences: Map<string, number | null> };
   const matrix = new Map<string, MatrixRow>();
   for (const row of rows) {
     const key = text(row.key);
@@ -330,9 +330,11 @@ export function StudyCompare({
         savedEntityLabel(source, caseId, entity),
         displayName(text(row.condition))].filter(Boolean).join(' · '),
       values: new Map<string, number | null>(),
+      differences: new Map<string, number | null>(),
     };
     item.values.set(text(row.baselineRun), numeric(row.baseline));
     item.values.set(text(row.comparisonRun), numeric(row.value));
+    item.differences.set(text(row.comparisonRun), numeric(row.difference));
     matrix.set(id, item);
   }
   async function exportComparison() {
@@ -756,13 +758,37 @@ export function StudyCompare({
             columns={[
               { id: 'quantity', label: '核心指标', pinned: 'left', minWidth: 130, render: row => row.label },
               { id: 'scope', label: '工况与对象', minWidth: 160, flex: 1, render: row => row.scope },
-              ...sources.map((source, index) => ({
-                id: source.id, label: (index === 0 ? '基准' : '对照 ' + index) + ' · ' +
-                  savedRunLabel(availableRuns.find(saved => saved.id === source.id) || source),
-                numeric: true, minWidth: 150, sortValue: (item: MatrixRow) => item.values.get(source.id) ?? null,
-                render: (item: MatrixRow) => <EngineeringValue quantity={item.key} unit={item.unit}
-                  value={item.values.get(source.id) ?? null} withUnit />,
-              })),
+              ...sources.flatMap((source, index): EngineeringColumn<MatrixRow>[] => {
+                const saved = availableRuns.find(run => run.id === source.id) || source;
+                const runLabel = savedRunLabel(saved).split(' · ')[0];
+                const valueColumn: EngineeringColumn<MatrixRow> = {
+                  id: source.id, label: (index === 0 ? '基准' : '对照 ' + index) + ' · ' + runLabel,
+                  numeric: true, minWidth: 150, sortValue: item => item.values.get(source.id) ?? null,
+                  render: item => <EngineeringValue quantity={item.key} unit={item.unit}
+                    value={item.values.get(source.id) ?? null} withUnit />,
+                };
+                if (index === 0) return [valueColumn];
+                const suffix = sources.length > 2 ? ' · 对照 ' + index : '';
+                return [valueColumn, {
+                  id: source.id + '-delta', label: '差值 Δ' + suffix, numeric: true, minWidth: 90,
+                  sortValue: item => item.differences.get(source.id) ?? null,
+                  render: item => <EngineeringValue quantity={item.unit === 'K' ? 'temperature_difference' : item.key}
+                    unit={item.unit} value={item.differences.get(source.id) ?? null} withUnit />,
+                }, {
+                  id: source.id + '-percent', label: 'Δ%' + suffix, numeric: true, minWidth: 120,
+                  render: item => {
+                    const baseline = item.values.get(sources[0].id), delta = item.differences.get(source.id);
+                    if (!baseline || delta == null || ['K', '°C'].includes(item.unit)) return '—';
+                    const percent = 100 * delta / Math.abs(baseline);
+                    const length = Math.min(50, Math.abs(percent) / 2);
+                    return <span className="matrix-relative-change"><svg viewBox="0 0 100 12" aria-hidden="true">
+                      <path d="M50 0v12" stroke="var(--muted-foreground)" />
+                      <rect x={percent < 0 ? 50 - length : 50} y="3" width={length} height="6"
+                        fill={percent < 0 ? 'var(--chart-2)' : 'var(--chart-1)'} />
+                    </svg>{percent.toLocaleString('zh-CN', { maximumFractionDigits: 1, signDisplay: 'exceptZero' })}%</span>;
+                  },
+                }];
+              }),
             ]} />}
           <Disclosure title="逐项结果差异" meta={rows.length + ' 项'} defaultOpen={!matrix.size}>
           <Toolbar label="比较结果操作">
