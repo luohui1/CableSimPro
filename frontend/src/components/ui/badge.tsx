@@ -17,6 +17,11 @@ const badgeVariants = cva(
           "border-success/30 bg-success/10 text-success",
         warning:
           "border-attention/30 bg-attention/10 text-attention",
+        current: "border-primary/25 bg-primary/10 text-primary",
+        stale: "border-border bg-muted text-muted-foreground",
+        trial: "border-attention/25 bg-attention/10 text-attention",
+        agent: "border-agent/25 bg-agent/10 text-agent",
+        failure: "border-destructive/25 bg-destructive/10 text-destructive",
         outline:
           "border-border text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
         ghost: "[a&]:hover:bg-accent [a&]:hover:text-accent-foreground",

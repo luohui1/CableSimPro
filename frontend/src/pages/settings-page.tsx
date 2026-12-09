@@ -10,7 +10,12 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle }
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { useForm } from 'react-hook-form';
+import { toast } from 'sonner';
+import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel } from '@/components/ui/form';
+import { Separator } from '@/components/ui/separator';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { deliveryDefaults, saveDeliveryDefaults } from '@/lib/delivery-defaults';
 import { Dialog } from "@/components/ui/dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -62,7 +67,7 @@ const KEY_PLACE: Record<string, string> = { system: "系统凭据库（Windows �
 
 function SectionHead({ id }: { id: SectionId }) {
   const section = SECTIONS.find((item) => item.id === id)!;
-  return <CardHeader><CardTitle>{section.title}</CardTitle><CardDescription>{section.lead}</CardDescription></CardHeader>;
+  return <CardHeader><CardTitle className="flex items-center gap-2"><Icon name={section.icon} />{section.title}</CardTitle><CardDescription>{section.lead}</CardDescription></CardHeader>;
 }
 
 function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
@@ -111,7 +116,7 @@ function AiSettings({ onState }: { onState: (state: AiEditState) => void }) {
     mutationFn: () => saveAgentSettings({ base_url: form.base_url.trim(), model: form.model.trim(), instructions: form.instructions, model_timeout_s: timeout,
       context_window: contextWindow, max_output_tokens: maxOutputTokens,
       ...(form.key.trim() ? { api_key: form.key.trim() } : clearKey ? { api_key: "" } : {}) }),
-    onSuccess: refresh,
+    onSuccess: data => { refresh(data); toast.success('AI 模型设置已保存'); },
   });
   const reset = useMutation({ mutationFn: resetAgentSettings, onSuccess: refresh });
   const test = useMutation({ mutationFn: () => testAgentSettings({ base_url: form.base_url.trim(), model: form.model.trim(), ...(form.key.trim() ? { api_key: form.key.trim() } : {}) }), onSuccess: setProbe });
@@ -299,28 +304,27 @@ export function SettingsPage() {
   const [studyGuide, setStudyGuide] = useState(preferences().studyGuide !== false);
   const [restore, setRestore] = useState<Backup | null>(null);
   const [confirmBackup, setConfirmBackup] = useState(false);
-  const [defaults, setDefaults] = useState(deliveryDefaults);
-  const [defaultsNotice, setDefaultsNotice] = useState('');
+  const deliveryForm = useForm({ defaultValues: deliveryDefaults() });
   const health = useQuery({ queryKey: ["host-health"], queryFn: async ({ signal }) => record(await responseData(api.GET("/api/health", { signal })), "平台状态"), retry: false });
   const catalog = useQuery({ queryKey: ["method-catalog"], queryFn: ({ signal }) => methodCatalog(signal) });
   const backups = useQuery({ queryKey: ["database-backups"], queryFn: async ({ signal }) => (await responseData(api.GET("/api/database/backups", { signal }))) as unknown as Backup[], enabled: current === "data" });
   const pending = useQuery({ queryKey: ["database-restore"], queryFn: async ({ signal }) => record(await responseData(api.GET("/api/database/restores/current", { signal })), "恢复状态"), enabled: current === "data" });
   const createBackup = useMutation({
     mutationFn: async () => responseData(api.POST("/api/database/backups", { body: { request_id: crypto.randomUUID() } })),
-    onSuccess: () => { setConfirmBackup(false); return queries.invalidateQueries({ queryKey: ["database-backups"] }); },
+    onSuccess: () => { setConfirmBackup(false); toast.success('工程数据库已备份'); return queries.invalidateQueries({ queryKey: ["database-backups"] }); },
   });
   const requestRestore = useMutation({
     mutationFn: async (backup: Backup) => responseData(api.POST("/api/database/restores", { body: { request_id: crypto.randomUUID(), backup_id: backup.id, sha256: backup.sha256, confirm_replace: true } })),
-    onSuccess: () => { setRestore(null); void queries.invalidateQueries({ queryKey: ["database-restore"] }); },
+    onSuccess: () => { setRestore(null); toast.success('已安排恢复，重启宿主后生效'); void queries.invalidateQueries({ queryKey: ["database-restore"] }); },
   });
 
-  const go = (section: SectionId) => void navigate({ to: "/settings", search: { theme, section }, replace: true });
   const setTheme = (next: "light" | "dark") => {
     savePreferences({ theme: next, reducedMotion, studyGuide });
+    toast.success(next === 'dark' ? '已切换深色主题' : '已切换浅色主题');
     void navigate({ to: "/settings", search: { theme: next, section: current }, replace: true });
   };
-  const setMotion = (next: boolean) => { setReducedMotion(next); savePreferences({ theme, reducedMotion: next, studyGuide }); };
-  const setGuide = (next: boolean) => { setStudyGuide(next); savePreferences({ theme, reducedMotion, studyGuide: next }); };
+  const setMotion = (next: boolean) => { setReducedMotion(next); savePreferences({ theme, reducedMotion: next, studyGuide }); toast.success('动态偏好已保存'); };
+  const setGuide = (next: boolean) => { setStudyGuide(next); savePreferences({ theme, reducedMotion, studyGuide: next }); toast.success('上手引导偏好已保存'); };
   const plugins = (catalog.data || []).map(optionalRecord);
   const capabilities = plugins.flatMap(plugin => (Array.isArray(plugin.capabilities) ? plugin.capabilities : []).map(value => ({ plugin, capability: optionalRecord(value) as SolverCapability & { title?: string } })));
   const groups = [
@@ -331,18 +335,18 @@ export function SettingsPage() {
 
   return (
     <WorkbenchPage path="工作台" title="设置" status={current === 'ai' ? <StatusMark kind={aiState === 'error' ? 'error' : aiState === 'dirty' || aiState === 'unconfigured' ? 'draft' : aiState === 'saving' || aiState === 'loading' ? 'running' : aiState === 'environment' || aiState === 'cloud' ? 'current' : 'saved'} label={{ loading: '读取中', error: '读取或保存失败', dirty: '修改未保存', saving: '保存中', saved: '已保存 · 下一条消息起生效', unconfigured: '待配置', environment: '使用环境配置', cloud: '使用云端账户' }[aiState]} /> : current === 'general' ? <StatusMark kind="current" label="修改即时生效" /> : null} actions={null}>
-      <Tabs value={current} onValueChange={value => go(value as SectionId)} className="wb-settings" data-page="settings" data-state={health.isPending ? "loading" : health.error ? "error" : "success"}>
-        <TabsList  aria-label="设置分类">
-          {SECTIONS.map(item => <TabsTrigger key={item.id} value={item.id}><Icon name={item.icon} />{item.title}</TabsTrigger>)}
-        </TabsList>
-        <TabsContent value={current}><Card>
-          <SectionHead id={current} /><CardContent className="wb-stack">
+      <div className="settings-layout" data-page="settings" data-state={health.isPending ? "loading" : health.error ? "error" : "success"}>
+        <nav aria-label="设置分类" className="settings-navigation">
+          {SECTIONS.map(item => <Button key={item.id} asChild variant="ghost" data-selected={item.id === current || undefined}><Link to="/settings" search={{ theme, section: item.id }} replace activeOptions={{ exact: true, includeSearch: true }}><Icon name={item.icon} />{item.title}</Link></Button>)}
+        </nav>
+        <Card className="min-w-0"><SectionHead id={current} /><Separator /><CardContent className="wb-stack">
           {current === "general" && <>
             <ItemGroup className="gap-2">
               <Row label="主题" hint="浅色或深色，图表与温度场配色随之切换">
-                <ToggleGroup type="single" value={theme} onValueChange={(value) => value && setTheme(value as "light" | "dark")} aria-label="主题" className="settings-segmented">
-                  <ToggleGroupItem value="light">浅色</ToggleGroupItem><ToggleGroupItem value="dark">深色</ToggleGroupItem>
-                </ToggleGroup>
+                <RadioGroup aria-label="主题" value={theme} onValueChange={value => setTheme(value as "light" | "dark")} className="settings-theme-options">
+                  <label><RadioGroupItem value="light" /><span>浅色</span></label>
+                  <label><RadioGroupItem value="dark" /><span>深色</span></label>
+                </RadioGroup>
               </Row>
               <Row label="减少动态" hint="关闭过渡与数值滚动动画"><Switch checked={reducedMotion} onCheckedChange={setMotion} aria-label="减少动态" /></Row>
               <Row label="研究上手引导" hint="首次进入尚未运行的研究时显示三步开始提示"><Switch checked={studyGuide} onCheckedChange={setGuide} aria-label="研究上手引导" /></Row>
@@ -389,27 +393,36 @@ export function SettingsPage() {
               </Table>
             ) : backups.isPending ? <LoadingState title="正在读取备份" /> : <Empty><EmptyHeader><EmptyTitle>还没有备份。</EmptyTitle></EmptyHeader></Empty>}
           </>}
-          {current === "report" && <FieldGroup>{([['organization','单位名称'],['header','页眉'],['footer','页脚']] as const).map(([key,label]) =>
-              <Field key={key}><FieldLabel htmlFor={'defaults-' + key}>{label}</FieldLabel><Input id={'defaults-' + key} maxLength={key === 'organization' ? 120 : 160} value={defaults[key]} onChange={event => { setDefaults({ ...defaults, [key]: event.target.value }); setDefaultsNotice(''); }} /></Field>)}
-              <Button onClick={() => { try { saveDeliveryDefaults(defaults); setDefaultsNotice('已保存到此设备'); } catch (error) { setDefaultsNotice(message(error)); } }}>保存交付设置</Button>
-              {defaultsNotice && <FieldDescription role="status">{defaultsNotice}</FieldDescription>}
-            </FieldGroup>}
+          {current === "report" && <Form {...deliveryForm}><form className="wb-stack" onSubmit={deliveryForm.handleSubmit(values => {
+            try { saveDeliveryDefaults(values); deliveryForm.reset(values); toast.success('交付设置已保存到此设备'); }
+            catch (error) { toast.error(message(error)); }
+          })}>
+            {([['organization','单位名称'],['header','页眉'],['footer','页脚']] as const).map(([key,label]) =>
+              <FormField key={key} control={deliveryForm.control} name={key} render={({ field }) => <FormItem>
+                <FormLabel>{label}</FormLabel><FormControl><Input {...field} maxLength={key === 'organization' ? 120 : 160} /></FormControl>
+                {key === 'organization' && <FormDescription>用于正式导出文档的署名。</FormDescription>}
+              </FormItem>} />)}
+            <Separator /><Button type="submit" variant="primary" className="self-start">保存交付设置</Button>
+          </form></Form>}
           {current === "about" && (health.isPending ? <LoadingState title="正在读取平台信息" /> : health.isError ? <ErrorState title="平台信息读取失败" description={message(health.error)} action={<Button onClick={() => void health.refetch()}>重新读取</Button>} /> : <ItemGroup className="gap-2">
             <Row label="平台">{health.data?.status === "ok" ? "运行正常" : "状态待确认"} · {text(health.data?.version) || "版本未提供"}</Row>
             <Row label="输入格式"><span title={text(health.data?.model_version) || undefined}>{/^cablesim\.domain\/\d+$/.test(text(health.data?.model_version)) ? `电缆工程输入 · 第 ${text(health.data?.model_version).split('/')[1]} 版` : text(health.data?.model_version) ? '格式已声明' : '未提供'}</span></Row>
             <Row label="快捷键">Ctrl+B 侧栏 · Ctrl+S 保存 · Ctrl+Z / Ctrl+Shift+Z 撤销与重做</Row>
           </ItemGroup>)}
-        </CardContent></Card></TabsContent>
-      </Tabs>
-      <Dialog open={confirmBackup} onOpenChange={open => { if (!createBackup.isPending) setConfirmBackup(open); }} title="创建工程数据库备份" description="将当前工程、型号、保存运行及交付档案写入一个备份文件。"
-        actions={<Button variant="primary" loading={createBackup.isPending} onClick={() => createBackup.mutate()}>确认创建备份</Button>}>
-        {createBackup.error && <FieldError>{message(createBackup.error)}</FieldError>}
-      </Dialog>
-      <Dialog open={!!restore} onOpenChange={(open) => { if (!open) setRestore(null); }} title="恢复到这个备份？"
-        description={restore ? `将在下次重启宿主时，用 ${formatDateTime(restore.created)} 的备份替换当前整个工程数据库。替换前会自动保留一份当前数据。` : undefined}
-        actions={<Button variant="primary" loading={requestRestore.isPending} onClick={() => restore && requestRestore.mutate(restore)}>安排恢复</Button>}>
-        {requestRestore.error && <FieldError>{message(requestRestore.error)}</FieldError>}
-      </Dialog>
+        </CardContent></Card>
+      </div>
+      <AlertDialog open={confirmBackup || !!restore} onOpenChange={open => {
+        if (!open && !createBackup.isPending && !requestRestore.isPending) { setRestore(null); setConfirmBackup(false); }
+      }}><AlertDialogContent><AlertDialogHeader>
+        <AlertDialogTitle>{restore ? '恢复到这个备份？' : '创建工程数据库备份'}</AlertDialogTitle>
+        <AlertDialogDescription>{restore ? `下次重启宿主时会用 ${formatDateTime(restore.created)} 的备份替换工程数据库，并保留替换前的副本。` : '备份包含当前工程、型号、保存运行及交付档案。'}</AlertDialogDescription>
+      </AlertDialogHeader>
+        {(restore ? requestRestore.error : createBackup.error) && <FieldError>{message(restore ? requestRestore.error : createBackup.error)}</FieldError>}
+        <AlertDialogFooter><AlertDialogCancel disabled={requestRestore.isPending || createBackup.isPending}>取消</AlertDialogCancel>
+          <Button variant={restore ? 'destructive' : 'primary'} loading={requestRestore.isPending || createBackup.isPending}
+            onClick={() => restore ? requestRestore.mutate(restore) : createBackup.mutate()}>{restore ? '安排恢复' : '确认创建备份'}</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent></AlertDialog>
     </WorkbenchPage>
   );
 }

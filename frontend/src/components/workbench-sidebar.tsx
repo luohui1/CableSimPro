@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearch } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { cloudAccountStatus } from '@/api/cloud-account';
@@ -8,8 +8,12 @@ import { useIdleStart } from '@/lib/use-deferred-start';
 import { text } from '@/api/client';
 import { Icon } from './icon';
 import { BrandLogo } from './brand';
-import { Button, IconButton } from './ui/button';
-import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
+import { Button } from './ui/button';
+import {
+  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel,
+  SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem,
+  SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem, SidebarSeparator, SidebarTrigger, useSidebar,
+} from './ui/sidebar';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from './ui/dropdown-menu';
 import { LazyCreateStudyDialog as CreateStudyDialog } from './lazy-create-study-dialog';
 
@@ -30,9 +34,9 @@ function recent<T>(rows: T[], active: (row: T) => boolean): T[] {
   return head;
 }
 
-export function WorkbenchSidebar({ theme, onTheme, onSlot, collapsed, onCollapse }: { theme: 'light' | 'dark'; onTheme: () => void; onSlot: Slot; collapsed: boolean; onCollapse: () => void }) {
+export function WorkbenchSidebar({ theme, onTheme, onSlot }: { theme: 'light' | 'dark'; onTheme: () => void; onSlot: Slot }) {
   const [create, setCreate] = useState(false);
-  const scroll = useRef<HTMLElement>(null);
+  const { state, isMobile, setOpenMobile } = useSidebar();
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as { workspace?: string };
   const pathname = useLocation({ select: location => location.pathname });
@@ -76,70 +80,115 @@ export function WorkbenchSidebar({ theme, onTheme, onSlot, collapsed, onCollapse
   const projects = (navigationIndex?.spaces || []).filter(space => !typeIds.has(text(space.id)));
   const activeProject = (typeof search.workspace === 'string' && search.workspace) || studies.data?.items.find(row => row.id === activeStudy)?.parent?.id || '';
   useEffect(() => {
-    const container = scroll.current;
-    if (!container || collapsed) return;
-    const active = container.querySelector<HTMLElement>('.tree-row[aria-current="page"]') || container.querySelector<HTMLElement>('.module-item[aria-current="page"]');
-    if (!active) return;
-    const viewport = container.getBoundingClientRect(), item = active.getBoundingClientRect();
-    if (item.bottom > viewport.bottom) container.scrollTop += item.bottom - viewport.bottom;
-    else if (item.top < viewport.top) container.scrollTop += item.top - viewport.top;
-  }, [pathname, activeProject, activeType, collapsed, navigationIndex, studies.data]);
+    setOpenMobile(false);
+  }, [pathname, href, setOpenMobile]);
 
-  return <aside className="workbench-sidebar" aria-label="导航">
-    <div className="sidebar-head">
-      <BrandLogo theme={theme} compact={collapsed} />
-      <IconButton variant="ghost" icon="nav/sidebar" label={collapsed ? '展开侧栏（Ctrl+B）' : '收起侧栏（Ctrl+B）'} onClick={() => onCollapse()} className="sidebar-collapse" />
-    </div>
-    <ToggleGroup type="single" value={mode} onValueChange={value => value && setMode(value)} className="sidebar-mode" aria-label="模式">
-      <ToggleGroupItem value="workbench">工作台</ToggleGroupItem><ToggleGroupItem value="agent">Agent</ToggleGroupItem>
-    </ToggleGroup>
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild><Button variant="secondary" className="sidebar-new" aria-label="新建"><Icon name="action/add" /><span>新建</span></Button></DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
-        <DropdownMenuItem onSelect={() => setCreate(true)}>新建研究</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => void navigate({ to: '/types', search: { theme, create: true } })}>新建型号</DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-    <nav ref={scroll} className="sidebar-scroll" aria-label="对象">
-      <Link className="module-item" to="/" search={{ theme }} activeOptions={{ exact: true }} title="首页"><Icon name="nav/home" /><span>首页</span></Link>
-      <Link className="module-item" to="/inbox" search={{ theme }} title="待办"><Icon name="status/pending" /><span>待办</span>{!!todo && <span className="sidebar-count">{todo}</span>}</Link>
-      <div className="tree-caption">工作</div>
-      <Link className="module-item" to="/studies" search={{ theme }} activeOptions={{ exact: true }} title="工程"><Icon name="object/folder" /><span>工程</span></Link>
-      {indexError && <div className="tree-empty" role="status">{navigationIndex ? '目录更新失败，暂显示上次读取结果。' : '工程与型号分类读取失败。'}<Button size="compact" variant="ghost" onClick={retryIndexes}>重新读取目录</Button></div>}
-      {!navigationIndex ? !indexError && <div className="tree-empty" aria-live="polite">正在读取工程与型号</div> : <>
-        {/* 只列最近几个，当前打开的始终在列；其余到列表页找，侧栏不随数量无限变长 */}
-        {recent(projects, (project) => text(project.id) === activeProject).map(project => {
-          const id = text(project.id), count = (studies.data?.items || []).filter(row => row.parent?.id === id).length;
-          return <Link key={id} className="tree-row tree-object" to="/studies" search={{ theme, workspace: id }} aria-current={id === activeProject ? 'page' : undefined} title={text(project.name)}>
-            <span className="tree-label">{text(project.name) || '未命名工程'}</span>{studies.data && <span className="tree-count">{count}</span>}
-          </Link>;
-        })}
-        {projects.length > SHOWN && <Link className="tree-row tree-more" to="/studies" search={{ theme }}>全部 {projects.length} 个工程</Link>}
-      </>}
-      <Link className="module-item" to="/types" search={{ theme }} activeOptions={{ exact: true }} title="型号设计"><Icon name="nav/cable-type" /><span>型号设计</span></Link>
-      {recent(typeRows, (row) => text(row.id) === activeType).map(row => {
-        const wid = text(row.id);
-        return <Link key={wid} className="tree-row tree-object" to="/types/$wid/$module/$tab" params={{ wid, module: 'structure', tab: 'table' }} search={{ theme }} aria-current={wid === activeType ? 'page' : undefined} title={text(row.name)}>
-          <span className="tree-label">{text(row.name)}</span>
-        </Link>;
-      })}
-      {typeRows.length > SHOWN && <Link className="tree-row tree-more" to="/types" search={{ theme }}>全部 {typeRows.length} 个型号设计</Link>}
-      <div className="tree-caption">资源</div>
-      <Link className="module-item" to="/resources/cables" search={{ theme }} aria-current={at('/resources/cables')} title="电缆型号版本"><Icon name="resource/cable-type" /><span>电缆型号版本</span></Link>
-      <Link className="module-item" to="/resources/$group" params={{ group: 'materials' }} search={{ theme }} aria-current={at('/resources/materials')} title="材料与部件"><Icon name="resource/material" /><span>材料与部件</span></Link>
-      <Link className="module-item" to="/resources/$group" params={{ group: 'templates' }} search={{ theme }} aria-current={at('/resources/templates')} title="模板与计算方案"><Icon name="resource/section-template" /><span>模板与计算方案</span></Link>
-      <Link className="module-item" to="/resources/$group" params={{ group: 'standards' }} search={{ theme }} aria-current={at('/resources/standards')} title="标准与规则"><Icon name="source/from-standard" /><span>标准与规则</span></Link>
-      <div className="tree-caption">记录</div>
-      <Link className="module-item" to="/runs" search={{ theme }} aria-current={at('/runs')} title="运行与作业"><Icon name="run/run" /><span>运行与作业</span></Link>
-      <Link className="module-item" to="/deliveries" search={{ theme, workspace: '', delivery: '' }} aria-current={at('/deliveries')} title="交付"><Icon name="object/delivery" /><span>交付</span></Link>
-      <div className="tree-caption">方法</div>
-      <Link className="module-item" to="/plugins" search={{ theme }} aria-current={at('/plugins')} title="插件"><Icon name="nav/plugin" /><span>插件</span></Link>
-      <Link className="module-item" to="/validation" search={{ theme, snapshot: '' }} aria-current={at('/validation')} title="验证算例"><Icon name="result/evidence" /><span>验证算例</span></Link>
-      {inGallery && <nav ref={onSlot} className="sidebar-modules" aria-label="陈列导航" />}
-    </nav>
-    <nav className="sidebar-foot" aria-label="系统">
-      <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" className="sidebar-user"><Icon name="nav/settings" /><span>{cloud.data?.status === 'signed_in' ? cloud.data.account?.display_name || '云端账户' : '本机用户'}</span><Icon name="action/chevrons-up-down" /></Button></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuItem onSelect={() => void navigate({ to: '/account', search: { theme } })}>账户</DropdownMenuItem><DropdownMenuItem onSelect={onTheme}>{theme === 'light' ? '切换深色模式' : '切换浅色模式'}</DropdownMenuItem><DropdownMenuItem onSelect={() => void navigate({ to: '/settings', search: { theme } })}>设置</DropdownMenuItem>{import.meta.env.DEV && <DropdownMenuItem onSelect={() => void navigate({ to: '/gallery', search: { theme } })}>组件陈列（开发）</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>
-    </nav>
+  const sections = [
+    { title: '工作', rows: [
+      { to: '/studies', label: '工程', icon: 'object/folder', tone: 'project', active: !!at('/studies') },
+      { to: '/types', label: '型号设计', icon: 'nav/cable-type', tone: 'type', active: !!at('/types') },
+    ] },
+    { title: '资源', rows: [
+      { to: '/resources/cables', label: '电缆型号版本', icon: 'resource/cable-type', tone: 'type' },
+      { to: '/resources/$group', group: 'materials', label: '材料与部件', icon: 'resource/material' },
+      { to: '/resources/$group', group: 'templates', label: '模板与计算方案', icon: 'resource/section-template' },
+      { to: '/resources/$group', group: 'standards', label: '标准与规则', icon: 'source/from-standard' },
+    ] },
+    { title: '记录', rows: [
+      { to: '/runs', label: '运行与作业', icon: 'run/run', tone: 'run' },
+      { to: '/deliveries', label: '交付', icon: 'object/delivery', tone: 'delivery' },
+    ] },
+    { title: '方法', rows: [
+      { to: '/plugins', label: '插件', icon: 'nav/plugin', tone: 'plugin' },
+      { to: '/validation', label: '验证算例', icon: 'result/evidence' },
+    ] },
+  ] as const;
+
+  return <Sidebar collapsible="icon" className="workbench-sidebar border-sidebar-border" aria-label="导航">
+    <SidebarHeader>
+      <div className="flex items-center justify-between gap-1 px-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:px-0">
+        <BrandLogo theme={theme} compact={state === 'collapsed' && !isMobile} />
+        <SidebarTrigger aria-label={state === 'collapsed' ? '展开侧栏（Ctrl+B）' : '收起侧栏（Ctrl+B）'} />
+      </div>
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton tooltip={mode === 'agent' ? '返回工作台' : '打开 Agent'} onClick={() => setMode(mode === 'agent' ? 'workbench' : 'agent')}>
+            <Icon name={mode === 'agent' ? 'nav/home' : 'agent/agent'} /><span>{mode === 'agent' ? '返回工作台' : '打开 Agent'}</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+        <SidebarMenuItem>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild><SidebarMenuButton tooltip="新建" className="bg-sidebar-primary text-sidebar-primary-foreground hover:bg-sidebar-primary/90 hover:text-sidebar-primary-foreground"><Icon name="action/add" /><span>新建</span></SidebarMenuButton></DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onSelect={() => setCreate(true)}>新建研究</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void navigate({ to: '/types', search: { theme, create: true } })}>新建型号</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </SidebarMenuItem>
+      </SidebarMenu>
+    </SidebarHeader>
+    <SidebarContent aria-label="对象" className="gap-0">
+      <SidebarGroup>
+        <SidebarMenu>
+          <SidebarMenuItem><SidebarMenuButton asChild isActive={pathname === '/'} tooltip="首页"><Link to="/" search={{ theme }} activeOptions={{ exact: true }}><Icon name="nav/home" /><span>首页</span></Link></SidebarMenuButton></SidebarMenuItem>
+          <SidebarMenuItem>
+            <SidebarMenuButton asChild isActive={!!at('/inbox')} tooltip="待办"><Link to="/inbox" search={{ theme }}><span data-object-tone="approval" className="sidebar-object-icon"><Icon name="status/pending" /></span><span>待办</span></Link></SidebarMenuButton>
+            {!!todo && <SidebarMenuBadge>{todo}</SidebarMenuBadge>}
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarGroup>
+      {sections.map(section => <SidebarGroup key={section.title}>
+        <SidebarGroupLabel>{section.title}</SidebarGroupLabel>
+        <SidebarMenu>
+          {section.rows.map(row => <SidebarMenuItem key={row.label}>
+            <SidebarMenuButton asChild tooltip={row.label} isActive={'active' in row ? row.active : !!at('group' in row ? '/resources/' + row.group : row.to)}>
+              <Link to={row.to} params={'group' in row ? { group: row.group } : undefined} search={{ theme }} activeOptions={{ exact: row.to === '/studies' || row.to === '/types' }}>
+                <span className="sidebar-object-icon" data-object-tone={'tone' in row ? row.tone : undefined}><Icon name={row.icon} /></span>
+                <span>{row.label}</span>
+              </Link>
+            </SidebarMenuButton>
+            {row.to === '/studies' && <SidebarMenuSub>
+              {indexError && <SidebarMenuSubItem><Button size="compact" variant="ghost" onClick={retryIndexes}>重新读取目录</Button></SidebarMenuSubItem>}
+              {recent(projects, project => text(project.id) === activeProject).map(project => {
+                const id = text(project.id), label = text(project.name) || '未命名工程';
+                return <SidebarMenuSubItem key={id}><SidebarMenuSubButton asChild isActive={id === activeProject}>
+                  <Link to="/studies" search={{ theme, workspace: id }} aria-current={id === activeProject ? 'page' : undefined} title={label}><span>{label}</span></Link>
+                </SidebarMenuSubButton></SidebarMenuSubItem>;
+              })}
+              {projects.length > SHOWN && <SidebarMenuSubItem><SidebarMenuSubButton asChild><Link to="/studies" search={{ theme }}>全部 {projects.length} 个工程</Link></SidebarMenuSubButton></SidebarMenuSubItem>}
+            </SidebarMenuSub>}
+            {row.to === '/types' && <SidebarMenuSub>
+              {recent(typeRows, item => text(item.id) === activeType).map(item => {
+                const wid = text(item.id), label = text(item.name);
+                return <SidebarMenuSubItem key={wid}><SidebarMenuSubButton asChild isActive={wid === activeType}>
+                  <Link to="/types/$wid/$module/$tab" params={{ wid, module: 'structure', tab: 'table' }} search={{ theme }} title={label}><span>{label}</span></Link>
+                </SidebarMenuSubButton></SidebarMenuSubItem>;
+              })}
+              {typeRows.length > SHOWN && <SidebarMenuSubItem><SidebarMenuSubButton asChild><Link to="/types" search={{ theme }}>全部 {typeRows.length} 个型号设计</Link></SidebarMenuSubButton></SidebarMenuSubItem>}
+            </SidebarMenuSub>}
+          </SidebarMenuItem>)}
+        </SidebarMenu>
+      </SidebarGroup>)}
+      {inGallery && <nav ref={onSlot} className="sidebar-modules group-data-[collapsible=icon]:hidden" aria-label="陈列导航" />}
+    </SidebarContent>
+    <SidebarSeparator />
+    <SidebarFooter>
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton asChild isActive={!!at('/settings')} tooltip="设置"><Link to="/settings" search={{ theme }}><Icon name="nav/settings" /><span>设置</span></Link></SidebarMenuButton>
+        </SidebarMenuItem>
+        <SidebarMenuItem>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild><SidebarMenuButton tooltip="账户与主题"><Icon name="nav/theme" /><span>{cloud.data?.status === 'signed_in' ? cloud.data.account?.display_name || '云端账户' : '本机用户'}</span></SidebarMenuButton></DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onSelect={() => void navigate({ to: '/account', search: { theme } })}>账户</DropdownMenuItem>
+              <DropdownMenuItem onSelect={onTheme}>{theme === 'light' ? '切换深色模式' : '切换浅色模式'}</DropdownMenuItem>
+              {import.meta.env.DEV && <DropdownMenuItem onSelect={() => void navigate({ to: '/gallery', search: { theme } })}>组件陈列（开发）</DropdownMenuItem>}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </SidebarMenuItem>
+      </SidebarMenu>
+    </SidebarFooter>
     <CreateStudyDialog open={create} onOpenChange={setCreate} theme={theme} />
-  </aside>;
+  </Sidebar>;
 }

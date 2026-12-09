@@ -436,6 +436,7 @@ export function StudySweep({
           quantity={selected?.key || ""}
           unit={selected?.unit || ""}
           controls={plotted.length > 1}
+          referenceX={singleAxis ? variable?.number : undefined}
           series={plotted.map(view => ({
               id: view.metric?.value || "saved",
               label: view.metric?.label || "保存结果",

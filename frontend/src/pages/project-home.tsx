@@ -22,8 +22,10 @@ import { PropertyPanel } from '@/components/property-panel';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Disclosure } from '@/components/ui/disclosure';
 import { formatNumber, significantNumber } from '@/lib/format';
-import { Progress } from '@/components/ui/progress';
-import { Field, FieldLabel } from '@/components/ui/field';
+import { Progress, temperatureProgressTone } from '@/components/ui/progress';
+import { LossComposition } from '@/components/study-section-cards';
+import { deriveStudyConclusion } from '@/lib/study-conclusion';
+import type { LossBreakdown } from '@/lib/result-breakdowns';
 import { AgentPanel } from "@/features/agent/agent-panel";
 import { CableSection } from "@/features/drawing/cable-section";
 import { LayingSection } from "@/features/drawing/laying-section";
@@ -38,8 +40,16 @@ import { CommandBar, type CommandAction } from '@/components/command-bar';
 import { formatDateTime } from '@/lib/format';
 import { STATUS_WORDS } from '@/lib/status-vocabulary';
 import { SolverLocation } from '@/components/solver-location';
+import { ChartAreaInteractive } from '@/components/ui/chart-area-interactive';
+import { Badge } from '@/components/ui/badge';
+import { Separator } from '@/components/ui/separator';
 
 type Theme = "light" | "dark";
+type ProjectConductorState = Record<string, unknown> & {
+  losses: LossBreakdown;
+  loadRatio: number | null;
+  circuit: string;
+};
 
 
 /** 研究名常以工程名开头（“城北变电站 · …”），在工程内部省掉这段前缀。 */
@@ -108,10 +118,11 @@ export function ProjectHome({ workspaceId, theme }: { workspaceId: string; theme
   const savedRun = activeStudy && latest.get(activeStudy.id);
   const savedMethod = optionalRecord(savedRun?.method);
   const savedDriver = optionalRecord(savedRun?.driver);
-  const metrics = Array.isArray(savedRun?.headlines) ? savedRun.headlines.map(optionalRecord)
+  const metrics: { id: string; label: string; value: string; unit: string; tone: 'current' | 'success' | 'warning' | 'failure' }[] = Array.isArray(savedRun?.headlines) ? savedRun.headlines.map(optionalRecord)
     .filter(item => typeof item.display_value === 'number').map(item => ({
       id: [item.key, item.entity, item.case_id].join('/'), label: text(item.title),
       value: ['ampacity', 'conductor_temperature'].includes(text(item.key)) ? formatNumber(item.display_value as number, 1) : significantNumber(item.display_value as number, 4), unit: text(item.display_unit),
+      tone: 'current' as const,
     })) : [];
   const temperature = Array.isArray(savedRun?.headlines) ? savedRun.headlines.map(optionalRecord).find(item => item.key === 'conductor_temperature') : undefined;
   const thermal = useQuery({
@@ -126,13 +137,18 @@ export function ProjectHome({ workspaceId, theme }: { workspaceId: string; theme
       const selectedCase = Array.isArray(cases) ? cases.map(optionalRecord).find(item => item.case_id === temperature.case_id && item.status === 'succeeded') : undefined;
       const trace = optionalRecord(optionalRecord(selectedCase?.artifacts)['x-cablesim.iec60287-trace']);
       const conductors = optionalRecord(trace.operating).cable_states;
-      return Array.isArray(conductors) ? conductors.map(optionalRecord).find(item => item.entity === temperature.entity) || null : null;
+      const state = Array.isArray(conductors) && conductors.map(optionalRecord).find(item => item.entity === temperature.entity);
+      if (!state || !selectedCase) return null;
+      const conclusion = deriveStudyConclusion({ run, selectedCase, chosenCircuit: text(state.circuit) });
+      return { ...state, losses: conclusion.breakdowns.losses, loadRatio: conclusion.loadRatioPct, circuit: conclusion.selectedCircuitId } as ProjectConductorState;
     },
   });
   const limit = numeric(thermal.data?.temperature_limit_c), actual = numeric(thermal.data?.conductor_temperature_c);
+  const temperatureTone = actual === null || limit === null ? 'current' : temperatureProgressTone(actual, limit);
+  const marginTone = numeric(thermal.data?.margin_k) === null ? 'current' : Number(thermal.data?.margin_k) >= 0 ? 'success' : 'failure';
   if (thermal.data) metrics.push(
-    { id: 'margin', label: '温度余量', value: formatNumber(numeric(thermal.data.margin_k), 1), unit: 'K' },
-    { id: 'loss', label: '该相总损耗', value: formatNumber(numeric(thermal.data.total_loss_w_m), 2), unit: 'W/m' },
+    { id: 'margin', label: '温度余量', value: formatNumber(numeric(thermal.data.margin_k), 1), unit: 'K', tone: marginTone },
+    { id: 'loss', label: '该相总损耗', value: formatNumber(numeric(thermal.data.total_loss_w_m), 2), unit: 'W/m', tone: 'current' },
   );
   const details = <>
       <PropertyPanel title="工程资料" collapsed={detailsClosed} onToggle={() => setDetailsClosed(!detailsClosed)} groups={[{ label: '模型', items: [
@@ -174,7 +190,7 @@ export function ProjectHome({ workspaceId, theme }: { workspaceId: string; theme
       : <LayingSection document={document} sectionId={section?.id || ""} state={section ? "success" : "empty"} editable={false} label="敷设截面" />}</CardContent>
   </Card>;
   return <>
-    <WorkbenchPage title={name} path={<Link to="/studies" search={{theme}}>工程目录</Link>} actions={commandBar}>
+    <WorkbenchPage title={name} kind="project" path={<Link to="/studies" search={{theme}}>工程目录</Link>} actions={commandBar}>
       <Tabs value={panel} onValueChange={setPanel}>
         <TabsList aria-label="工程工作区"><TabsTrigger value="overview">工程总览</TabsTrigger><TabsTrigger value="studies">本工程研究（{rows.length}）</TabsTrigger><TabsTrigger value="details">工程资料</TabsTrigger><TabsTrigger value="agent">Agent</TabsTrigger></TabsList>
         <TabsContent value="overview" className="wb-stack">
@@ -183,9 +199,32 @@ export function ProjectHome({ workspaceId, theme }: { workspaceId: string; theme
             <ItemActions className="flex-wrap"><Select label="保存结论" value={activeStudy.id} onChange={setResultStudy} options={calculated.map(row => ({ value: row.id, label: shortTitle(row.title, name) }))} />
             <Button variant="link" onClick={() => void open(activeStudy, { run: text(savedRun.id) })}>查看保存运行 #{String(savedRun.sequence)} · {states.get(activeStudy.id)?.label}</Button>
             {text(savedMethod.plugin_id) && <CardDescription>{text(savedMethod.plugin_id)} · {text(savedMethod.version)}</CardDescription>}</ItemActions>
-            <SectionCards items={metrics} />
-            {limit !== null && limit > 0 && actual !== null && <Field><FieldLabel>导体温度 {formatNumber(actual, 1)} °C / 温限 {formatNumber(limit, 1)} °C</FieldLabel>
-              <Progress aria-label="导体温度与温限" value={Math.max(0, Math.min(100, actual / limit * 100))} /></Field>}
+            <SectionCards items={metrics.map(item => {
+              const thermalMetric = item.id.startsWith('conductor_temperature');
+              return { ...item, tone: thermalMetric ? temperatureTone : item.tone,
+                icon: <Icon name={thermalMetric ? 'calc/thermal-field' : item.id.includes('ampacity') ? 'calc/ampacity' : 'result/evidence'} />,
+                detail: thermalMetric && limit !== null && limit > 0 && actual !== null ? <>
+                  <Progress aria-label="导体温度与温限" value={Math.max(0, Math.min(100, actual / limit * 100))} tone={temperatureTone} />
+                  <CardDescription>温限 {formatNumber(limit, 1)} °C</CardDescription>
+                </> : item.id.includes('ampacity') && numeric(thermal.data?.loadRatio) !== null ? <>
+                  <Progress aria-label="负荷率" value={Math.max(0, Math.min(100, numeric(thermal.data?.loadRatio)!))} tone={numeric(thermal.data?.loadRatio)! > 100 ? 'failure' : 'current'} />
+                  <CardDescription>负荷率 {formatNumber(numeric(thermal.data?.loadRatio), 0)}%</CardDescription>
+                </> : item.id === 'loss' ? <LossComposition losses={thermal.data?.losses} total={numeric(thermal.data?.total_loss_w_m)} /> : undefined,
+              };
+            })} />
+            <ChartAreaInteractive title="最近保存运行" description="各研究最近一次校验通过的保存运行" series="校验通过的研究" unit="项"
+              points={calculated.map(row => ({ id: row.id, date: text(latest.get(row.id)?.finished), label: shortTitle(row.title, name) }))} />
+            <Card>
+              <CardHeader className="wb-controls">
+                <div><CardTitle><Icon name="object/study" />本工程研究</CardTitle><CardDescription>按近期保存状态检索和打开研究</CardDescription></div>
+                <Badge variant="secondary">{rows.length} 项</Badge>
+              </CardHeader>
+              <Separator />
+              <CardContent>
+                <DataTable<StudyRow> label="本工程研究" columns={columns} groups={[{ id: "calculations", label: "研究", rows: rows.slice(0, 5) }]} showGroups={false} rowLabel={(row) => row.title} onSelect={(row) => void open(row)} />
+                {rows.length > 5 && <Button size="compact" variant="ghost" onClick={() => setPanel('studies')}>查看全部研究</Button>}
+              </CardContent>
+            </Card>
             {thermal.error && <ErrorState title="温限与损耗读取失败" description={message(thermal.error)} action={<Button onClick={() => void thermal.refetch()}>重试</Button>} />}
           </> : <Card><CardHeader><CardTitle>尚无保存结论</CardTitle><CardDescription>运行本工程的研究后，可在此查看数值和输入版本。</CardDescription></CardHeader>
             <CardContent><Button onClick={() => rows.length ? setPanel("studies") : setCreating(true)}>{rows.length ? "打开本工程研究" : "新建研究"}</Button></CardContent></Card>}
@@ -196,7 +235,7 @@ export function ProjectHome({ workspaceId, theme }: { workspaceId: string; theme
                 <Button size="compact" variant="ghost" onClick={()=>setRecalculateQueue([])}>结束队列</Button></div>}
               {studies.isPending ? <LoadingState title="正在读取研究" />
                 : studies.isError ? <ErrorState description={message(studies.error)} action={<Button onClick={() => void studies.refetch()}>重新读取</Button>} />
-                  : rows.length ? <DataTable label="本工程研究" columns={columns} groups={[{ id: "calculations", label: "研究", rows }]} showGroups={false} rowLabel={(row) => row.title} onSelect={(row) => void open(row)} />
+                  : rows.length ? <DataTable<StudyRow> label="本工程研究" columns={columns.map(column => column.id === 'state' ? { ...column, facetValue: row => states.get(row.id)?.label || '待核对' } : column)} groups={[{ id: "calculations", label: "研究", rows }]} showGroups={false} rowLabel={(row) => row.title} onSelect={(row) => void open(row)} listing />
                     : <InlineEmpty title="本工程尚无研究" action={<Button variant="primary" onClick={() => setCreating(true)}>新建研究</Button>} />}
 
         </DirectoryCard></TabsContent>

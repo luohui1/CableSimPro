@@ -2,11 +2,12 @@ import { useDeferredValue, useMemo, useState } from "react";
 import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import type { ObjectCard } from "@/api/object-index";
 import { message, text } from "@/api/client";
-import { CatalogShell } from "@/components/catalog-shell";
+import { SectionCards, WorkbenchPage } from "@/components/workbench-page";
+import { ChartAreaInteractive } from "@/components/ui/chart-area-interactive";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { EngineeringGrid } from "@/components/engineering-grid";
-import { ObjectChip, ObjectLink, statusMark } from "@/components/object-link";
+import { DataTable } from "@/components/data-table";
+import { ObjectChip, ObjectLink, ObjectSymbol, statusMark } from "@/components/object-link";
 import { StatusMark } from "@/components/status-mark";
 import { ErrorState, InlineEmpty, LoadingState } from "@/components/states";
 import { Toolbar } from "@/components/toolbar";
@@ -87,10 +88,18 @@ export function RunsPage() {
     return studies.isError || query?.isError ? '摘要读取失败' : studies.data && !studies.data.some(study => study.id === row.parent?.id) ? '所属研究未找到' : '摘要读取中';
   };
   return (
-    <CatalogShell title="运行与作业" hideTopbar>
-      <Tabs defaultValue="runs" className="@container/main flex min-w-0 flex-col gap-4 p-4 lg:p-6">
+    <WorkbenchPage title="运行与作业" kind="run" path="记录">
+      <Tabs defaultValue="runs" className="flex min-w-0 flex-col">
         <TabsList aria-label="记录类型"><TabsTrigger value="runs">运行记录</TabsTrigger><TabsTrigger value="jobs">超算作业</TabsTrigger></TabsList>
-        <TabsContent value="runs"><Card>
+        <TabsContent value="runs" className="wb-stack">
+          {!query && total !== undefined && <SectionCards label="运行概况" items={[
+            { id: 'total', label: '已索引运行', value: String(total), unit: '次', icon: <ObjectSymbol kind="run" /> },
+            { id: 'ready', label: allRunsLoaded ? '当前运行' : '已加载 · 当前运行', value: String(rows.filter(row => row.status.code === 'current').length), unit: '次', tone: 'success' },
+            { id: 'stale', label: allRunsLoaded ? '历史运行' : '已加载 · 历史运行', value: String(rows.filter(row => row.status.code === 'outdated').length), unit: '次' },
+            { id: 'failed', label: allRunsLoaded ? '失败运行' : '已加载 · 失败运行', value: String(rows.filter(row => row.status.code === 'failed').length), unit: '次', tone: 'failure' },
+          ]} />}
+          {!query && <ChartAreaInteractive title="运行记录分布" description={allRunsLoaded ? '按运行索引的更新时间统计' : '按已加载记录的更新时间统计'} series="运行记录" unit="次" points={rows.map(row => ({ id: row.id, date: row.updated || '' }))} />}
+          <Card>
           <CardHeader>
             <CardTitle>运行与作业 {total !== undefined && <Badge variant="outline">{total} 次运行</Badge>}</CardTitle>
           </CardHeader>
@@ -115,18 +124,19 @@ export function RunsPage() {
             : runs.error && !rows.length ? <ErrorState description={message(runs.error)} action={<Button onClick={() => void runs.refetch()}>重新读取</Button>} />
             : !rows.length ? <InlineEmpty title={query ? "没有匹配的运行" : "还没有运行。在研究或型号里预检并运行后会出现在这里。"} />
             : <>
-              <EngineeringGrid<ObjectCard & { id: string }> label="运行" rowLabel={(row) => saved.get(row.id)?.name || (row.parent?.kind === 'study' ? '保存运行' : row.name)} rows={rows}
+              <DataTable<ObjectCard> label="运行" rowLabel={(row) => saved.get(row.id)?.name || (row.parent?.kind === 'study' ? '保存运行' : row.name)}
+                groups={[{ id: 'runs', label: '运行', rows }]} showGroups={false} listing listingSearch={false}
                 columns={[
-                  { id: "name", label: "运行", pinned: "left", width: 210, minWidth: 160, sortValue: (row) => saved.get(row.id)?.name || (row.parent?.kind === 'study' ? '保存运行' : row.name), render: (row) => {
+                  { id: "name", label: "运行", wrap: true, render: (row) => {
                     const name = saved.get(row.id)?.name || (row.parent?.kind === 'study' ? '保存运行' : row.name);
                     const [number, ...task] = name.split(' · ');
-                    return <ObjectLink card={row}><span className="run-name-part">{number}</span>{task.length > 0 && <> · <span className="run-name-part">{task.join(' · ')}</span></>}</ObjectLink>;
+                    return <ObjectLink card={row}><ObjectSymbol kind="run" /><strong>{number}</strong>{task.length > 0 && <span>{task.join(' · ')}</span>}</ObjectLink>;
                   } },
-                  { id: "parent", label: "所属", flex: 1.4, minWidth: 170, sortValue: (row) => owner(row)?.name || '', render: (row) => owner(row) ? <ObjectChip card={{ ...owner(row)!, status: { code: "", label: "" } }} status={false} /> : "—" },
-                  { id: "state", label: "状态", width: 120, minWidth: 100, sortValue: (row) => statusLabel(row.status.code, row.status.label), render: (row) => <StatusMark kind={statusMark(row.status.code)} label={statusLabel(row.status.code, row.status.label)} detail={row.status.reason || undefined} /> },
-                  { id: 'method', label: '方法', flex: 1.2, minWidth: 140, sortValue: row => saved.get(row.id)?.method || '', render: row => saved.get(row.id)?.method || '—' },
-                  { id: 'conclusion', label: '结论摘要', flex: 1.8, minWidth: 200, sortValue: row => saved.get(row.id)?.conclusion || '', render: row => saved.get(row.id)?.conclusion ? <span title={saved.get(row.id)?.conclusion}>{saved.get(row.id)?.conclusion}</span> : saved.has(row.id) || row.parent?.kind !== 'study' ? <ObjectLink card={row}>查看结果</ObjectLink> : <span>{pendingSummary(row) === '摘要读取中' ? '—' : pendingSummary(row)}</span> },
-                  { id: "updated", label: "时间", width: 176, minWidth: 176, numeric: true, filterType: "text", sortValue: (row) => short(row.updated), filterValue: (row) => short(row.updated), render: (row) => <span title={short(row.updated)}>{short(row.updated)}</span> },
+                  { id: "parent", label: "所属", wrap: true, render: (row) => owner(row) ? <ObjectChip card={{ ...owner(row)!, status: { code: "", label: "" } }} status={false} /> : "—" },
+                  { id: "state", label: "状态", facetValue: row => statusLabel(row.status.code, row.status.label), render: (row) => <StatusMark kind={statusMark(row.status.code)} label={statusLabel(row.status.code, row.status.label)} detail={row.status.reason || undefined} /> },
+                  { id: 'method', label: '方法', wrap: true, render: row => saved.get(row.id)?.method || '—' },
+                  { id: 'conclusion', label: '结论摘要', wrap: true, render: row => saved.get(row.id)?.conclusion ? <strong>{saved.get(row.id)?.conclusion}</strong> : saved.has(row.id) || row.parent?.kind !== 'study' ? <ObjectLink card={row}>查看结果</ObjectLink> : <span>{pendingSummary(row) === '摘要读取中' ? '—' : pendingSummary(row)}</span> },
+                  { id: "updated", label: "时间", numeric: true, sortValue: row => row.updated || '', render: (row) => short(row.updated) },
                 ]} />
               {(studies.isError || types.isError || summaries.some(query => query.isError)) && <Button size="compact" onClick={() => { void studies.refetch(); if (types.isError) void types.refetch(); for (const query of summaries) if (query.isError) void query.refetch(); }}>重新读取摘要</Button>}
               {runs.error ? <ErrorState description={message(runs.error)} action={<Button onClick={() => void runs.fetchNextPage()}>重新读取</Button>} />
@@ -136,6 +146,6 @@ export function RunsPage() {
         </Card></TabsContent>
         <TabsContent value="jobs"><HpcJobList /></TabsContent>
       </Tabs>
-    </CatalogShell>
+    </WorkbenchPage>
   );
 }

@@ -210,7 +210,7 @@ export function StudyResults({
   const isHistorical = run.freshness === "historical" || isVersionStale(run);
   const conclusion = (
     <StudySectionCards label={operatingTask ? "负荷校核结论" : rating ? "载流量结论" : "保存结果结论"}
-      historical={isHistorical} referenceOnly={!!runBasis?.referenceOnly} metrics={kpiCards} />
+      historical={isHistorical} referenceOnly={!!runBasis?.referenceOnly} metrics={kpiCards} loadRatio={derived.loadRatioPct} losses={breakdowns.losses} />
   );
   if (part === "conclusion") return withToolbar(conclusion);
 

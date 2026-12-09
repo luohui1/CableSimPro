@@ -3,8 +3,8 @@ import { cn } from "@/lib/cn";
 
 const variants = {
   info: "border-line bg-fill",
-  warning: "border-attention/40 bg-attention/10",
-  destructive: "border-destructive/40 bg-destructive/10",
+  warning: "border-s-[3px] border-attention/40 border-s-attention bg-attention/10",
+  destructive: "border-s-[3px] border-destructive/40 border-s-destructive bg-destructive/10",
 } as const;
 
 function Alert({

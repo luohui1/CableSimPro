@@ -1,6 +1,6 @@
 import { EngineeringValue } from './engineering-value';
 import { StatusMark } from './status-mark';
-import { Progress } from './ui/progress';
+import { Progress, temperatureProgressTone } from './ui/progress';
 import { FieldDescription } from './ui/field';
 import { engineeringQuantity, formatNumber } from '@/lib/format';
 import { displayText } from '@/lib/display-names';
@@ -114,7 +114,7 @@ export function ConclusionStrip({
                   const start = Math.min(0, current, limit);
                   const end = Math.max(current, limit, start + 1);
                   return <>
-                    <Progress className="study-limit-meter" value={100 * (current - start) / (end - start)}
+                    <Progress className="study-limit-meter" value={100 * (current - start) / (end - start)} tone={temperatureProgressTone(current, limit)}
                       aria-label="导体温度与温限" aria-valuetext={`${formatNumber(current, 1)} °C，温限 ${formatNumber(limit, 1)} °C`} />
                     <FieldDescription>温限 {formatNumber(limit, 1)} °C{current > limit ? ' · 已超限' : ''}</FieldDescription>
                   </>;

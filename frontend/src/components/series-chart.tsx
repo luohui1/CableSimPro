@@ -32,11 +32,7 @@ function readThemePalette() {
     panel: get("--panel"),
     error: get("--error"),
     fontUi: get("--font-ui") || "sans-serif",
-    seriesStrokes: [
-      get("--text"),
-      get("--agent"),
-      get("--copper"),
-    ],
+    seriesStrokes: ["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5"].map(get),
   };
 }
 
@@ -47,6 +43,7 @@ export function SeriesChart({
   quantity,
   unit,
   controls = false,
+  referenceX,
 }: {
   series: ChartSeries[];
   xLabel: string;
@@ -54,6 +51,7 @@ export function SeriesChart({
   quantity: string;
   unit: string;
   controls?: boolean;
+  referenceX?: number;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mountRef = useRef<HTMLDivElement>(null);
@@ -201,7 +199,14 @@ export function SeriesChart({
             show: isVisible,
             spanGaps: false,
             stroke,
-            width: 1.75,
+            width: idx === 0 ? 2.25 : 1.75,
+            fill: idx === 0 ? (plot) => {
+              const top = plot.bbox.top;
+              const gradient = plot.ctx.createLinearGradient(0, top, 0, top + plot.bbox.height);
+              gradient.addColorStop(0, `color-mix(in oklch, ${stroke} 16%, transparent)`);
+              gradient.addColorStop(1, "transparent");
+              return gradient;
+            } : undefined,
             dash: DASH_PATTERNS[idx % DASH_PATTERNS.length],
             points: {
               show: true,
@@ -230,6 +235,21 @@ export function SeriesChart({
           },
         ],
         draw: [
+          (u) => {
+            if (referenceX === undefined || referenceX < xMin || referenceX > xMax) return;
+            const x = u.valToPos(referenceX, "x", true);
+            const dpr = uPlot.pxRatio || 1;
+            const { top, height } = u.bbox;
+            u.ctx.save();
+            u.ctx.strokeStyle = palette.textSecondary;
+            u.ctx.lineWidth = dpr;
+            u.ctx.setLineDash([4 * dpr, 4 * dpr]);
+            u.ctx.beginPath();
+            u.ctx.moveTo(x, top);
+            u.ctx.lineTo(x, top + height);
+            u.ctx.stroke();
+            u.ctx.restore();
+          },
           (u) => {
             if (!prepared.hasFailedPoints) return;
             const ctx = u.ctx;
@@ -285,7 +305,7 @@ export function SeriesChart({
       instance.destroy();
       plotRef.current = null;
     };
-  }, [prepared, series, controls, hidden, cleanXLabel, themeRevision]);
+  }, [prepared, series, controls, hidden, cleanXLabel, themeRevision, referenceX]);
 
   useEffect(() => {
     if (plotRef.current) {

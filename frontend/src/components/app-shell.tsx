@@ -25,7 +25,7 @@ export function AppShell({ title, path, status, actions, tabs, command, customBo
       {!hideTopbar && <header className="topbar">{path && <span className="topbar-path">{path}<span aria-hidden="true">/</span></span>}<h1 title={title}>{title}</h1>{status}<div className="topbar-actions">{actions}</div></header>}
       {tabs && <div className="page-tabs">{tabs}</div>}
       {command}
-      {customBody ? <div className="work-body work-body-resizable">{customBody}</div> : <div className={`work-body ${property ? 'has-property' : ''} ${propertyCollapsed ? 'is-property-collapsed' : ''}`} data-animating={animating || undefined}><main className="main-content">{children}</main>{property}</div>}
+      {customBody ? <div className="work-body work-body-resizable">{customBody}</div> : <div className={`work-body ${property ? 'has-property' : ''} ${propertyCollapsed ? 'is-property-collapsed' : ''}`} data-animating={animating || undefined}><div className="main-content">{children}</div>{property}</div>}
       {checks}
     </section>
   </>;

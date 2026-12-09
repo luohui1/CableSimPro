@@ -35,11 +35,11 @@ import { EngineeringInputEntry, hasEngineeringInputs } from './engineering-input
 import { BasisInputRepair } from './basis-input-repair';
 import { StandardSection } from './standard-section';
 
-const verdicts: Record<string, { variant: 'success' | 'destructive' | 'warning' | 'outline'; label: string }> = {
-  passed: { variant: 'success', label: '满足' },
-  failed: { variant: 'destructive', label: '不满足' },
-  missing: { variant: 'warning', label: '待补数据' },
-  uncovered: { variant: 'outline', label: '未覆盖' },
+const verdicts: Record<string, { variant: 'success' | 'failure' | 'warning' | 'stale'; label: string; color: string }> = {
+  passed: { variant: 'success', label: '满足', color: 'var(--success)' },
+  failed: { variant: 'failure', label: '不满足', color: 'var(--error)' },
+  missing: { variant: 'warning', label: '待补数据', color: 'var(--attention)' },
+  uncovered: { variant: 'stale', label: '未覆盖', color: 'var(--text-secondary)' },
 };
 type StandardRow = Record<string, unknown> & { id: string };
 export type StandardVerdictKey = 'passed' | 'failed' | 'missing' | 'uncovered';
@@ -437,6 +437,8 @@ export function TypeStandardCheck() {
   const command = <CommandAction><TypeRunControl channel="standard-check" label="执行标准核对" definition={definition} onBusy={setRunning} /></CommandAction>;
   const savedVerdictEntries = (Object.entries(verdicts) as [StandardVerdictKey, (typeof verdicts)[string]][])
     .filter(([key]) => savedCounts[key] !== undefined);
+  const verdictTotal = savedVerdictEntries.reduce((sum, [key]) => sum + (savedCounts[key] ?? 0), 0);
+  let segmentStart = 0;
   return (
     <CardContent className="type-page wb-stack px-0" data-type-page="standard-check-results" data-type-layout="result" data-type-state={bodyState}>
       <CardHeader className="px-0"><CardTitle>标准核对</CardTitle>
@@ -478,6 +480,17 @@ export function TypeStandardCheck() {
         <Button variant="link" size="compact" onClick={() => navigation.navigate(typePath(state.workspace!.id, 'electrical', 'results', navigation.location.theme))}>电气参数</Button>
       </ItemActions>
       {saved && !current && <StaleBanner description="输入或方法已变化，当前显示原运行的要求与判定。" />}
+      {bodyState !== 'loading' && bodyState !== 'error' && saved && verdictTotal > 0 && (
+        <svg className="wb-verdict-bar" viewBox={`0 0 ${verdictTotal} 1`} preserveAspectRatio="none" role="img"
+          aria-label={savedVerdictEntries.map(([key, item]) => `${item.label} ${savedCounts[key]} 项`).join('，')}>
+          {savedVerdictEntries.map(([key, item]) => {
+            const count = savedCounts[key] ?? 0;
+            const start = segmentStart;
+            segmentStart += count;
+            return <rect key={key} x={start} width={count} height={1} fill={item.color} />;
+          })}
+        </svg>
+      )}
       {bodyState !== 'loading' && bodyState !== 'error' && saved && <ToggleGroup aria-label="标准核对判定统计" type="single" value={filter === 'all' ? '' : filter} onValueChange={value => setFilter(value ? value as StandardVerdictKey : 'all')}>
         {savedVerdictEntries.map(([key, item]) => <ToggleGroupItem key={key} value={key} aria-label={`按${item.label}筛选，共 ${savedCounts[key]} 项`}>{item.label} <Badge variant={item.variant}>{savedCounts[key]}</Badge></ToggleGroupItem>)}
       </ToggleGroup>}
@@ -568,7 +581,7 @@ export function TypeStandardCheck() {
               {
                 id: 'verdict',
                 label: '判定',
-                render: row => <Badge variant={verdicts[text(row.verdict)].variant}>{verdicts[text(row.verdict)].label}</Badge>,
+                render: row => <Badge variant={verdicts[text(row.verdict)].variant}><span className="status-dot" />{verdicts[text(row.verdict)].label}</Badge>,
               },
               {
                 id: 'action',

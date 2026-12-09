@@ -20,6 +20,7 @@ import { PropertyPanel } from "@/components/property-panel";
 import { RelationPanel } from "@/components/relation-panel";
 import { TraceDisclosure } from "@/components/trace-disclosure";
 import { formatDateTime } from '@/lib/format';
+import { ObjectSymbol } from "@/components/object-link";
 
 type Row = DeliverySummary & { wid: string; owner: string };
 
@@ -127,14 +128,14 @@ export function DeliveriesPage() {
       {pending ? <LoadingState title="正在读取交付" />
         : failure ? <ErrorState description={message(failure)} action={<Button onClick={() => { void spaces.refetch(); lists.forEach(list => void list.refetch()); }}>重新读取</Button>} />
         : !rows.length ? emptyList()
-        : <DataTable<Row> label="计算书与规格书" showGroups={false} selectedId={did}
+        : <DataTable<Row> label="计算书与规格书" showGroups={false} selectedId={did} listing
           groups={[{id:"deliveries",label:"交付版本",rows}]} rowLabel={label}
           onSelect={row => go(filter, row.id)}
           columns={[
-            {id:"owner",label:"所属",wrap:true,render:row=>row.owner},
-            {id:"kind",label:"文档",render:row=>row.kind === "specification" ? "规格书" : "计算书"},
+            {id:"owner",label:"所属",wrap:true,render:row=><span className="object-link"><ObjectSymbol kind="delivery" />{row.owner}</span>},
+            {id:"kind",label:"文档",facetValue:row=>row.kind === "specification" ? "规格书" : "计算书",render:row=>row.kind === "specification" ? "规格书" : "计算书"},
             {id:"version",label:"版本",render:row=>`第 ${row.version} 版`},
-            {id:"created",label:"生成时间",render:row=>formatDateTime(row.created)},
+            {id:"created",label:"生成时间",sortValue:row=>row.created,render:row=>formatDateTime(row.created)},
             {id:"sources",label:"来源",numeric:true,render:row=>`${row.sources.length} 个固定运行`},
             {id:"state",label:"结果状态",render:row=><VersionNotice value={row} target={{wid:row.wid,runId:row.sources[0]?.run_id}} />},
             {id:"download",label:"操作",render:row=><ItemActions><Button size="compact" loading={download.isPending && download.variables?.row.id===row.id} disabled={download.isPending} onClick={event=>{event.stopPropagation();setRequested({row,format:"pdf"});}}>下载 PDF</Button><Button variant="ghost" size="compact" disabled={download.isPending} onClick={event=>{event.stopPropagation();setRequested({row,format:"html"});}}>HTML 存档</Button></ItemActions>},

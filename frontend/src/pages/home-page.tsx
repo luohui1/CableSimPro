@@ -10,11 +10,13 @@ import { usePageTheme } from "@/components/catalog-shell";
 import { LazyCreateStudyDialog as CreateStudyDialog } from "@/components/lazy-create-study-dialog";
 import { DataTable } from "@/components/data-table";
 import { Icon } from "@/components/icon";
-import { KIND_LABELS, ObjectLink, statusMark } from "@/components/object-link";
+import { KIND_LABELS, ObjectLink, ObjectSymbol, statusMark } from "@/components/object-link";
 import { StatusMark } from "@/components/status-mark";
 import { ErrorState, InlineEmpty, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { VersionNotice } from "@/components/version-notice";
 import { isVersionStale } from "@/lib/version-status";
@@ -40,8 +42,9 @@ function NeedsAttention({ items, studies }: { items: InboxItem[]; studies: Study
       }} /></li>;
       const item = group.items[0];
       const study = item.object.kind === "study" ? studies.find((row) => row.id === item.object.id) : undefined;
+      const reason = displayLibraryText(item.reason);
       return <li key={item.category + item.object.kind + item.object.id}>
-        <span className="home-todo-text"><ObjectLink card={item.object}>{item.title}</ObjectLink><small>{displayLibraryText(item.reason)}</small></span>
+        <span className="home-todo-text"><ObjectLink card={item.object}>{item.title}</ObjectLink><small title={reason}>{reason}</small></span>
         {study && isVersionStale(study.raw)
           ? <VersionNotice value={study.raw} target={{ wid: study.workspace, sid: study.id, revision: study.workspaceRevision, studyRevision: study.revision, title: study.title }} />
           : <StatusMark kind={statusMark(item.object.status.code)} label={statusLabel(item.object.status.code, item.object.status.label)} />}
@@ -118,25 +121,29 @@ export function HomePage() {
             })()}
         </section> : <>
           <div className="home-columns">
-            <section className="home-section" aria-label="继续工作">
-              <header><h2>继续工作</h2><Link to="/studies" search={{ theme }}>全部研究</Link></header>
+            <Card className="home-section" aria-label="继续工作">
+              <CardHeader className="wb-controls"><CardTitle><ObjectSymbol kind="study" />继续工作</CardTitle><Button variant="ghost" size="compact" asChild><Link to="/studies" search={{ theme }}>全部研究</Link></Button></CardHeader>
+              <Separator /><CardContent>
               {pending ? <LoadingState title="正在读取最近的研究与型号" />
                 : failure ? <ErrorState description={message(failure)} action={<Button onClick={() => { void studyCards.refetch(); void typeCards.refetch(); }}>重新读取</Button>} />
                 : !recent.length ? <InlineEmpty title="还没有研究或型号设计。" action={<Button size="compact" onClick={() => setCreate(true)}>新建研究</Button>} />
                 : <DataTable<ObjectCard & { id: string }> label="继续工作" showGroups={false} groups={[{ id: "recent", label: "最近", rows: recent }]} rowLabel={(row) => row.name}
                   columns={[
-                    { id: "name", label: "名称", wrap: true, render: (row) => <ObjectLink card={row} /> },
+                    { id: "name", label: "名称", wrap: true, render: (row) => <ObjectLink card={row}><ObjectSymbol kind={row.kind} />{row.name}</ObjectLink> },
                     { id: "owner", label: "所属", wrap: true, render: (row) => row.parent?.name || KIND_LABELS[row.kind] },
                     { id: "state", label: "状态", render: (row) => <StatusMark kind={statusMark(row.status.code)} label={statusLabel(row.status.code, row.status.label)} detail={row.status.reason || undefined} /> },
                     { id: "updated", label: "更新时间", render: (row) => short(row.updated) },
                   ]} />}
-            </section>
-            <section className="home-section" aria-label="需要处理">
-              <header><h2>需要处理</h2><span className="home-section-links"><Link to="/agent" search={{ theme, ask: "inbox" }}>让 Agent 整理</Link><Link to="/inbox" search={{ theme }}>全部待办</Link></span></header>
+              </CardContent>
+            </Card>
+            <Card className="home-section" aria-label="需要处理">
+              <CardHeader className="wb-controls"><CardTitle><ObjectSymbol kind="proposal" />需要处理</CardTitle><span className="home-section-links"><Link to="/agent" search={{ theme, ask: "inbox" }}>让 Agent 整理</Link><Link to="/inbox" search={{ theme }}>全部待办</Link></span></CardHeader>
+              <Separator /><CardContent>
               {inbox.isPending ? <LoadingState title="正在汇总" />
                 : inbox.error ? <ErrorState description={message(inbox.error)} action={<Button onClick={() => void inbox.refetch()}>重新读取</Button>} />
                 : <NeedsAttention items={inbox.data.items} studies={rows} />}
-            </section>
+              </CardContent>
+            </Card>
           </div>
           <nav className="home-domains" aria-label="新建">
             <div><Icon name="calc/ampacity" /><Link to="/studies" search={{ theme, kind: "ampacity" }}><b>载流量计算</b><span className="muted">{studies.data ? `${rows.length - simulation} 项研究` : studies.isError ? '计数读取失败' : '正在读取计数'}</span></Link>{studies.isError && <Button size="compact" variant="ghost" onClick={() => void studies.refetch()}>重试计数</Button>}<Button size="compact" variant="ghost" onClick={() => createTask('rating')}>新建研究</Button></div>

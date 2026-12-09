@@ -29,6 +29,15 @@ export const statusMark = (code: string): StatusKind => MARKS[code] || "draft";
 /** 版本串里的内部后缀换成读得懂的写法，不露出“+engineering”“public-sample”这类内部标识。 */
 export const versionLabel = formatObjectVersion;
 
+const objectTone: Partial<Record<ObjectKind, string>> = {
+  project: 'project', study: 'study', type: 'type', cable_version: 'type',
+  run: 'run', job: 'run', delivery: 'delivery', proposal: 'approval', plugin: 'plugin',
+};
+
+export function ObjectSymbol({ kind }: { kind: ObjectKind }) {
+  return <span className="object-symbol" data-object-tone={objectTone[kind]} aria-hidden="true"><Icon name={ICONS[kind]} /></span>;
+}
+
 export function ObjectLink({ card, children, className = "object-link" }: { card: ObjectCard; children?: ReactNode; className?: string }) {
   const search = useSearch({ strict: false }) as { theme?: string };
   const theme = search.theme === "dark" ? "dark" as const : "light" as const;
@@ -62,7 +71,7 @@ export function ObjectLink({ card, children, className = "object-link" }: { card
 /** 小名片：图标、名称、版本、状态。列表、关联面板、待办都用它显示引用。 */
 export function ObjectChip({ card, status = true, standard = card.kind === 'asset' && ['rule', 'standard'].includes(card.subtype || '') }: { card: ObjectCard; status?: boolean; standard?: boolean }) {
   return <span className="object-chip" title={card.name}>
-    <Icon name={ICONS[card.kind] || "object/file"} />
+    <ObjectSymbol kind={card.kind} />
     <ObjectLink card={card}>{card.name}</ObjectLink>
     {card.version && <span className="muted">{versionLabel(card.version, standard)}</span>}
     {status && <StatusMark kind={statusMark(card.status.code)} label={statusLabel(card.status.code, card.status.label)} detail={card.status.reason || undefined} />}

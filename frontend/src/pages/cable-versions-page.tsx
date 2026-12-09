@@ -10,7 +10,7 @@ import { DataTable } from "@/components/data-table";
 import { PropertyPanel } from "@/components/property-panel";
 import { RelationPanel } from "@/components/relation-panel";
 import { indexObjects, type ObjectCard } from "@/api/object-index";
-import { versionLabel } from "@/components/object-link";
+import { ObjectSymbol, versionLabel } from "@/components/object-link";
 import { StatusMark } from "@/components/status-mark";
 import { Toolbar } from "@/components/toolbar";
 import { Icon } from "@/components/icon";
@@ -170,17 +170,19 @@ export function CableVersionsPage() {
             {!visible.length ? <InlineEmpty title={filtered ? '没有匹配的型号版本' : '还没有厂家或设计型号版本，可导入 Excel / CSV 厂家结构表或提取 PDF 资料。'} action={filtered ? <Button size="compact" onClick={clearFilters}>清除型号筛选</Button> : <Button size="compact" onClick={openImport}>导入厂家结构表</Button>} /> : (
               <DataTable<Version>
                 label="电缆型号版本"
+                listing
+                listingSearch={false}
                 selectedId={selected}
                 onSelect={(row) => setSelected(row.id)}
                 rowLabel={(row) => row.name}
                 groups={series.map((name) => ({ id: name, label: name, rows: visible.filter((row) => row.series === name) }))}
                 columns={[
-                  { id: "name", label: "型号", wrap: true, render: (row) => row.name },
+                  { id: "name", label: "型号", wrap: true, sortValue: row => row.name, render: (row) => <span className="object-link"><ObjectSymbol kind="cable_version" />{row.name}</span> },
                   { id: "spec", label: "规格", render: (row) => row.spec || "—" },
                   { id: "content", label: "内容", wrap: true, render: (row) => row.content },
                   { id: "source", label: "主要来源", wrap: true, render: (row) => (SOURCE[mainSource(row)]?.label || mainSource(row)) + (row.maker ? ` · ${row.maker}` : "") },
                   { id: "version", label: "版本", render: (row) => row.version },
-                  { id: "status", label: "状态", render: (row) => <StatusMark kind={STATE[row.state] || "draft"} label={row.status} /> },
+                  { id: "status", label: "状态", facetValue: row => row.status, render: (row) => <StatusMark kind={STATE[row.state] || "draft"} label={row.status} /> },
                 ]}
               />
             )}

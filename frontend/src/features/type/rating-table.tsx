@@ -12,6 +12,7 @@ import { EmptyState, ErrorState, InlineEmpty, LoadingState, StaleBanner } from '
 import { StatusMark, type StatusKind } from '@/components/status-mark';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Progress } from '@/components/ui/progress';
 import { Disclosure } from '@/components/ui/disclosure';
 import { FormalExport } from '@/components/formal-export';
 import { Field, FieldDescription, FieldGroup, FieldError, FieldLabel } from '@/components/ui/field';
@@ -178,6 +179,8 @@ export function TypeRatingTable({ tab }: { tab: string }) {
     const snapshotCondition = savedSnapshotConditions.get(id);
     return { id, result, snapshotCondition, display: resolveRatingResultRowDisplay(result, snapshotCondition) };
   });
+  const capacityScale = Math.max(checkingCurrent ? requiredCurrent : 0, ...gridRows.map(item => numeric(item.result?.value_a) ?? 0));
+  const hasSavedMargin = gridRows.some(row => numeric(row.result?.margin_a) !== null);
   const chosenCount = rows.filter(row => !body.selected_case_ids || body.selected_case_ids.includes(row.id)).length;
   const current = !!saved && currentEvidence(saved.run, state.workspace?.revision, state.inputDirty || !!state.ratingDraft) && (state.readOnly || savedStudy?.id === saved.study.id && savedStudy?.revision === optionalRecord(saved.run.snapshot).study_revision);
   function draft(): RatingDraft { return state.ratingDraft || { body: structuredClone(body), revision: state.workspace!.revision, study: savedStudy, fields: {} }; }
@@ -433,27 +436,36 @@ export function TypeRatingTable({ tab }: { tab: string }) {
             <TabsTrigger value="conditions">工况配置（{rows.length}）</TabsTrigger>
           </TabsList>
           <TabsContent value="results" className="grid gap-3">
-          {!!gridRows.length && <UnitField id="rating-target-current" label="核对目标电流" ariaLabel="核对目标电流 / A"
-            unit="A" value={targetCurrent} onChange={setTargetCurrent} />}
           {!gridRows.length ? <EmptyState title="尚无保存的载流量结果" description="在编辑区添加并保存工况，计算后在此查看结果。" /> : (
             <EngineeringGrid<RatingResultGridRow> label="载流量表" rowLabel={gridRow => gridRow.display.name} selectedId={selected} onSelect={select} rows={gridRows} columns={[
               { id: 'name', label: '工况', pinned: 'left', width: 132, minWidth: 112, sortValue: gridRow => gridRow.display.name, render: gridRow => <span className="engineering-grid-ellipsis" title={gridRow.display.name}>{gridRow.display.name}</span> },
-              { id: 'current', label: '允许电流', unit: 'A', numeric: true, flex: 1, minWidth: 96, sortValue: gridRow => numeric(gridRow.result?.value_a), render: gridRow => ratingAmps(gridRow.result?.value_a) },
+              { id: 'current', label: '允许电流', unit: 'A', numeric: true, flex: 1.3, minWidth: 132, sortValue: gridRow => numeric(gridRow.result?.value_a), render: gridRow => {
+                const capacity = numeric(gridRow.result?.value_a);
+                return <div className="wb-rating-capacity">
+                  <strong>{ratingAmps(gridRow.result?.value_a)}</strong>
+                  {capacity !== null && capacityScale > 0 && <Progress value={Math.max(0, capacity / capacityScale * 100)}
+                    aria-label={checkingCurrent ? '允许电流与目标或最高值的比例' : '允许电流与最高值的比例'}
+                    tone={checkingCurrent ? capacity < requiredCurrent ? 'failure' : 'success' : 'current'} />}
+                </div>;
+              } },
               ...(checkingCurrent ? [{
                 id: 'target-margin', label: '距目标电流', unit: 'A', numeric: true, minWidth: 120,
                 sortValue: (item: RatingResultGridRow) => numeric(item.result?.value_a) === null ? null : Number(item.result?.value_a) - requiredCurrent,
                 render: (item: RatingResultGridRow) => {
                   const capacity = numeric(item.result?.value_a);
-                  return capacity === null ? '未输出' : <Badge variant={capacity < requiredCurrent ? 'warning' : 'outline'}>
+                  return capacity === null ? '未输出' : <Badge variant={capacity < requiredCurrent ? 'failure' : 'success'}><span className="status-dot" />
                     {capacity >= requiredCurrent ? '+' : ''}{ratingAmps(capacity - requiredCurrent)}
                   </Badge>;
                 },
               }] : []),
               { id: 'status', label: '状态', flex: 0.85, minWidth: 84, sortValue: gridRow => text(gridRow.result?.status) || '未运行', render: gridRow => <StatusMark kind={statusKinds[text(gridRow.result?.status)] || 'unknown'} label={text(gridRow.result?.status) || '未运行'} detail={text(gridRow.result?.reason) || undefined} /> },
-              { id: 'margin', label: '余量', unit: 'A', numeric: true, flex: 0.75, minWidth: 74, sortValue: gridRow => numeric(optionalRecord(gridRow.result).margin_a), render: gridRow => ratingAmps(gridRow.result?.margin_a) },
+              ...(hasSavedMargin ? [{ id: 'margin', label: '保存余量', unit: 'A', numeric: true, flex: 0.75, minWidth: 88, sortValue: (gridRow: RatingResultGridRow) => numeric(gridRow.result?.margin_a), render: (gridRow: RatingResultGridRow) => ratingAmps(gridRow.result?.margin_a) }] : []),
               { id: 'conditions', label: '保存条件', unit: '°C · m', flex: 1.8, minWidth: 150, sortValue: gridRow => gridRow.display.ambientTemperatureC, filterValue: gridRow => `${gridRow.display.conditionSummary} ${gridRow.display.source}`, render: gridRow => <span className="type-rating-condition" title={gridRow.display.conditionTitle}>{gridRow.display.conditionSummary}</span> },
             ]} />
           )}
+          {!!gridRows.length && <Disclosure className="wb-rating-target" title={checkingCurrent ? `核对目标电流 · ${ratingAmps(requiredCurrent)} A` : '核对目标电流'}>
+            <UnitField id="rating-target-current" label="目标电流" ariaLabel="核对目标电流 / A" unit="A" value={targetCurrent} onChange={setTargetCurrent} />
+          </Disclosure>}
           </TabsContent>
           <TabsContent value="conditions" className="grid gap-3">
             {rows.length ? <EngineeringGrid<Row> label="工况配置" rows={rows} rowLabel={item => item.name} selectedId={row?.id}
