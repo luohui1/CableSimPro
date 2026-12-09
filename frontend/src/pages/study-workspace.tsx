@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { isSectionInputTable, methodCardsQuery, savedFieldViewQuery } from '@/lib/study-queries';
 import { studySweep } from '@/lib/heavy-components';
@@ -8,20 +8,17 @@ import { Redirect } from "@/components/redirect";
 import { studyModuleRoute, studyRootRoute } from "@/router";
 import { useStudy } from "@/components/study-provider";
 import { AppShell } from "@/components/app-shell";
-import { InputPageLayout, ResultPageLayout } from "@/components/page-layout";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Toolbar } from "@/components/toolbar";
+import "./study-dashboard.css";
 import { Badge } from "@/components/ui/badge";
-import { Button, IconButton } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-  safeLayoutStorage,
-  useDefaultLayout,
-  usePanelRef,
-} from "@/components/ui/resizable";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { RunRecordsDrawer } from "@/components/run-records-drawer";
 import { studyPresentation, StudyRecalculate, useMethodPresentationNotice } from '@/components/study-status';
@@ -84,10 +81,7 @@ import { StudyMethodForm } from "@/components/study-method-form";
 import { StudyResults } from "@/components/study-results";
 import { filterStudyPreviewHeadlines } from "@/lib/study-preview-headlines";
 import {
-  computeResultInspectorTargetCollapsed,
-  readResultInspectorOverride,
   restoreStudyResultSelection,
-  writeResultInspectorOverride,
   type StudyResultSelection,
 } from "@/lib/study-result-selection";
 import { SimulationSetup } from "@/components/simulation-setup";
@@ -99,6 +93,7 @@ import type { CadImage } from '@/features/cad/types';
 import { caseRun, hydrateCaseInputs } from '@/features/cad/saved-field-controls';
 import { downloadBlob } from '@/lib/download';
 import { hpcJson } from '@/features/field/run-label';
+import { StudyFieldProfile } from '@/components/study-field-profile';
 
 import { moduleDefinitions, moduleBehavior } from "./study-modules";
 // Optional result viewers load only when opened, leaving the input workbench
@@ -198,49 +193,20 @@ function StudyCanvasPreview({
     /最高.*导体.*温度|导体.*最高.*温度/.test(text(row.title)),
   );
   const status = preview.result
-    ? dirty ? "试算 · 未保存" : "试算"
+    ? "试算 · 未保存"
     : currentSaved ? "已保存" : dirty ? "已修改未计算" : "就绪";
   return (
-    <>
-      <div className="trial-bar-status" role="status" aria-label="研究输入预览">
-        <Badge variant="secondary">{status}</Badge>
-        {preview.result && !ampacity && !temperature && (
-          <span>
-            {preview.result.status === "failed"
-              ? "插件未得出结果，见运行明细。"
-              : "实时试算未返回允许电流或最高导体温度；请预检并运行。"}
-          </span>
-        )}
-        {preview.error && <span title={preview.error}>试算未完成</span>}
-        {!preview.result && !preview.error && !currentSaved && !dirty && (
-          <span>在右侧编辑参数后可实时试算或预检运行</span>
-        )}
-      </div>
-      {(preview.result || currentSaved) && (
-        <div className="trial-bar-metrics">
-          <strong>
-            允许电流 {ampacity ? formatNumber(Number(ampacity.display_value), 1) : "—"}{" "}
-            {ampacity ? text(ampacity.display_unit) || text(ampacity.unit) || "A" : "A"}
-          </strong>
-          <strong>
-            最高导体温度 {temperature ? formatNumber(Number(temperature.display_value), 1) : "—"}{" "}
-            {temperature ? text(temperature.display_unit) || text(temperature.unit) || "°C" : "°C"}
-          </strong>
-        </div>
-      )}
-      <div className="trial-bar-actions">
-        {(dirty || !currentSaved) && !preview.result && (
-          <Button size="compact" variant="outline" onClick={onPreflight}>
-            预检并运行
-          </Button>
-        )}
-        {(preview.result || currentSaved) && (
-          <Button size="compact" variant="ghost" onClick={onViewResults}>
-            查看结果
-          </Button>
-        )}
-      </div>
-    </>
+    <Toolbar label="研究输入预览" className="study-trial-summary">
+      <Badge variant="secondary">{status}</Badge>
+      {preview.error ? <FieldDescription role="alert">{preview.error}</FieldDescription>
+        : (preview.result || currentSaved) && <>
+          <FieldDescription>允许电流 <strong>{ampacity ? formatNumber(Number(ampacity.display_value), 1) + " " + text(ampacity.display_unit || ampacity.unit) : "未输出"}</strong></FieldDescription>
+          <FieldDescription>最高导体温度 <strong>{temperature ? formatNumber(Number(temperature.display_value), 1) + " " + text(temperature.display_unit || temperature.unit) : "未输出"}</strong></FieldDescription>
+        </>}
+      {(dirty || !currentSaved) && !preview.result
+        ? <Button size="compact" variant="outline" onClick={onPreflight}>预检并运行</Button>
+        : <Button size="compact" variant="ghost" onClick={onViewResults}>查看结果</Button>}
+    </Toolbar>
   );
 }
 
@@ -253,15 +219,10 @@ export function StudyWorkspace(): ReactElement {
   const theme = search.theme;
   const [fullFieldDomain,setFullFieldDomain]=useState(false);
   useEffect(()=>setFullFieldDomain(false),[sid,search.run]);
-  // 曲线研究默认放大数据区；直接打开三维时给模型完整高度，其余模型保留分栏。
-  const plotFirst = (key: string) => moduleBehavior.plotFirst.has(key);
-  const [dockMax, setDockMax] = useState(!search.view && plotFirst(module));
   const [canvasMax, setCanvasMax] = useState(search.view === 'three');
-  const [canvasMounted, setCanvasMounted] = useState(!!search.view || !plotFirst(module));
   const [canvasExpanded,setCanvasExpanded]=useState(!!search.view || module!=='selection');
   useEffect(()=>{
     setCanvasExpanded(!!search.view || module!=='selection');
-    setDockMax(!search.view && plotFirst(module));
     setCanvasMax(search.view === 'three');
   },[sid,module,search.view]);
   const [creating, setCreating] = useState(false);
@@ -555,12 +516,14 @@ export function StudyWorkspace(): ReactElement {
       selectionError = problem;
     }
   const previewModule = inputModule || module === "report" ? calculatedModule : module;
-  const trialPin=optionalRecord(moduleConfiguration(draft?.definition || study.definition,previewModule)?.method || study.definition.method);
+  const trialConfiguration = moduleConfiguration(draft?.definition || study.definition, previewModule);
+  const trialPin = optionalRecord(trialConfiguration?.method);
   const trialPlugin=(catalog.data || []).find(row=>optionalRecord(row.method).plugin_id===trialPin.plugin_id);
   const trialCapability=(Array.isArray(trialPlugin?.capabilities)?trialPlugin.capabilities:[]).map(optionalRecord).find(cap=>cap.id===trialPin.capability);
-  const preview = useStudyPreview({module: previewModule,available:trialCapability?.preview===true && text(optionalRecord(trialPlugin?.execution_policy).backend)!=='slurm' &&
+  const preview = useStudyPreview({module: previewModule,available:!!trialConfiguration && (trialConfiguration.driver?.kind ?? 'single') === 'single' && trialCapability?.preview===true && text(optionalRecord(trialPlugin?.execution_policy).backend)!=='slurm' &&
     !activeRun.viewingHistorical && !(search.run && (run?.freshness==='historical' || isVersionStale(run))) && singleAnswer(study) && module!=='report'});
-  const shownRun = module === 'ampacity' ? run : preview.result?.view || run;
+  const editingModel = inputModule && context.dirty && !snapshotInput;
+  const shownRun = editingModel ? preview.result?.view : module === 'ampacity' ? run : preview.result?.view || run;
   const resultScopeKey = `${sid}:${text(run?.id)}`;
   const activeResultCircuit = resultCircuit.scopeKey === resultScopeKey ? resultCircuit.circuitId : "";
   const handleResultCircuitChange = (circuitId: string) =>
@@ -603,91 +566,14 @@ export function StudyWorkspace(): ReactElement {
   const savedInputReady = !!run && !context.loadingRuns && !context.runError && !pendingRun && run.integrity === 'verified';
   const hasInspector = module !== "report" && !(snapshotInput && !savedInputReady);
   const useInputPageLayout = studyMode === "input" && hasInspector;
-  const showResizableInspector = hasInspector && !useInputPageLayout;
-  const explorerRef = usePanelRef();
-  const inspectorRef = usePanelRef();
-  const panelLayout = useDefaultLayout({
-    id: showResizableInspector ? "cablesim:study-workspace:3pane" : "cablesim:study-workspace:2pane",
-    panelIds: showResizableInspector ? ["explorer", "workspace", "inspector"] : ["explorer", "workspace"],
-    storage: safeLayoutStorage,
-  });
-  const [explorerCollapsed, setExplorerCollapsed] = useState(() => panelLayout.defaultLayout?.explorer === 0);
-  const [inspectorCollapsed, setInspectorCollapsed] = useState(() => panelLayout.defaultLayout?.inspector === 0);
+  const [treeOpen, setTreeOpen] = useState(false);
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(true);
   const [inputInspectorCollapsed, setInputInspectorCollapsed] = useState(false);
-  const [resultInspectorOverride, setResultInspectorOverride] = useState<boolean | null>(() => readResultInspectorOverride());
-  const resultTempExpandKey =
-    studyMode !== "result" || !showResizableInspector
-      ? ""
-      : search.inspector === "method"
-        ? "method"
-        : search.inspector === "agent"
-          ? "agent"
-          : inspectorSelection
-            ? `selection:${inspectorSelection.title}`
-            : pendingInspectorFocus?.expand &&
-                module === pendingInspectorFocus.targetModule &&
-                tab === pendingInspectorFocus.targetTab
-              ? `focus:${pendingInspectorFocus.field || pendingInspectorFocus.scrollId || ""}`
-              : "";
-  const resultInspectorTempExpanded = Boolean(resultTempExpandKey);
-  const [dismissedTempKey, setDismissedTempKey] = useState("");
-  const temporaryDismissed =
-    resultInspectorTempExpanded && dismissedTempKey === resultTempExpandKey;
-  useLayoutEffect(() => {
-    if (panelLayout.defaultLayout?.explorer !== undefined) return;
-    const panel = explorerRef.current;
-    if (panel && !panel.isCollapsed() && panel.getSize().inPixels < 240) panel.resize(240);
-  }, [explorerRef, panelLayout.defaultLayout]);
+  const showMethodInWorkspace = search.inspector === 'method' && ['thermal-field', 'transient', 'sheath-losses', 'electrothermal'].includes(module);
   useEffect(() => {
-    if (!resultInspectorTempExpanded && dismissedTempKey) {
-      setDismissedTempKey("");
-    }
-  }, [resultInspectorTempExpanded, dismissedTempKey]);
-  // 模板 C 宽度预算与偏好恢复：
-  // - 方法、Agent、对象选择、预检缺项聚焦使用临时展开，不覆写用户偏好；
-  // - 普通结果视图显式应用用户手动收起/展开偏好，无偏好时按 1600px 断点决定。
-  useLayoutEffect(() => {
-    if (studyMode !== "result" || !showResizableInspector) return;
-    const sync = () => {
-      const panel = inspectorRef.current;
-      if (!panel) return;
-      const viewportWidth = typeof window !== "undefined" ? window.innerWidth : undefined;
-      const knownViewport =
-        typeof viewportWidth === "number" && Number.isFinite(viewportWidth) && viewportWidth > 0;
-      // Keep the validated initial layout until the ordinary result viewport is measurable.
-      if (!resultInspectorTempExpanded && !knownViewport) return;
-      const shouldCollapse = computeResultInspectorTargetCollapsed({
-        viewportWidth,
-        userOverride: resultInspectorOverride,
-        temporaryExpanded: resultInspectorTempExpanded,
-        temporaryDismissed,
-      });
-      if (shouldCollapse && !panel.isCollapsed()) {
-        panel.collapse();
-        setInspectorCollapsed(panel.isCollapsed());
-      } else if (!shouldCollapse && panel.isCollapsed()) {
-        panel.expand();
-        setInspectorCollapsed(panel.isCollapsed());
-      }
-    };
-    sync();
-    if (
-      resultInspectorTempExpanded ||
-      typeof window === "undefined" ||
-      typeof window.addEventListener !== "function"
-    ) {
-      return;
-    }
-    window.addEventListener("resize", sync);
-    return () => window.removeEventListener("resize", sync);
-  }, [
-    studyMode,
-    showResizableInspector,
-    resultInspectorOverride,
-    resultInspectorTempExpanded,
-    temporaryDismissed,
-    inspectorRef,
-  ]);
+    setTreeOpen(false);
+    setInspectorCollapsed(showMethodInWorkspace || !['method', 'agent'].includes(search.inspector || ''));
+  }, [sid, module, search.inspector, showMethodInWorkspace]);
   useEffect(() => {
     if (!useInputPageLayout) return;
     if (search.inspector === "method" || search.inspector === "agent" || inspectorSelection) {
@@ -714,20 +600,9 @@ export function StudyWorkspace(): ReactElement {
           setInputInspectorCollapsed(false);
           return;
         }
-      } else {
-        const panel = inspectorRef.current;
-        if (!panel) return;
-        if (panel.isCollapsed()) {
-          panel.expand();
-          const stillCollapsed = panel.isCollapsed();
-          setInspectorCollapsed(stillCollapsed);
-          if (!stillCollapsed && inspectorCollapsed) {
-            return;
-          }
-        } else if (inspectorCollapsed) {
-          setInspectorCollapsed(false);
-          return;
-        }
+      } else if (inspectorCollapsed) {
+        setInspectorCollapsed(false);
+        return;
       }
     }
     const activeRequest = pendingInspectorFocus;
@@ -795,7 +670,6 @@ export function StudyWorkspace(): ReactElement {
     context.domain,
     context.notice,
     workspace.domain,
-    inspectorRef,
   ]);
   const candidateInput = snapshotInput && sectionTable && selectionContext;
   const sectionCaseInput = useQuery({
@@ -826,6 +700,7 @@ export function StudyWorkspace(): ReactElement {
     historical: snapshotInput,
     onSelect: (value: InputSelection) => {
       setInputSelection({ scope: selectionScope, value });
+      if (hasInspector && !useInputPageLayout) setInspectorCollapsed(false);
     },
   };
   const provenance = optionalRecord(
@@ -852,20 +727,18 @@ export function StudyWorkspace(): ReactElement {
   ) as DomainDocument | undefined;
   // S4: the complete simulation contract belongs in the work area when
   // editing its method, rather than inside the narrow properties column.
-  const workspaceMethod = search.inspector === 'method' && ['thermal-field','transient','sheath-losses','electrothermal'].includes(module);
+  const workspaceMethod = showMethodInWorkspace;
   const historicalModelWaiting =
     useSavedCanvasInput &&
     (savedCaseResolution.status === "loading" ||
       savedCaseResolution.status === "unavailable");
-  const showCanvas = module !== "report" && !workspaceMethod && (!!canvasDocument || historicalModelWaiting) && (canvasExpanded || studyMode === "input") && !selectionError;
+  const modelTab = studyMode === "input" || ["results", "field"].includes(tab) && !moduleBehavior.plotFirst.has(module);
+  const showCanvas = module !== "report" && !workspaceMethod && (modelTab || !!search.view)
+    && (!!canvasDocument || historicalModelWaiting) && (canvasExpanded || studyMode === "input") && !selectionError;
   const effectiveInspectorCollapsed = useInputPageLayout
     ? inputInspectorCollapsed || (showCanvas && canvasMax)
     : inspectorCollapsed;
-  // A maximized result starts without a hidden lazy canvas. Once the engineer
-  // opens it, keep the existing canvas mounted across maximize/restore so its
-  // local drawing state and the provider's unsaved inputs remain intact.
-  const mountCanvas=showCanvas && (studyMode === "input" || !dockMax || canvasMounted);
-  useEffect(()=>{if(showCanvas && !dockMax)setCanvasMounted(true);},[showCanvas,dockMax]);
+  const mountCanvas = showCanvas;
   const independentInput = study.definition.input_source === 'study';
   const canvasReadOnly = useSavedCanvasInput || savedCandidateDrawing;
   const conductorLimits = (canvasDocument?.cable_types || []).map((cable) => numeric(optionalRecord(optionalRecord(cable.rating).max_conductor_temperature).normal)).filter((value): value is number => value !== null);
@@ -876,7 +749,8 @@ export function StudyWorkspace(): ReactElement {
   const defaultCanvasView = studyMode === "result" && (fieldView || needsFieldProjection || hasSavedAmpacityField)
     ? "field"
     : "section";
-  const requestedCanvasView = search.view || defaultCanvasView;
+  const inputView = module === "section" && tab === "three-dimensional" ? "three" : module === "cable" ? "cable" : defaultCanvasView;
+  const requestedCanvasView = search.view || inputView;
   // A saved URL may request a field absent from this candidate/run. Keep its
   // saved geometry visible; never replace the complete canvas with a notice.
   const missingTemperatureField = !fieldView && !needsFieldProjection;
@@ -887,7 +761,8 @@ export function StudyWorkspace(): ReactElement {
     enabled:!!run && !pendingRun && !savedAmpacityDrawing && (savedCandidateDrawing || mountCanvas && needsDrawingInput)
       && (!context.dirty || savedCandidateDrawing) && (!selectionContext || !!fieldCase),
     queryFn:({signal}) => hydrateCaseInputs(caseRun(run!, drawingCase), signal)});
-  const loadedDrawingRun = savedAmpacityDrawing ? savedCaseResolution.effectiveRun : preview.result?.view || drawingInput.data || run;
+  const loadedDrawingRun = editingModel ? preview.result?.view : savedAmpacityDrawing
+    ? savedCaseResolution.effectiveRun : preview.result?.view || drawingInput.data || run;
   const drawingRun = selectionContext ? fieldCase && loadedDrawingRun ? caseRun(loadedDrawingRun, fieldCase) : undefined : loadedDrawingRun;
   const savedDrawingCase = (Array.isArray(optionalRecord(drawingRun?.snapshot).cases) ? optionalRecord(drawingRun?.snapshot).cases as unknown[] : []).map(optionalRecord).find(row => row.case_id === drawingCase);
   const drawingDocument = useSavedCanvasInput
@@ -932,20 +807,11 @@ export function StudyWorkspace(): ReactElement {
   };
   // 快速试算：插件声明 preview 且在本机运行的能力，单次计算的研究查看当前输入时开放（选型、扫描的答案跨候选或样本，不用单工况试算代替）
   async function geometryPreview(document: DomainDocument) {
-    if (context.dirty) throw Error('请先保存当前修改，再进行几何试算。');
     geometryRequest.current?.abort();
     const controller = new AbortController(); geometryRequest.current = controller;
     const timer = window.setTimeout(() => controller.abort(), 9000);
     try {
-      const parameters = optionalRecord(savedDrawingCase?.parameters);
-      const response = await fetch(`/api/workspaces/${encodeURIComponent(study.workspace)}/studies/${encodeURIComponent(sid)}/preview`, {
-        method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,
-        body:JSON.stringify({expected_revision:workspace.revision,expected_study_revision:study.revision,domain:document,
-          ...(configuredModule ? {module:configuredModule} : {}), ...(Object.keys(parameters).length ? {parameters} : {})}),
-      });
-      const body=await response.json();
-      if(!response.ok) throw Error(text(optionalRecord(optionalRecord(body).detail).message) || text(optionalRecord(body).detail) || `试算失败（${response.status}）`);
-      return optionalRecord(body);
+      return await preview.requestPreview(controller.signal, document);
     } catch(error) { if(controller.signal.aborted) throw Error('几何试算已取消或超过 9 秒，草稿保留，可重试。'); throw error; }
     finally { window.clearTimeout(timer); }
   }
@@ -1136,17 +1002,12 @@ export function StudyWorkspace(): ReactElement {
   });
 
   function expandInspector() {
-    setDismissedTempKey("");
     if (useInputPageLayout) {
       setInputInspectorCollapsed(false);
       setCanvasMax(false);
       return;
     }
-    const panel = inspectorRef.current;
-    if (hasInspector && panel?.isCollapsed()) {
-      panel.expand();
-      setInspectorCollapsed(panel.isCollapsed());
-    }
+    if (hasInspector) setInspectorCollapsed(false);
   }
   function returnToResults() {
     const restored = restoreStudyResultSelection(
@@ -1212,8 +1073,6 @@ export function StudyWorkspace(): ReactElement {
     const shouldExpandInspector = !targetWorkspaceMethod;
     setCanvasExpanded(true);
     setCanvasMax(false);
-    setDockMax(false);
-    setDismissedTempKey("");
     if (shouldExpandInspector && moduleBehavior.input.has(targetModule)) {
       setInputInspectorCollapsed(false);
     }
@@ -1242,7 +1101,6 @@ export function StudyWorkspace(): ReactElement {
   function handleSelectFlowStep(step: StudyFlowStep) {
     if (step.firstMissingPath && ["cable", "section", "conditions"].includes(step.id)) {
       setCanvasExpanded(true);
-      setDockMax(false);
       const targetModule = step.id as "cable" | "section" | "conditions";
       const targetTab = targetModule === "conditions" ? "inputs" : targetModule === "section" ? "coordinates" : "section";
       setPendingInspectorFocus({
@@ -1270,7 +1128,6 @@ export function StudyWorkspace(): ReactElement {
     }
     if (step.id === "cable") {
       setCanvasExpanded(true);
-      setDockMax(false);
       const firstCable = context.domain?.cable_types?.[0]?.id;
       setPendingInspectorFocus({
         field: firstCable ? `/cable_types/${firstCable}/rating/u0` : "",
@@ -1286,7 +1143,6 @@ export function StudyWorkspace(): ReactElement {
     }
     if (step.id === "section") {
       setCanvasExpanded(true);
-      setDockMax(false);
       void navigate({
         params: { sid, module: "section", tab: "coordinates" },
         search: { ...currentSearch(), run: "", case: undefined, delivery: "", view: "section", inspector: "input" },
@@ -1436,7 +1292,7 @@ export function StudyWorkspace(): ReactElement {
           ? undefined
           : () => {
               if (module === "batch") {
-                setDismissedTempKey("");
+                setInspectorCollapsed(true);
                 void navigate({
                   params: { sid, module: "batch", tab: "space" },
                   search: { ...currentSearch(), run: "", case: undefined, dataset: "", inspector: "input" },
@@ -1475,7 +1331,6 @@ export function StudyWorkspace(): ReactElement {
         if (search.view) void navigate({search:{...currentSearch(),view:undefined},replace:true});
       } else {
         setCanvasExpanded(true);
-        setDockMax(false);
       }
     }}] : []),
     ...(sectionTable ? [{id:'calculation',label:`返回${moduleDefinitions[inputCalculationModule]?.label || '计算结果'}`,role:'primary' as const,
@@ -1513,19 +1368,23 @@ export function StudyWorkspace(): ReactElement {
                       />}
     </>} />;
   const canvasSection = mountCanvas ? (
-    <section className={`workbench-canvas ${useInputPageLayout ? "study-input-canvas" : ""}`} aria-label="模型">
-      <div className="workbench-views study-canvas-toolbar" role="toolbar" aria-label="视图与绘图工具">
-        <div className="study-view-switch" role="group" data-slot="toggle-group" aria-label="模型视图">
-        {([["field", "calc/thermal-field", missingTemperatureField ? "温度场 · 无数据" : fieldView?.kind === "iec" ? "土壤温度场" : "温度场"], ...modelViews.map(item => [item.id, item.icon, item.label]), ["three", "result/field", "三维"]] as ["field" | "section" | "cable" | "three", string, string][]).map(([value, icon, label]) => (
-          <Button key={value} type="button" size="compact" variant="ghost" aria-label={label} title={label} disabled={value === 'field' && missingTemperatureField} aria-pressed={canvasView === value} onClick={() => navigate({ search: { ...currentSearch(), view: value }, replace: true })}>
-            <Icon name={icon} /><span className="study-view-label">{label}</span>
-          </Button>
+    <Card className="study-model-card workbench-canvas" data-maximized={canvasMax || undefined} aria-label="模型">
+      <CardHeader className="study-model-tools" role="toolbar" aria-label="视图与绘图工具">
+        <ToggleGroup type="single" value={canvasView} aria-label="模型视图" onValueChange={value => {
+          if (value) void navigate({ search: { ...currentSearch(), view: value as typeof canvasView }, replace: true });
+        }}>
+        {([["field", "calc/thermal-field", missingTemperatureField ? "温度场 · 无数据" : fieldView?.kind === "iec" ? "土壤温度场" : "温度场"], ...modelViews.map(item => [item.id, item.icon, item.label]), ["three", "result/field", "三维"]] as [string, string, string][]).map(([value, icon, label]) => (
+          <ToggleGroupItem key={value} value={value} aria-label={label} title={label} disabled={value === "field" && missingTemperatureField}>
+            <Icon name={icon} />{value === "field" && missingTemperatureField ? "温度场" : label}
+          </ToggleGroupItem>
         ))}
-        </div>
+        </ToggleGroup>
         <Button size="compact" variant="ghost" className="study-model-size" aria-pressed={canvasMax} onClick={() => setCanvasMax(value => !value)}>{canvasMax ? '还原模型布局' : '放大模型'}</Button>
         <div data-drawing-toolbar-slot />
         {canvasView==='field' && fieldView?.kind==='fem' && <Button size="compact" variant="ghost" onClick={()=>setFullFieldDomain(value=>!value)}>{fullFieldDomain ? '对准电缆区域' : '适配全域'}</Button>}
-      </div>
+        {canvasView === 'field' && fieldView?.kind === 'fem' && run && !!run.id && !shownRun?.preview &&
+          <StudyFieldProfile key={text(run.id) + text(fieldView.case.case_id)} workspace={study.workspace} runId={text(run.id)} field={fieldView} />}
+      </CardHeader>
       {canvasView === 'three' && !!run?.id && !!reportImage?.runId && reportImage.runId === run.id && <div className="study-report-image-status"><StatusMark kind="saved" label="三维图已选入计算书" /></div>}
       {canvasView === "field" && fieldView ? (
         <div className="study-field-slot" data-run-id={text((needsFieldProjection ? fieldRun : shownRun)?.id)} data-case-id={text(fieldView.case.case_id)} data-field-digest={text(optionalRecord(fieldView.case.artifact_digests)['x-cablesim.temperature-field'])}><FieldView
@@ -1561,14 +1420,14 @@ export function StudyWorkspace(): ReactElement {
         : needsDrawingInput && drawingInput.error ? <ErrorState description={message(drawingInput.error)} action={<Button onClick={() => void drawingInput.refetch()}>重新读取</Button>} />
         : savedCandidateDrawing && !drawingDocument ? <ErrorState title="保存候选模型不可用" description="所选工况没有可核对的模型输入，不能显示当前工程作为替代。" action={<Button onClick={() => void drawingInput.refetch()}>重新读取</Button>} /> : (
         <StudyDrawing document={savedCandidateDrawing ? drawingDocument! : canvasView === 'cable' || context.dirty ? canvasDocument! : drawingDocument!} historical={viewingOldInput} readOnly={canvasReadOnly} kind={canvasView === "cable" ? "cable" : canvasView === "three" ? "scene" : "section"} run={drawingRun} fieldCase={drawingCase} onSelect={inputProps.onSelect} annotations={annotations}
-          preview={capabilityEntry?.preview === true && !methodInfo.hpc && !canvasReadOnly && !independentInput ? geometryPreview : undefined}
+          preview={preview.available && !canvasReadOnly && (trialConfiguration?.input_source === 'domain' || trialConfiguration?.method_input?.schema_version === 'cablesim.domain/1') ? geometryPreview : undefined}
           onPropose={canvasReadOnly || independentInput ? undefined : changes => { if(context.dirty) throw Error('请先保存当前修改，再审核几何方案。'); setGeometryProposal({changes,revision:Number(workspace.revision),studyRevision:study.revision}); }} onExport={async image => {
           if (!run || context.dirty || image.metadata.field?.provisional || image.metadata.field?.runId !== run.id) throw Error('请从所选保存运行的三维结果导出，试算图不能进入计算书。');
           setReportImage({runId: text(run.id), image});
           downloadBlob(image.blob, '三维视图.png');
         }} />
       )}
-    </section>
+    </Card>
   ) : null;
 
   return (
@@ -1578,7 +1437,9 @@ export function StudyWorkspace(): ReactElement {
         onValueChange={(value) =>
           navigate({
             params: { sid, module, tab: value },
-            search: currentSearch(),
+            search: module === "section"
+              ? { ...currentSearch(), view: value === "three-dimensional" ? "three" : "section" }
+              : currentSearch(),
           })
         }
       >
@@ -1621,70 +1482,18 @@ export function StudyWorkspace(): ReactElement {
           }
           actions={
             <>
-              <Button
-                variant="ghost"
-                size="compact"
-                aria-expanded={!explorerCollapsed}
-                aria-controls="explorer"
-                aria-label={explorerCollapsed ? "展开工程树" : "收起工程树"}
+              <Button variant="ghost" size="compact" aria-expanded={treeOpen} aria-controls="explorer"
+                aria-label={treeOpen ? "收起工程树" : "展开工程树"} onClick={() => setTreeOpen(open => !open)}>工程树</Button>
+              {hasInspector && <Button variant="ghost" size="compact" aria-controls="inspector" aria-expanded={!effectiveInspectorCollapsed}
+                aria-label={effectiveInspectorCollapsed ? "展开检查器" : "收起检查器"}
                 onClick={() => {
-                  const panel = explorerRef.current;
-                  if (!panel) return;
-                  if (panel.isCollapsed()) {
-                    panel.expand();
+                  if (useInputPageLayout) {
+                    setCanvasMax(false);
+                    setInputInspectorCollapsed(!effectiveInspectorCollapsed);
                   } else {
-                    panel.collapse();
+                    setInspectorCollapsed(!inspectorCollapsed);
                   }
-                  setExplorerCollapsed(panel.isCollapsed());
-                }}
-              >
-                工程树
-              </Button>
-              {hasInspector && (
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  aria-expanded={!effectiveInspectorCollapsed}
-                  aria-controls="inspector"
-                  aria-label={effectiveInspectorCollapsed ? "展开检查器" : "收起检查器"}
-                  title={studyMode === "result" ? "展开或收起运行快照检查器" : "展开或收起参数检查器"}
-                  onClick={() => {
-                    if (useInputPageLayout) {
-                      if (showCanvas && canvasMax) {
-                        setCanvasMax(false);
-                        setInputInspectorCollapsed(false);
-                      } else {
-                        setInputInspectorCollapsed((value) => !value);
-                      }
-                      return;
-                    }
-                    const panel = inspectorRef.current;
-                    if (!panel) return;
-                    const wasCollapsed = panel.isCollapsed();
-                    if (wasCollapsed) {
-                      panel.expand();
-                    } else {
-                      panel.collapse();
-                    }
-                    const nextCollapsed = panel.isCollapsed();
-                    setInspectorCollapsed(nextCollapsed);
-                    if (studyMode === "result" && nextCollapsed !== wasCollapsed) {
-                      if (resultInspectorTempExpanded) {
-                        // Temporary expansion (method/agent/selection/preflight focus) is not a
-                        // preference: both directions only move the temporary dismissal, never
-                        // localStorage — exiting back to the ordinary result view restores the
-                        // engineer's own preference (or the 1600px breakpoint).
-                        setDismissedTempKey(nextCollapsed ? resultTempExpandKey : "");
-                      } else {
-                        setResultInspectorOverride(nextCollapsed);
-                        writeResultInspectorOverride(nextCollapsed);
-                      }
-                    }
-                  }}
-                >
-                  检查器
-                </Button>
-              )}
+                }}>检查器</Button>}
             </>
           }
           command={
@@ -1717,7 +1526,6 @@ export function StudyWorkspace(): ReactElement {
                     }
                     setCanvasExpanded(true);
                     setCanvasMax(false);
-                    setDockMax(false);
                     setInputInspectorCollapsed(false);
                     void navigate({
                       params: { sid, module: "section", tab: "coordinates" },
@@ -1751,62 +1559,12 @@ export function StudyWorkspace(): ReactElement {
             })
           }
           customBody={
-            <ResizablePanelGroup
-              key={showResizableInspector ? "3pane" : "2pane"}
-              id={showResizableInspector ? "study-workspace-3pane" : "study-workspace-2pane"}
-              orientation="horizontal"
-              className="workbench-frame study-resizable-frame"
-              defaultLayout={panelLayout.defaultLayout}
-              onLayoutChange={(layout) => {
-                if (typeof layout.explorer === "number") {
-                  setExplorerCollapsed(explorerRef.current ? explorerRef.current.isCollapsed() : layout.explorer === 0);
-                }
-                if (typeof layout.inspector === "number") {
-                  setInspectorCollapsed(inspectorRef.current ? inspectorRef.current.isCollapsed() : layout.inspector === 0);
-                }
-              }}
-              onLayoutChanged={(layout, meta) => {
-                panelLayout.onLayoutChanged(layout, meta);
-                if (typeof layout.explorer === "number") {
-                  setExplorerCollapsed(explorerRef.current ? explorerRef.current.isCollapsed() : layout.explorer === 0);
-                }
-                if (typeof layout.inspector === "number") {
-                  setInspectorCollapsed(inspectorRef.current ? inspectorRef.current.isCollapsed() : layout.inspector === 0);
-                }
-              }}
-            >
-              <ResizablePanel
-                panelRef={explorerRef}
-                id="explorer"
-                defaultSize="17%"
-                minSize={176}
-                maxSize={340}
-                collapsible
-                collapsedSize={0}
-                inert={explorerCollapsed || undefined}
-                onResize={(size) => setExplorerCollapsed(explorerRef.current ? explorerRef.current.isCollapsed() : size.inPixels < 4)}
-              >
-                <ProjectExplorer workspaceId={study.workspace} projectName={projectName} document={savedCandidateDrawing ? drawingDocument : canvasDocument} modelLabel={savedCandidateDrawing ? '保存候选模型（只读）' : viewingOldInput ? '历史运行模型' : independentInput ? '本研究模型（独立输入）' : '工程模型'} activeStudy={sid} activeRow={study} activeState={presentation} activeModelSearch={selectionContext && run && fieldCase ? { run: text(run.id), case: fieldCase } : undefined} view={showCanvas ? canvasView : ""} theme={theme} onCreate={() => setCreating(true)} />
-              </ResizablePanel>
-              <ResizableHandle id="study-explorer-handle" aria-label="调整工程树宽度" />
-              <ResizablePanel
-                id="workspace"
-                defaultSize={showResizableInspector ? "59%" : "83%"}
-                minSize={useInputPageLayout ? 360 : 720}
-              >
-                <main className="main-content">
-          {useInputPageLayout ? (
-            <div className={`workbench study-workbench ${showCanvas ? "" : "workbench-no-canvas"}`} data-analysis={module} data-mode={studyMode} data-canvas={showCanvas && canvasMax ? 'max' : undefined}>
-              <InputPageLayout
-                className="study-input-layout"
-                canvasLabel="模型"
-                inspectorLabel="研究参数检查器"
-                inspectorId="inspector"
-                inspectorCollapsed={inputInspectorCollapsed}
-                canvasMax={showCanvas && canvasMax}
-                canvas={canvasSection ?? <InlineEmpty title="当前输入视图没有可预览模型" />}
-                inspector={inspectorNode}
-                trialBar={
+            <ScrollArea className="study-dashboard" data-analysis={module} data-mode={studyMode}>
+              <main className="@container/main flex min-w-0 flex-col gap-4 p-4 lg:gap-6 lg:p-6">
+                {useInputPageLayout ? <>
+                  <Toolbar label="研究输入分页" className="study-task-tabs">
+                    {dockTabs.length > 1 && <TabsList aria-label={definition.label + "页签"}>{dockTabs.map(item =>
+                      <TabsTrigger value={item.id} key={item.id}>{item.label}</TabsTrigger>)}</TabsList>}
                   <StudyCanvasPreview
                     preview={preview}
                     saved={run?.headlines || (overallRun.id === run?.id ? overallRun.headlines : undefined)}
@@ -1816,35 +1574,32 @@ export function StudyWorkspace(): ReactElement {
                     onViewResults={returnToResults}
                     onPreflight={() => void navigate({ params: { sid, module: calculatedModule, tab: studyEntryTab(calculatedModule) }, search: { ...currentSearch(), run: "", case: undefined, delivery: "", preflight: true } })}
                   />
-                }
-              />
-            </div>
-          ) : (
-          <div className={`workbench study-workbench ${showCanvas ? "" : "workbench-no-canvas"} ${answer || preview.result || preview.error ? "has-answer" : ""}`} data-analysis={module} data-mode={studyMode} data-dock={studyMode === "result" && dockMax ? "max" : undefined} data-canvas={showCanvas && canvasMax ? 'max' : undefined}>
-          <ResultPageLayout
-            className="study-result-layout"
-            kpi={studyMode === "result" && (answer || preview.result || preview.error) ? (
-              <section className="answer-bar" aria-label="结论">
-                {answer}
-                <PreviewStrip preview={preview} saved={run?.headlines || (overallRun.id === run?.id ? overallRun.headlines : undefined)} />
-              </section>
-            ) : undefined}
-            preview={showCanvas ? canvasSection : undefined}
-          >
-          <section className="workbench-dock" aria-label="计算结果">
-            <div className="workbench-dock-bar">
-              <TabsList aria-label={`${definition.label}页签`}>
-                {dockTabs.map((item) => (
-                  <TabsTrigger key={item.id} value={item.id}>
-                    {item.label}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-              <span className="spacer" />
-              <Button size="compact" variant="ghost" onClick={() => setRecords(true)}><Icon name="action/history" />运行记录</Button>
-              {showCanvas && <IconButton variant="ghost" icon={dockMax ? "action/chevron-down" : "action/chevron-up"} label={dockMax ? "还原结果面板" : "放大结果面板"} onClick={() => setDockMax(!dockMax)} />}
-            </div>
-          <TabsContent value={tab} className="workbench-dock-body">
+                  </Toolbar>
+                  <section className="study-input-columns" aria-label="研究输入" data-model-only={effectiveInspectorCollapsed || undefined}>
+                    {canvasSection}
+                    {!effectiveInspectorCollapsed && <Card className="study-input-card" id="inspector">
+                      <CardHeader><CardTitle>{definition.label}</CardTitle></CardHeader>
+                      <CardContent>{inspectorNode}</CardContent>
+                    </Card>}
+                  </section>
+                </> : <>
+                  <Toolbar label={definition.label + "工作区"} className="study-task-tabs">
+                    <TabsList aria-label={definition.label + "页签"}>
+                      {dockTabs.map(item => <TabsTrigger value={item.id} key={item.id}>{item.label}</TabsTrigger>)}
+                    </TabsList>
+                    {methodTab && <Button size="compact" variant="outline" onClick={() => {
+                      expandInspector();
+                      void navigate({ search: { ...currentSearch(), inspector: "method" }, replace: true });
+                    }}>{definition.tabs.find(item => item.id === methodTab)?.label}</Button>}
+                    <Button size="compact" variant="ghost" className="ml-auto" onClick={() => setRecords(true)}>
+                      <Icon name="action/history" />运行记录
+                    </Button>
+                  </Toolbar>
+                  {studyMode === "result" && tab === "results" && !workspaceMethod && answer}
+                  <PreviewStrip preview={preview} saved={run?.headlines || (overallRun.id === run?.id ? overallRun.headlines : undefined)}
+                    singleCaseId={savedFieldCases.length === 1 ? text(savedFieldCases[0].case_id) : undefined} />
+                  {canvasSection}
+                  <TabsContent value={tab} className="study-task-content">
           {methodPresentationNotice && <InformationNotice title="方法说明已更新" description={methodPresentationNotice.description} onDismiss={methodPresentationNotice.dismiss} />}
           {(selectedPresentation.historical || activeRun.isHistorical || context.dirty) && run && (
             <div className="study-history-line" role="status">
@@ -2022,7 +1777,7 @@ export function StudyWorkspace(): ReactElement {
           ) : module === "batch" ? (
             <StudyBatch tab={tab} requestedModule={batchConfigurationModule} onSourceModule={value => setBatchSource({ study: sid, module: value })} readOnly={!!search.run} datasetId={search.dataset || ""} onDataset={id => navigate({ params: { sid, module: "batch", tab: "results" }, search: { ...currentSearch(), dataset: id, run: "", case: undefined } })} onSelect={inputProps.onSelect} />
           ) : module === "method-compare" ? (
-            (study.definition.modules?.["method-compare"]?.method.capability || (calculatedModule === "method-compare" ? study.definition.method.capability : "")) === "physics-comparison" ? <StudyPhysicsComparison run={run} tab={tab} readOnly={!!search.run} /> : <StudyCompare run={run} tab={tab} readOnly={!!search.run} selectedRuns={search.compare || ""} onAskAgent={handleAskAgent} onComparison={compare => navigate({ params: { sid, module: "method-compare", tab: "inputs" }, search: { ...currentSearch(), compare, run: "", case: undefined } })} />
+            (study.definition.modules?.["method-compare"]?.method.capability || (calculatedModule === "method-compare" ? study.definition.method.capability : "")) === "physics-comparison" ? <StudyPhysicsComparison run={run} tab={tab} readOnly={!!search.run} /> : <StudyCompare run={run} tab={tab} readOnly={!!search.run} selectedRuns={search.compare || ""} onAskAgent={handleAskAgent} onComparison={compare => navigate({ params: { sid, module: "method-compare", tab: "results" }, search: { ...currentSearch(), compare, run: "", case: undefined } })} />
           ) : module === "simulation" ? (
             <StudySimulation run={run} tab={tab} readOnly={!!search.run} />
           ) : module === "report" ? (
@@ -2116,31 +1871,25 @@ export function StudyWorkspace(): ReactElement {
             />
           )}
           </TabsContent>
-          </section>
-          </ResultPageLayout>
-          </div>
-          )}
-                </main>
-              </ResizablePanel>
-              {showResizableInspector && (
-                <>
-                  <ResizableHandle id="study-inspector-handle" aria-label="调整检查器宽度" />
-                  <ResizablePanel
-                    panelRef={inspectorRef}
-                    id="inspector"
-                    defaultSize="24%"
-                    minSize={240}
-                    maxSize={440}
-                    collapsible
-                    collapsedSize={0}
-                    inert={inspectorCollapsed || undefined}
-                    onResize={(size) => setInspectorCollapsed(inspectorRef.current ? inspectorRef.current.isCollapsed() : size.inPixels < 4)}
-                  >
-                    {inspectorNode}
-                  </ResizablePanel>
-                </>
-              )}
-            </ResizablePanelGroup>
+                </>}
+              </main>
+              <Sheet open={treeOpen} onOpenChange={setTreeOpen}>
+                <SheetContent id="explorer" side="left" aria-describedby={undefined}>
+                  <SheetHeader><SheetTitle>工程树</SheetTitle></SheetHeader>
+                  <ScrollArea className="min-h-0 flex-1" onClick={event => {
+                    if ((event.target as Element).closest('a')) setTreeOpen(false);
+                  }}>
+                    <ProjectExplorer workspaceId={study.workspace} projectName={projectName} document={savedCandidateDrawing ? drawingDocument : canvasDocument} modelLabel={savedCandidateDrawing ? '保存候选模型（只读）' : viewingOldInput ? '历史运行模型' : independentInput ? '本研究模型（独立输入）' : '工程模型'} activeStudy={sid} activeRow={study} activeState={presentation} activeModelSearch={selectionContext && run && fieldCase ? { run: text(run.id), case: fieldCase } : undefined} view={showCanvas ? canvasView : ""} theme={theme} onCreate={() => setCreating(true)} />
+                  </ScrollArea>
+                </SheetContent>
+              </Sheet>
+              {hasInspector && !useInputPageLayout && <Sheet open={!inspectorCollapsed && !workspaceMethod} onOpenChange={open => setInspectorCollapsed(!open)}>
+                <SheetContent id="inspector" className="study-inspector-sheet" aria-describedby={undefined}>
+                  <SheetHeader><SheetTitle>研究检查器</SheetTitle></SheetHeader>
+                  <ScrollArea className="min-h-0 flex-1">{inspectorNode}</ScrollArea>
+                </SheetContent>
+              </Sheet>}
+            </ScrollArea>
           }
         /></Suspense>
       </Tabs>

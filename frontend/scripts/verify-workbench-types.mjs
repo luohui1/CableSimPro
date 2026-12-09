@@ -41,6 +41,19 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
   const visibleText = () => page.locator('body').innerText();
   const toolbar = () => page.getByRole('toolbar', { name: '型号命令', exact: true });
   const layers = () => page.getByRole('table', { name: '型号分层', exact: true });
+  const moduleSelect = () => page.getByRole('combobox', { name: '型号模块', exact: true });
+  const typeTab = name => page.getByRole('tab', { name, exact: true });
+  const sheet = () => page.locator('[data-slot="sheet-content"]');
+  async function openProperties() {
+    await page.locator('.wb-site-header').getByRole('button', { name: /^(型号名片|层属性|详情)$/ }).click();
+    await expect(sheet()).toBeVisible();
+  }
+  async function closeProperties() {
+    if (await sheet().isVisible()) {
+      await page.keyboard.press('Escape');
+      await expect(sheet()).toBeHidden();
+    }
+  }
   const dirty = async () => await toolbar().locator('.command-state').count() > 0
     && (await toolbar().locator('.command-state').innerText()).includes('未保存');
   async function primary(label, context) {
@@ -148,8 +161,8 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
         const row = await catalogDeclaration(before, source.names, '执行版本声明-' + mode + '-目录', keyboard);
         await activate(row.locator('button.object-link'), keyboard);
         await page.waitForURL(url => url.pathname === '/types/' + encodeURIComponent(before.id) + '/structure/section');
-        const navigation = page.getByRole('navigation', { name: '型号浏览器', exact: true });
-        await activate(navigation.getByRole('button', { name: /^要求与标准/ }), keyboard);
+        await activate(moduleSelect(), keyboard);
+        await activate(page.getByRole('option', { name: '要求与标准', exact: true }), keyboard);
         await activate(page.getByRole('tab', { name: '执行标准', exact: true }), keyboard);
         await page.waitForURL(url => url.pathname === '/types/' + encodeURIComponent(before.id) + '/requirements/standards'
           && !url.searchParams.get('run') && !url.searchParams.get('revision'));
@@ -565,8 +578,8 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       const surface = page.locator('[data-type-page="' + target.page + '"]');
       await expect(surface).toHaveAttribute('data-type-state', /^(success|historical)$/);
       await expect(surface.getByRole(source.module === 'rating-table' ? 'grid' : 'table', { name: target.table, exact: true })).toBeVisible();
-      await expect(page.locator('.type-root .topbar')).toContainText('保存运行');
-      await expect(page.locator('.type-root .topbar')).toContainText('只读');
+      await expect(page.locator('.type-root .wb-site-header')).toContainText('保存运行');
+      await expect(page.locator('.type-root .wb-site-header')).toContainText('只读');
       await expect(toolbar().getByRole('button', { name: '保存', exact: true })).toBeDisabled();
       await expect(page.getByRole('button', { name: '修改型号名称', exact: true })).toBeDisabled();
       const calculate = toolbar().getByRole('button', { name: target.action, exact: true });
@@ -684,7 +697,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
         await page.waitForURL(url => url.pathname === '/types/' + encodeURIComponent(source.wid) + '/structure/table'
           && url.searchParams.get('theme') === 'light' && !url.searchParams.get('run') && !url.searchParams.get('revision'));
         await expect(layers()).toBeVisible();
-        await expect(page.locator('.type-root .topbar')).not.toContainText('保存运行');
+        await expect(page.locator('.type-root .wb-site-header')).not.toContainText('保存运行');
         const currentShot = await capture('固定型号运行-结构推导-打开同一当前型号');
         evidence.currentInputEntry = { workspace: source.wid, revision: current.revision, url: page.url(), screenshot: currentShot.screenshot };
         record = await openRunRecord();
@@ -787,7 +800,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       const leave = dialog => dialog.type() === 'beforeunload' ? dialog.accept() : dialog.dismiss();
       page.on('dialog', leave);
       try { await page.reload(); } finally { page.off('dialog', leave); }
-      await expect(page.getByRole('navigation', { name: '型号浏览器', exact: true })).toBeVisible();
+      await expect(moduleSelect()).toBeVisible();
       await expect.poll(dirty).toBe(false);
     }
     const current = await workspace(id);
@@ -874,7 +887,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     }).click());
     expect(typeof result.id).toBe('string');
     await expect(page).toHaveURL(new RegExp('/types/' + result.id + '/structure/section'));
-    await expect(page.getByRole('navigation', { name: '型号浏览器', exact: true })).toBeVisible();
+    await expect(moduleSelect()).toBeVisible();
     check(`${origin} 起点保留真实来源且建立独立草稿`, result.type_creation?.kind === origin && result.type_lifecycle?.status === 'draft', {
       workspace: result.id, creation: result.type_creation, lifecycle: result.type_lifecycle,
     });
@@ -888,7 +901,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     return result;
   }
   async function expectIdentity(value) {
-    const heading = page.locator('.topbar h1');
+    const heading = page.locator('.wb-site-header h1');
     await expect(heading).toContainText(value.domain.name);
     if (value.type_lifecycle?.name) await expect(heading).toContainText(value.type_lifecycle.name);
     check('页头同时保留真实型号与方案身份', await heading.evaluate(node => node.scrollWidth <= node.clientWidth + 1
@@ -896,11 +909,11 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
   }
   async function module(label) {
     await dismissDialog();
-    await page.getByRole('navigation', { name: '型号浏览器', exact: true }).getByRole('button', {
-      name: new RegExp('^' + label),
-    }).click();
+    await choose('型号模块', label);
+    if (label === '结构设计') await typeTab('分层表').click();
+
     const result = {
-      '结构 ·': 'structure', '标准核对': 'standard-check-results', '要求与标准': 'requirements-results',
+      '结构设计': 'structure', '标准核对': 'standard-check-results', '要求与标准': 'requirements-results',
       '电气参数': 'electrical-results', '短路容量': 'short-circuit-results',
       '载流量表': 'rating-table-results', '方案对比': 'comparison-results',
       '规格书': 'specification-results',
@@ -1228,8 +1241,8 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       try {
         await write('-evidence.json', JSON.stringify(entry, null, 2));
         if (specification) {
-          const cover = page.getByRole('navigation', { name: '规格书章节', exact: true }).getByRole('button').first();
-          if (await cover.isVisible()) await cover.click();
+          const chapters = page.getByRole('combobox', { name: '规格书章节', exact: true });
+          if (await chapters.isVisible()) await choose('规格书章节', '封面');
         }
       } catch (error) {
         entry.finishError = error.message;
@@ -1346,7 +1359,9 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     const listener = item => { download = item; };
     page.on('download', listener);
     try {
-      const response = await responseFor('POST', `/api/types/${id}/specification/generate`, () => generate.click(), 360000);
+      await generate.click();
+      const response = await responseFor('POST', `/api/types/${id}/specification/generate`,
+        () => page.getByRole('dialog').getByRole('button', { name: '确认生成并导出', exact: true }).click(), 360000);
       await expect(page.locator('[data-type-page="specification-results"]')).not.toHaveAttribute('data-type-state', 'loading', { timeout: 180000 });
       if (expectedIncomplete) {
         const spec = await api(`/api/types/${id}/specification?audience=customer&view=detail`);
@@ -1685,7 +1700,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       && JSON.stringify(afterNavigation.domain) === JSON.stringify(created.domain)
       && report.writes.length === writesBefore, { workspace: created.id, writes: report.writes.slice(writesBefore) });
     await capture('结构下一步-真实进入标准核对且未自动运行');
-    await module('结构 ·');
+    await module('结构设计');
     await primary('标准核对', '返回已保存结构页');
     return created;
   });
@@ -1720,7 +1735,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       && JSON.stringify(after.domain) === JSON.stringify(before.domain) && afterArchives.length === 0 && report.writes.length === writesBefore,
     { workspace: library.id, revision: after.revision, specificationDigest: specification.digest, writes: report.writes.slice(writesBefore) });
     (report.deliveryEmptyStarts ||= []).push({ ...size, scope: 'type', applicable: true, workspace: library.id, archivedCount: 0 });
-    await module('结构 ·');
+    await module('结构设计');
     await primary('标准核对', '交付入口返回已保存结构页');
   });
 
@@ -1804,7 +1819,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     const cancelled = await workspace(editFixture.id);
     check('取消改名未写入保存版本且焦点返回原入口', cancelled.revision === saved.revision
       && JSON.stringify(cancelled.domain) === JSON.stringify(saved.domain), { workspace: saved.id, revision: cancelled.revision });
-    await expect(page.locator('.topbar h1')).toContainText(title);
+    await expect(page.locator('.wb-site-header h1')).toContainText(title);
     await primary('标准核对', 'Escape取消名称编辑后');
     await capture('型号名称-Escape取消且焦点返回入口');
 
@@ -1842,8 +1857,9 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     })) return;
     const escape = value => value.replaceAll('~', '~0').replaceAll('/', '~1');
     const sourcePath = '/cable_types/' + escape(cable.id);
+    await openProperties();
     const editor = page.locator('.type-structure-source');
-    if (await editor.getAttribute('open') === null) await editor.locator(':scope > summary').press('Enter');
+    if (await editor.getAttribute('data-state') !== 'open') await editor.locator('[data-slot="collapsible-trigger"]').first().press('Enter');
     const input = editor.getByRole('textbox', { name: '型号结构来源', exact: true });
     await expect(input).toBeVisible();
     const previousText = await input.inputValue();
@@ -1855,6 +1871,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     await input.fill(enteredReference);
     await input.press('Tab');
     await expect.poll(dirty).toBe(true);
+    await closeProperties();
     await primary('保存', '结构来源未保存时');
     const uncommitted = await workspace(editFixture.id);
     check('来源录入仅进入草稿且未自动批准或保存', uncommitted.revision === before.revision
@@ -1863,17 +1880,23 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     expect(undo, '结构来源有可用的撤销入口').not.toBeNull();
     await undo.click();
     await expect.poll(dirty).toBe(false);
+    await openProperties();
+    if (await editor.getAttribute('data-state') !== 'open') await editor.locator('[data-slot="collapsible-trigger"]').first().click();
     await expect(input).toHaveValue(previousText);
+    await closeProperties();
     await primary('标准核对', '撤销结构来源编辑后');
     const cancelled = await workspace(editFixture.id);
     check('撤销来源编辑恢复原出处且保存修订未改变', cancelled.revision === before.revision
       && JSON.stringify(cancelled.domain) === JSON.stringify(before.domain), { workspace: before.id, revision: cancelled.revision });
+    await openProperties();
+    if (await editor.getAttribute('data-state') !== 'open') await editor.locator('[data-slot="collapsible-trigger"]').first().click();
     await input.scrollIntoViewIfNeeded();
     await capture('型号结构来源-撤销未保存编辑后保留原出处');
 
     await input.fill(enteredReference);
     await input.press('Tab');
     await expect.poll(dirty).toBe(true);
+    await closeProperties();
     const saved = await save(editFixture.id), source = saved.domain.provenance[sourcePath];
     await primary('标准核对', '结构来源真实保存后');
     expect({ ...saved.domain, provenance: before.domain.provenance }).toEqual(before.domain);
@@ -1889,7 +1912,8 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       path: sourcePath, originalReference: reference, enteredReference, saved: source });
     await page.reload();
     await expect(layers()).toBeVisible();
-    if (await editor.getAttribute('open') === null) await editor.locator(':scope > summary').press('Enter');
+    await openProperties();
+    if (await editor.getAttribute('data-state') !== 'open') await editor.locator('[data-slot="collapsible-trigger"]').first().press('Enter');
     await expect(input).toHaveValue(enteredReference);
     await input.scrollIntoViewIfNeeded();
     await capture('型号结构来源-重载后保留真实全文与待核对状态');
@@ -1953,14 +1977,15 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     const sources = await Promise.all([workspace(library.id), workspace(standard.id)]);
     await page.goto(base + '/types?theme=light');
     await expect(page.locator('[data-type-page="list"]')).toHaveAttribute('data-type-state', 'success');
+    await page.getByRole('button', { name: '批量操作与系列交付', exact: true }).click();
     const preview = page.getByRole('button', { name: '预览批量操作', exact: true });
-    await expect(preview).toBeDisabled();
-    check('未选择型号时批量入口说明开始方式', (await visibleText()).includes('先勾选列表中的型号，再预览操作。'));
+    await expect(preview).toHaveCount(0);
+    await expect(page.getByRole('checkbox', { name: /选择筛选结果/ })).toBeVisible();
     const sourceRow = id => page.locator(`[id="row-型号-${id}"]`);
     const first = sourceRow(sources[0].id).getByRole('checkbox');
     await first.focus(); await page.keyboard.press('Space'); await expect(first).toBeChecked();
     await sourceRow(sources[1].id).getByRole('checkbox').check();
-    await choose('批量操作', '建立方案'); await preview.click();
+    await choose('操作', '建立方案'); await preview.click();
     let dialog = page.locator('.type-batch-dialog');
     await expect(page.getByRole('dialog', { name: '建立方案 · 操作预览', exact: true })).toBeVisible();
     await expect(dialog.locator('[data-batch-state="ready"]')).toHaveCount(2);
@@ -2002,7 +2027,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     await capture('批量方案-重载后按真实方案名查找');
     await field('查找型号', '');
     for (const copied of copies) await sourceRow(copied.id).getByRole('checkbox').check();
-    await choose('批量操作', '下载规格书'); await choose('批量文档版本', '内部审核版'); await preview.click();
+    await choose('操作', '下载规格书'); await choose('文档版本', '内部审核版'); await preview.click();
     dialog = page.locator('.type-batch-dialog');
     await expect(dialog.locator('[data-batch-state="ready"]')).toHaveCount(2);
     await acknowledge().check();
@@ -2021,7 +2046,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     } finally { page.off('download', onDownload); }
     await capture('批量下载-两份内部审核PDF与逐项结果');
     await dialog.getByRole('button', { name: '关闭', exact: true }).click(); await expect(dialog).toBeHidden();
-    await choose('批量操作', '生成规格书'); await choose('批量文档版本', '客户版'); await preview.click();
+    await choose('操作', '生成规格书'); await choose('文档版本', '客户版'); await preview.click();
     await expect(dialog.locator('[data-batch-state="ready"]')).toHaveCount(2);
     await expect(dialog.locator('.type-batch-scope')).toHaveCount(2);
     for (const scope of await dialog.locator('.type-batch-scope').all()) {
@@ -2045,7 +2070,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     check('批量生成逐项显示真实拒绝并保留修正入口', await dialog.getByRole('button', { name: '查看相关输入', exact: true }).count() === 2);
     await capture('批量生成-保留两项真实用料缺项与定位入口');
     await dialog.getByRole('button', { name: '关闭', exact: true }).click(); await expect(dialog).toBeHidden();
-    await choose('批量操作', '提交审核'); await preview.click();
+    await choose('操作', '提交审核'); await preview.click();
     await expect(dialog.locator('[data-batch-state="blocked"]')).toHaveCount(2);
     check('批量审核保留人工采纳门禁并说明每项原因', await dialog.getByText('请先在方案对比中采纳为新版本草稿。', { exact: true }).count() === 2
       && await dialog.getByRole('button', { name: '确认提交审核', exact: true }).isDisabled());
@@ -2056,6 +2081,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
   const main = library || standard;
   if (!check('至少一个真实起点进入后续型号设计', Boolean(main), '型号库引用与标准提案均未建立草稿')) return;
   await page.goto(base + `/types/${main.id}/structure/section?theme=light`);
+  await typeTab('分层表').click();
   await expect(layers()).toBeVisible();
 
   await attempt('05-尺寸编辑撤销重做与前端校核', async () => {
@@ -2082,9 +2108,10 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       const focused = await page.locator(':focus').evaluate(element => element.closest('[data-field-path]')?.getAttribute('data-field-path'));
       check('几何错误定位到对应芯位置输入', /\/cores\/[^/]+\/x$/.test(target || '') && focused === target, { target, focused });
       await capture('结构编辑-中文错误定位真实芯位置');
+      await closeProperties();
     }
     // Blur the editor: Ctrl+Z must undo a design command, not an input's text.
-    await page.getByRole('navigation', { name: '型号浏览器', exact: true }).click({ position: { x: 12, y: 12 } });
+    await page.locator('.wb-site-header h1').click();
     await page.keyboard.press('Control+z');
     await expect(input).toHaveValue(original);
     const redo = await command('重做');
@@ -2110,7 +2137,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
   });
 
   await attempt('05b-合法尺寸编辑保存并撤销保存版本', async () => {
-    await module('结构 ·');
+    await module('结构设计');
     const before = await workspace(main.id);
     const input = layers().getByRole('textbox', { name: '绝缘厚度', exact: true }).first();
     const original = await input.inputValue();
@@ -2126,7 +2153,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       secondChanged = Math.max(Number(secondOriginal) - 0.1, Number(secondOriginal) * 0.9).toFixed(3);
       await second.fill(secondChanged); await second.press('Tab');
       check('两处尺寸编辑准确显示两处未保存', (await toolbar().locator('.command-state').innerText()) === '2 处未保存', await visibleText());
-      await page.getByRole('navigation', { name: '型号浏览器', exact: true }).click({ position: { x: 12, y: 12 } });
+      await page.locator('.wb-site-header h1').click();
       await page.keyboard.press('Control+z');
       await expect(second).toHaveValue(secondOriginal);
       await expect.poll(async () => Number(await input.inputValue())).toBe(Number(changed));
@@ -2157,7 +2184,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
   });
 
   await attempt('06-添加结构层并查找删除入口', async () => {
-    await module('结构 ·');
+    await module('结构设计');
     const doc = (await workspace(main.id)).domain;
     const material = doc.materials.find(item => ['insulation', 'sheath', 'polymer'].includes(item.category))
       || doc.materials.find(item => /XLPE|PVC|聚乙烯|聚氯乙烯/.test(item.label));
@@ -2187,6 +2214,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       await expect(added).toHaveCount(0);
       const undo = await command('撤销', true);
       if (!check('删除新增层后仍可撤销', undo && await undo.isEnabled(), await visibleText())) return;
+      await openProperties();
       await expect(page.getByRole('heading', { name: '外护套', exact: true })).toBeVisible();
       const materialReference = page.getByRole('combobox', { name: '材料引用', exact: true });
       await expect(materialReference).toBeVisible();
@@ -2203,6 +2231,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       check('外护套材料引用已选文字完整显示且无截断', Boolean(materialWidth.text) && materialWidth.clientWidth > 0
         && materialWidth.scrollWidth <= materialWidth.clientWidth + 1, materialWidth);
       await capture('结构编辑-删除新增层后仍可撤销');
+      await closeProperties();
       await undo.click();
       await expect(added).toHaveCount(1);
       const redo = await command('重做', true);
@@ -2230,6 +2259,8 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     if (await issues.count()) {
       const issue = issues.first();
       await issue.click();
+      await expect(sheet()).toBeVisible();
+      await closeProperties();
       await expect(issue).toHaveAttribute('aria-selected', 'true');
       const rowId = await issue.getAttribute('id');
       const specification = await api('/api/types/' + main.id + '/specification?audience=customer&view=detail');
@@ -2426,9 +2457,9 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     await choose('文档版本', '内部审核版');
     await expect(page.getByTitle('正式规格书预览')).toBeVisible();
     const before = await api(`/api/types/${main.id}/specification?audience=internal&view=detail`);
-    const chapters = page.getByRole('navigation', { name: '规格书章节', exact: true });
-    await chapters.getByRole('button', { name: '结构尺寸表', exact: true }).click();
-    await expect(chapters.getByRole('button', { name: '结构尺寸表', exact: true })).toHaveAttribute('aria-current', 'page');
+    const chapters = page.getByRole('combobox', { name: '规格书章节', exact: true });
+    await choose('规格书章节', '结构尺寸表');
+    await expect(chapters).toHaveText('结构尺寸表');
     await expect(page.frameLocator('iframe[title="正式规格书预览"]').locator('[data-specification-section="structure"]')).toBeVisible();
     await capture('规格书-内部审核稿结构章节与缺项');
     const finishPdfEvidence = observeOriginalPdf(main.id, '内部审核稿');
@@ -2436,7 +2467,10 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     try {
       const [download] = await Promise.all([
         page.waitForEvent('download', { timeout: 180000 }),
-        page.getByRole('button', { name: '导出内部审核稿', exact: true }).click(),
+        (async () => {
+          await page.getByRole('button', { name: '导出内部审核稿', exact: true }).click();
+          await page.getByRole('dialog').getByRole('button', { name: '确认导出', exact: true }).click();
+        })(),
       ]);
       const filename = path.join(out, `types-${size.width}-${tag}-internal.pdf`);
       await download.saveAs(filename); downloaded = filename;
@@ -2450,22 +2484,22 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       });
     } finally { await finishPdfEvidence(downloaded); }
     await expect(page.locator('[data-type-page="specification-results"]')).not.toHaveAttribute('data-type-state', 'loading');
-    const currentChapter = chapters.locator('button[aria-current="page"]');
-    await expect(currentChapter).toHaveCount(1);
-    await expect(currentChapter).toHaveAttribute('aria-label', '封面');
+    await expect(chapters).toHaveCount(1);
+    await expect(chapters).toHaveText('封面');
+
     const coverHeading = page.frameLocator('iframe[title="正式规格书预览"]')
       .locator('[data-specification-section="cover"]').getByRole('heading', { name: '产品规格书', exact: true });
     await expect(coverHeading).toBeInViewport({ ratio: 1 });
-    const bounds = await coverHeading.boundingBox(), dockBounds = await page.locator('.workbench-dock-body').boundingBox();
-    const navigationBounds = await page.locator('.type-specification-navigation').boundingBox();
+    const bounds = await coverHeading.boundingBox(), dockBounds = await page.getByTitle('正式规格书预览').boundingBox();
+    const navigationBounds = await chapters.boundingBox();
     check('内部审核稿导出后封面正文与当前章节一致', Boolean(bounds && dockBounds && navigationBounds
       && bounds.y >= Math.max(dockBounds.y, navigationBounds.y + navigationBounds.height)
       && bounds.y + bounds.height <= dockBounds.y + dockBounds.height
       && bounds.x >= dockBounds.x && bounds.x + bounds.width <= dockBounds.x + dockBounds.width), {
-      chapter: await currentChapter.getAttribute('aria-label'),
+      chapter: await chapters.innerText(),
       heading: await coverHeading.innerText(), bounds, dockBounds, navigationBounds,
     });
-    await expect(chapters.getByRole('button', { name: '结构尺寸表', exact: true })).not.toHaveAttribute('aria-current', 'page');
+    await expect(chapters).not.toHaveText('结构尺寸表');
     await capture('规格书-内部审核稿导出后封面与章节一致');
   });
 
@@ -2480,6 +2514,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     const branch = await responseFor('POST', `/api/types/${main.id}/plans`, () => dialog.getByRole('button', { name: '建立方案', exact: true }).click());
     expect(branch.workspace_id).not.toBe(main.id);
     await expect(page).toHaveURL(new RegExp('/types/' + branch.workspace_id + '/structure/section'));
+    await typeTab('分层表').click();
     await expect(layers()).toBeVisible();
     const branched = await workspace(branch.workspace_id);
     const source = await workspace(main.id);
@@ -2488,7 +2523,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       branch: branch.workspace_id, lifecycle: branched.type_lifecycle,
     });
     check('独立改版在详情中以真实方案名区分', branched.type_lifecycle?.name === name('改版')
-      && (await page.locator('.topbar h1').innerText()).includes(name('改版')), {
+      && (await page.locator('.wb-site-header h1').innerText()).includes(name('改版')), {
       requested: name('改版'), plan: branched.type_lifecycle?.name, model: branched.domain.name, original: original.domain.name,
     });
     await expectIdentity(branched);
@@ -2547,6 +2582,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     await expect(page.locator('[data-type-page="list"]')).toHaveAttribute('data-type-state', 'success');
     await field('查找型号', seed.name);
     await page.locator(`[id="row-型号-${seed.id}"]`).getByRole('button', { name: seed.name, exact: true }).click();
+    await typeTab('分层表').click();
     await expect(layers()).toBeVisible();
     await capture('教学交付-已保存的来源完整型号');
     await module('方案对比');
@@ -2563,12 +2599,13 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       (report.teachingPublicationBases ||= []).push({ ...size, source: seed.id, publication, branch });
     }
     await expect(page).toHaveURL(new RegExp('/types/' + branch.workspace_id + '/structure/section'));
+    await typeTab('分层表').click();
     await expect(layers()).toBeVisible();
     // The plan name distinguishes this copy; preserve its engineering model
     // identity, geometry and source facts for the genuine calculation workflow.
     const copied = await workspace(branch.workspace_id), source = await workspace(seed.id);
     check('教学交付副本独立保存且保留源型号和来源', branch.workspace_id !== seed.id && copied.type_lifecycle?.name === title
-      && (await page.locator('.topbar h1').innerText()).includes(title) && copied.domain.name === original.domain.name
+      && (await page.locator('.wb-site-header h1').innerText()).includes(title) && copied.domain.name === original.domain.name
       && JSON.stringify(copied.domain.cable_types) === JSON.stringify(original.domain.cable_types)
       && JSON.stringify(copied.domain.materials) === JSON.stringify(original.domain.materials)
       && source.revision === original.revision && JSON.stringify(source.domain) === JSON.stringify(original.domain), {
@@ -2581,8 +2618,8 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
   if (!delivery) return;
 
   await attempt('13a-迁移材料名称显示保留原始材料并可撤销', async () => {
-    await module('结构 ·');
-    await page.getByRole('button', { name: '电缆截面', exact: true }).click();
+    await module('结构设计');
+
     await savedState();
     const before = await workspace(delivery.id), writesBefore = report.writes.length;
     const material = before.domain.materials.find(item => item.label === 'v0 insulation');
@@ -2608,6 +2645,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     };
     entry.before = await keep('before', before);
     await row.click();
+    await openProperties();
     await expect(reference).toBeEnabled();
     const originalReference = await reference.innerText();
     let failure;
@@ -2615,10 +2653,13 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       await choose('材料引用', expectedLabel);
       await expect.poll(dirty).toBe(true);
       await expect(reference).toHaveText(expectedLabel);
+      await expect(sheet()).toContainText(expectedLabel);
+      await closeProperties();
       await expect(row).toContainText(expectedLabel);
       await expect(row.getByRole('checkbox', { name: '选择全部旧版绝缘材料层', exact: true })).toBeVisible();
+      await closeProperties();
       await expect(page.getByRole('complementary', { name: '所选对象属性', exact: true })).toContainText(expectedLabel);
-      const section = page.locator('.type-canvas [data-cable-section-state="success"]');
+      await typeTab('截面').click();
       await expect(section).toBeVisible();
       const summary = section.locator('.drawing-layer-detail[aria-label="所选层尺寸与材料"]');
       await expect(summary).toContainText(expectedLabel);
@@ -2627,16 +2668,19 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       if (entry.compactSummaryVisible) await expect(compact).toContainText(expectedLabel);
       await expect(page.getByText(material.label, { exact: true }).filter({ visible: true })).toHaveCount(0);
       entry.screenshots.push(await capture('迁移材料-分层属性与截面摘要'));
-      const parameters = page.locator('details.type-property-detail')
-        .filter({ has: page.locator('summary').filter({ hasText: /^材料参数$/ }) });
+      await openProperties();
+      const parameters = page.locator('.type-property-detail')
+        .filter({ has: page.getByRole('button', { name: '材料参数', exact: true }) });
       await expect(parameters).toHaveCount(1);
-      if (await parameters.getAttribute('open') === null) await parameters.locator(':scope > summary').click();
+      if (await parameters.getAttribute('data-state') !== 'open') await parameters.getByRole('button', { name: '材料参数', exact: true }).click();
       const rawName = parameters.getByRole('textbox', { name: '材料名称', exact: true });
       await expect(rawName).toBeVisible();
       await expect(rawName).toHaveValue(material.label);
       entry.rawEditorValue = await rawName.inputValue();
       entry.screenshots.push(await capture('迁移材料-原始名称编辑值保持'));
-      await parameters.locator(':scope > summary').click();
+      await parameters.getByRole('button', { name: '材料参数', exact: true }).click();
+      await closeProperties();
+      await typeTab('分层表').click();
       const trigger = page.getByRole('button', { name: '添加结构层', exact: true });
       await trigger.click();
       const dialog = page.getByRole('dialog', { name: '添加结构层', exact: true });
@@ -2659,7 +2703,9 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
           await undo.click();
         }
         await savedState();
+        await openProperties();
         await expect(reference).toHaveText(originalReference);
+        await closeProperties();
         const after = await workspace(delivery.id);
         entry.after = await keep('after', after);
         entry.writes = report.writes.slice(writesBefore);
@@ -2676,7 +2722,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
   });
 
   await attempt('14-教学交付副本运行真实结构推导', async () => {
-    await module('结构 ·');
+    await module('结构设计');
     await page.getByRole('tab', { name: '外径与用料', exact: true }).click();
     if (!await run('更新结构推导', 'quantities')) return;
     await expect(page.getByRole('table', { name: '外径与用料', exact: true })).toBeVisible();

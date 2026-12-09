@@ -1,6 +1,7 @@
 import { Suspense, type ReactNode } from "react";
 import { readableCableVersion as versionLabel } from './study-workbench-config';
-import { cableLayerGrid } from '@/lib/heavy-components';
+import { cableLayerGrid, seriesChart } from '@/lib/heavy-components';
+const SeriesChart = seriesChart.Component;
 const CableLayerGrid = cableLayerGrid.Component;
 import { optionalRecord, text, numeric } from "@/api/client";
 import {
@@ -16,6 +17,8 @@ import { sourceKind } from "@/lib/selection-view";
 import { useStudy } from "./study-provider";
 import { Badge } from "./ui/badge";
 import { NumberField } from "./ui/number-field";
+import { FieldGroup } from "./ui/field";
+import { Table, TableBody, TableCell, TableRow } from "./ui/table";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "./ui/accordion";
 import { Tooltip } from "./ui/tooltip";
 import { Toolbar } from "./toolbar";
@@ -164,24 +167,13 @@ function InputTable({
         </Tooltip>
       ),
     },
-    {
-      id: "fields",
-      label: "参数",
-      wrap: true,
-      render: (row) => (
-        <div className="input-row-fields">
-          {row.fields.map((spec) => (
-            <DomainNumber
-              key={spec.path}
-              spec={spec}
-              document={document}
-              scope={scope}
-              readOnly={historical}
-            />
-          ))}
-        </div>
-      ),
-    },
+    ...Array.from(new Map(rows.flatMap(row => row.fields.map(spec => [spec.label, spec] as const))).values(), spec => ({
+      id: spec.label, label: spec.label, unit: spec.unit,
+      render: (row: InputRow) => {
+        const field = row.fields.find(item => item.label === spec.label);
+        return field ? <DomainNumber spec={field} document={document} scope={scope} readOnly={historical} /> : '—';
+      },
+    })),
     {
       id: "material",
       label: "材料 / 引用",
@@ -222,9 +214,9 @@ function InputSection({
       <AccordionItem value="inputs">
         <AccordionTrigger>
           <span>{title}</span>
-          {modifiedCount > 0 && <span className="input-section-modified">已修改 {modifiedCount}</span>}
+          {modifiedCount > 0 && <Badge variant="secondary">已修改 {modifiedCount}</Badge>}
         </AccordionTrigger>
-        <AccordionContent><div className="input-section-content">{children}</div></AccordionContent>
+        <AccordionContent><FieldGroup className="input-section-content">{children}</FieldGroup></AccordionContent>
       </AccordionItem>
     </Accordion>
   );
@@ -380,32 +372,14 @@ export function CableInputs({
         <Suspense fallback={<LoadingState title="正在读取分层表" />}><CableLayerGrid rows={rows} document={document} historical={historical} onSelect={row => onSelect(selected(row,document))} /></Suspense>
       ) : (
         <InputSection title="固定引用">
-          <dl className="reference-list">
-            <div>
-              <dt>型号</dt>
-              <dd>
-                {text(reference.name) || document.cable_types[0]?.label || "—"}
-              </dd>
-            </div>
-            <div>
-              <dt>版本</dt>
-              <dd>
-                <Tooltip content={text(reference.version)}>
-                  <span tabIndex={0}>
-                    {versionLabel(text(reference.version))}
-                  </span>
-                </Tooltip>
-              </dd>
-            </div>
-            <div>
-              <dt>来源</dt>
-              <dd>{text(reference.source) || "未提供引用说明"}</dd>
-            </div>
-            <div>
-              <dt>输入状态</dt>
-              <dd>{historical ? "固定快照" : "已保存型号版本"}</dd>
-            </div>
-          </dl>
+          <Table aria-label="固定型号引用"><TableBody>
+            <TableRow><TableCell>型号</TableCell><TableCell>{text(reference.name) || document.cable_types[0]?.label || "—"}</TableCell></TableRow>
+            <TableRow><TableCell>版本</TableCell><TableCell><Tooltip content={text(reference.version)}>
+              <Badge variant="outline" tabIndex={0}>{versionLabel(text(reference.version))}</Badge>
+            </Tooltip></TableCell></TableRow>
+            <TableRow><TableCell>来源</TableCell><TableCell>{text(reference.source) || "未提供引用说明"}</TableCell></TableRow>
+            <TableRow><TableCell>输入状态</TableCell><TableCell>{historical ? "固定快照" : "已保存型号版本"}</TableCell></TableRow>
+          </TableBody></Table>
         </InputSection>
       )}
     </div>
@@ -468,6 +442,20 @@ export function ConditionsInputs({ document, historical }: InputProps) {
             )}
           </div>
           {Object.keys(load.profile || {}).length > 0 && (
+            <>
+            <Suspense fallback={<LoadingState title="正在加载负荷曲线" />}>
+              {(['absolute', 'relative'] as const).map(scale => {
+                const series = Object.entries(load.profile || {}).filter(([, profile]) =>
+                  scale === 'absolute' ? profile.scale === 'absolute' : profile.scale !== 'absolute'
+                ).map(([entity, profile]) => ({
+                  id: entity, label: entityLabel(document, entity),
+                  points: profile.time.map((x, index) => ({ x, y: profile.value[index] ?? null })),
+                }));
+                return series.length ? <SeriesChart key={scale} xLabel="时间 / s"
+                  yLabel={scale === 'absolute' ? '负荷电流' : '标幺负荷'} quantity={scale === 'absolute' ? 'current' : 'load_factor'}
+                  unit={scale === 'absolute' ? 'A' : '1'} series={series} controls={series.length > 1} /> : null;
+              })}
+            </Suspense>
             <DataTable
               label="保存负荷时间序列"
               columns={[
@@ -511,6 +499,7 @@ export function ConditionsInputs({ document, historical }: InputProps) {
               rowLabel={(row) => row.label + " " + row.time}
               showGroups={false}
             />
+            </>
           )}
         </InputSection>
       ))}
@@ -527,7 +516,7 @@ export function ConditionsInputs({ document, historical }: InputProps) {
         </div>
       </InputSection>
       {document.sections.map((section) => (
-        <InputSection key={section.id} title={section.kind === "ground" ? "直埋单回 · 环境" : section.label + " · 环境"} paths={[pointer("sections", section.id), ...(section.medium.material ? [pointer("materials", section.medium.material)] : [])]} defaultOpen={document.sections[0]?.id === section.id}>
+        <InputSection key={section.id} title={section.label + " · 环境"} paths={[pointer("sections", section.id), ...(section.medium.material ? [pointer("materials", section.medium.material)] : [])]} defaultOpen={document.sections[0]?.id === section.id}>
           <div className="input-form-grid">
             {section.kind === "ground" &&
               (section.medium.surface_temperature == null ||

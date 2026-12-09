@@ -8,7 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Alert } from '@/components/ui/alert';
-import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -161,7 +161,7 @@ export function CreateTypeDialog({ open, onClose, initialModelId }: { open: bool
       if (!name.trim()) { setError('请填写型号名称，再建立草稿。'); return; }
       void (generating ? generate() : create());
     }}>{generating ? '生成结构提案' : origin === 'standard' ? '确认并建立草稿' : '建立草稿'}</Button>}>
-    <div className="type-creation" data-origin={origin} data-creation-state={busy ? 'loading' : error ? 'error' : proposal ? 'success' : 'empty'}>
+    <FieldGroup className="type-creation" data-origin={origin} data-creation-state={busy ? 'loading' : error ? 'error' : proposal ? 'success' : 'empty'}>
       {initialModelId ? (
         <Alert variant="info">起点为资源页选中的固定型号版本。新草稿保留该版本的来源与缺项。</Alert>
       ) : (
@@ -186,7 +186,7 @@ export function CreateTypeDialog({ open, onClose, initialModelId }: { open: bool
           <InlineEmpty title="未安装结构提案方法，暂不能按标准生成。" />
         ) : (
           <>
-            <div className="type-creation-grid">
+            <FieldGroup className="type-creation-grid">
               <Select label="生成范围" value={generationMode} disabled={busy} onChange={value => { setGenerationMode(value); changed(); }} options={[{ value: 'insulation', label: '绝缘线芯 · 护层待设计', group: '结构提案深度' }, { value: 'complete', label: '完整护层 · 核对附录依据', group: '结构提案深度' }]} />
               <Select label="结构类型" value={construction} disabled={busy} onChange={value => { setConstruction(value); changed(); }} options={[{ value: 'single_core', label: '单芯', group: '等截面线芯' }, { value: 'three_core', label: '三芯', group: '等截面线芯' }, { value: 'four_core', label: '四芯等截面', group: '等截面线芯' }, { value: 'three_plus_one', label: '3+1 · 中性线截面减小', group: '不等截面线芯' }]} />
               <Select
@@ -235,9 +235,9 @@ export function CreateTypeDialog({ open, onClose, initialModelId }: { open: bool
                   )}
                 </>
               )}
-            </div>
+            </FieldGroup>
             {proposal && (
-              <section aria-label="结构提案" className="type-creation-proposal">
+              <FieldGroup aria-label="结构提案" className="type-creation-proposal">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -275,7 +275,7 @@ export function CreateTypeDialog({ open, onClose, initialModelId }: { open: bool
                   <Checkbox id="type-proposal-confirm" checked={confirmed} onCheckedChange={value => setConfirmed(value === true)} disabled={busy} />
                   <Label htmlFor="type-proposal-confirm">已核对标准值、推导条件与缺项</Label>
                 </Field>
-              </section>
+              </FieldGroup>
             )}
           </>
         )
@@ -334,7 +334,7 @@ export function CreateTypeDialog({ open, onClose, initialModelId }: { open: bool
           {repair && <Button size="compact" variant="outline" onClick={() => { onClose(); navigate(repair + '?theme=' + location.theme); }}>核对资料结构与来源</Button>}
         </FieldError>
       )}
-    </div>
+    </FieldGroup>
     {shownDisabledReason && <FieldDescription id={disabledReasonId} role="status">{shownDisabledReason}</FieldDescription>}
   </Dialog>;
 }

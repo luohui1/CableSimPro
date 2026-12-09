@@ -12,6 +12,7 @@ import {
   ApiError,
 } from "@/api/client";
 import { modelVersions } from "@/api/research";
+import { indexAll } from "@/api/object-index";
 import { methodCardsQuery } from '@/lib/study-queries';
 import type { components } from "@/api/generated/schema";
 import { Dialog } from "./ui/dialog";
@@ -48,14 +49,14 @@ export function CreateStudyDialog(props: {
   const [task, setTask] = useState(props.initialTask || "rating");
   useEffect(() => { if (props.open) setTask(props.initialTask || 'rating'); }, [props.open, props.initialTask]);
   const [workspaceId,setWorkspaceId]=useState('');
-  const workspaces=useQuery({queryKey:['workspaces'],queryFn:async()=>responseData(api.GET('/api/workspaces')),enabled:props.open});
-  const projects=(Array.isArray(workspaces.data)?workspaces.data:[]).map(optionalRecord);
+  const workspaces=useQuery({queryKey:['index-objects','project','all'],queryFn:({signal})=>indexAll('project',signal),enabled:props.open});
+  const projects=workspaces.data?.items || [];
   const selected=projects.find(item=>text(item.id)===workspaceId);
   const picker=<Select label="所属工程" value={workspaceId || 'new-project'} onChange={value=>setWorkspaceId(value==='new-project'?'':value)} searchable side="bottom" avoidCollisions collisionPadding={12} options={[
     {value:'new-project',label:'新建工程',group:'新建'},
-    ...projects.map(item=>({value:text(item.id),label:text(item.name)||text(item.title)||text(optionalRecord(item.design).title)||'工程',group:'已有工程'})),
+    ...projects.map(item=>({value:text(item.id),label:item.name,group:'已有工程'})),
   ]} />;
-  if(selected && !props.initialModelId)return <AddStudyDialog {...props} key={workspaceId} workspaceId={workspaceId} projectName={text(selected.name)||text(selected.title)||text(optionalRecord(selected.design).title)||'工程'} workspacePicker={picker} />;
+  if(selected && !props.initialModelId)return <AddStudyDialog {...props} key={workspaceId} workspaceId={workspaceId} projectName={selected.name} workspacePicker={picker} />;
   return task === "selection" ? (
     <CreateInquiryDialog
       {...props}

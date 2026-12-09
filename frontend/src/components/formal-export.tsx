@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import './formal-export.css';
+import { deliveryDefaults } from '@/lib/delivery-defaults';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
@@ -35,12 +36,13 @@ export function FormalExport({ kind, alternativeKinds = [], triggerLabel = 'æ­£å
       setAck(false);
     }
   }, [kind, selectedKind, alternativeKinds.join('|')]);
-  const [organization, setOrganization] = useState('');
+  const [defaults] = useState(deliveryDefaults);
+  const [organization, setOrganization] = useState(defaults.organization);
   const [number, setNumber] = useState('');
   const [revision, setRevision] = useState('');
   const [issuedOn, setIssuedOn] = useState('');
-  const [header, setHeader] = useState('');
-  const [footer, setFooter] = useState('');
+  const [header, setHeader] = useState(defaults.header);
+  const [footer, setFooter] = useState(defaults.footer);
   const [verified, setVerified] = useState<{ request: FormalRequest; model: FormalPreview } | null>(null);
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState('');

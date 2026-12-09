@@ -10,7 +10,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Tooltip } from "./ui/tooltip";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Button } from "./ui/button";
-import { FieldDescription } from "./ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "./ui/field";
+import { Table, TableBody, TableCell, TableRow } from "./ui/table";
 import { LoadingState, EmptyState, StaleBanner } from '@/components/states';
 import { StudyErrorState as ErrorState } from '@/components/study-error-state';
 import { SourceBadge } from "./source-badge";
@@ -131,7 +132,7 @@ export function StudyMethodForm({
   if (!configuration) {
     if (historical) return <EmptyState title="该保存运行未配置此模块" description="历史运行保持只读；返回当前研究可建立新配置。" />;
     if (methods.error || contracts.error) return <ErrorState title="方法清单读取失败" description={message(methods.error || contracts.error)} />;
-    return <div className="parameter-form"><p>此模块尚未配置方法。建立配置并填写必填项后保存研究。</p>
+    return <FieldGroup className="parameter-form"><FieldDescription>此模块尚未配置方法。建立配置并填写必填项后保存研究。</FieldDescription>
       {chosen ? <><Select label="模块方法" value={chosen.value} options={choices.map(item => ({ ...item, group: '适用计算方法' }))} disabled={context.saving} onChange={setInitialMethod} />
       <FieldDescription>参数默认值来自当前方法版本；没有默认值的必填项需工程师填写。</FieldDescription>
       <Button disabled={context.saving} onClick={()=>{
@@ -142,7 +143,7 @@ export function StudyMethodForm({
         const config={title:definition.title,method:chosen.method,task:chosen.task,input_source:'domain',parameters,driver:{kind:'single'},crosschecks:[],input_sources:{'/parameters':{kind:'derived',reference:`方法默认参数 · 版本校验码 ${chosen.method.release_digest}`,reviewed:false}}} as Configuration;
         context.editDefinition({...definition,modules:{...definition.modules,[module]:config}});
       }}>为该模块建立方法配置</Button></> : <EmptyState title="尚无适用于此模块的已安装方法" description="安装相应插件后可建立配置；现有研究仍可使用。" />}
-    </div>;
+    </FieldGroup>;
   }
   let error: unknown = contracts.error || methods.error;
   let contract;
@@ -206,11 +207,12 @@ export function StudyMethodForm({
   if (allowedCores.length && domain?.cable_types.some(cable => !allowedCores.includes(cable.cores.length)))
     return <ErrorState title="方法不覆盖此结构" description={text(admission.message) + ' 在工程浏览器点击“新建研究”，选择校正任务并填写基准来源。'} />;
   const {selects}=selectLayout;
+  const savedRows = historical && savedParameterRows(contract ? root : {properties: Object.fromEntries(Object.keys(parameters).map(key => [key, {title: displayName(key)}]))}, parameters, references || {});
   return (
-    <div ref={form} className="parameter-form study-method-config">
+    <FieldGroup ref={form} className="parameter-form study-method-config">
       {historical && <StaleBanner description="历史运行的方法参数 · 只读" />}
-      <div className="select-field">
-        <label htmlFor={methodId}>方法版本</label>
+      <Field>
+        <FieldLabel htmlFor={methodId}>方法版本</FieldLabel>
         <Select value={savedKey} disabled={historical || context.saving} onValueChange={value=>{
           const chosen=available.find(item=>item.value===value);
           if(chosen && !historical && !context.saving)update({...configuration,method:chosen.method});
@@ -220,8 +222,8 @@ export function StudyMethodForm({
           </SelectTrigger>
           <SelectContent>{available.map(item=><SelectItem key={item.value} value={item.value}>{displayText(item.label)}</SelectItem>)}</SelectContent>
         </Select>
-      </div>
-      <p id={`${methodId}-name`} className="study-method-current-name">{displayText(available.find(item=>item.value===savedKey)!.description)}</p>
+        <FieldDescription id={`${methodId}-name`}>{displayText(available.find(item=>item.value===savedKey)!.description)}</FieldDescription>
+      </Field>
       {!!error && (
         <ErrorState
           title="方法参数定义不可用"
@@ -250,7 +252,7 @@ export function StudyMethodForm({
               </span>
             </Tooltip>
           </div></StudyDetailGroup>
-          {historical ? <dl className="report-sources" aria-label="保存运行实际方法参数">{savedParameterRows(root,parameters,references || {}).map(([label,value],index)=><div key={index}><dt>{label}</dt><dd>{value}</dd></div>)}</dl> : <>
+          {!historical && <>
           {Array.isArray(optionalRecord(root).required) && (optionalRecord(root).required as string[]).map(key=>{
             const field=expand(optionalRecord(optionalRecord(root).properties)[key],root);
             return field.type==='object' && !Object.keys(optionalRecord(parameters[key])).length ? <div key={key} className="method-required-group" data-field-path={'/'+key}>
@@ -329,14 +331,15 @@ export function StudyMethodForm({
           /></Suspense></>}
         </>
       )}
-      {!contract && historical && <dl className="report-sources" aria-label="保存运行实际方法参数">{savedParameterRows({properties:Object.fromEntries(Object.keys(parameters).map(key=>[key,{title:displayName(key)}]))},parameters,references || {}).map(([label,value],index)=><div key={index}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+      {savedRows && <Table aria-label="保存运行实际方法参数"><TableBody>{savedRows.map(([label, value], index) =>
+        <TableRow key={index}><TableCell>{label}</TableCell><TableCell>{value}</TableCell></TableRow>)}</TableBody></Table>}
       {!contract && (
         <div className="source-line">
           <FieldDescription>参数已保存；方法参数定义恢复后可查看单位与范围。</FieldDescription>
           <Button size="compact" variant="ghost" onClick={() => downloadJson({method:configuration.method, parameters:configuration.parameters || {}, input_sources:configuration.input_sources || {}}, 'saved-method-parameters.json')}>导出已保存参数</Button>
         </div>
       )}
-    </div>
+    </FieldGroup>
   );
 }
 

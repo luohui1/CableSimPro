@@ -61,7 +61,7 @@ try{
   await step('rating',async()=>{await module('载流量表');await expect(page.locator('[data-type-page=rating-table-results]')).toHaveAttribute('data-type-state','inapplicable');await expect(page.getByRole('button',{name:'继续完善护层与材料'})).toBeVisible();});
   await step('specification',async()=>{
     await module('规格书');await select('文档版本','内部审核版');const download=page.waitForEvent('download',{timeout:240000});download.catch(()=>{});
-    await click(page.getByRole('button',{name:'导出内部审核稿',exact:true}));await(await download).saveAs(path.join(output,'four-core-draft.pdf'));
+    await click(page.getByRole('button',{name:'导出内部审核稿',exact:true}));await click(page.getByRole('dialog').getByRole('button',{name:'确认导出',exact:true}));await(await download).saveAs(path.join(output,'four-core-draft.pdf'));
     const spec=await fixture.api(`/api/types/${wid}/specification?audience=internal`);await fs.writeFile(path.join(output,'specification.json'),JSON.stringify(spec,null,2));assert.equal(spec.ready,false);
     const geometry=spec.payload.results.geometry.artifact;
     assert.ok(Math.abs(geometry.outer_diameter_m-report.handCheck.diameter_m)<1e-8);

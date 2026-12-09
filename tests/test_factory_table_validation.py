@@ -15,7 +15,7 @@ from openpyxl.utils import get_column_letter
 import pytest
 
 from backend.kernel.public_catalogues import sample_bytes, sample_manifest
-from backend.kernel.factory_tables import mapped_rows, read
+from backend.kernel.factory_tables import inspect, mapped_rows, read
 from backend.main import create_app
 
 
@@ -67,6 +67,15 @@ def test_legacy_xls_does_not_turn_a_formula_cache_into_source_data(tmp_path, for
         else:
             assert response.status_code == 201, response.text
             assert response.json()['sheets'][0]['rows'] == 2
+
+
+def test_mapping_preview_keeps_five_source_rows_aligned_across_empty_cells():
+    content = b"Area,Diameter\n120,11\n150,\n185,13\n240,14\n300,15\n400,16\n"
+    sheet = inspect(read("columns.csv", content))["sheets"][0]
+    assert sheet["first_data_row"] == 2
+    area, diameter = sheet["columns"]
+    assert area["sample"] == ["120", "150", "185", "240", "300"]
+    assert diameter["sample"] == ["11", None, "13", "14", "15"]
 
 
 def test_text_comma_is_not_guessed_as_decimal_or_thousands_separator():

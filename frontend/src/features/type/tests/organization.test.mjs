@@ -9,7 +9,11 @@ import {createElement} from 'react';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 
 const frontend = fileURLToPath(new URL('../../../../', import.meta.url));
-const server = await createServer({ configFile: false, root: frontend, server: { middlewareMode: true }, optimizeDeps: { noDiscovery: true, include: [] }, resolve: { alias: { '@': path.join(frontend, 'src') } } });
+const server = await createServer({
+  configFile: false, root: frontend, server: { middlewareMode: true, hmr: false },
+  optimizeDeps: { noDiscovery: true, include: [] },
+  resolve: { preserveSymlinks: true, alias: { '@': path.join(frontend, 'src') } },
+});
 after(() => server.close());
 const { designSummary, versionLabel, publicationStatus, approvedStandardNames, executionStandardsSummary } = await server.ssrLoadModule('/src/features/type/design-summary.ts');
 const { commandResultLabel, latestModuleRun, moduleResultStatus, moduleEvidenceState, methodLabel, chooseEvidence, currentEvidence } = await server.ssrLoadModule('/src/features/type/evidence.ts');

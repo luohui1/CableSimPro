@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearch } from '@tanstack/react-router';
 import { statusLabel } from '@/lib/status-vocabulary';
 import { displayName } from "@/lib/display-names";
-import { savedEntityLabel, savedRunLabel } from './study-run-label';
+import { savedCaseLabel, savedEntityLabel, savedRunLabel } from './study-run-label';
 import { frozenInputDifferences, comparisonCellText } from './run-records-comparison';
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { compareRuns } from "@/api/comparison";
@@ -27,6 +27,7 @@ import {
 } from "@/lib/study-config";
 import { useStudy } from "./study-provider";
 import { DataTable } from "./data-table";
+import { EngineeringGrid } from "./engineering-grid";
 import { QueryState } from "./query-state";
 import { Toolbar } from "./toolbar";
 import { EngineeringValue } from "./engineering-value";
@@ -34,7 +35,9 @@ import { EmptyState } from "./states";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Badge } from "./ui/badge";
 import { Checkbox } from "./ui/checkbox";
-import { FieldDescription } from "./ui/field";
+import { FieldDescription, FieldGroup } from "./ui/field";
+import { Disclosure } from "./ui/disclosure";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
 import { StudyErrorState as ErrorState } from './study-error-state';
 import { StudyMethodForm } from "./study-method-form";
 import { MethodParameterFields } from "./method-parameter-fields";
@@ -311,6 +314,27 @@ export function StudyCompare({
         comparisonRun: difference.run_id || (!ids.length ? run?.id : undefined),
         id: index + "/" + at })),
   );
+  type MatrixRow = { id: string; label: string; scope: string; key: string; unit: string; values: Map<string, number | null> };
+  const matrix = new Map<string, MatrixRow>();
+  for (const row of rows) {
+    const key = text(row.key);
+    if (!['ampacity', 'conductor_temperature', 'losses.total'].includes(key)) continue;
+    const caseId = text(row.case_id), unit = text(row.unit), entity = text(row.entity);
+    const id = JSON.stringify([caseId, key, unit, entity, row.condition]);
+    const source = sourceFor(row.baselineRun) || run || {};
+    const caseSource = Array.isArray(optionalRecord(source.output).cases)
+      ? source : { ...source, output: optionalRecord(source.snapshot) };
+    const item = matrix.get(id) || {
+      id, key, unit, label: text(row.title) || displayName(key),
+      scope: [caseId && savedCaseLabel(caseSource, caseId),
+        savedEntityLabel(source, caseId, entity),
+        displayName(text(row.condition))].filter(Boolean).join(' · '),
+      values: new Map<string, number | null>(),
+    };
+    item.values.set(text(row.baselineRun), numeric(row.baseline));
+    item.values.set(text(row.comparisonRun), numeric(row.value));
+    matrix.set(id, item);
+  }
   async function exportComparison() {
     if (exportPending.current) return;
     exportPending.current = true; setExporting(true); setExportError('');
@@ -376,7 +400,7 @@ export function StudyCompare({
       <ErrorState title="方法对比不可用" description={message(view.error)} />
     );
   return (
-    <div
+    <FieldGroup
       className="input-module study-compare-module"
       data-module-state={
         ids.length && comparison.isPending
@@ -390,11 +414,9 @@ export function StudyCompare({
                 : "success"
       }
     >
-      <div className="compare-entry-split" aria-label="对比方式">
-        <section className="input-section compare-entry-panel" aria-label="比较已有运行">
+      <FieldGroup className="gap-3" aria-label="对比方式">
+        <Disclosure key={selectedRuns || 'choose'} title="比较已有运行" defaultOpen={!selectedRuns} meta={chosen.length + ' 个运行'}>
           <Toolbar>
-            <h2>比较已有运行</h2>
-            <div className="spacer" />
             <Button
               size="compact"
               variant={config || rootModule(definition) === 'method-compare' ? 'outline' : 'primary'}
@@ -469,13 +491,10 @@ export function StudyCompare({
             ]}
           /> : <EmptyState title="尚无通过完整性核验的成功运行" description="至少需要两次成功运行：先计算一次，修改条件后再计算一次。" action={startResearch} />}
           </QueryState>
-        </section>
+        </Disclosure>
         {!readOnly && tab === "inputs" && (
-          <section className="input-section compare-entry-panel" aria-label="运行方法校核">
-            <Toolbar>
-              <h2>运行方法校核</h2>
-            </Toolbar>
-            <FieldDescription>固定当前工程输入，选择另一方法版本或物理场方法交叉校核，共用下方差异表。</FieldDescription>
+          <Disclosure title="运行方法校核">
+            <FieldDescription>选择同一输入的对照方法或物理场模型。</FieldDescription>
             <Toolbar>
               <h3>同输入方法</h3>
               <Select
@@ -531,14 +550,12 @@ export function StudyCompare({
                 采用物理对比
               </Button>
             </Toolbar>
-          </section>
+          </Disclosure>
         )}
-      </div>
+      </FieldGroup>
       {ids.length > 0 && (
         <QueryState query={comparison} empty={false}>
-          <FieldDescription>
-            差值为绝对数值对照；输入和方法差异不代表正确性或优化收益。
-          </FieldDescription>
+          <FieldDescription>差值以先选的保存运行为基准。</FieldDescription>
         </QueryState>
       )}
       {tab === "inputs" ? (
@@ -729,18 +746,26 @@ export function StudyCompare({
           <EmptyState title="尚无保存的对比证据" description="" />
         )
       ) : rows.length ? (
-        <>
-          <section className="evidence-summary">
-            <h2>{rows.length} 项同量纲结果可比较</h2>
-            {sources.length>=2 && <p>{sources.map((source,index)=>`${index===0?'基准':'对照'}：${methodLabel(optionalRecord(optionalRecord(optionalRecord(source.snapshot).definition).method),source.snapshot)}`).join('；')}</p>}
-            <FieldDescription>
-              输入、边界与方法差异见“输入差异”；未配对结果保留在证据中。
-              CSV 逐行保留运行与摘要；完整输入与未配对量可下载“固定记录”。
-            </FieldDescription>
-          </section>
-          <Toolbar>
-            <h2>结果差异</h2>
-            <div className="spacer" />
+        <Card aria-label="运行对比结果"><CardHeader>
+          <CardTitle>多运行核心指标矩阵</CardTitle>
+          <CardDescription>{rows.length} 项同量纲结果可比较{sources.length >= 2 && ' · ' + sources.map(source =>
+            methodLabel(optionalRecord(optionalRecord(optionalRecord(source.snapshot).definition).method), source.snapshot)).join(' / ')}</CardDescription>
+        </CardHeader><CardContent className="grid gap-4">
+          {sources.length >= 2 && matrix.size > 0 && <EngineeringGrid label="多运行核心指标矩阵"
+            rows={[...matrix.values()]} rowLabel={row => row.label + ' · ' + row.scope}
+            columns={[
+              { id: 'quantity', label: '核心指标', pinned: 'left', minWidth: 130, render: row => row.label },
+              { id: 'scope', label: '工况与对象', minWidth: 160, flex: 1, render: row => row.scope },
+              ...sources.map((source, index) => ({
+                id: source.id, label: (index === 0 ? '基准' : '对照 ' + index) + ' · ' +
+                  savedRunLabel(availableRuns.find(saved => saved.id === source.id) || source),
+                numeric: true, minWidth: 150, sortValue: (item: MatrixRow) => item.values.get(source.id) ?? null,
+                render: (item: MatrixRow) => <EngineeringValue quantity={item.key} unit={item.unit}
+                  value={item.values.get(source.id) ?? null} withUnit />,
+              })),
+            ]} />}
+          <Disclosure title="逐项结果差异" meta={rows.length + ' 项'} defaultOpen={!matrix.size}>
+          <Toolbar label="比较结果操作">
             {onAskAgent && rows.length > 0 && (
               <Button
                 size="compact"
@@ -821,6 +846,17 @@ export function StudyCompare({
                   />
                 ),
               })),
+              {
+                id: 'relative',
+                label: '相对基准',
+                numeric: true,
+                render: row => {
+                  const base = numeric(row.baseline), difference = numeric(row.difference);
+                  if (!base || difference === null || ['K', '°C'].includes(text(row.unit))) return '—';
+                  const percent = 100 * difference / Math.abs(base);
+                  return (percent > 0 ? '+' : '') + percent.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + '%';
+                },
+              },
             ]}
           />
           <Button
@@ -838,7 +874,8 @@ export function StudyCompare({
           >
             下载未配对量与固定记录
           </Button>
-        </>
+          </Disclosure>
+        </CardContent></Card>
       ) : (
         <EmptyState
           title="尚无可比较的结果"
@@ -848,6 +885,6 @@ export function StudyCompare({
       {error && (
         <ErrorState title="对比设置未保存" description={error} />
       )}
-    </div>
+    </FieldGroup>
   );
 }

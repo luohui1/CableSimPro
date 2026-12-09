@@ -21,12 +21,14 @@ import { SourceBadge } from "./source-badge";
 import { EmptyState } from "./states";
 import { StudyErrorState as ErrorState } from "./study-error-state";
 import { Toolbar } from "./toolbar";
-import { ConclusionStrip } from "./conclusion-strip";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
+import { StudyBreakdownTable, type BreakdownItem } from './study-breakdown-table';
+import { FieldGroup } from "./ui/field";
+import { StudySectionCards } from "./study-section-cards";
 import { EngineeringValue } from "./engineering-value";
 import { Button } from "./ui/button";
 import { Icon } from "./icon";
 import { Alert, AlertDescription } from "./ui/alert";
-import { Badge } from "./ui/badge";
 import { IecPipelineCard, resolveIecPipelineSteps } from "./iec-pipeline-card";
 import { iecRunBasis } from "@/lib/iec-run-basis";
 import { resultBreakdownSourceLabel } from "@/lib/result-breakdowns";
@@ -44,200 +46,33 @@ function ResultBreakdownsView({
 }) {
   const caseId = text(selectedCase.case_id);
   const { thermal, losses } = breakdowns;
-  const BAR_W = 480;
-
-  const thermalEntity = thermal.available
-    ? savedEntityLabel(run, caseId, thermal.entity) || thermal.entity
-    : "";
-  const thermalSubtitle = thermal.available ? `${thermalEntity} · ${thermal.basis}` : "";
-  const thermalTotalValue = thermal.available
-    ? thermal.complete
-      ? thermal.total
-      : thermal.subtotal
-    : 0;
-  const thermalTotal = thermal.available
-    ? `${thermal.totalLabel} ${formatNumber(thermalTotalValue, 3)} K·m/W`
-    : "";
-
-  const lossEntity = losses.available
-    ? savedEntityLabel(run, caseId, losses.entity) || losses.entity
-    : "";
-  const lossSubtitle = losses.available ? `${lossEntity} · ${losses.basis}` : "";
-  const lossTotalValue = losses.available
-    ? losses.complete
-      ? losses.total
-      : losses.subtotal
-    : 0;
-  const lossTotal = losses.available
-    ? `${losses.totalLabel} ${formatNumber(lossTotalValue, 2)} W/m`
-    : "";
-
-  return (
-    <section className="result-breakdowns-grid" aria-label="热阻与损耗分解">
-      <article className="result-breakdown-card" aria-label="热阻分解">
-        <header className="result-breakdown-head">
-          <h3>热阻分解 T1–T4</h3>
-          {thermal.available && (
-            <span
-              className="result-breakdown-meta"
-              title={`${thermalSubtitle} · ${thermalTotal}`}
-            >
-              <span className="result-breakdown-subtitle" title={thermalSubtitle}>
-                {thermalSubtitle}
-              </span>
-              <span className="result-breakdown-total">{thermalTotal}</span>
-              <small className="result-breakdown-source">{resultBreakdownSourceLabel("thermal")}</small>
-            </span>
-          )}
-        </header>
-        {thermal.available ? (
-          <>
-            <svg
-              className="thermal-stack-svg"
-              viewBox={`0 0 ${BAR_W} 14`}
-              preserveAspectRatio="none"
-              role="img"
-              aria-label={
-                thermal.complete
-                  ? `热阻分解 T1 至 T4，总计 ${formatNumber(thermal.total, 3)} K·m/W`
-                  : `热阻分解，已知分项小计 ${formatNumber(thermal.subtotal, 3)} K·m/W`
-              }
-            >
-              {(() => {
-                const positive = thermal.segments.filter(
-                  (seg) => seg.value !== null && seg.value > 0,
-                );
-                let cursor = 0;
-                return positive.map((seg, idx) => {
-                  const rawWidth = (seg.value! / thermal.subtotal) * BAR_W;
-                  const gap = idx < positive.length - 1 ? 1.5 : 0;
-                  const segWidth = Math.max(2, rawWidth - gap);
-                  const x = cursor;
-                  cursor += rawWidth;
-                  const share = ((seg.value! / thermal.subtotal) * 100).toFixed(1);
-                  const hoverTitle =
-                    seg.id === "t4" && seg.singleCableValue != null
-                      ? `${seg.label}（${share}%） · ${seg.note}`
-                      : `${seg.label}：${formatNumber(seg.value, 3)} K·m/W（${share}%）${seg.note ? " · " + seg.note : ""}`;
-                  return (
-                    <rect
-                      key={seg.id}
-                      x={x}
-                      y={0}
-                      width={segWidth}
-                      height={14}
-                      className={`thermal-seg-${seg.id}`}
-                    >
-                      <title>{hoverTitle}</title>
-                    </rect>
-                  );
-                });
-              })()}
-            </svg>
-            <ul className="thermal-stack-legend">
-              {thermal.segments.map((seg) => (
-                <li
-                  key={seg.id}
-                  title={
-                    seg.note ||
-                    (seg.value !== null
-                      ? `${seg.label}：${formatNumber(seg.value, 3)} K·m/W`
-                      : `${seg.label}：未输出`)
-                  }
-                >
-                  <span className="thermal-legend-name">
-                    <span className={`thermal-swatch is-${seg.id}`} aria-hidden="true" />
-                    <span className="thermal-legend-text">{seg.label}</span>
-                  </span>
-                  <span className={`thermal-legend-val${seg.value === null ? " is-muted" : ""}`}>
-                    {seg.value === null ? "未输出" : formatNumber(seg.value, 3)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : (
-          <Alert role="status" className="result-breakdown-missing">
-            <AlertDescription>
-              未显示热阻分解图：保存运行输出缺少 {thermal.missing.join("、")}
-              {thermal.reason ? `（${thermal.reason}）` : "。"}
-            </AlertDescription>
-          </Alert>
-        )}
-      </article>
-
-      <article className="result-breakdown-card" aria-label="损耗分解">
-        <header className="result-breakdown-head">
-          <h3>损耗分解</h3>
-          {losses.available && (
-            <span
-              className="result-breakdown-meta"
-              title={`${lossSubtitle} · ${lossTotal}`}
-            >
-              <span className="result-breakdown-subtitle" title={lossSubtitle}>
-                {lossSubtitle}
-              </span>
-              <span className="result-breakdown-total">{lossTotal}</span>
-              {resultBreakdownSourceLabel("loss", losses.savedTotal) && (
-                <small className="result-breakdown-source">{resultBreakdownSourceLabel("loss", losses.savedTotal)}</small>
-              )}
-            </span>
-          )}
-        </header>
-        {losses.available ? (
-          <ul className="loss-bars-list">
-            {losses.items.map((item) => {
-              const barWidth =
-                item.value !== null && item.value > 0
-                  ? Math.max(2, (item.value / losses.maxItem) * BAR_W)
-                  : 0;
-              return (
-                <li
-                  key={item.id}
-                  className="loss-bars-row"
-                  title={
-                    item.note ||
-                    (item.value !== null
-                      ? `${item.label}损耗：${formatNumber(item.value, 2)} W/m`
-                      : `${item.label}损耗：未输出`)
-                  }
-                >
-                  <span className="loss-bars-label">{item.label}</span>
-                  <svg
-                    className="loss-bar-svg"
-                    viewBox={`0 0 ${BAR_W} 8`}
-                    preserveAspectRatio="none"
-                    aria-hidden="true"
-                  >
-                    <rect x={0} y={0} width={BAR_W} height={8} className="loss-bar-track" />
-                    {barWidth > 0 && (
-                      <rect
-                        x={0}
-                        y={0}
-                        width={barWidth}
-                        height={8}
-                        className={`loss-bar-${item.id}`}
-                      />
-                    )}
-                  </svg>
-                  <span className={`loss-bars-value${item.value === null ? " is-muted" : ""}`}>
-                    {item.value === null ? "未输出" : `${formatNumber(item.value, 2)} W/m`}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <Alert role="status" className="result-breakdown-missing">
-            <AlertDescription>
-              未显示损耗分解图：保存运行输出缺少 {losses.missing.join("、")}
-              {losses.reason ? `（${losses.reason}）` : "。"}
-            </AlertDescription>
-          </Alert>
-        )}
-      </article>
-    </section>
-  );
+  function chart(
+    title: string,
+    unit: string,
+    digits: number,
+    segments: BreakdownItem[],
+    total: number,
+    totalLabel: string,
+    description: string,
+  ) {
+    return <Card aria-label={title} className="min-w-0">
+      <CardHeader className="p-3">
+        <CardTitle>{title}</CardTitle>
+        <CardDescription>{description} · {totalLabel} {formatNumber(total, digits)} {unit}</CardDescription>
+      </CardHeader>
+      <CardContent className="px-3 pb-3">
+        <StudyBreakdownTable label={title + '明细'} items={segments} unit={unit} digits={digits} />
+      </CardContent>
+    </Card>;
+  }
+  return <FieldGroup className="result-breakdowns-grid" aria-label="热阻与损耗分解">
+    {thermal.available ? chart('热阻分解 T1–T4', 'K·m/W', 3, thermal.segments, thermal.subtotal,
+      thermal.totalLabel, [savedEntityLabel(run, caseId, thermal.entity), thermal.basis, resultBreakdownSourceLabel('thermal')].filter(Boolean).join(' · '))
+      : <Alert role="status"><AlertDescription>热阻分解缺少 {thermal.missing.join('、')}。{thermal.reason}</AlertDescription></Alert>}
+    {losses.available ? chart('损耗分解', 'W/m', 2, losses.items, losses.complete ? losses.total : losses.subtotal,
+      losses.totalLabel, [savedEntityLabel(run, caseId, losses.entity), losses.basis, resultBreakdownSourceLabel('loss', losses.savedTotal)].filter(Boolean).join(' · '))
+      : <Alert role="status"><AlertDescription>损耗分解缺少 {losses.missing.join('、')}。{losses.reason}</AlertDescription></Alert>}
+  </FieldGroup>;
 }
 
 export type StudyMetricExplainInput = {
@@ -373,25 +208,9 @@ export function StudyResults({
   const operatingTask = optionalRecord(snapshot.definition).task === "operating";
 
   const isHistorical = run.freshness === "historical" || isVersionStale(run);
-  const conclusion = runBasis?.referenceOnly ? (
-    <div className="flex flex-wrap items-start gap-2" aria-label="参考运行结果">
-      <Badge variant="warning" className="mt-2 shrink-0">仅供参考</Badge>
-      <div className="min-w-0 flex-1">
-        <ConclusionStrip
-          variant="cards"
-          label={operatingTask ? "负荷校核结论" : rating ? "载流量结论" : "保存结果结论"}
-          historical={isHistorical}
-          metrics={kpiCards}
-        />
-      </div>
-    </div>
-  ) : (
-    <ConclusionStrip
-      variant="cards"
-      label={operatingTask ? "负荷校核结论" : rating ? "载流量结论" : "保存结果结论"}
-      historical={isHistorical}
-      metrics={kpiCards}
-    />
+  const conclusion = (
+    <StudySectionCards label={operatingTask ? "负荷校核结论" : rating ? "载流量结论" : "保存结果结论"}
+      historical={isHistorical} referenceOnly={!!runBasis?.referenceOnly} metrics={kpiCards} />
   );
   if (part === "conclusion") return withToolbar(conclusion);
 
@@ -504,6 +323,27 @@ export function StudyResults({
   return withToolbar(
     <>
       {part === "all" && conclusion}
+      {ratings.length > 1 && <EngineeringGrid label="各回路载流量与温度余量"
+        rowLabel={row => row.name} selectedId={derived.selectedCircuitId} onSelect={row => setCircuit(row.id)}
+        rows={ratings.map(row => {
+          const summary = row.entityId === derived.selectedCircuitId ? derived : deriveStudyConclusion({
+            run, selectedCase: selected, chosenCircuit: row.entityId,
+            resolveEntityLabel: id => savedEntityLabel(run, selectedCaseId, id),
+          });
+          return { id: row.entityId, name: row.entity, metrics: summary.kpiCards,
+            basis: summary.usingSimultaneous ? '全回等负荷' : '逐回条件上限' };
+        })} columns={[
+          { id: 'circuit', label: '回路', pinned: 'left', render: row => row.name },
+          { id: 'basis', label: '载流量口径', render: row => row.basis },
+          ...kpiCards.map((metric, index) => ({
+            id: metric.id, label: index === 0 ? '允许电流' : metric.label, numeric: true, minWidth: 110,
+            render: (row: {metrics: typeof kpiCards}) => {
+              const item = row.metrics[index];
+              return item.value === null ? '未输出' : <EngineeringValue quantity={item.quantity || item.id}
+                value={item.value} unit={item.unit} withUnit />;
+            },
+          })),
+        ]} />}
       {showIecPipeline ? (
         <IecPipelineCard
           caseRow={selected}

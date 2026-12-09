@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type SetStateAction } from 'react';
+import { createContext, useContext, useRef, useState, type ReactNode, type SetStateAction } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBlocker } from '@tanstack/react-router';
 import { ApiError, message, optionalRecord } from '@/api/client';
@@ -15,7 +15,9 @@ import { domainDraftReducer, emptyDomainHistory, type DomainDraftHistory } from 
 import { countInputChanges, inputChangePaths } from '@/lib/input-changes';
 import { restoreStudy } from '@/api/research';
 
+type TypeEdit = { path: string; value: unknown; source?: NonNullable<DomainDocument['provenance']>[string] };
 type TypeContextValue = { workspace?: Workspace; document?: DomainDocument; dirty: boolean; changeCount: number; inputDirty: boolean; canUndo: boolean; canRedo: boolean; undoReason: string; redoReason: string; busy: boolean; loading: boolean; error: string; notice: string; readOnly: boolean; draft: DomainDraft | null;
+  editMany: (edits: TypeEdit[]) => void;
   ratingDraft: RatingDraft | null; setRatingDraft: (draft: RatingDraft | null | ((current: RatingDraft | null) => RatingDraft | null)) => void;
   methodDrafts: Record<string, MethodDraft>; setMethodDraft: (module: string, draft: MethodDraft | null | ((current: MethodDraft | undefined) => MethodDraft | null)) => void;
   fieldError: { path: string; message: string } | null;
@@ -72,32 +74,41 @@ export function TypeProvider({ wid, children }: { wid: string; children: ReactNo
   const undoReason = localUndo ? '' : savedHistoryReason, redoReason = localRedo ? '' : savedHistoryReason;
   const canUndo = !busy && !readOnly && (localUndo || !savedHistoryReason && (methodModule ? activeStudy?.can_undo === true : workspace?.raw.can_undo === true));
   const canRedo = !busy && !readOnly && (localRedo || !savedHistoryReason && (methodModule ? !localMethod && activeStudy?.can_redo === true : !draft && workspace?.raw.can_redo === true));
-  const blocker = useBlocker({ withResolver: true, shouldBlockFn: ({ next }) => dirtyRef.current && !next.pathname.startsWith(`/types/${encodeURIComponent(wid)}/`) });
-  useEffect(() => { const warn = (event: BeforeUnloadEvent) => { if (dirtyRef.current) event.preventDefault(); }; window.addEventListener('beforeunload', warn); return () => window.removeEventListener('beforeunload', warn); }, []);
+  const blocker = useBlocker({ withResolver: true, enableBeforeUnload: dirty,
+    shouldBlockFn: ({ next }) => dirtyRef.current && !next.pathname.startsWith(`/types/${encodeURIComponent(wid)}/`),
+  });
   function initial(): DomainDraft { if (!workspace) throw new ApiError(409, '型号仍在读取'); if (readOnly) throw new ApiError(409, '此型号版本保持只读，请建立新版本方案'); return { document: workspace.document, base: workspace.document, revision: workspace.revision, scope: 'type', fields: {} }; }
-  function edit(path: string, value: unknown, source?: NonNullable<DomainDocument['provenance']>[string]) {
+  function editMany(edits: TypeEdit[]) {
+    if (!edits.length) return;
     setFieldError(null);
-    if (isLocked(workspace?.raw.locks, path) || readOnly) { setError('此字段已锁定，请从型号列表建立独立草稿'); return; }
-    setHistory(current => domainDraftReducer(current, { type: 'set', record: true, consumed: [path], update: previous => {
-      const next = previous || initial(), original = at(next.document, path);
-      const valueChanged = JSON.stringify(original) !== JSON.stringify(value);
-      if (!valueChanged && !source) return previous;
-      const updated = change(next.document, path, value), changed = updated === next.document ? structuredClone(updated) : updated;
-      // change() supplies a generic source for its path. Preserve the original
-      // parent source and attach provenance only to the actual edited inputs.
-      const provenance = { ...next.document.provenance };
-      const paths = value && typeof value === 'object' ? inputChangePaths(original, value).map(part => path + (part === '/' ? '' : part)) : [path];
-      if (source && !paths.length) paths.push(path);
-      if (valueChanged) for (const key of Object.keys(provenance)) if ((key === path || key.startsWith(path + '/')) && at(changed, key) === undefined) delete provenance[key];
-      for (const key of paths) {
-        if (at(changed, key) === undefined) continue;
-        const originalSource = next.base.provenance?.[key];
-        if (!source && JSON.stringify(at(changed, key)) === JSON.stringify(at(next.base, key))) {
-          if (originalSource) provenance[key] = originalSource; else delete provenance[key];
-        } else provenance[key] = source || { kind: 'user', reference: '工程师在型号工作区填写', reviewed: false };
-      }
-      changed.provenance = provenance; return { ...next, document: changed };
+    if (readOnly || busy || edits.some(item => isLocked(workspace?.raw.locks, item.path))) { setError('此字段已锁定或正在保存'); return; }
+    setHistory(current => domainDraftReducer(current, { type: 'set', record: true, consumed: edits.map(item => item.path), update: previous => {
+      const base = previous || initial();
+      const result = edits.reduce((next, { path, value, source }) => {
+        const original = at(next.document, path);
+        const valueChanged = JSON.stringify(original) !== JSON.stringify(value);
+        if (!valueChanged && !source) return next;
+        const updated = change(next.document, path, value), changed = updated === next.document ? structuredClone(updated) : updated;
+        // change() supplies a generic source for its path. Preserve the original
+        // parent source and attach provenance only to the actual edited inputs.
+        const provenance = { ...next.document.provenance };
+        const paths = value && typeof value === 'object' ? inputChangePaths(original, value).map(part => path + (part === '/' ? '' : part)) : [path];
+        if (source && !paths.length) paths.push(path);
+        if (valueChanged) for (const key of Object.keys(provenance)) if ((key === path || key.startsWith(path + '/')) && at(changed, key) === undefined) delete provenance[key];
+        for (const key of paths) {
+          if (at(changed, key) === undefined) continue;
+          const originalSource = next.base.provenance?.[key];
+          if (!source && JSON.stringify(at(changed, key)) === JSON.stringify(at(next.base, key))) {
+            if (originalSource) provenance[key] = originalSource; else delete provenance[key];
+          } else provenance[key] = source || { kind: 'user', reference: '工程师在型号工作区填写', reviewed: false };
+        }
+        changed.provenance = provenance; return { ...next, document: changed };
+      }, base);
+      return result === base ? previous : result;
     } })); setError(''); setNotice('');
+  }
+  function edit(path: string, value: unknown, source?: TypeEdit['source']) {
+    editMany([{ path, value, source }]);
   }
   function setField(spec: NumericInput, value: string | undefined) {
     setFieldError(null);
@@ -219,7 +230,7 @@ export function TypeProvider({ wid, children }: { wid: string; children: ReactNo
   function discard() { setDraft(null); ratingRef.current = null; setRatingDraft(null); methodsRef.current = {}; setMethodDrafts({}); redoMethods.current = {}; redoRating.current = null; setError(''); setFieldError(null); }
   return <Context.Provider value={{ workspace, document, dirty, changeCount, inputDirty: structureChanges > 0, canUndo: !!canUndo, canRedo: !!canRedo, undoReason, redoReason, busy, loading: query.isPending, error: error || (query.error ? message(query.error) : ''), notice, readOnly: !!readOnly, draft,
     ratingDraft, methodDrafts, setMethodDraft: (module, value) => { if (!readOnly && !busy) { const next = { ...methodsRef.current }, draft = typeof value === 'function' ? value(next[module]) : value; if (draft) next[module] = draft; else delete next[module]; delete redoMethods.current[module]; methodsRef.current = next; setMethodDrafts(next); setError(''); setNotice(''); setFieldError(null); } }, fieldError, setRatingDraft: value => { if (!readOnly && !busy) { const next = typeof value === 'function' ? value(ratingRef.current) : value; redoRating.current = null; ratingRef.current = next; setRatingDraft(next); setError(''); setNotice(''); setFieldError(null); } },
-    setField, edit, save, commitResourceValue, undo, redo, discard, reload: () => { void query.refetch(); }, locked: path => !!readOnly || isLocked(workspace?.raw.locks, path) }}>{children}
+    setField, edit, editMany, save, commitResourceValue, undo, redo, discard, reload: () => { void query.refetch(); }, locked: path => !!readOnly || isLocked(workspace?.raw.locks, path) }}>{children}
     <Dialog open={blocker.status === 'blocked'} onOpenChange={open => { if (!open) blocker.reset?.(); }} title="型号有未保存修改" description="保存后再离开，或放弃本次草稿。"
       actions={<Button onClick={() => { discard(); blocker.proceed?.(); }}>放弃修改并离开</Button>} />
   </Context.Provider>;

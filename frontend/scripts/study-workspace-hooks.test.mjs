@@ -436,6 +436,15 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
       export const TabsList = ({ children }) => React.createElement('div', null, children);
       export const TabsTrigger = ({ children }) => React.createElement('button', { type: 'button' }, children);
       export const TabsContent = ({ children }) => React.createElement('div', null, children);
+      export const Sheet = ({open, children}) => open ? children : null;
+      export const SheetContent = ({id, children}) => React.createElement('section', {id, role: 'dialog'}, children);
+      export const SheetHeader = ({children}) => children;
+      export const SheetTitle = ({children}) => React.createElement('h2', null, children);
+      export const ScrollArea = ({children, ...props}) => React.createElement('div', props, children);
+      export const DropdownMenu = ({children}) => React.createElement('div', null, children);
+      export const DropdownMenuTrigger = ({children}) => children;
+      export const DropdownMenuContent = ({children}) => React.createElement('div', {role:'menu'}, children);
+      export const DropdownMenuItem = ({children, ...props}) => React.createElement('button', {...props, role:'menuitem'}, children);
       export const RunRecordsDrawer = () => null;
       export const CommandBar = ({ status, leading }) => React.createElement('div', null, leading, status || '');
       export const StudyGeometryProposal = () => null;
@@ -515,6 +524,9 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
     ['@/components/ui/dialog', 'virtual:presentation-stubs'],
     ['@/components/ui/tabs', 'virtual:presentation-stubs'],
     ['@/components/ui/select', 'virtual:presentation-stubs'],
+    ['@/components/ui/sheet', 'virtual:presentation-stubs'],
+    ['@/components/ui/scroll-area', 'virtual:presentation-stubs'],
+    ['@/components/ui/dropdown-menu', 'virtual:presentation-stubs'],
     ['@/components/run-records-drawer', 'virtual:presentation-stubs'],
     ['@/components/command-bar', 'virtual:presentation-stubs'],
     ['@/components/study-geometry-proposal', 'virtual:presentation-stubs'],
@@ -562,10 +574,9 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
             ? path.resolve(path.dirname(importer), id)
             : id;
           const normalized = candidate.replaceAll('\\', '/').replace(/\.(tsx?|jsx?)$/, '');
-          const srcPrefix = path.join(frontendRoot, 'src/').replaceAll('\\', '/');
-          const key = normalized.startsWith(srcPrefix)
-            ? '@/' + normalized.slice(srcPrefix.length)
-            : normalized;
+          const sourceRoots = [path.join(frontendRoot, 'src'), fs.realpathSync(path.join(frontendRoot, 'src'))];
+          const srcPrefix = sourceRoots.map(root => root.replaceAll('\\', '/') + '/').find(root => normalized.startsWith(root));
+          const key = srcPrefix ? '@/' + normalized.slice(srcPrefix.length) : normalized;
           if (id === '@tanstack/react-router') return '\0virtual:tanstack-router-shell';
           if (key === '@/components/workbench-sidebar') return '\0virtual:workbench-sidebar-shell';
           if (redirectedImports.has(key)) return '\0' + redirectedImports.get(key);
@@ -786,139 +797,21 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
     return key ? domNode[key] : null;
   }
 
-  // 5. Item 3：顶栏“工程树”“检查器”按钮 aria-expanded / aria-controls 与折叠面板 inert + Tab 跳过验证
-  const explorerPanel = findNode(container, n => n.getAttribute('id') === 'explorer');
-  const inspectorPanel = findNode(container, n => n.getAttribute('id') === 'inspector');
-  assert.ok(explorerPanel && inspectorPanel, '应渲染 #explorer 与 #inspector 面板容器');
-  assert.equal(explorerPanel.hasAttribute('inert'), false, '展开态下 #explorer 不应带 inert');
-  assert.equal(inspectorPanel.hasAttribute('inert'), false, '展开态下 #inspector 不应带 inert');
-
-  const explorerToggle = findNode(container, n => n.tagName === 'BUTTON' && n.getAttribute('aria-controls') === 'explorer');
-  const inspectorToggle = findNode(container, n => n.tagName === 'BUTTON' && n.getAttribute('aria-controls') === 'inspector');
-  assert.ok(explorerToggle, '顶栏工程树按钮应设置 aria-controls="explorer"');
-  assert.ok(inspectorToggle, '顶栏检查器按钮应设置 aria-controls="inspector"');
-  assert.equal(explorerToggle.getAttribute('aria-expanded'), 'true');
-  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'true');
-
-  const initialTabStops = collectTabbableTestIds(container);
-  assert.ok(initialTabStops.includes('explorer-inner-btn'), '展开时 Tab 可进入工程树内部控件');
-  assert.ok(initialTabStops.includes('inspector-inner-btn'), '展开时 Tab 可进入检查器内部控件');
-
-  // 键盘收起两栏
-  await React.act(async () => {
-    getReactProps(explorerToggle).onClick();
-    getReactProps(inspectorToggle).onClick();
-  });
-  assert.equal(explorerToggle.getAttribute('aria-expanded'), 'false', '收起后工程树按钮 aria-expanded 应为 false');
-  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'false', '收起后检查器按钮 aria-expanded 应为 false');
-  assert.equal(explorerPanel.hasAttribute('inert'), true, '折叠后 #explorer 应设置 inert');
-  assert.equal(inspectorPanel.hasAttribute('inert'), true, '折叠后 #inspector 应设置 inert');
-
-  const collapsedTabStops = collectTabbableTestIds(container);
-  assert.equal(collapsedTabStops.includes('explorer-inner-btn'), false, '两栏收起后 Tab 应跳过工程树隐藏内容');
-  assert.equal(collapsedTabStops.includes('inspector-inner-btn'), false, '两栏收起后 Tab 应跳过检查器隐藏内容');
-  assert.ok(collapsedTabStops.includes('预检并运行'), '两栏收起后命令栏控件仍可由 Tab 访问');
-  assert.ok(collapsedTabStops.includes('运行记录'), '两栏收起后中间工作区控件仍可由 Tab 访问');
-
-  // 键盘再次展开两栏
-  await React.act(async () => {
-    getReactProps(explorerToggle).onClick();
-    getReactProps(inspectorToggle).onClick();
-  });
-  assert.equal(explorerToggle.getAttribute('aria-expanded'), 'true', '重新展开后工程树按钮 aria-expanded 应恢复 true');
-  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'true', '重新展开后检查器按钮 aria-expanded 应恢复 true');
-  assert.equal(explorerPanel.hasAttribute('inert'), false, '重新展开后 #explorer 应移除 inert');
-  assert.equal(inspectorPanel.hasAttribute('inert'), false, '重新展开后 #inspector 应移除 inert');
-
-  const reopenedTabStops = collectTabbableTestIds(container);
-  assert.ok(reopenedTabStops.includes('explorer-inner-btn'), '重新展开后 Tab 可再次进入工程树');
-  assert.ok(reopenedTabStops.includes('inspector-inner-btn'), '重新展开后 Tab 可再次进入检查器');
-
-  // 5b. WP3 第四轮回归（阻断 1）：空间不足导致 expand() 未生效时，零宽面板必须保持 aria-expanded="false" 与 inert，不重新进入 Tab 顺序
-  // 先在 1300 px 下收起两栏（0 / 100 / 0）
-  await React.act(async () => {
-    getReactProps(explorerToggle).onClick();
-    getReactProps(inspectorToggle).onClick();
-  });
-  assert.equal(explorerToggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(explorerPanel.hasAttribute('inert'), true);
-  assert.equal(inspectorPanel.hasAttribute('inert'), true);
-
-  // 缩窄可用宽度到 880 px（176 + 720 = 896 > 880），此时连工程树按钮请求展开也无法满足最小宽度
-  globalThis.__PANEL_GROUP_WIDTH__ = 880;
-  await React.act(async () => {
-    globalThis.__NOTIFY_PANEL_GROUP_RESIZE__();
-  });
-  await React.act(async () => {
-    getReactProps(explorerToggle).onClick();
-  });
-  assert.equal(explorerPanel.offsetWidth, 0, '880 px 下工程树展开被约束拒绝，实际宽度仍为 0');
-  assert.equal(explorerToggle.getAttribute('aria-expanded'), 'false', '工程树展开未生效时 aria-expanded 须保持 false');
-  assert.equal(explorerToggle.getAttribute('aria-label'), '展开工程树');
-  assert.equal(explorerPanel.hasAttribute('inert'), true, '工程树展开未生效时须继续保持 inert');
-  assert.equal(collectTabbableTestIds(container).includes('explorer-inner-btn'), false, '零宽工程树不得进入 Tab 顺序');
-
-  // 放宽到 1100 px（工程树 176 + 工作区 720 = 896 <= 1100，但再加检查器 240 = 1136 > 1100）：
-  // 依次展开工程树（成功）与检查器（空间不足被库拒绝），复现审阅中的精确场景
-  globalThis.__PANEL_GROUP_WIDTH__ = 1100;
-  await React.act(async () => {
-    globalThis.__NOTIFY_PANEL_GROUP_RESIZE__();
-  });
-  await React.act(async () => {
-    getReactProps(explorerToggle).onClick();
-  });
-  assert.ok(explorerPanel.offsetWidth >= 175, '1100 px 下工程树单独展开应成功');
-  assert.equal(explorerToggle.getAttribute('aria-expanded'), 'true');
-  assert.equal(explorerPanel.hasAttribute('inert'), false);
-
-  await React.act(async () => {
-    getReactProps(inspectorToggle).onClick();
-  });
-  assert.equal(inspectorPanel.offsetWidth, 0, '1100 px 下工程树已展开时检查器展开被库拒绝，实际宽度仍为 0');
-  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'false', '检查器按钮展开未生效时 aria-expanded 须保持 false');
-  assert.equal(inspectorToggle.getAttribute('aria-label'), '展开检查器');
-  assert.equal(inspectorPanel.hasAttribute('inert'), true, '检查器按钮展开未生效时须保持 inert');
-  const tightTabStops = collectTabbableTestIds(container);
-  assert.ok(tightTabStops.includes('explorer-inner-btn'), '已展开的工程树可由 Tab 访问');
-  assert.equal(tightTabStops.includes('inspector-inner-btn'), false, '展开失败的零宽检查器不得重新进入 Tab 顺序');
-
-  // 自动展开路径（search.inspector = 'method' / 'agent' 与 inputSelection）在 1100 px 空间不足时同样不得移除 inert
-  state.search = { ...state.search, inspector: 'method' };
-  await renderPass();
-  assert.equal(inspectorPanel.offsetWidth, 0);
-  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'false', '自动展开（inspector=method）未生效时 aria-expanded 须保持 false');
-  assert.equal(inspectorPanel.hasAttribute('inert'), true, '自动展开（inspector=method）未生效时须保持 inert');
-
-  state.search = { ...state.search, inspector: 'agent' };
-  await renderPass();
-  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'false', '自动展开（inspector=agent）未生效时 aria-expanded 须保持 false');
-  assert.equal(inspectorPanel.hasAttribute('inert'), true, '自动展开（inspector=agent）未生效时须保持 inert');
-
-  state.search = { run: 'run-1', theme: 'light', workspace: 'ws-1' };
-  await renderPass();
-  const selectInputBtn = findNode(container, n => n.getAttribute('data-testid') === 'select-input-btn');
-  assert.ok(selectInputBtn, '结果区应渲染触发 inputSelection 的控件');
-  await React.act(async () => {
-    getReactProps(selectInputBtn).onClick();
-  });
-  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'false', '自动展开（inputSelection）未生效时 aria-expanded 须保持 false');
-  assert.equal(inspectorPanel.hasAttribute('inert'), true, '自动展开（inputSelection）未生效时须保持 inert');
-  assert.equal(collectTabbableTestIds(container).includes('inspector-inner-btn'), false, '自动展开失败后零宽检查器仍被 Tab 跳过');
-
-  // 恢复到 1300 px 后点击检查器按钮即可正常展开
-  globalThis.__PANEL_GROUP_WIDTH__ = 1300;
-  await React.act(async () => {
-    globalThis.__NOTIFY_PANEL_GROUP_RESIZE__();
-  });
-  await React.act(async () => {
-    getReactProps(inspectorToggle).onClick();
-  });
-  assert.ok(inspectorPanel.offsetWidth >= 239, '恢复 1300 px 后检查器可正常展开');
-  assert.equal(inspectorToggle.getAttribute('aria-expanded'), 'true');
-  assert.equal(inspectorPanel.hasAttribute('inert'), false);
-  rootMounted = false;
-  await React.act(async () => { root.unmount(); });
+  // 结果正文先显示，两个辅助窗口按需挂载，关闭后移出键盘顺序。
+  for (const id of ['explorer', 'inspector']) {
+    const toggle = findNode(container, n => n.tagName === 'BUTTON' && n.getAttribute('aria-controls') === id);
+    const getPanel = () => findNode(container, n => n.getAttribute('id') === id);
+    assert.ok(toggle);
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(getPanel(), null);
+    await React.act(async () => { getReactProps(toggle).onClick(); });
+    assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(getPanel()?.getAttribute('role'), 'dialog');
+    assert.ok(collectTabbableTestIds(container).includes(id + '-inner-btn'));
+    await React.act(async () => { getReactProps(toggle).onClick(); });
+    assert.equal(getPanel(), null);
+    assert.ok(!collectTabbableTestIds(container).includes(id + '-inner-btn'));
+  }
 
   // 6. Item 2 & 第四轮阻断 2：safeLayoutStorage 对当前格式与旧版 layout 数组共用比例校验（有限、非负、总和 100±0.5、workspace > 0；全零拒绝；0/100/0 保留）
   const { safeLayoutStorage, isValidStoredLayout } = await server.ssrLoadModule('/src/components/ui/resizable.tsx?real');
@@ -982,60 +875,6 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
   globalThis.localStorage.setItem(key3PaneLegacy, validLegacyDualCollapsed);
   assert.equal(safeLayoutStorage.getItem(key3PaneLegacy), validLegacyDualCollapsed, '旧版合法双侧收起 0/100/0 布局应允许读取迁移');
 
-  // 缓存值为 "{" 或全零 {"explorer":0,"workspace":0,"inspector":0} 时挂载全新 StudyWorkspace 均回退默认布局（两栏展开），不误收起两侧
-  for (const invalidRaw of ['{', '{"explorer":0,"workspace":0,"inspector":0}']) {
-    globalThis.localStorage.setItem(key3Pane, invalidRaw);
-    globalThis.localStorage.setItem(key3PaneLegacy, invalidRaw === '{' ? '{' : '{"explorer,workspace,inspector":{"layout":[0,0,0]}}');
-    const corruptLayoutContainer = doc.createElement('div');
-    const corruptLayoutRoot = createRoot(corruptLayoutContainer);
-    await React.act(async () => {
-      corruptLayoutRoot.render(
-        React.createElement(
-          QueryClientProvider,
-          { client: queryClient },
-          React.createElement(StudyWorkspace),
-        ),
-      );
-    });
-    const groupEl = findNode(corruptLayoutContainer, n => n.getAttribute('id') === 'study-workspace-3pane');
-    const expEl = findNode(corruptLayoutContainer, n => n.getAttribute('id') === 'explorer');
-    const inspEl = findNode(corruptLayoutContainer, n => n.getAttribute('id') === 'inspector');
-    const expBtn = findNode(corruptLayoutContainer, n => n.tagName === 'BUTTON' && n.getAttribute('aria-controls') === 'explorer');
-    const inspBtn = findNode(corruptLayoutContainer, n => n.tagName === 'BUTTON' && n.getAttribute('aria-controls') === 'inspector');
-    assert.ok(groupEl && expEl && inspEl && expBtn && inspBtn, `缓存为 ${invalidRaw} 时 StudyWorkspace 应正常挂载`);
-    assert.ok(expEl.offsetWidth > 0 && inspEl.offsetWidth > 0, `缓存为 ${invalidRaw} 时应回退默认三栏展开布局而非零宽收起`);
-    assert.equal(expBtn.getAttribute('aria-expanded'), 'true');
-    assert.equal(inspBtn.getAttribute('aria-expanded'), 'true');
-    assert.equal(expEl.hasAttribute('inert'), false);
-    assert.equal(inspEl.hasAttribute('inert'), false);
-    await React.act(async () => { corruptLayoutRoot.unmount(); });
-  }
-
-  // 缓存为合法双侧收起 {"explorer":0,"workspace":100,"inspector":0} 时挂载全新 StudyWorkspace 应保留双侧收起状态
-  globalThis.localStorage.setItem(key3Pane, validDualCollapsedV4);
-  globalThis.localStorage.removeItem(key3PaneLegacy);
-  const dualCollapsedContainer = doc.createElement('div');
-  const dualCollapsedRoot = createRoot(dualCollapsedContainer);
-  await React.act(async () => {
-    dualCollapsedRoot.render(
-      React.createElement(
-        QueryClientProvider,
-        { client: queryClient },
-        React.createElement(StudyWorkspace),
-      ),
-    );
-  });
-  const dcExpEl = findNode(dualCollapsedContainer, n => n.getAttribute('id') === 'explorer');
-  const dcInspEl = findNode(dualCollapsedContainer, n => n.getAttribute('id') === 'inspector');
-  const dcExpBtn = findNode(dualCollapsedContainer, n => n.tagName === 'BUTTON' && n.getAttribute('aria-controls') === 'explorer');
-  const dcInspBtn = findNode(dualCollapsedContainer, n => n.tagName === 'BUTTON' && n.getAttribute('aria-controls') === 'inspector');
-  assert.equal(dcExpEl.offsetWidth, 0, '合法 0/100/0 缓存下工程树应保持收起');
-  assert.equal(dcInspEl.offsetWidth, 0, '合法 0/100/0 缓存下检查器应保持收起');
-  assert.equal(dcExpBtn.getAttribute('aria-expanded'), 'false');
-  assert.equal(dcInspBtn.getAttribute('aria-expanded'), 'false');
-  assert.equal(dcExpEl.hasAttribute('inert'), true);
-  assert.equal(dcInspEl.hasAttribute('inert'), true);
-  await React.act(async () => { dualCollapsedRoot.unmount(); });
   globalThis.localStorage.removeItem(key3Pane);
   globalThis.localStorage.removeItem(key2Pane);
   globalThis.localStorage.removeItem(key3PaneLegacy);
@@ -1560,7 +1399,12 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
   state.params = { sid: 'study-1', module: 'ampacity', tab: 'results' };
   state.search = { run: 'run-hist-multi', case: 'case-b', view: 'section', theme: 'light', workspace: 'ws-1' };
   state.context = makeContext({ runs: [histRun1, latestRun2], latestRun: latestRun2 });
-  const unhydratedText = await renderWp5Pass();
+  await renderWp5Pass();
+  const showHistoricalInput = findNode(wp5Container, n => n.tagName === 'BUTTON' && n.getAttribute('aria-controls') === 'inspector');
+  if (showHistoricalInput.getAttribute('aria-expanded') !== 'true') {
+    await React.act(async () => { getReactProps(showHistoricalInput).onClick(); });
+  }
+  const unhydratedText = collectText(wp5Container);
   assert.match(unhydratedText, /检查器:该工况输入未取得/, '历史属性栏在工况输入未取得时必须显示不可用状态');
   assert.match(unhydratedText, /该工况输入未取得/, '历史模型视图与快照摘要均应显示不可用提示');
   assert.doesNotMatch(unhydratedText, /1×185/, '任何历史视图均不得回退显示基础模型 1×185');
@@ -1612,6 +1456,13 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
     state.search = { ...state.search, view: 'field' };
     assert.match(await renderWp5Pass(), /该工况没有温度场/);
     assert.equal(drawing(), null);
+    state.params = {sid: 'study-1', module: 'section', tab: 'coordinates'};
+    state.search = {...state.search, view: 'section'};
+    state.context = {...state.context, dirty: true};
+    await renderWp5Pass();
+    assert.equal(drawing()?.getAttribute('data-annotations'), '', '输入草稿不得显示保存运行的温度');
+    state.params = {sid: 'study-1', module: 'ampacity', tab: 'results'};
+    state.context = {...state.context, dirty: false};
   });
 
   await t.test('试用 7：切换工况或更换最新运行时清空属性栏选择', async () => {
@@ -1631,83 +1482,20 @@ test('StudyWorkspace 在「空态 → 运行中提前返回 → 运行完成有�
     assert.doesNotMatch(await renderWp5Pass(), /已选结果/);
   });
 
-  await t.test('结果检查器偏好：缓存 inspector: 0 不阻断手动展开与宽屏断点，临时展开两方向都不落偏好', async () => {
-    const inspectorOverrideKey = 'cablesim:study-result-inspector';
-    const prevInnerWidth = globalThis.innerWidth;
-    const prevInnerHeight = globalThis.innerHeight;
-    const inspectorNode = () => findNode(wp5Container, n => n.getAttribute('id') === 'inspector');
-    const inspectorButton = () => findNode(wp5Container, n => n.tagName === 'BUTTON' && n.getAttribute('aria-controls') === 'inspector');
-    const clickInspector = async () => {
-      const button = inspectorButton();
-      assert.ok(button, '结果页应提供检查器收起/展开按钮');
-      await React.act(async () => { getReactProps(button).onClick(); });
-    };
-    let mount = 0;
-    const renderResultPage = async (search) => {
-      state.params = { sid: 'study-1', module: 'ampacity', tab: 'results' };
-      state.search = { run: 'run-1', theme: 'light', workspace: 'ws-1', ...search };
-      state.context = makeContext({ runs: [completedRun], latestRun: completedRun });
-      await renderWp5Pass(++mount);
-    };
-    try {
-      // 缓存为零 + 手动展开偏好：偏好优先于布局缓存，面板必须真正展开且不 inert。
-      globalThis.innerWidth = 1366;
-      globalThis.localStorage.setItem(key3Pane, JSON.stringify({ explorer: 17, workspace: 83, inspector: 0 }));
-      globalThis.localStorage.setItem(inspectorOverrideKey, 'expanded');
-      await renderResultPage({});
-      const expandedInspector = inspectorNode();
-      assert.ok(expandedInspector, '结果页应挂载 #inspector');
-      assert.ok(expandedInspector.offsetWidth > 0, '缓存 inspector: 0 + 手动展开偏好时检查器必须展开');
-      assert.equal(expandedInspector.hasAttribute('inert'), false, '展开后不得保留 inert');
-      assert.equal(inspectorButton().getAttribute('aria-expanded'), 'true');
-
-      // 缓存为零 + 窄屏无偏好：合法的缓存收起状态保留（不被偏好逻辑反向展开）。
-      globalThis.localStorage.removeItem(inspectorOverrideKey);
-      globalThis.localStorage.setItem(key3Pane, JSON.stringify({ explorer: 17, workspace: 83, inspector: 0 }));
-      globalThis.innerWidth = 1366;
-      await renderResultPage({});
-      const narrowInspector = inspectorNode();
-      assert.equal(narrowInspector.offsetWidth, 0, '缓存 inspector: 0 + 1366 无偏好时保留缓存收起状态');
-      assert.equal(narrowInspector.hasAttribute('inert'), true);
-      assert.equal(inspectorButton().getAttribute('aria-expanded'), 'false');
-
-      // 缓存为零 + 宽屏无偏好：按 1600px 断点展开（缓存不再压过断点判定）。
-      globalThis.localStorage.setItem(key3Pane, JSON.stringify({ explorer: 17, workspace: 83, inspector: 0 }));
-      globalThis.innerWidth = 1920;
-      await renderResultPage({});
-      const wideInspector = inspectorNode();
-      assert.ok(wideInspector.offsetWidth > 0, '缓存 inspector: 0 + 1920 宽屏无偏好时检查器应按断点展开');
-      assert.equal(wideInspector.hasAttribute('inert'), false);
-      assert.equal(inspectorButton().getAttribute('aria-expanded'), 'true');
-
-      // 临时展开（方法面板）期间点“展开/收起”两个方向都只改临时忽略状态，不写 localStorage 偏好。
-      globalThis.localStorage.removeItem(inspectorOverrideKey);
-      globalThis.innerWidth = 1366;
-      await renderResultPage({ inspector: 'method' });
-      assert.ok(inspectorNode().offsetWidth > 0, '方法面板临时展开时检查器应展开');
-      await clickInspector();
-      assert.equal(inspectorNode().offsetWidth, 0, '临时展开期间点收起应真正收起');
-      assert.equal(inspectorButton().getAttribute('aria-expanded'), 'false');
-      assert.equal(
-        globalThis.localStorage.getItem(inspectorOverrideKey),
-        null,
-        '临时展开期间收起不得写入手动偏好',
-      );
-      await clickInspector();
-      assert.ok(inspectorNode().offsetWidth > 0, '临时展开期间再次点展开应重新展开');
-      assert.equal(inspectorButton().getAttribute('aria-expanded'), 'true');
-      assert.equal(
-        globalThis.localStorage.getItem(inspectorOverrideKey),
-        null,
-        '临时展开期间展开也不得写入手动偏好',
-      );
-    } finally {
-      globalThis.localStorage.removeItem(inspectorOverrideKey);
-      globalThis.localStorage.removeItem(key3Pane);
-      if (prevInnerWidth === undefined) delete globalThis.innerWidth;
-      else globalThis.innerWidth = prevInnerWidth;
-      if (prevInnerHeight === undefined) delete globalThis.innerHeight;
-      else globalThis.innerHeight = prevInnerHeight;
+  await t.test('方法深链在两种工作台宽度都打开检查器，用户可关闭并重新打开', async () => {
+    for (const width of [1366, 1920]) {
+      globalThis.innerWidth = width;
+      state.params = {sid: 'study-1', module: 'ampacity', tab: 'results'};
+      state.search = {run: 'run-1', theme: 'light', workspace: 'ws-1', inspector: 'method'};
+      state.context = makeContext({runs: [completedRun], latestRun: completedRun});
+      await renderWp5Pass(width);
+      const panel = () => findNode(wp5Container, n => n.getAttribute('id') === 'inspector');
+      const toggle = findNode(wp5Container, n => n.tagName === 'BUTTON' && n.getAttribute('aria-controls') === 'inspector');
+      assert.equal(panel()?.getAttribute('role'), 'dialog');
+      await React.act(async () => { getReactProps(toggle).onClick(); });
+      assert.equal(panel(), null);
+      await React.act(async () => { getReactProps(toggle).onClick(); });
+      assert.equal(panel()?.getAttribute('role'), 'dialog');
     }
   });
 

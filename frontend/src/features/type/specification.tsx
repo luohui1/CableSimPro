@@ -2,14 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, array, message, numeric, optionalRecord, text } from '@/api/client';
 import { DataTable } from '@/components/data-table';
-import { PageHeader } from '@/components/page-layout';
+import { CardContent } from '@/components/ui/card';
+import { ItemActions } from '@/components/ui/item';
+import { Badge } from '@/components/ui/badge';
 import { StatusMark } from '@/components/status-mark';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Disclosure } from '@/components/ui/disclosure';
-import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Dialog } from '@/components/ui/dialog';
 import { Select } from '@/components/ui/select';
@@ -31,8 +33,9 @@ export function TypeSpecification({ tab }: { tab: string }) {
   const query = useQuery({ queryKey: ['type-specification', state.workspace!.id, audience], queryFn: ({ signal }) => typeSpecification(state.workspace!.id, signal, audience) });
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [chapter, setChapter] = useState('cover'), [blockedChannel, setBlockedChannel] = useState('');
   const [action, setAction] = useState<'adopt' | 'submissions' | 'approve' | 'publish' | null>(null), [ack, setAck] = useState(false), [summary, setSummary] = useState(''), [author, setAuthor] = useState('');
+  const [generation, setGeneration] = useState<'current' | 'internal' | null>(null);
   const pending = useRef(false), request = useRef(''), currentState = useRef(state), mounted = useRef(true);
-  const preview = useRef<HTMLIFrameElement>(null), [previewHeight,setPreviewHeight]=useState(800);
+  const preview = useRef<HTMLIFrameElement>(null);
   currentState.current = state;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const spec = query.data, status = text(spec?.lifecycle.status), checks = spec ? array(spec.payload.checks, '规格书校核').map(optionalRecord) : [], sources = spec ? array(spec.payload.sources, '规格书来源').map(optionalRecord) : [];
@@ -82,7 +85,6 @@ export function TypeSpecification({ tab }: { tab: string }) {
   }
   const chapters = spec ? array(spec.payload.chapters, '规格书章节').map((value, index) => audience === 'customer' && index === 6 ? '标准核对表' : index === 7 ? '文档修订记录与来源' : text(value)) : [];
   const markers = ['cover', 'standards', 'structure', 'electrical', 'rating', 'short-circuit', 'checks', 'revisions'];
-  const chapterLabels=['封面','标准','结构','电气','载流','短路','核对','修订'];
   let iframeHtml = spec?.html || '';
   if (spec) {
     const document = new DOMParser().parseFromString(spec.html, 'text/html');
@@ -99,44 +101,40 @@ export function TypeSpecification({ tab }: { tab: string }) {
   }
   const revisionRows = spec ? array(spec.payload.revisions, '文档修订记录').map((value, index) => ({ ...optionalRecord(value), id: String(index) }) as Record<string, unknown> & { id: string }) : [];
   const blockedTarget = destinations[blockedChannel];
-  const inCommand=useTypeCommand({id:'specification-generate',label:status==='published'?'导出 PDF':'生成规格书',role:'primary',loading:busy,disabledReason:!spec?'规格书尚未读取':reason||(state.readOnly&&status!=='published'?'此版本不可生成':undefined),onSelect:()=>void generate()});
-  return <div className="type-page" data-type-page="specification-results" data-type-state={bodyState}>
-    <PageHeader
-      step="步骤 8 / 8 · 交付"
-      title="规格书与发布评审"
-      description="汇总当前固定结果生成客户版/内部审核版规格书，处理发布阻塞并执行人工评审与发布。"
-    />
-    <div className="type-result-toolbar">{!inCommand&&<Button variant="primary" size="compact" loading={busy} disabled={!spec || !!reason || state.readOnly && status !== 'published'} onClick={() => void generate()}>{status === 'published' ? '导出 PDF' : '生成规格书'}</Button>}
+  const inCommand=useTypeCommand({id:'specification-generate',label:status==='published'?'导出 PDF':'生成规格书',role:'primary',loading:busy,disabledReason:!spec?'规格书尚未读取':reason||(state.readOnly&&status!=='published'?'此版本不可生成':undefined),onSelect:()=>setGeneration('current')});
+  return <CardContent className="type-page wb-stack px-0" data-type-page="specification-results" data-type-state={bodyState}>
+    <ItemActions className="flex-wrap">{!inCommand&&<Button variant="primary" size="compact" loading={busy} disabled={!spec || !!reason || state.readOnly && status !== 'published'} onClick={() => setGeneration('current')}>{status === 'published' ? '导出 PDF' : '生成规格书'}</Button>}
       <FormalExport kind="specification" source={spec && /^[a-f0-9]{64}$/.test(spec.digest) ? {
         workspace_id: state.workspace!.id, expected_revision: state.workspace!.revision, specification_digest: spec.digest,
       } : null} disabledReason={reason || (historical ? '当前规格书来源已过期，请先重新生成并保存。' : '')} />
       <Select label="文档版本" value={audience} disabled={busy} options={[{ value: 'customer', label: '客户版', group: '文档版本' }, { value: 'internal', label: '内部审核版', group: '文档版本' }]} onChange={value => setAudience(value as SpecificationAudience)} />
-      {audience === 'internal' && <Button size="compact" disabled={!spec || !!reason || busy} onClick={() => void generate(true)}>导出内部审核稿</Button>}
+      {audience === 'internal' && <Button size="compact" disabled={!spec || !!reason || busy} onClick={() => setGeneration('internal')}>导出内部审核稿</Button>}
       {spec && <StatusMark kind={historical ? 'historical' : status === 'published' || status === 'approved' ? 'success' : 'draft'} label={historical ? '已过期' : statuses[status as keyof typeof statuses]} detail={historical ? '输入或来源已变化；重新生成后才能交付当前客户版。' : undefined} />}{reason && <FieldDescription>{reason}</FieldDescription>}
-    </div>
+    </ItemActions>
     {error && !action && <><Alert variant="destructive" role="alert" className="type-notice-alert"><AlertDescription>{methodErrorText(error)}{blockedTarget && <Button size="compact" onClick={() => navigation.navigate(typePath(state.workspace!.id, ...blockedTarget, navigation.location.theme))}>查看{channelLabels[blockedChannel]}条件</Button>}</AlertDescription></Alert><MethodErrorDetail value={error} /></>}
     {bodyState === 'loading' ? <LoadingState title={busy ? '正在预检并生成规格书，已完成的计算会保留' : '正在读取规格书'} /> : query.error || differentRevision ? <ErrorState title="规格书不可用" description={differentRevision ? reason : message(query.error)} action={<Button onClick={() => void query.refetch()}>重新读取</Button>} /> : !spec ? <EmptyState title="尚无规格书" description="" /> : <>
       {tab === 'review' ? <>
-        <div className="type-result-summary"><strong>{checks.filter(check => check.blocking === true).length} 项阻止发布</strong><Button size="compact" disabled={state.dirty || state.readOnly || busy || status !== 'draft' || checks.some(check=>check.blocking===true)} onClick={() => begin('adopt')}>采纳为版本草稿</Button><Button size="compact" disabled={state.dirty || state.readOnly || busy || status === 'published' || checks.some(check=>check.blocking===true) || !spec.ready} onClick={() => begin(nextAction)}>{names[nextAction]}</Button></div>
+        <ItemActions className="flex-wrap"><Badge variant="outline">{checks.filter(check => check.blocking === true).length} 项阻止发布</Badge><Button size="compact" disabled={state.dirty || state.readOnly || busy || status !== 'draft' || checks.some(check=>check.blocking===true)} onClick={() => begin('adopt')}>采纳为版本草稿</Button><Button size="compact" disabled={state.dirty || state.readOnly || busy || status === 'published' || checks.some(check=>check.blocking===true) || !spec.ready} onClick={() => begin(nextAction)}>{names[nextAction]}</Button></ItemActions>
         <ReviewIssues checks={checks} approved={status==='published'} digest={spec.digest} onRefresh={async()=>{await queries.invalidateQueries({queryKey:['type-specification',state.workspace!.id]});}} />
-      </> : tab === 'revisions' ? revisionRows.length ? <DataTable label="文档修订记录" showGroups={false} rowLabel={row => text(row.version)} groups={[{ id: 'revisions', label: '修订', rows: revisionRows }]} columns={[{ id: 'version', label: '文件版本', render: row => text(row.version) }, { id: 'summary', label: '变更摘要', wrap: true, render: row => text(row.summary) }, { id: 'author', label: '编制人', render: row => text(row.author) }, { id: 'created', label: '日期', render: row => text(row.created).slice(0, 10) }]} /> : <EmptyState title="尚未提交文档评审" description="提交时记录文件版本、变更摘要、编制人与日期。" /> : <div className="type-specification-layout">
-        <div className="type-specification-navigation">{tab === 'content' && <nav aria-label="规格书章节">{chapters.map((name, index) => <Button key={name} type="button" variant="ghost" size="compact" title={name} aria-label={name} aria-current={chapter === markers[index] ? 'page' : undefined} onClick={() => { setChapter(markers[index]); const section=preview.current?.contentDocument?.querySelector(`[data-specification-section="${markers[index]}"]`); const dock=preview.current?.closest('.workbench-dock-body'); if(section&&dock&&preview.current) dock.scrollTo({top:preview.current.offsetTop+(section as HTMLElement).offsetTop,behavior:'instant'}); }}>{index + 1} {chapterLabels[index] || name}</Button>)}</nav>}
-        {!!checks.filter(check=>check.blocking===true).length && <Button size="compact" onClick={() => { const first=checks.find(check=>check.blocking===true), destination=destinations[text(first?.channel)]; navigation.navigate(typePath(state.workspace!.id,...(destination || ['specification','review'] as [string,string]),navigation.location.theme)); }}>{checks.filter(check=>check.blocking===true).length} 项阻止发布 · 查看第一项</Button>}</div>
-        <iframe ref={preview} title="正式规格书预览" sandbox="allow-same-origin" srcDoc={iframeHtml} height={previewHeight} onLoad={() => {
-          const doc = preview.current?.contentDocument;
-          if (!doc) return;
-          setPreviewHeight(Math.max(400, doc.documentElement.scrollHeight));
-          // A remounted preview starts at its cover; keep the chapter and dock in sync.
-          setChapter('cover');
-          preview.current?.closest('.workbench-dock-body')?.scrollTo({ top: 0, behavior: 'instant' });
-        }} />
+      </> : tab === 'revisions' ? revisionRows.length ? <DataTable label="文档修订记录" showGroups={false} rowLabel={row => text(row.version)} groups={[{ id: 'revisions', label: '修订', rows: revisionRows }]} columns={[{ id: 'version', label: '文件版本', render: row => text(row.version) }, { id: 'summary', label: '变更摘要', wrap: true, render: row => text(row.summary) }, { id: 'author', label: '编制人', render: row => text(row.author) }, { id: 'created', label: '日期', render: row => text(row.created).slice(0, 10) }]} /> : <EmptyState title="尚未提交文档评审" description="提交时记录文件版本、变更摘要、编制人与日期。" /> : <FieldGroup className="gap-3">
+        <ItemActions className="flex-wrap">{tab === 'content' && <Select label="规格书章节" value={chapter}
+          options={chapters.map((name, index) => ({value: markers[index], label: name}))}
+          onChange={value => { setChapter(value); preview.current?.contentDocument?.querySelector(`[data-specification-section="${value}"]`)?.scrollIntoView({block:'start'}); }} />}
+        {!!checks.filter(check=>check.blocking===true).length && <Button size="compact" onClick={() => { const first=checks.find(check=>check.blocking===true), destination=destinations[text(first?.channel)]; navigation.navigate(typePath(state.workspace!.id,...(destination || ['specification','review'] as [string,string]),navigation.location.theme)); }}>{checks.filter(check=>check.blocking===true).length} 项阻止发布 · 查看第一项</Button>}</ItemActions>
+        <iframe className="wb-spec-preview" ref={preview} title="正式规格书预览" sandbox="allow-same-origin" srcDoc={iframeHtml} onLoad={() => setChapter('cover')} />
         {audience === 'internal' && <Disclosure className="type-specification-checks" title="来源与运行">{sources.map((source, index) => <FieldDescription key={index}>{channelLabels[text(source.channel)]} · <EvidenceDigest value={source.run_id} /></FieldDescription>)}<FieldDescription>规格书 <EvidenceDigest value={spec.digest} /></FieldDescription></Disclosure>}
-      </div>}
+      </FieldGroup>}
     </>}
-    <Dialog open={!!action} onOpenChange={value => { if (!value && !busy) setAction(null); }} title={action ? names[action] : '规格书操作'} description={action === 'approve' || action === 'publish' ? '本人确认后再次核验内容与批准记录。' : '提交绑定当前输入与保存的计算结果。'} actions={<Button variant="primary" loading={busy} disabled={!ack || action === 'submissions' && (!summary.trim() || !author.trim())} onClick={() => void commit()}>{action ? names[action] : '确认'}</Button>}>
-      <div className="type-create-fields">{action === 'submissions' && <><FieldDescription>文件版本 {text(spec?.revisionDraft.version)}</FieldDescription><Field><FieldLabel htmlFor="spec-change-summary">变更摘要</FieldLabel><Input id="spec-change-summary" aria-label="变更摘要" className="type-name-input" value={summary} maxLength={500} disabled={busy} onChange={event => setSummary(event.target.value)} /></Field><Field><FieldLabel htmlFor="spec-author">编制人</FieldLabel><Input id="spec-author" aria-label="编制人" className="type-name-input" value={author} maxLength={120} disabled={busy} onChange={event => setAuthor(event.target.value)} /></Field></>}
-        <Field orientation="horizontal" className="type-check-label"><Checkbox id="spec-action-ack" checked={ack} disabled={busy} onCheckedChange={value => setAck(value===true)} aria-label="已核对当前版本与提交前校核清单" /><FieldLabel htmlFor="spec-action-ack">{action === 'approve' || action === 'publish' ? '我本人已核对来源、校核清单并确认此操作' : '已核对当前版本与提交前校核清单'}</FieldLabel></Field>{error && <FieldError className="field-error">{error}</FieldError>}
-      </div>
+    <Dialog open={generation !== null} onOpenChange={open => { if (!open) setGeneration(null); }}
+      title={generation === 'internal' || status === 'published' ? '导出规格书 PDF' : '生成型号规格书'}
+      description={`${text(spec?.payload.name)} · 型号第 ${state.workspace!.revision} 版 · ${audience === 'customer' ? '客户版' : '内部审核版'}`}
+      actions={<Button variant="primary" disabled={busy || !!reason || !spec} onClick={() => { const internal = generation === 'internal'; setGeneration(null); void generate(internal); }}>确认{generation === 'internal' || status === 'published' ? '导出' : '生成并导出'}</Button>}>
+      <FieldDescription>{generation === 'internal' || status === 'published' ? '使用此版本的保存来源。' : '按当前型号修订预检并运行所需方法。已完成的运行将保存到工程。'}</FieldDescription>
     </Dialog>
-  </div>;
+    <Dialog open={!!action} onOpenChange={value => { if (!value && !busy) setAction(null); }} title={action ? names[action] : '规格书操作'} description={action === 'approve' || action === 'publish' ? '本人确认后再次核验内容与批准记录。' : '提交绑定当前输入与保存的计算结果。'} actions={<Button variant="primary" loading={busy} disabled={!ack || action === 'submissions' && (!summary.trim() || !author.trim())} onClick={() => void commit()}>{action ? names[action] : '确认'}</Button>}>
+      <FieldGroup className="type-create-fields">{action === 'submissions' && <><FieldDescription>文件版本 {text(spec?.revisionDraft.version)}</FieldDescription><Field><FieldLabel htmlFor="spec-change-summary">变更摘要</FieldLabel><Input id="spec-change-summary" aria-label="变更摘要" className="type-name-input" value={summary} maxLength={500} disabled={busy} onChange={event => setSummary(event.target.value)} /></Field><Field><FieldLabel htmlFor="spec-author">编制人</FieldLabel><Input id="spec-author" aria-label="编制人" className="type-name-input" value={author} maxLength={120} disabled={busy} onChange={event => setAuthor(event.target.value)} /></Field></>}
+        <Field orientation="horizontal" className="type-check-label"><Checkbox id="spec-action-ack" checked={ack} disabled={busy} onCheckedChange={value => setAck(value===true)} aria-label="已核对当前版本与提交前校核清单" /><FieldLabel htmlFor="spec-action-ack">{action === 'approve' || action === 'publish' ? '我本人已核对来源、校核清单并确认此操作' : '已核对当前版本与提交前校核清单'}</FieldLabel></Field>{error && <FieldError className="field-error">{error}</FieldError>}
+      </FieldGroup>
+    </Dialog>
+  </CardContent>;
 }

@@ -20,6 +20,20 @@ def relations(client,kind,id):
     return response.json()
 
 
+def test_empty_project_is_listed_separately_from_a_design_using_the_same_model(client):
+    model = client.get('/api/design/study-cable-models').json()[0]
+    binding = {'model_id': model['id'], 'content_sha256': model['content_sha256']}
+    created = client.post('/api/design/study-workspaces', json={**binding, 'project_name': '独立工程目录验证'})
+    assert created.status_code == 201, created.text
+    design = client.post('/api/design/type-workspaces', json=binding)
+    assert design.status_code == 201, design.text
+    wid = created.json()['id']
+    projects = client.get('/api/index/objects', params={'kind': 'project'}).json()['items']
+    assert any(card['id'] == wid and card['name'] == '独立工程目录验证' for card in projects)
+    assert all(card['id'] != design.json()['id'] for card in projects)
+    assert client.get(f'/api/workspaces/{wid}/studies', params={'view': 'summary'}).json() == []
+
+
 def test_canonical_states_pinned_relations_and_no_large_contents(client,monkeypatch):
     w,s=study(client);root,body=request(client,w,s)
     assert object_card(client,'study',s['id'])['status']['code']=='not_run'

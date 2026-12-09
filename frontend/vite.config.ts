@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const tokensPath = fileURLToPath(new URL('../design/tokens.css', import.meta.url));
@@ -48,7 +48,9 @@ export default defineConfig({
     react(),
     tailwindcss(),
   ],
-  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)), 'lucide-react': fileURLToPath(new URL('./src/icons/lucide-shim.tsx', import.meta.url)) } },
+  // Windows worktrees can share dependencies through a junction. Keep the local
+  // module identity so Vite resolves the worker and its imports in the same tree.
+  resolve: { preserveSymlinks: lstatSync(new URL('./node_modules', import.meta.url)).isSymbolicLink(), alias: { '@': fileURLToPath(new URL('./src', import.meta.url)), 'lucide-react': fileURLToPath(new URL('./src/icons/lucide-shim.tsx', import.meta.url)) } },
   server: { host: '127.0.0.1', port: 5173, strictPort: true, proxy },
   preview: { host: '127.0.0.1', proxy },
 });

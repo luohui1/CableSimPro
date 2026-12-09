@@ -4,14 +4,17 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { message, numeric, optionalRecord, record, text } from '@/api/client';
 import type { components } from '@/api/generated/schema';
 import { EngineeringGrid } from '@/components/engineering-grid';
-import { InputPageLayout, PageHeader, ResultPageLayout } from '@/components/page-layout';
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Toolbar } from '@/components/toolbar';
 import { UnitField } from '@/components/unit-field';
 import { EmptyState, ErrorState, InlineEmpty, LoadingState, StaleBanner } from '@/components/states';
 import { StatusMark, type StatusKind } from '@/components/status-mark';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Disclosure } from '@/components/ui/disclosure';
-import { Field, FieldError, FieldLabel } from '@/components/ui/field';
+import { FormalExport } from '@/components/formal-export';
+import { Field, FieldDescription, FieldGroup, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { CableSection } from '@/features/drawing/cable-section';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -128,11 +131,16 @@ export function TypeRatingTable({ tab }: { tab: string }) {
   // directory. No single-run value is written to the history query cache.
   const evidence = location.run ? fixed : history;
   const threeCore = state.document?.cable_types[0]?.construction === 'three_core';
+  const [temperatures, setTemperatures] = useState('');
+  const [tableView, setTableView] = useState<'results' | 'conditions' | null>(null);
   const unsupported = state.document?.cable_types[0]?.construction === 'multi_core';
   const [studyOpen, setStudyOpen] = useState(false);
   const layoutOptions = Object.entries(layouts).filter(([value]) => value.startsWith('three_core_') === threeCore).map(([value, label]) => ({ value, label, group: '敷设排列' }));
   const studies = useQuery({ queryKey: ['type-studies', state.workspace?.id], queryFn: ({ signal }) => typeStudies(state.workspace!.id, signal), enabled: !!state.workspace && !state.readOnly });
   const [editingId, setEditingId] = useState('');
+  const [targetCurrent, setTargetCurrent] = useState('');
+  const requiredCurrent = targetCurrent.trim() ? Number(targetCurrent) : NaN;
+  const checkingCurrent = Number.isFinite(requiredCurrent) && requiredCurrent > 0;
   const [selected, setSelected] = useState(''), [running, setRunning] = useState(false), [open, setOpen] = useState(false), [name, setName] = useState(''), [frequency, setFrequency] = useState('50'), [layout, setLayout] = useState<components['schemas']['RatingRow']['layout']>('trefoil'), [adding, setAdding] = useState(false), [error, setError] = useState('');
   let saved = null as NonNullable<typeof evidence.data>[number] | null, savedStudy: components['schemas']['StudyResponse'] | undefined, projectionError = '', studyProjectionError = '';
   try { saved = evidence.data?.find(item => isRatingDefinition(optionalRecord(item.run.snapshot).definition) && (!location.run || item.run.id === location.run) && (!location.revision || optionalRecord(item.run.snapshot).workspace_revision === location.revision)) || null; } catch (failure) { projectionError = message(failure); }
@@ -207,15 +215,29 @@ export function TypeRatingTable({ tab }: { tab: string }) {
   async function add() {
     if (!name.trim() || adding || state.readOnly) return; setAdding(true); setError('');
     if (!frequency.trim() || !Number.isFinite(Number(frequency)) || Number(frequency)<=0 || Number(frequency)>1000) { setError('交流频率：填写大于 0、不超过 1000 的频率，单位 Hz。'); setAdding(false); return; }
+    const rawTemperatures = temperatures.trim() ? temperatures.trim().split(/[,，;；\s]+/).filter(Boolean) : [];
+    const ambient = [...new Set(rawTemperatures.map(Number))];
+    const count = Math.max(1, ambient.length);
+    if (ambient.some(value => !Number.isFinite(value)) || body.rows.length + count > 100) {
+      setError('请填写有效的环境温度，工况表最多容纳 100 行。'); setAdding(false); return;
+    }
     const next = draft(), startedWithoutDraft = !state.ratingDraft;
     state.setRatingDraft(next);
     try {
-      const id = 'condition-' + crypto.randomUUID();
-      const compiled = await compileRating(state.workspace!.id, next.revision, { ...next.body, rows: [...next.body.rows, { case_id: id, name: name.trim(), layout, frequency_hz:Number(frequency) }] });
+      const additions = Array.from({length: count}, (_, index) => ({
+        case_id: 'condition-' + crypto.randomUUID(), layout, frequency_hz: Number(frequency),
+        name: ambient.length ? name.trim() + ' · ' + ambient[index] + ' °C' : name.trim(),
+        ...(ambient.length ? { ambient_temperature_c: ambient[index] } : {}),
+      }));
+      const compiled = await compileRating(state.workspace!.id, next.revision, { ...next.body, rows: [...next.body.rows, ...additions] });
       const authoritative = ratingBody({ id: '', definition: compiled } as components['schemas']['StudyResponse']);
-      const added = authoritative.rows.find(row => row.case_id === id);
-      if (!added) throw Error('新增工况未完成，请重新添加');
-      state.setRatingDraft(current => current ? { ...current, body: { ...current.body, rows: [...current.body.rows, added] } } : null); setEditingId(id); setOpen(false); setName('');
+      const ids = new Set(additions.map(item => item.case_id));
+      const added = authoritative.rows.filter(item => ids.has(item.case_id));
+      if (added.length !== count) throw Error('工况未全部生成，请核对输入。');
+      state.setRatingDraft(current => current ? { ...current, body: { ...current.body, rows: [...current.body.rows, ...added],
+        selected_case_ids: current.body.selected_case_ids ? [...current.body.selected_case_ids, ...ids] : null } } : null);
+      setEditingId(additions[0].case_id); setTableView('conditions'); setOpen(false); setName(''); setTemperatures('');
+      if (tab === 'parameters') navigate(typePath(state.workspace!.id, 'rating-table', 'results', location.theme));
     } catch (failure) { if (startedWithoutDraft) state.setRatingDraft(current => current === next ? null : current); setError(message(failure)); } finally { setAdding(false); }
   }
   function select(gridRow: RatingResultGridRow) {
@@ -269,15 +291,19 @@ export function TypeRatingTable({ tab }: { tab: string }) {
   );
   const addDialogNode = (
     <Dialog open={open} onOpenChange={value => { if (!adding) setOpen(value); }} title="添加工况" description="选择排列后核对工况模板的尺寸、温度和来源。" actions={<Button variant="primary" loading={adding} disabled={!name.trim()} onClick={() => void add()}>添加到工况表</Button>}>
-      <div className="type-create-fields">
+      <FieldGroup className="gap-3">
         <Field>
           <FieldLabel htmlFor="rating-new-name">工况名称</FieldLabel>
           <Input id="rating-new-name" aria-label="工况名称" value={name} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === 'Enter'&&name.trim()) { event.preventDefault(); void add(); } }} />
         </Field>
         <Select label="工况排列" value={layout} options={layoutOptions} onChange={value => setLayout(value as typeof layout)} />
         <UnitField id="rating-new-freq" label="交流频率" ariaLabel="交流频率 / Hz" unit="Hz" value={frequency} onChange={setFrequency} />
+        <Field><FieldLabel htmlFor="rating-temperatures">环境温度矩阵 / °C（可选）</FieldLabel>
+          <Input id="rating-temperatures" value={temperatures} placeholder="例如 15, 20, 25" onChange={event => setTemperatures(event.target.value)} />
+          <FieldDescription>每个温度生成一行工况。留空时沿用所选排列的模板值。</FieldDescription>
+        </Field>
         {error && <FieldError className="field-error">{error}</FieldError>}
-      </div>
+      </FieldGroup>
     </Dialog>
   );
 
@@ -303,21 +329,11 @@ export function TypeRatingTable({ tab }: { tab: string }) {
       + (location.run ? '&run=' + encodeURIComponent(location.run) : '');
 
     return (
-      <div className="type-page" data-type-page="rating-table-results" data-type-layout="input" data-type-state={bodyState}>
+      <Card className="type-page" data-type-page="rating-table-results" data-type-layout="input" data-type-state={bodyState}>
         {runControlNode}
-        <InputPageLayout
-          header={
-            <PageHeader
-              step="步骤 6 / 8 · 分析"
-              title="载流量表 · 方法参数"
-              description="本页编辑共用方法参数；每行排列、环境与载流量口径在“结果表 → 所选工况条件”维护。计算时逐行工况优先；全局额定模式只读并保留保存值；未单独设置的可选项按方法声明处理，空白不表示工况未保存。"
-              status={methodBadge}
-              nextStep={{ label: '下一步：方案对比', onClick: () => navigate(typePath(state.workspace!.id, 'comparison', 'matrix', location.theme)) }}
-            />
-          }
-          canvasLabel="载流量表结构截面预览"
-          inspectorLabel="载流量表方法参数"
-          canvas={
+        <CardHeader><CardTitle>载流量表 · 方法参数</CardTitle><CardDescription>共用参数适用于所选工况。</CardDescription>{methodBadge}</CardHeader>
+        <CardContent className="grid gap-4">
+          <Disclosure title="查看电缆结构截面">
             <div className="type-param-canvas">
               {cable && state.document ? (
                 <div className="type-param-drawing">
@@ -342,9 +358,8 @@ export function TypeRatingTable({ tab }: { tab: string }) {
                 </div>
               )}
             </div>
-          }
-          inspector={
-            bodyState === 'loading' ? (
+          </Disclosure>
+          {bodyState === 'loading' ? (
               <div className="type-param-state"><LoadingState title="正在读取载流量方法参数" /></div>
             ) : bodyState === 'error' ? (
               <div className="type-param-state"><ErrorState title="载流量表不可用" description={bodyError} action={<Button onClick={() => { setError(''); void evidence.refetch(); void studies.refetch(); void results.refetch(); }}>重新读取</Button>} /></div>
@@ -367,10 +382,9 @@ export function TypeRatingTable({ tab }: { tab: string }) {
               <div className="type-param-state"><EmptyState title="尚无保存的载流量方法参数" description="先添加并保存工况。" /></div>
             )
           }
-          trialBar={
-            <>
-              <div className="trial-bar-status" role="status">{trialStatus}</div>
-              <div className="trial-bar-actions">
+        </CardContent>
+        <CardFooter className="flex-wrap gap-2">
+          {trialStatus}
                 {snapshotStudy && (
                   <Button size="compact" variant="ghost" onClick={() => navigate(resultsHref)}>
                     查看逐行工况
@@ -386,47 +400,72 @@ export function TypeRatingTable({ tab }: { tab: string }) {
                     </Button>
                   </>
                 )}
-              </div>
-            </>
-          }
-        />
+        </CardFooter>
         {addDialogNode}
-      </div>
+      </Card>
     );
   }
 
   return (
-    <div className="type-page" data-type-page="rating-table-results" data-type-layout="result" data-type-state={bodyState}>
+    <Card className="type-page" data-type-page="rating-table-results" data-type-layout="result" data-type-state={bodyState}>
       {runControlNode}
-      <ResultPageLayout
-        header={
-          <PageHeader
-            step="步骤 6 / 8 · 分析"
-            title="载流量表"
-            description="维护典型敷设排列与环境工况矩阵，批量计算本型号各工况允许电流；仅显示保存运行输出的数值与余量。"
-            count={gridRows.length ? `${gridRows.length} 项工况` : undefined}
-            actions={
+      <CardHeader>
+        <CardTitle>载流量表</CardTitle>
+        <Toolbar label="工况矩阵操作">
+              <FormalExport kind="rating_table" triggerLabel="导出工况矩阵（PDF / Excel）"
+                source={saved && results.data && state.workspace && saved.run.integrity === 'verified'
+                  && text(saved.run.input_digest) && text(saved.run.output_digest) ? {
+                    workspace_id: state.workspace.id, expected_revision: state.workspace.revision,
+                    runs: [{run_id: text(saved.run.id), input_digest: text(saved.run.input_digest), output_digest: text(saved.run.output_digest)}],
+                  } : null} />
               <Button size="compact" variant="outline" disabled={state.busy || state.readOnly || studies.isPending || !!studies.error || !!studyProjectionError || body.rows.length >= 100} onClick={() => { setOpen(true); setName(''); setLayout(threeCore ? 'three_core_buried_single' : 'trefoil'); }}>
                 添加工况
               </Button>
-            }
-            nextStep={{ label: '下一步：方案对比', onClick: () => navigate(typePath(state.workspace!.id, 'comparison', 'matrix', location.theme)) }}
-          />
-        }
-        banner={saved && !current ? <StaleBanner description="型号、方法或工况已变化；电流与拒算原因保留原运行数据。" /> : undefined}
-      >
+        </Toolbar>
+      </CardHeader>
+      <CardContent>
+        {saved && !current && <StaleBanner description="所选运行保存于较早修订。在工况配置中核对当前条件。" />}
         {bodyState === 'loading' ? <LoadingState title="正在读取载流量工况与结果" /> : bodyState === 'error' ? <ErrorState title="载流量表不可用" description={bodyError} action={<Button onClick={() => { setError(''); void evidence.refetch(); void studies.refetch(); void results.refetch(); }}>重新读取</Button>} /> : <>
+        <Tabs value={tableView ?? (gridRows.length || state.readOnly ? 'results' : 'conditions')}
+          onValueChange={value => setTableView(value as 'results' | 'conditions')}>
+          <TabsList aria-label="载流量表内容">
+            <TabsTrigger value="results">保存结果（{gridRows.length}）</TabsTrigger>
+            <TabsTrigger value="conditions">工况配置（{rows.length}）</TabsTrigger>
+          </TabsList>
+          <TabsContent value="results" className="grid gap-3">
+          {!!gridRows.length && <UnitField id="rating-target-current" label="核对目标电流" ariaLabel="核对目标电流 / A"
+            unit="A" value={targetCurrent} onChange={setTargetCurrent} />}
           {!gridRows.length ? <EmptyState title="尚无保存的载流量结果" description="在编辑区添加并保存工况，计算后在此查看结果。" /> : (
             <EngineeringGrid<RatingResultGridRow> label="载流量表" rowLabel={gridRow => gridRow.display.name} selectedId={selected} onSelect={select} rows={gridRows} columns={[
               { id: 'name', label: '工况', pinned: 'left', width: 132, minWidth: 112, sortValue: gridRow => gridRow.display.name, render: gridRow => <span className="engineering-grid-ellipsis" title={gridRow.display.name}>{gridRow.display.name}</span> },
               { id: 'current', label: '允许电流', unit: 'A', numeric: true, flex: 1, minWidth: 96, sortValue: gridRow => numeric(gridRow.result?.value_a), render: gridRow => ratingAmps(gridRow.result?.value_a) },
+              ...(checkingCurrent ? [{
+                id: 'target-margin', label: '距目标电流', unit: 'A', numeric: true, minWidth: 120,
+                sortValue: (item: RatingResultGridRow) => numeric(item.result?.value_a) === null ? null : Number(item.result?.value_a) - requiredCurrent,
+                render: (item: RatingResultGridRow) => {
+                  const capacity = numeric(item.result?.value_a);
+                  return capacity === null ? '未输出' : <Badge variant={capacity < requiredCurrent ? 'warning' : 'outline'}>
+                    {capacity >= requiredCurrent ? '+' : ''}{ratingAmps(capacity - requiredCurrent)}
+                  </Badge>;
+                },
+              }] : []),
               { id: 'status', label: '状态', flex: 0.85, minWidth: 84, sortValue: gridRow => text(gridRow.result?.status) || '未运行', render: gridRow => <StatusMark kind={statusKinds[text(gridRow.result?.status)] || 'unknown'} label={text(gridRow.result?.status) || '未运行'} detail={text(gridRow.result?.reason) || undefined} /> },
               { id: 'margin', label: '余量', unit: 'A', numeric: true, flex: 0.75, minWidth: 74, sortValue: gridRow => numeric(optionalRecord(gridRow.result).margin_a), render: gridRow => ratingAmps(gridRow.result?.margin_a) },
               { id: 'conditions', label: '保存条件', unit: '°C · m', flex: 1.8, minWidth: 150, sortValue: gridRow => gridRow.display.ambientTemperatureC, filterValue: gridRow => `${gridRow.display.conditionSummary} ${gridRow.display.source}`, render: gridRow => <span className="type-rating-condition" title={gridRow.display.conditionTitle}>{gridRow.display.conditionSummary}</span> },
             ]} />
           )}
+          </TabsContent>
+          <TabsContent value="conditions" className="grid gap-3">
+            {rows.length ? <EngineeringGrid<Row> label="工况配置" rows={rows} rowLabel={item => item.name} selectedId={row?.id}
+              onSelect={item => setEditingId(item.id)} columns={[
+                {id:'name',label:'工况',pinned:'left',render:item => item.name},
+                {id:'layout',label:'排列',render:item => layouts[item.layout]},
+                {id:'ambient',label:'环境温度',unit:'°C',numeric:true,render:item => state.ratingDraft?.fields[item.id + '/ambient_temperature_c'] ?? formatNumber(item.ambient_temperature_c,1)},
+                {id:'depth',label:'中心埋深',unit:'m',numeric:true,render:item => state.ratingDraft?.fields[item.id + '/depth_m'] ?? formatNumber(item.depth_m,2)},
+                {id:'resistivity',label:'土壤热阻率',unit:'K·m/W',numeric:true,render:item => state.ratingDraft?.fields[item.id + '/soil_rho_k_m_w'] ?? formatNumber(item.soil_rho_k_m_w,2)},
+              ]} /> : <InlineEmpty title="尚无工况，点击「添加工况」建立工况表。" />}
         {row && (
-          <Disclosure className="type-rating-edit" defaultOpen title={`${state.readOnly ? '保存工况条件' : '待算工况条件（编辑区）'} · ${row.name}`}>
+          <Disclosure key={row.id} className="type-rating-edit" defaultOpen title={row.name + (state.readOnly ? ' · 保存条件' : ' · 编辑条件')}>
             <div className="type-result-toolbar type-result-toolbar-inline">
               <Select label={state.readOnly ? '查看工况' : '编辑工况'} value={row.id}
                 options={rows.map(item => ({ value: item.id, label: item.name }))} onChange={setEditingId} />
@@ -485,10 +524,12 @@ export function TypeRatingTable({ tab }: { tab: string }) {
             </div>
           </Disclosure>
         )}
-    </>}
+          </TabsContent>
+        </Tabs>
+        </>}
         {location.run && history.error && <ErrorState title="保存运行目录不可用" description={message(history.error)} action={<Button onClick={() => void history.refetch()}>重新读取运行目录</Button>} />}
-      </ResultPageLayout>
+      </CardContent>
       {addDialogNode}
-    </div>
+    </Card>
   );
 }

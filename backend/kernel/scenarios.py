@@ -357,7 +357,10 @@ def apply_layout(document, kind, depth=0.8, spacing=None):
     circuit, section = document['circuits'][0], document['sections'][0]
     cable = next(t for t in document['cable_types'] if t['id'] == circuit['cable_type'])
     diameter = 2*CableType.model_validate(cable).radius()
+    requested_spacing = spacing
     spacing = (max(.15,diameter*1.5) if kind in ('flat','double_trefoil','double_flat','backfill') else diameter) if spacing is None else spacing
+    if requested_spacing is not None and spacing < diameter:
+        raise HTTPException(422, '相邻中心距小于电缆外径。')
     section['enclosures'] = []
     section['backfill'] = None
     section['soil_layers'] = []
@@ -391,7 +394,10 @@ def apply_layout(document, kind, depth=0.8, spacing=None):
     ducted = kind in ('ducts','ducts_2x3','ducts_3x3','duct_bank')
     if ducted:
         outer, inner = (.075,.064) if kind == 'ducts' else (.16,.14)
-        spacing = outer if kind == 'ducts' else max(.25,spacing)
+        if requested_spacing is None:
+            spacing = outer if kind == 'ducts' else max(.25, spacing)
+        elif spacing < outer:
+            raise HTTPException(422, '相邻管中心距小于管道外径。')
         if diameter > inner:
             raise HTTPException(422, '所选演示管径容纳不了电缆，请选择更大的排管模板。')
         if not any(m['id'] == 'material/duct' for m in document['materials']):
@@ -534,8 +540,10 @@ def make_router(store,research=None):
         if state['revision'] != body.expected_revision:
             raise HTTPException(409, '共享输入已更新，请重新打开研究。')
         document = body.document.model_dump(mode='json')
-        if len(document['sections']) != 1 or len(document['circuits'][0]['cables']) != (1 if body.kind.startswith('three_core_') else 3):
-            raise HTTPException(422, '当前系统模板需要一个截面和每回路三根单芯电缆。')
+        three_core = body.kind.startswith('three_core_')
+        if len(document['sections']) != 1 or not document['circuits'] or len(document['circuits'][0]['cables']) != (1 if three_core else 3):
+            requirement = '一根三芯电缆' if three_core else '三根单芯电缆'
+            raise HTTPException(422, f'所选模板需要一个敷设截面，首回路包含{requirement}。')
         check_locks(state, document)
         result = apply_layout(document, body.kind, body.depth, body.spacing)
         check_locks(state, result)

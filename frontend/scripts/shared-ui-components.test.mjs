@@ -12,9 +12,9 @@ const frontend = fileURLToPath(new URL("../", import.meta.url));
 const server = await createServer({
   configFile: false,
   root: frontend,
-  server: { middlewareMode: true },
+  server: { middlewareMode: true, hmr: false },
   optimizeDeps: { noDiscovery: true, include: [] },
-  resolve: { alias: { "@": path.join(frontend, "src") } },
+  resolve: { preserveSymlinks: true, alias: { "@": path.join(frontend, "src") } },
 });
 after(() => server.close());
 

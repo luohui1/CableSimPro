@@ -79,7 +79,7 @@ try{
   await timed('生成客户规格书草稿：更新剩余模块并下载PDF',async()=>{
     await click(page.getByRole('toolbar',{name:'型号命令'}).getByRole('button',{name:'规格书',exact:true}));
     const download=page.waitForEvent('download',{timeout:240000});download.catch(()=>{});
-    await click(page.getByRole('button',{name:'生成规格书',exact:true}));
+    await click(page.getByRole('button',{name:'生成规格书',exact:true}));await click(page.getByRole('dialog').getByRole('button',{name:'确认生成并导出',exact:true}));
     const file=path.join(output,'specification.pdf');await(await download).saveAs(file);
     const spec=await fixture.api(`/api/types/${wid}/specification`);assert.equal(spec.ready,false);assert.equal(spec.lifecycle.approval,null);
     assert.ok(spec.payload.sources.every(s=>s.freshness==='current'));
