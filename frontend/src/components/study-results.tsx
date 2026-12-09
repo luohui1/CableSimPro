@@ -24,12 +24,11 @@ import { Toolbar } from "./toolbar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
 import { StudyBreakdownTable, type BreakdownItem } from './study-breakdown-table';
 import { FieldGroup } from "./ui/field";
-import { ConclusionStrip } from "./conclusion-strip";
+import { StudySectionCards } from "./study-section-cards";
 import { EngineeringValue } from "./engineering-value";
 import { Button } from "./ui/button";
 import { Icon } from "./icon";
 import { Alert, AlertDescription } from "./ui/alert";
-import { Badge } from "./ui/badge";
 import { IecPipelineCard, resolveIecPipelineSteps } from "./iec-pipeline-card";
 import { iecRunBasis } from "@/lib/iec-run-basis";
 import { resultBreakdownSourceLabel } from "@/lib/result-breakdowns";
@@ -209,25 +208,9 @@ export function StudyResults({
   const operatingTask = optionalRecord(snapshot.definition).task === "operating";
 
   const isHistorical = run.freshness === "historical" || isVersionStale(run);
-  const conclusion = runBasis?.referenceOnly ? (
-    <div className="flex flex-wrap items-start gap-2" aria-label="参考运行结果">
-      <Badge variant="warning" className="mt-2 shrink-0">仅供参考</Badge>
-      <div className="min-w-0 flex-1">
-        <ConclusionStrip
-          variant="cards"
-          label={operatingTask ? "负荷校核结论" : rating ? "载流量结论" : "保存结果结论"}
-          historical={isHistorical}
-          metrics={kpiCards}
-        />
-      </div>
-    </div>
-  ) : (
-    <ConclusionStrip
-      variant="cards"
-      label={operatingTask ? "负荷校核结论" : rating ? "载流量结论" : "保存结果结论"}
-      historical={isHistorical}
-      metrics={kpiCards}
-    />
+  const conclusion = (
+    <StudySectionCards label={operatingTask ? "负荷校核结论" : rating ? "载流量结论" : "保存结果结论"}
+      historical={isHistorical} referenceOnly={!!runBasis?.referenceOnly} metrics={kpiCards} />
   );
   if (part === "conclusion") return withToolbar(conclusion);
 

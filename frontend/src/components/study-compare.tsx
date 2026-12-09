@@ -35,7 +35,9 @@ import { EmptyState } from "./states";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Badge } from "./ui/badge";
 import { Checkbox } from "./ui/checkbox";
-import { FieldDescription } from "./ui/field";
+import { FieldDescription, FieldGroup } from "./ui/field";
+import { Disclosure } from "./ui/disclosure";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
 import { StudyErrorState as ErrorState } from './study-error-state';
 import { StudyMethodForm } from "./study-method-form";
 import { MethodParameterFields } from "./method-parameter-fields";
@@ -398,7 +400,7 @@ export function StudyCompare({
       <ErrorState title="方法对比不可用" description={message(view.error)} />
     );
   return (
-    <div
+    <FieldGroup
       className="input-module study-compare-module"
       data-module-state={
         ids.length && comparison.isPending
@@ -412,11 +414,9 @@ export function StudyCompare({
                 : "success"
       }
     >
-      <div className="compare-entry-split" aria-label="对比方式">
-        <section className="input-section compare-entry-panel" aria-label="比较已有运行">
+      <FieldGroup className="gap-3" aria-label="对比方式">
+        <Disclosure key={selectedRuns || 'choose'} title="比较已有运行" defaultOpen={!selectedRuns} meta={chosen.length + ' 个运行'}>
           <Toolbar>
-            <h2>比较已有运行</h2>
-            <div className="spacer" />
             <Button
               size="compact"
               variant={config || rootModule(definition) === 'method-compare' ? 'outline' : 'primary'}
@@ -491,13 +491,10 @@ export function StudyCompare({
             ]}
           /> : <EmptyState title="尚无通过完整性核验的成功运行" description="至少需要两次成功运行：先计算一次，修改条件后再计算一次。" action={startResearch} />}
           </QueryState>
-        </section>
+        </Disclosure>
         {!readOnly && tab === "inputs" && (
-          <section className="input-section compare-entry-panel" aria-label="运行方法校核">
-            <Toolbar>
-              <h2>运行方法校核</h2>
-            </Toolbar>
-            <FieldDescription>固定当前工程输入，选择另一方法版本或物理场方法交叉校核，共用下方差异表。</FieldDescription>
+          <Disclosure title="运行方法校核">
+            <FieldDescription>选择同一输入的对照方法或物理场模型。</FieldDescription>
             <Toolbar>
               <h3>同输入方法</h3>
               <Select
@@ -553,14 +550,12 @@ export function StudyCompare({
                 采用物理对比
               </Button>
             </Toolbar>
-          </section>
+          </Disclosure>
         )}
-      </div>
+      </FieldGroup>
       {ids.length > 0 && (
         <QueryState query={comparison} empty={false}>
-          <FieldDescription>
-            差值为绝对数值对照；输入和方法差异不代表正确性或优化收益。
-          </FieldDescription>
+          <FieldDescription>差值以先选的保存运行为基准。</FieldDescription>
         </QueryState>
       )}
       {tab === "inputs" ? (
@@ -751,11 +746,11 @@ export function StudyCompare({
           <EmptyState title="尚无保存的对比证据" description="" />
         )
       ) : rows.length ? (
-        <>
-          <section className="evidence-summary">
-            <h2>{rows.length} 项同量纲结果可比较</h2>
-            {sources.length>=2 && <p>{sources.map((source,index)=>`${index===0?'基准':'对照'}：${methodLabel(optionalRecord(optionalRecord(optionalRecord(source.snapshot).definition).method),source.snapshot)}`).join('；')}</p>}
-          </section>
+        <Card aria-label="运行对比结果"><CardHeader>
+          <CardTitle>多运行核心指标矩阵</CardTitle>
+          <CardDescription>{rows.length} 项同量纲结果可比较{sources.length >= 2 && ' · ' + sources.map(source =>
+            methodLabel(optionalRecord(optionalRecord(optionalRecord(source.snapshot).definition).method), source.snapshot)).join(' / ')}</CardDescription>
+        </CardHeader><CardContent className="grid gap-4">
           {sources.length >= 2 && matrix.size > 0 && <EngineeringGrid label="多运行核心指标矩阵"
             rows={[...matrix.values()]} rowLabel={row => row.label + ' · ' + row.scope}
             columns={[
@@ -769,9 +764,8 @@ export function StudyCompare({
                   value={item.values.get(source.id) ?? null} withUnit />,
               })),
             ]} />}
-          <Toolbar>
-            <h2>结果差异</h2>
-            <div className="spacer" />
+          <Disclosure title="逐项结果差异" meta={rows.length + ' 项'} defaultOpen={!matrix.size}>
+          <Toolbar label="比较结果操作">
             {onAskAgent && rows.length > 0 && (
               <Button
                 size="compact"
@@ -880,7 +874,8 @@ export function StudyCompare({
           >
             下载未配对量与固定记录
           </Button>
-        </>
+          </Disclosure>
+        </CardContent></Card>
       ) : (
         <EmptyState
           title="尚无可比较的结果"
@@ -890,6 +885,6 @@ export function StudyCompare({
       {error && (
         <ErrorState title="对比设置未保存" description={error} />
       )}
-    </div>
+    </FieldGroup>
   );
 }

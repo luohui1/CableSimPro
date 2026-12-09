@@ -17,6 +17,8 @@ import { sourceKind } from "@/lib/selection-view";
 import { useStudy } from "./study-provider";
 import { Badge } from "./ui/badge";
 import { NumberField } from "./ui/number-field";
+import { FieldGroup } from "./ui/field";
+import { Table, TableBody, TableCell, TableRow } from "./ui/table";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "./ui/accordion";
 import { Tooltip } from "./ui/tooltip";
 import { Toolbar } from "./toolbar";
@@ -212,9 +214,9 @@ function InputSection({
       <AccordionItem value="inputs">
         <AccordionTrigger>
           <span>{title}</span>
-          {modifiedCount > 0 && <span className="input-section-modified">已修改 {modifiedCount}</span>}
+          {modifiedCount > 0 && <Badge variant="secondary">已修改 {modifiedCount}</Badge>}
         </AccordionTrigger>
-        <AccordionContent><div className="input-section-content">{children}</div></AccordionContent>
+        <AccordionContent><FieldGroup className="input-section-content">{children}</FieldGroup></AccordionContent>
       </AccordionItem>
     </Accordion>
   );
@@ -370,32 +372,14 @@ export function CableInputs({
         <Suspense fallback={<LoadingState title="正在读取分层表" />}><CableLayerGrid rows={rows} document={document} historical={historical} onSelect={row => onSelect(selected(row,document))} /></Suspense>
       ) : (
         <InputSection title="固定引用">
-          <dl className="reference-list">
-            <div>
-              <dt>型号</dt>
-              <dd>
-                {text(reference.name) || document.cable_types[0]?.label || "—"}
-              </dd>
-            </div>
-            <div>
-              <dt>版本</dt>
-              <dd>
-                <Tooltip content={text(reference.version)}>
-                  <span tabIndex={0}>
-                    {versionLabel(text(reference.version))}
-                  </span>
-                </Tooltip>
-              </dd>
-            </div>
-            <div>
-              <dt>来源</dt>
-              <dd>{text(reference.source) || "未提供引用说明"}</dd>
-            </div>
-            <div>
-              <dt>输入状态</dt>
-              <dd>{historical ? "固定快照" : "已保存型号版本"}</dd>
-            </div>
-          </dl>
+          <Table aria-label="固定型号引用"><TableBody>
+            <TableRow><TableCell>型号</TableCell><TableCell>{text(reference.name) || document.cable_types[0]?.label || "—"}</TableCell></TableRow>
+            <TableRow><TableCell>版本</TableCell><TableCell><Tooltip content={text(reference.version)}>
+              <Badge variant="outline" tabIndex={0}>{versionLabel(text(reference.version))}</Badge>
+            </Tooltip></TableCell></TableRow>
+            <TableRow><TableCell>来源</TableCell><TableCell>{text(reference.source) || "未提供引用说明"}</TableCell></TableRow>
+            <TableRow><TableCell>输入状态</TableCell><TableCell>{historical ? "固定快照" : "已保存型号版本"}</TableCell></TableRow>
+          </TableBody></Table>
         </InputSection>
       )}
     </div>

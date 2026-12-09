@@ -3,7 +3,8 @@ import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import type { ObjectCard } from "@/api/object-index";
 import { message, text } from "@/api/client";
 import { CatalogShell } from "@/components/catalog-shell";
-import { ListPageLayout, PageHeader } from "@/components/page-layout";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EngineeringGrid } from "@/components/engineering-grid";
 import { ObjectChip, ObjectLink, statusMark } from "@/components/object-link";
 import { StatusMark } from "@/components/status-mark";
@@ -87,18 +88,13 @@ export function RunsPage() {
   };
   return (
     <CatalogShell title="运行与作业" hideTopbar>
-      <ListPageLayout
-        header={
-          <PageHeader
-            topbar
-            headingAs="h1"
-            title="运行与作业"
-            description="单次运行在所属研究或型号里查看；此处提供跨对象筛选视图与超算作业状态。"
-            count={total === undefined ? "读取中" : `${total} 次运行`}
-            status={!!rows.length && readingSummaries ? <Badge variant="secondary" role="status">正在读取方法与结论</Badge> : undefined}
-          />
-        }
-        toolbar={
+      <Tabs defaultValue="runs" className="@container/main flex min-w-0 flex-col gap-4 p-4 lg:p-6">
+        <TabsList aria-label="记录类型"><TabsTrigger value="runs">运行记录</TabsTrigger><TabsTrigger value="jobs">超算作业</TabsTrigger></TabsList>
+        <TabsContent value="runs"><Card>
+          <CardHeader>
+            <CardTitle>运行与作业 {total !== undefined && <Badge variant="outline">{total} 次运行</Badge>}</CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-3">
           <Toolbar label="运行筛选">
             {(total || query) ? (
               <Field className="search-field">
@@ -109,16 +105,12 @@ export function RunsPage() {
                 </InputGroup>
               </Field>
             ) : null}
-            <div className="spacer" />
+            {rows.length > 0 && readingSummaries && <Badge className="ml-auto" variant="secondary" role="status">正在读取方法与结论</Badge>}
             <Button variant="outline" size="compact" loading={runs.isFetching && !runs.isPending} onClick={() => void runs.refetch()}>
               <Icon name="action/refresh" />
               刷新
             </Button>
           </Toolbar>
-        }
-        footer={<HpcJobList />}
-      >
-        <section className="run-record-list" aria-label="运行">
           {runs.isPending ? <LoadingState title="正在读取运行" />
             : runs.error && !rows.length ? <ErrorState description={message(runs.error)} action={<Button onClick={() => void runs.refetch()}>重新读取</Button>} />
             : !rows.length ? <InlineEmpty title={query ? "没有匹配的运行" : "还没有运行。在研究或型号里预检并运行后会出现在这里。"} />
@@ -140,8 +132,10 @@ export function RunsPage() {
               {runs.error ? <ErrorState description={message(runs.error)} action={<Button onClick={() => void runs.fetchNextPage()}>重新读取</Button>} />
                 : runs.hasNextPage ? <div className="list-more"><Button size="compact" disabled={runs.isFetchingNextPage} onClick={() => void runs.fetchNextPage()}>{runs.isFetchingNextPage ? "读取中" : `加载更多（已显示 ${rows.length} / ${total}）`}</Button></div> : null}
             </>}
-        </section>
-      </ListPageLayout>
+          </CardContent>
+        </Card></TabsContent>
+        <TabsContent value="jobs"><HpcJobList /></TabsContent>
+      </Tabs>
     </CatalogShell>
   );
 }

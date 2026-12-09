@@ -15,7 +15,9 @@ import { Alert, AlertDescription } from './ui/alert';
 import { Button } from './ui/button';
 import { Dialog } from './ui/dialog';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
-import { Field, FieldDescription, FieldLabel } from './ui/field';
+import { Field, FieldDescription, FieldGroup, FieldLabel } from './ui/field';
+import { Toolbar } from './toolbar';
+import { Table, TableBody, TableCell, TableRow } from './ui/table';
 import { Input } from './ui/input';
 import { EmptyState, LoadingState } from './states';
 import { StudyErrorState } from './study-error-state';
@@ -208,7 +210,7 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
     description="计算书只引用已经保存的完整运行。先在计算模块运行，再回来填写文件信息。"
     action={<Button variant="primary" onClick={onReturnToCalculation}>返回{calculationLabel}</Button>} />;
 
-  return <div className="report-module">
+  return <section className="report-module" aria-label="正式计算书">
     <Dialog title="核对计算书来源" open={!!review && review.scope === scope}
       onOpenChange={open => { if (!open && !busy) setReview(undefined); }}
       description={review ? [review.request.document.organization, review.request.document.number, review.request.document.revision].join(' · ') : ''}
@@ -219,22 +221,20 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
         {label: '文件模型校验码', value: review.preview.model_digest, mono: true},
       ]} />}
     </Dialog>
-    <div className="report-toolbar">
+    <Toolbar label="计算书文件操作" className="report-toolbar">
       <StatusMark kind={busy ? 'running' : ready ? 'saved' : run.freshness === 'historical' ? 'historical' : 'saved'}
         label={phase === 'preview' ? '核对正式文件来源' : phase === 'pdf' ? '生成 PDF 预览'
           : phase === 'download' ? '重新核对下载来源' : ready ? '正式 PDF 已核对'
             : run.freshness === 'historical' ? '历史保存运行' : '所选保存运行'} />
       <span>{savedRunLabel({ ...optionalRecord(full.data || run), sequence: context.runOrdinals[rid], study_ordinal: context.runOrdinals[rid] })}</span>
-      <div className="spacer" />
       <FormalExport kind="calculation" alternativeKinds={formalRating ? ['rating_table', 'research_report'] : ['research_report']}
         source={formalSource} triggerLabel="导出 Excel / 其他格式"
         disabledReason={sourceError ? message(sourceError) : sourcePending ? '正在读取完整保存来源' : undefined} />
       <Button type="button" size="compact" onClick={() => void download()}
         title={!ready ? '先预览并核对正式 PDF' : busy ? '等待当前读取完成' : undefined}
         disabled={!ready || !previewUrl || busy || !!sourceError} loading={phase === 'download'}>下载 PDF</Button>
-    </div>
-    <div className="formal-report-split">
-      <form ref={form} className="formal-report-form" aria-label="正式计算书文件信息" noValidate
+    </Toolbar>
+    {tab === 'preview' && <form ref={form} className="formal-report-form" aria-label="正式计算书文件信息" noValidate
         onSubmit={event => { event.preventDefault(); void prepare(); }}>
         <Card aria-label="文件信息">
           <CardHeader>
@@ -242,7 +242,7 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
             <CardDescription>填写单位、文件编号和版次。签栏沿用源运行的签核记录。</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
-            <div className="formal-export-fields">
+            <FieldGroup className="formal-export-fields">
               {fields.map(field => <Field key={field.key}>
                 <FieldLabel htmlFor={'formal-document-' + field.key}>{field.label}</FieldLabel>
                 {field.key === 'issued_on'
@@ -256,28 +256,28 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
                       aria-invalid={invalidField === field.key || undefined}
                       onChange={event => update(field.key, event.target.value)} />}
               </Field>)}
-            </div>
+            </FieldGroup>
             {full.data && <Alert role="status"><AlertDescription>本文件包含保存运行的全部 {origin.count} 个工况{origin.selection ? '，不只当前候选' : ''}。
               {origin.label && <> 当前查看：{origin.label}。</>}</AlertDescription></Alert>}
             {dirty && <Alert variant="warning"><AlertDescription>当前修改尚未保存；本文件只包含所选保存运行，草稿保留。</AlertDescription></Alert>}
-            <div className="report-toolbar">
+            <Toolbar label="计算书预览">
               <Button type="submit" variant="primary" loading={phase === 'preview' || phase === 'pdf'}
                 title={sourcePending ? '正在读取完整保存来源' : sourceError ? '先处理下方来源错误' : busy ? '等待当前文件处理完成' : undefined}
                 disabled={busy || !full.data || sourcePending || !!sourceError}>预览计算书</Button>
-            </div>
+            </Toolbar>
           </CardContent>
         </Card>
-      </form>
-      <div className="formal-report-preview-pane">
+      </form>}
         {visibleError && <StudyErrorState title="正式计算书不可用" description={message(visibleError)}
           action={invalidField ? undefined : <Button type="button" disabled={busy} onClick={refreshSource}>重新读取来源</Button>} />}
         {full.isPending || workspace.isPending ? <LoadingState title="正在读取完整保存运行与当前工程修订" />
           : phase === 'preview' || phase === 'pdf' ? <LoadingState title={phase === 'preview' ? '正在核对文件信息与完整来源' : '正在生成实际 PDF 预览'} />
-          : tab === 'sources' ? <div className="report-sources-view">
-            <dl className="report-sources">
-              <div><dt>源运行</dt><dd>{savedRunLabel({ ...optionalRecord(full.data || run), sequence: context.runOrdinals[rid], study_ordinal: context.runOrdinals[rid] })}</dd></div>
-              <div><dt>工程修订</dt><dd>{typeof revision === 'number' ? revision : '尚未读取'}</dd></div>
-            </dl>
+          : tab === 'sources' ? <Card>
+            <CardHeader><CardTitle>计算依据</CardTitle></CardHeader>
+            <CardContent className="grid gap-4"><Table><TableBody>
+              <TableRow><TableCell>源运行</TableCell><TableCell>{savedRunLabel({ ...optionalRecord(full.data || run), sequence: context.runOrdinals[rid], study_ordinal: context.runOrdinals[rid] })}</TableCell></TableRow>
+              <TableRow><TableCell>工程修订</TableCell><TableCell>{typeof revision === 'number' ? revision : '尚未读取'}</TableCell></TableRow>
+            </TableBody></Table>
             <TraceDisclosure
               rows={[
                 { label: '运行记录', value: rid, mono: true },
@@ -290,17 +290,16 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
                 ] : []),
               ]}
             />
-          </div> : tab === 'content' ? <section className="report-sources" aria-label="正式计算书内容">
-            <h2>保存运行计算书</h2>
-            {ready ? <ol>{(Array.isArray(ready.preview.sections) ? ready.preview.sections : []).map(optionalRecord)
-              .map((section, index) => <li key={text(section.id) || index}>{text(section.heading)}</li>)}</ol>
-              : <FieldDescription>填写真实文件信息并预览后，这里显示本次正式文件的实际章节。</FieldDescription>}
-          </section> : previewUrl ? <>
+            </CardContent>
+          </Card> : tab === 'content' ? <Card aria-label="正式计算书内容">
+            <CardHeader><CardTitle>章节目录</CardTitle></CardHeader>
+            <CardContent>{ready ? <Table><TableBody>{(Array.isArray(ready.preview.sections) ? ready.preview.sections : []).map(optionalRecord)
+              .map((section, index) => <TableRow key={text(section.id) || index}><TableCell>{index + 1}</TableCell><TableCell>{text(section.heading)}</TableCell></TableRow>)}</TableBody></Table>
+              : <Button variant="outline" onClick={() => void navigate({params:{sid,module:'report',tab:'preview'},search:previous=>previous})}>填写文件信息并预览</Button>}</CardContent>
+          </Card> : previewUrl ? <>
             {optionalRecord(ready?.preview.state).purpose === 'demo' && <FieldDescription>文件按保存来源标为演示用途。</FieldDescription>}
             <iframe className="report-frame" title="计算书预览" src={previewUrl} />
           </> : ready ? <LoadingState title="正在打开 PDF 预览" />
-            : !visibleError && <EmptyState title="尚未预览正式计算书" description="填写单位名称、文件编号与版次，再预览所选保存运行。" />}
-      </div>
-    </div>
-  </div>;
+            : null}
+  </section>;
 }

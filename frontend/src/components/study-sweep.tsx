@@ -23,7 +23,9 @@ import { StudyErrorState as ErrorState } from './study-error-state';
 import { StatusMark } from "./status-mark";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Button } from "./ui/button";
-import { Field, FieldDescription, FieldError, FieldLabel } from "./ui/field";
+import { Field, FieldGroup, FieldDescription, FieldError, FieldLabel } from "./ui/field";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
+import { Disclosure } from "./ui/disclosure";
 import { Input } from "./ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { NumberField } from "./ui/number-field";
@@ -104,8 +106,7 @@ export function StudySweep({
     candidate.label + " / " + engineeringQuantity("parameter", 0, candidate.unit).unit,
   );
   function edit(key: keyof ScanForm, value: string) {
-    context.editModuleInput("sweep", { ...form, [key]: value });
-    setError("");
+    updateRange({ ...form, [key]: value });
   }
   const parsed = useMemo(() => {
     try {
@@ -117,7 +118,8 @@ export function StudySweep({
       return { view: undefined, error };
     }
   }, [run, selectedQuantity, overlayMetric]);
-  function apply() {
+  function updateRange(form: ScanForm) {
+    const chosen = candidates.find(candidate => candidate.value === form.path);
     try {
       if (!chosen) throw Error("请选择当前输入中真实存在的变量。");
       const pending = context.moduleInputs.sweep;
@@ -194,16 +196,12 @@ export function StudySweep({
       setError("");
     } catch (error) {
       setError(message(error));
-      document
-        .querySelector<HTMLInputElement>(
-          '[data-field-path="scan-minimum"] input',
-        )
-        ?.focus();
+      context.editModuleInput("sweep", form);
     }
   }
   if (tab === "settings")
     return (
-      <div
+      <FieldGroup
         className="input-module study-sweep-settings"
         data-module-state={
           error
@@ -228,9 +226,9 @@ export function StudySweep({
         ) : (
           <>
             <Toolbar>
-              <h2>扫描设置</h2>
+              <CardTitle>扫描设置</CardTitle>
               {context.moduleInputs.sweep && (
-                <StatusMark kind="draft" label="范围待确认" />
+                <StatusMark kind="draft" label="范围待补齐" />
               )}
             </Toolbar>
             {!candidates.length ? (
@@ -240,8 +238,8 @@ export function StudySweep({
               />
             ) : (
               <>
-                <div className="select-field study-sweep-variable">
-                  <label htmlFor={variableId}>扫描变量</label>
+                <Field className="study-sweep-variable">
+                  <FieldLabel htmlFor={variableId}>扫描变量</FieldLabel>
                   <Select value={form.path} onValueChange={(value) => {
                     if (candidates.some(candidate => candidate.value === value)) edit("path", value);
                   }}>
@@ -263,8 +261,8 @@ export function StudySweep({
                       {chosen ? scanVariableLabel(chosen) : "请选择当前输入中真实存在的扫描变量。"}
                     </FieldDescription>
                   )}
-                </div>
-                <div className="input-form-grid">
+                </Field>
+                <FieldGroup className="input-form-grid">
                   {(["minimum", "maximum", "step"] as const).map((key) => (
                     <NumberField
                       key={key}
@@ -292,7 +290,7 @@ export function StudySweep({
                       }
                     />
                   ))}
-                </div>
+                </FieldGroup>
                 <Field>
                   <FieldLabel htmlFor="sweep-range-source">范围出处</FieldLabel>
                   <Input
@@ -302,32 +300,16 @@ export function StudySweep({
                     placeholder="试验计划、算例或参数来源"
                   />
                 </Field>
-                {error && (
-                  <ErrorState title="扫描设置未保存" description={error} />
-                )}
-                <div className="demo-row">
-                  <Button size="compact" onClick={apply}>应用扫描设置</Button>
-                  {context.moduleInputs.sweep && (
-                    <Button
-                      size="compact"
-                      variant="ghost"
-                      onClick={() =>
-                        context.editModuleInput("sweep", undefined)
-                      }
-                    >
-                      取消本次范围
-                    </Button>
-                  )}
-                </div>
-                <FieldDescription>{form.minimum.trim() && form.maximum.trim() && Number(form.step)>0 ? `共 ${Math.floor((Number(form.maximum)-Number(form.minimum))/Number(form.step)+1e-9)+1} 个采样点；应用后保存并运行。` : samples.length ? `已保存 ${samples.length} 个采样点；填写范围后可替换。` : '填写范围与步长，应用后保存并运行。'}</FieldDescription>
+                {error || context.moduleInputs.sweep ? <FieldError>{error || '请补齐扫描范围和出处。'}</FieldError>
+                  : <FieldDescription>{samples.length ? samples.length + ' 个采样点' : '填写范围、步长与出处以生成采样点。'}</FieldDescription>}
               </>
             )}
             {configuration && (
-              <StudyMethodForm module="sweep" historical={false} />
+              <Disclosure title="求解方法参数"><StudyMethodForm module="sweep" historical={false} /></Disclosure>
             )}
           </>
         )}
-      </div>
+      </FieldGroup>
     );
   if (parsed.error)
     return (
@@ -373,25 +355,22 @@ export function StudySweep({
     selected?.unit || "",
   );
   return (
-    <div
+    <Card
       className="input-module study-sweep-results"
       data-module-state={
         run?.freshness === "historical" ? "historical" : "success"
       }
     >
-      <section className="evidence-summary">
-        <div className="sweep-summary-heading">
-          <h2>{summary}</h2>
-          {sweepSummarySourceLabel(summary) && (
-            <small className="derived-source-label">{sweepSummarySourceLabel(summary)}</small>
-          )}
-        </div>
+      <CardHeader>
+        <CardTitle>{summary}</CardTitle>
+        {sweepSummarySourceLabel(summary) && <CardDescription>{sweepSummarySourceLabel(summary)}</CardDescription>}
         <StatusMark
           kind={valid.length === rows.length ? "success" : "unknown"}
           label={`${valid.length} / ${rows.length} 点有效`}
         />
         {critical && <Alert variant="info" className="sweep-critical"><AlertDescription>{critical}</AlertDescription></Alert>}
-      </section>
+      </CardHeader>
+      <CardContent className="grid gap-3">
       <Toolbar>
         <Select
           label="结果量"
@@ -606,6 +585,7 @@ export function StudySweep({
           }] : []),
         ]}
       />}
-    </div>
+      </CardContent>
+    </Card>
   );
 }

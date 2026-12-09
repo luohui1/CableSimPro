@@ -19,6 +19,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './
 import { Dialog } from './ui/dialog';
 import { Disclosure } from './ui/disclosure';
 import { Button } from './ui/button';
+import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { FieldDescription, FieldError } from './ui/field';
 import { LoadingState } from './states';
 import { StudyErrorState as ErrorState } from './study-error-state';
@@ -114,16 +115,18 @@ export function WorkbenchInspector({ view = "input", onView, methodPanel, agentP
     return () => window.removeEventListener("cablesim:focus-field", onFocusField);
   }, []);
   return <aside className="workbench-inspector study-inspector" aria-label="属性">
-    {(methodPanel || agentPanel) && <header className="inspector-header"><div className="inspector-switch" role="tablist" aria-label="属性分页">
-      {inspectorViews.filter(item => item.id === 'input' || item.id === 'method' && methodPanel || item.id === 'agent' && agentPanel).map(item =>
-        <Button key={item.id} type="button" size="compact" variant="ghost" role="tab" aria-selected={view === item.id} onClick={() => onView?.(item.id)}><Icon name={item.icon} />{item.id === 'input' && runInputSummary !== undefined ? runInputSummaryTabLabel : item.label}</Button>)}
-    </div></header>}
+    {(methodPanel || agentPanel) && <Tabs className="inspector-header" value={view} onValueChange={next => onView?.(next as typeof view)}>
+      <TabsList aria-label="属性分页">
+        {inspectorViews.filter(item => item.id === 'input' || item.id === 'method' && methodPanel || item.id === 'agent' && agentPanel).map(item =>
+          <TabsTrigger key={item.id} value={item.id}><Icon name={item.icon} />{item.id === 'input' && runInputSummary !== undefined ? runInputSummaryTabLabel : item.label}</TabsTrigger>)}
+      </TabsList>
+    </Tabs>}
     {agentPanel && view === "agent" ? <div className="inspector-agent"><Suspense fallback={<LoadingState title="正在读取 Agent" />}>{agentPanel}</Suspense></div> : methodPanel && view === "method" ? <div className="inspector-method">{methodPanel}</div> : inputWorkspace ? <div className="inspector-input-workspace" aria-label="输入">
       {inputWorkspace.module === "conditions" ? <ConditionsInputs document={document} historical={historical} tab={inputWorkspace.tab} onSelect={() => {}} />
         : inputWorkspace.module === "section" ? <SectionInputs tab={inputWorkspace.tab === "media" ? "media" : "coordinates"} document={document} historical={historical} onSelect={() => {}} />
           : <>
-            <CableInputs tab="layers" document={document} historical={historical} onSelect={() => {}} />
-            {document && <Block icon="object/cable" title="额定参数">
+            {inputWorkspace.tab !== "section" && <CableInputs tab={inputWorkspace.tab} document={document} historical={historical} onSelect={() => {}} />}
+            {inputWorkspace.tab === "section" && document && <Block icon="object/cable" title="额定参数">
               <div className="inspector-fields">
                 {document.cable_types.flatMap(cable => [
                   <DomainNumber key={cable.id + "/u0"} document={document} scope="cable" readOnly={historical} spec={{
