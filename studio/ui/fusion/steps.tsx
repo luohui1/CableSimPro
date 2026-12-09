@@ -1,8 +1,10 @@
 // The tool calls of one stretch of the agent's work, between its sentences: one line that opens into the timeline, then the card of what
 // they read. The sidecar sends each step whole as the tool call's result, so one component draws them all.
 import { useState } from 'react';
-import { RunActivity } from '@/components/ui/assistant-ui/elements/run-activity';
-import { ToolCall } from '@/components/ui/assistant-ui/elements/tool-call';
+import { Card, CardContent } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { Disclosure } from '@/kit/disclosure';
+import { makeAssistantToolUI, MessagePrimitive, type ToolCallMessagePartProps } from '@assistant-ui/react';
 import { ReasoningRoot, ReasoningTrigger, ReasoningContent } from '@/components/ui/assistant-ui/elements/reasoning';
 import { ItemDescription } from '@/components/ui/item';
 import { useAuiState } from '@assistant-ui/react';
@@ -48,27 +50,50 @@ export function toStep(step: ChatStep): Step {
   };
 }
 
-function Call({ step }: { step: ChatStep }) {
-  const [open, setOpen] = useState(false);
-  return <><ToolCall label={step.label} activeLabel={step.label} query={step.target ?? step.tool}
-    request={(stepParameters(step) ?? []).map(p => p.label + ' · ' + p.value).join('\n') || '未记录参数'}
-    result={toStep(step).reason || STEP_STATUS[step.status]} running={step.status === 'running'}
-    failed={step.status === 'failed'} open={open} onOpenChange={setOpen} />
-    {step.notes?.length ? <ReasoningRoot variant="ghost"><ReasoningTrigger label="结果判读依据" />
-      <ReasoningContent>{step.notes.map((note,i)=><ItemDescription key={i}>{note}</ItemDescription>)}</ReasoningContent></ReasoningRoot> : null}</>;
-}
-export function StepGroup({ indices }: { indices: readonly number[] }) {
-  const [open, setOpen] = useState(false);
+interface RecordedStep extends ChatStep { input?: Record<string,unknown>; output?: string }
+
+function Call({result}: ToolCallMessagePartProps) {
+  const step = result as RecordedStep | undefined;
   const parts = useAuiState(state => state.message.parts);
-  const steps = indices.flatMap(index => {
-    const result = (parts[index] as { result?: ChatStep } | undefined)?.result;
-    return result?.type === 'step' ? [result] : [];
-  });
-  if (!steps.length) return null;
-  const repeated = repeatedOpens(parts);
-  return <>
-    <RunActivity open={open} onOpenChange={setOpen} status={steps.some(s=>s.status==='failed') ? 'error' : steps.some(s=>s.status==='waiting_review') ? 'requires-action' : steps.some(s=>s.status==='running') ? 'running' : 'complete'}
-      statusLabel={'工具活动 · ' + steps.length + ' 步'} entries={steps.map(step=>({ id:step.id, kind:'tool', label:step.label, content:<Call step={step} /> }))} />
-    {steps.map(step => <StepCards key={step.id} step={repeated.has(step.id) ? { ...step, card: undefined } : step} />)}
-  </>;
+  if (!step || step.type !== 'step') return null;
+  const repeated = repeatedOpens(parts).has(step.id);
+  const seconds = step.duration_ms == null ? '' : step.duration_ms < 1000 ? step.duration_ms + ' ms' : (step.duration_ms / 1000).toFixed(1) + ' s';
+  const input = step.input ?? {};
+  const target = step.target || stepParameters(step)?.[0]?.value || (typeof input.path === 'string' ? input.path : typeof input.case_id === 'string' ? input.case_id : Object.keys(input).join(', '));
+  const summary = <ItemDescription className="block truncate text-left" title={target}>{target}</ItemDescription>;
+  return <Disclosure key={step.proposal?.status === 'pending' ? 'review' : 'call'} title={<>{step.label}{target && summary}</>} aside={<Badge variant="secondary">{STEP_STATUS[step.status]} {seconds}</Badge>}
+    defaultOpen={Boolean(step.proposal?.status === 'pending')} className="[&>button]:h-auto [&>button]:min-h-10 [&>button]:py-2" >
+    <CardContent className="min-w-0 space-y-3 px-3 pb-3">
+      <StepCards step={repeated && step.card?.kind === 'open' && !new URL(step.card.href).searchParams.has('run') ? {...step,card:undefined} : step} />
+      {step.notes?.length ? <ReasoningRoot variant="ghost"><ReasoningTrigger label="判读依据" />
+        <ReasoningContent>{step.notes.map((note,i) => <ItemDescription key={i}>{note}</ItemDescription>)}</ReasoningContent></ReasoningRoot> : null}
+      <Disclosure title="输入与输出"><CardContent className="max-h-72 overflow-auto px-3 pb-3">
+        <ItemDescription>输入 · {step.tool}</ItemDescription>
+        <pre className="whitespace-pre-wrap break-all text-xs">{step.input ? JSON.stringify(step.input,null,2) : '此记录未提供参数'}</pre>
+        <ItemDescription>输出</ItemDescription>
+        <pre className="whitespace-pre-wrap break-all text-xs">{step.output || step.reason || (step.status === 'running' ? '等待工具返回' : step.notes?.join('\n') || STEP_STATUS[step.status])}</pre>
+      </CardContent></Disclosure>
+    </CardContent>
+  </Disclosure>;
+}
+
+function RegisterTool({ name }: { name: string }) {
+  const [Registration] = useState(() => makeAssistantToolUI({toolName:name, render:Call}));
+  return <Registration />;
+}
+
+export function ToolRegistry({names}: {names: string[]}) {
+  return <>{names.map(name => <RegisterTool key={name} name={name} />)}</>;
+}
+
+const components = {tools:{Fallback:Call}};
+
+export function StepGroup({ indices }: { indices: readonly number[] }) {
+  const parts = useAuiState(state => state.message.parts);
+  const pending = indices.some(i => (parts[i] as {result?: ChatStep})?.result?.proposal?.status === 'pending');
+  const calls = indices.map(i => <MessagePrimitive.PartByIndex key={i} index={i} components={components} />);
+  return <Card data-slot="tool-group" className="min-w-0 gap-0 overflow-hidden rounded-lg py-0">
+    {indices.length > 1 ? <Disclosure key={String(pending)} title={'工具调用 · ' + indices.length + ' 步'} defaultOpen={pending}>
+      {calls}</Disclosure> : calls}
+  </Card>;
 }

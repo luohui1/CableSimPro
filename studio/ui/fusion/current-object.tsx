@@ -8,15 +8,15 @@ import { type HostActiveContext } from './open';
 
 import { TEMPERATURE_FIELD, type TemperatureField, type DomainDocument } from '@shared/types';
 import { modelFromField } from '@/canvas/field-model';
-import { MetricGroup, Metric, LimitMeter } from '@/kit/metric';
+import { MetricGroup, Metric } from '@/kit/metric';
 import { DataTable } from '@/components/ui/assistant-ui/elements/data-table';
-import { PageTabs } from '@/kit/workbench/page';
+import { Disclosure } from '@/kit/disclosure';
+import { CardContent } from '@/components/ui/card';
 import { ItemDescription } from '@/components/ui/item';
 import { Badge } from '@/components/ui/badge';
 import { WhatIf, type Preview } from './what-if';
 import { DriverResult, type DriverInputs, type DriverOutput } from './driver-result';
 import { FormalExport } from './formal-export';
-import { TypeReview } from './type-review';
 import { SavedRatingTable } from './rating-table';
 import { ComparePicker } from './run-comparison';
 import { savedRatingTable } from '../../fusion/rating-table';
@@ -126,7 +126,11 @@ export async function currentRun(context: HostActiveContext, signal: AbortSignal
     loss: format(cable.state.losses_w_m.total), t1: format(cable.state.thermal_k_m_w.t1),
     t3: format(cable.state.thermal_k_m_w.t3), t4: format(cable.state.thermal_k_m_w.t4_soil),
   }] : []) ?? [];
-  const verdict = {current: rating?.display_value, basis: rating?.condition === 'rating-simultaneous' ? '全回路共同能力' : rating?.condition === 'rating' ? '单回路能力' : rating?.title};
+  const common = usable && version && run.integrity === 'verified' && selected?.status === 'succeeded'
+    ? selected.results?.filter(q => q.key === 'ampacity' && q.case === 'rating-simultaneous' && q.unit === 'A'
+      && q.status === 'available' && Number.isFinite(q.value)) : undefined;
+  const caseCurrent = common?.length === 1 ? common[0].value : undefined;
+  const verdict = {current: rating?.display_value ?? caseCurrent, basis: rating ? (rating.condition === 'rating-simultaneous' ? '全回路共同能力' : rating.condition === 'rating' ? '单回路能力' : rating.title) : caseCurrent !== undefined ? '全回路共同能力' : undefined};
   return { run, ordinal, rows, phaseRows, verdict, version, runId, selected, scene, document, field, fieldReason:trace?.soil_view?.reason, headlines };
 }
 
@@ -145,80 +149,57 @@ function RunResults({saved}: {saved: NonNullable<Awaited<ReturnType<typeof curre
     savedRatingTable({read:async <T,>(path:string)=>read<T>(path,signal)}, {kind:'rating_table',workspace_id:run.workspace,study_id:run.study,run_id:run.id,
       title:run.snapshot.definition.title,method:run.snapshot.definition.method,integrity:run.integrity,input_digest:run.input_digest,output_digest:run.output_digest},signal)});
   if (run.integrity !== 'verified' || !saved.version || !run.output) return null;
-  return <><DriverResult snapshot={run.snapshot} output={run.output} runId={run.id} inputDigest={run.input_digest}
-    outputDigest={run.output_digest} recommended={saved.headlines.find(h=>h.key === 'ampacity')?.case_id} />
-    <ComparePicker workspace={run.workspace} run={run.id} />
+  return <>{!isTable && <DriverResult snapshot={run.snapshot} output={run.output} runId={run.id} inputDigest={run.input_digest}
+    outputDigest={run.output_digest} recommended={saved.headlines.find(h=>h.key === 'ampacity')?.case_id} />}
     {table.data?.card.kind === 'saved_rating_table' && <SavedRatingTable card={table.data.card} />}
     {isTable && (table.error || table.data?.card.kind === 'open') && <ErrorState title="载流量矩阵读取失败" detail={table.error?.message || table.data?.notes.join(' · ') || '保存记录缺少完整工况。'} retrying={table.isFetching} onRetry={()=>void table.refetch()} />}
   </>;
 }
 
-const tabs = [
-  {value:'field',label:'断面温度场'}, {value:'phases',label:'分相与热阻'},
-  {value:'driver',label:'扫描与选型'}, {value:'report',label:'签发报告'},
-];
-
-function RunStage({saved, selectCase}: {saved: Saved; selectCase: (id: string) => void}) {
+function RunResult({saved, expanded, interactive, selectCase}: {saved: Saved; expanded: boolean; interactive: boolean; selectCase: (id: string) => void}) {
   const {run, document, selected, verdict} = saved;
-  const [tab, setTab] = useState('field');
   const [preview, setPreview] = useState<Preview>();
   const scene = preview ? preview.scene : saved.scene;
   const hottest = scene?.cables.filter(cable => cable.state).reduce<typeof scene.cables[number] | undefined>(
     (best, cable) => !best || cable.state!.conductor_c > best.state!.conductor_c ? cable : best, undefined);
   const state = hottest?.state;
-  const current = preview ? preview.current : verdict.current;
-  const diff = preview && current != null && verdict.current != null ? current - verdict.current : undefined;
   const cases = run.output?.cases ?? [];
   const supportsPreview = document && selected && document.sections?.[0]?.kind === 'ground'
     && run.snapshot.definition.method.plugin_id === 'cablesim.iec60287' && run.snapshot.definition.method.capability === 'steady-rating';
-  return <section aria-label="工程舞台" className="flex h-full min-h-0 min-w-0 flex-col overflow-y-auto">
-    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 pt-2">
-      <ItemDescription className="min-w-0 truncate">{document?.cable_types?.[0]?.label || run.snapshot.definition.title} · {document?.sections?.[0]?.label || selected?.label || '保存输入'}</ItemDescription>
-      <Badge variant={preview ? 'agent' : 'secondary'}>{preview ? '试算未保存' : '保存运行 #' + saved.ordinal}</Badge>
-    </div>
+  const current = preview ? preview.current : verdict.current;
+  return <CardContent aria-label="保存运行结果" className="min-w-0 space-y-3 p-2">
+    <Badge variant={preview ? 'agent' : 'secondary'}>{preview ? '试算未保存' : '保存运行 #' + saved.ordinal}</Badge>
     {cases.length > 1 && <Select value={selected?.case_id ?? null} onValueChange={id => id && selectCase(id)}>
-      <SelectTrigger aria-label="展示保存工况"><SelectValue placeholder="选择工况">{selected?.label}</SelectValue></SelectTrigger>
+      <SelectTrigger aria-label="展示保存工况"><SelectValue placeholder="选择工况">{selected?.label || selected?.case_id}</SelectValue></SelectTrigger>
       <SelectContent>{cases.map((kase,i) => <SelectItem key={kase.case_id} value={kase.case_id}>{kase.label || '工况 ' + (i+1)}</SelectItem>)}</SelectContent>
     </Select>}
-    <MetricGroup className="shrink-0 gap-3 rounded-none border-0 px-4 py-2">
-      <Metric label="允许电流" value={current == null ? '—' : format(current)} unit="A" detail={diff !== undefined
-        ? <Badge variant="agent">较基准 {diff > 0 ? '+' : ''}{format(diff)} A</Badge> : verdict.basis} />
-      {state && scene ? <LimitMeter prominent label="最高导体温度" value={state.conductor_c} limit={state.limit_c} from={scene.ambient} unit="°C" format={format} />
-        : <Metric label="最高导体温度" value="—" unit="°C" />}
-      <Metric label="温度余量" value={state ? format(state.margin_k) : '—'} unit="K"
-        detail={state && hottest ? hottest.name + ' · 损耗 ' + format(state.losses_w_m.total) + ' W/m' : undefined} />
-    </MetricGroup>
-    <PageTabs value={tab} items={tabs} onValueChange={setTab} />
-    {tab === 'field' ? <>
-      {scene ? <SavedSection scene={scene} field={preview ? preview.field : saved.field} fieldReason={preview ? preview.fieldReason : saved.fieldReason}
-        preview={Boolean(preview)} className="min-h-40 flex-1 overflow-hidden" />
-        : <ItemDescription className="flex-1 p-4">{cases.length > 1 && !selected ? '选择工况查看对应断面。' : '此运行没有可展示的截面。'}</ItemDescription>}
-    </> : <div className="min-h-0 flex-1 space-y-3 overflow-auto p-4">
-      {tab === 'phases' && (saved.phaseRows.length ? <DataTable locale="zh-CN" rows={saved.phaseRows} columns={[
-        {key:'phase',label:'相别'}, {key:'temperature',label:'导体 °C'}, {key:'margin',label:'余量 K'},
-        {key:'loss',label:'损耗 W/m'}, {key:'t1',label:'T1 K·m/W'}, {key:'t3',label:'T3 K·m/W'}, {key:'t4',label:'土壤 T4 K·m/W'},
-      ]} /> : <SpecSheet title="已保存量值" rows={saved.rows} visibleCount={saved.rows.length} />)}
-      {tab === 'driver' && <RunResults saved={saved} />}
-      {tab === 'report' && (run.integrity === 'verified' && run.output_digest
-        ? <FormalExport kind="calculation" workspace={run.workspace} pin={{run_id:run.id,input_digest:run.input_digest,output_digest:run.output_digest}} />
-        : <ItemDescription>缺少核验通过的保存输出。</ItemDescription>)}
-    </div>}
-    {supportsPreview && <WhatIf document={document} workspace={run.workspace} study={run.study} module={run.snapshot.module}
+    {selected && <MetricGroup className="grid grid-cols-2 gap-3 rounded-none border-0 p-0 lg:grid-cols-4">
+      <Metric label="允许电流" value={current?.toFixed(1) ?? '—'} unit="A" detail={verdict.basis} />
+      <Metric label="最高导体温度" value={state?.conductor_c.toFixed(1) ?? '—'} unit="°C" />
+      <Metric label="温度余量" value={state?.margin_k.toFixed(1) ?? '—'} unit="K" />
+      <Metric label="限制相损耗" value={state?.losses_w_m.total.toFixed(2) ?? '—'} unit="W/m" />
+    </MetricGroup>}
+    {(interactive || expanded) && supportsPreview && <WhatIf document={document} workspace={run.workspace} study={run.study} module={run.snapshot.module}
       studyTitle={run.snapshot.definition.title} baseline={saved.ordinal} onPreviewChange={setPreview} workspaceRevision={run.snapshot.workspace_revision} studyRevision={run.snapshot.study_revision}
       inputSource={run.snapshot.definition.input_source} parameters={run.snapshot.cases?.find(c => c.case_id === selected.case_id)?.parameters} />}
-  </section>;
+    {scene && (!interactive || expanded) && <SavedSection scene={scene} field={preview ? preview.field : saved.field} fieldReason={preview ? preview.fieldReason : saved.fieldReason}
+      preview={Boolean(preview)} className={expanded ? 'h-96' : 'h-52'} />}
+    <RunResults saved={saved} />
+    {expanded && <>
+      {saved.phaseRows.length > 0 && <Disclosure title="分相温度与热阻"><DataTable locale="zh-CN" rows={saved.phaseRows} columns={[
+        {key:'phase',label:'相别'}, {key:'temperature',label:'导体 °C'}, {key:'margin',label:'余量 K'}, {key:'loss',label:'损耗 W/m'},
+        {key:'t1',label:'T1 K·m/W'}, {key:'t3',label:'T3 K·m/W'}, {key:'t4',label:'T4 K·m/W'}]} /></Disclosure>}
+      <Disclosure title="保存量值与来源"><SpecSheet title={run.snapshot.definition.title} rows={saved.rows} visibleCount={saved.rows.length} /></Disclosure>
+      <ComparePicker workspace={run.workspace} run={run.id} />
+      {run.integrity === 'verified' && run.output_digest && <Disclosure title="计算书"><FormalExport kind="calculation" workspace={run.workspace} pin={{run_id:run.id,input_digest:run.input_digest,output_digest:run.output_digest}} /></Disclosure>}
+    </>}
+  </CardContent>;
 }
 
-export function CurrentObject({context}: {context: HostActiveContext}) {
+export function CurrentObject({context, expanded = false, interactive = false}: {context: HostActiveContext; expanded?: boolean; interactive?: boolean}) {
   const [chosen, selectCase] = useState<string>();
   const query = useCurrentRun({...context, caseId: chosen || context.caseId});
-  const domain = useQuery({queryKey:['agent-domain',context.workspaceId], enabled:Boolean(context.workspaceId && query.isSuccess && !query.data),
-    queryFn:({signal}) => read<{document: DomainDocument | null}>('/api/workspaces/' + encodeURIComponent(context.workspaceId!) + '/domain', signal)});
-  if (context.objectKind === 'type' && context.workspaceId) return <div className="h-full space-y-3 overflow-auto p-4"><TypeReview workspace={context.workspaceId} initialOpen /></div>;
-  if (query.isError || domain.isError) return <ErrorState title="工程数据读取失败" detail={(query.error || domain.error)!.message}
-    retrying={query.isFetching || domain.isFetching} onRetry={() => void (query.isError ? query.refetch() : domain.refetch())} />;
-  if (query.data) return <RunStage key={query.data.runId + '/' + query.data.selected?.case_id} saved={query.data} selectCase={selectCase} />;
-  const scene = domain.data?.document && savedScene(domain.data.document);
-  return <><ItemDescription className="p-4">{query.isPending || domain.isFetching ? '正在读取工程…' : '尚无保存运行'}</ItemDescription>
-    {scene && <SavedSection scene={scene} className="min-h-40 flex-1" />}</>;
+  if (query.isError) return <ErrorState title="读取保存运行失败" detail={query.error.message} retrying={query.isFetching} onRetry={() => void query.refetch()} />;
+  if (!query.data) return <ItemDescription>{query.isPending ? '正在读取保存工况…' : '未找到对应的保存工况。'}</ItemDescription>;
+  return <RunResult key={query.data.runId + '/' + query.data.selected?.case_id} saved={query.data} expanded={expanded} interactive={interactive} selectCase={selectCase} />;
 }

@@ -4,6 +4,8 @@ import {
   createRouter,
   Link,
   notFound,
+  Outlet,
+  useRouterState,
   redirect,
   lazyRouteComponent,
 } from "@tanstack/react-router";
@@ -51,9 +53,13 @@ const themeSearch = (
 ): { theme: "light" | "dark" } => ({
   theme: search.theme === "dark" ? "dark" : search.theme === "light" ? "light" : preferences().theme,
 });
+function ProductLayout() {
+  const agent = useRouterState({ select: state => state.matches.some(match => match.routeId === '/agent') });
+  return agent ? <Outlet /> : <ShellLayout />;
+}
+
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
-  // 常驻外壳：侧栏只挂载一次，换页只替换右侧内容面板。
-  component: ShellLayout,
+  component: ProductLayout,
   notFoundComponent: () => (
     <section className="work-panel not-found">
       <EmptyState art="no-results" title="页面不存在" description="链接可能已失效，或对象已被删除。"
@@ -89,7 +95,21 @@ const pluginDetailRoute = createRoute({ getParentRoute: () => rootRoute, path: "
 const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/settings", validateSearch: (search: Record<string, unknown>): { theme: "light" | "dark"; section?: string } => ({ ...themeSearch(search), section: typeof search.section === "string" ? search.section : undefined }), component: SettingsPage });
 const accountRoute = createRoute({ getParentRoute: () => rootRoute, path: "/account", validateSearch: themeSearch, component: AccountPage });
 const computeSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/settings/compute", validateSearch: themeSearch, component: SettingsPage });
-const agentRoute = createRoute({ getParentRoute: () => rootRoute, path: "/agent", validateSearch: (search: Record<string, unknown>): { theme: "light" | "dark"; workspace?: string; task?: string; ask?: "inbox" } => ({ ...themeSearch(search), workspace: typeof search.workspace === "string" ? search.workspace : undefined, task: typeof search.task === "string" ? search.task : undefined, ask: search.ask === "inbox" ? "inbox" as const : undefined }), component: AgentPage });
+const agentRoute = createRoute({
+  getParentRoute: () => rootRoute, path: "/agent", component: AgentPage,
+  validateSearch: (search: Record<string, unknown>): {
+    theme: "light" | "dark"; workspace?: string; study?: string; task?: string;
+    context?: string; kind?: "project" | "type" | "study"; ask?: "inbox";
+  } => ({
+    ...themeSearch(search),
+    workspace: typeof search.workspace === "string" ? search.workspace : undefined,
+    study: typeof search.study === "string" ? search.study : undefined,
+    task: typeof search.task === "string" ? search.task : undefined,
+    context: typeof search.context === "string" ? search.context : undefined,
+    kind: search.kind === "project" || search.kind === "type" || search.kind === "study" ? search.kind : undefined,
+    ask: search.ask === "inbox" ? "inbox" : undefined,
+  }),
+});
 const reproductionSearch = (search: Record<string, unknown>) => ({ ...themeSearch(search), snapshot: typeof search.snapshot === "string" ? search.snapshot : "" });
 // 方法：验证算例是插件的验证证据（§2.3）
 const reproductionsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/validation", validateSearch: reproductionSearch, component: ReproductionPage });

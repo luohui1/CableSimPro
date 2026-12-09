@@ -51,7 +51,8 @@ export function activityFor(name: string, data: Record<string, any>): Activity |
   if (name === 'task_plan' && Array.isArray(data.goals)) return { kind: 'plan', goals: data.goals.map(g => ({ id: g.id, label: g.description, satisfied: g.status === 'satisfied' })) };
   if (name === 'hpc_job_list' && Array.isArray(data.jobs)) return { kind: 'jobs', jobs: data.jobs };
   if (data.receipt?.kind === 'hpc_job') return { kind: 'jobs', jobs: [data.receipt] };
-  if (data.receipt?.kind === 'preview' && data.receipt.persisted === false && data.receipt.status === 'succeeded')
-    return { kind: 'preview', rows: (data.receipt.headlines ?? []).filter((h: any) => Number.isFinite(h.display_value) && typeof h.display_unit === 'string' && h.display_unit).map((h: any) => ({
-      label: [h.title || h.key, h.condition, h.entity].filter(Boolean).join(' · '), value: h.display_value + ' ' + h.display_unit })) };
+  const preview = name === 'study_preview' && data.preview === true ? data : data.receipt?.kind === 'preview' ? data.receipt : undefined;
+  if (preview?.persisted === false && preview.status === 'succeeded')
+    return { kind: 'preview', rows: (preview.headlines ?? []).filter((h: any) => Number.isFinite(h.display_value) && typeof h.display_unit === 'string' && h.display_unit).map((h: any) => ({
+      label: [h.title || h.key, h.condition, h.entity].filter(Boolean).join(' · '), value: (['A','°C','K'].includes(h.display_unit) ? h.display_value.toFixed(1) : h.display_value) + ' ' + h.display_unit })) };
 }

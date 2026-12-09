@@ -88,15 +88,15 @@ test('宿主消息补齐对象类型与名称，未声明的字段沿用上一�
   assert.equal(hostContextFromMessage(previous, null), undefined);
 });
 
-test('发给边车的绑定仍只有原来的五个字段，展示元数据不上线', () => {
+test('边车按原回合绑定对象类型和标签，不传运行的展示状态', () => {
   const context = hostContextFromSearch('?workspace=w1&study=s1&objectKind=study&objectTitle=直埋研究&context=标签&run=r1&case=c1&historical=1');
   const payload = toFusionChatContext(context);
   assert.ok(payload);
-  assert.deepEqual(payload, { workspace_id: 'w1', study_id: 's1', label: '标签', run_id: 'r1', case_id: 'c1' });
-  assert.deepEqual(Object.keys(payload).sort(), ['case_id', 'label', 'run_id', 'study_id', 'workspace_id']);
+  assert.deepEqual(payload, { workspace_id: 'w1', study_id: 's1', objectKind: 'study', label: '标签', run_id: 'r1', case_id: 'c1' });
+  assert.deepEqual(Object.keys(payload).sort(), ['case_id', 'label', 'objectKind', 'run_id', 'study_id', 'workspace_id']);
 
-  // 只有工程时只发 workspace_id。
-  assert.deepEqual(toFusionChatContext(hostContextFromSearch('?workspace=w2&objectKind=project&objectTitle=工程')), { workspace_id: 'w2' });
+  // 工程上下文带有明确的对象类型。
+  assert.deepEqual(toFusionChatContext(hostContextFromSearch('?workspace=w2&objectKind=project&objectTitle=工程')), { workspace_id: 'w2', objectKind: 'project', label: '工程' });
   // 没有工程就没有绑定。
   assert.equal(toFusionChatContext(hostContextFromSearch('?objectKind=type&objectTitle=X')), undefined);
   assert.equal(toFusionChatContext(hostContextFromSearch('')), undefined);

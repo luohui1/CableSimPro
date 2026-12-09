@@ -1,7 +1,8 @@
 import { DataTable } from '@/components/ui/assistant-ui/elements/data-table';
 import { Button } from '@/components/ui/button';
 import { ItemContent, ItemTitle, ItemDescription } from '@/components/ui/item';
-import { CurveChart, TargetBar } from '@/kit/workbench/chart';
+import { TargetBar } from '@/kit/workbench/chart';
+import { ScanPlot } from './scan-plot';
 import { downloadBlob } from './formal-export';
 
 export interface DriverInputs {
@@ -39,19 +40,22 @@ export function DriverResult({snapshot,output,recommended,runId,inputDigest,outp
       {choice && <TargetBar value={choice.capacity} target={target} max={Math.max(target,...rows.map(r=>r.capacity ?? 0))} tone="chosen" />}
       <DataTable locale="zh-CN" rowKey="id" columns={[{key:'name',label:'型号'},{key:'area',label:'截面 mm²'},{key:'capacity',label:'允许电流 A'},{key:'margin',label:'余量 A'},{key:'basis',label:'口径'},{key:'verdict',label:'判定'},{key:'reason',label:'原因'}]} rows={rows} /></ItemContent>;
   }
-  if (driver?.kind !== 'sweep' || !driver.samples?.length) return null;
+  if (!driver || !['sweep','batch'].includes(driver.kind)) return null;
+  const batch = driver.kind === 'batch';
+  const samples = batch ? output.cases.map((c,i) => ({label:c.case_id, changes:{'工况序号':i+1}})) : driver.samples;
+  if (!samples?.length) return null;
   const entities = [...new Set(output.cases.flatMap(c=>(c.results ?? []).filter(q=>q.key === 'ampacity' && q.unit === 'A' && q.entity).map(q=>q.entity!)))];
-  const rows = driver.samples.flatMap((sample,i)=>{
-    const c = output.cases.find(k=>k.case_id === 'case-'+i);
+  const rows = samples.flatMap((sample,i)=>{
+    const c = batch ? output.cases[i] : output.cases.find(k=>k.case_id === 'case-'+i);
     const axes = Object.entries(sample.changes);
     return (entities.length ? entities : ['']).map(entity=>{
       const capacity = (condition:string) => {
         const q = c?.results?.filter(v=>v.key === 'ampacity' && v.unit === 'A' && v.entity === entity && v.case === condition);
         return c?.status === 'succeeded' && q?.length === 1 && q[0].status === 'available' && Number.isFinite(q[0].value) ? q[0].value! : null;
       };
-      return {case_id:'case-'+i,label:sample.label,axis:axes.length === 1 ? axes[0][0] : '',x:axes.length === 1 ? axes[0][1] : null,entity,
+      return {case_id:c?.case_id ?? 'case-'+i,label:sample.label,axis:axes.length === 1 ? axes[0][0] : '',x:axes.length === 1 ? axes[0][1] : null,entity,
         common:capacity('rating-simultaneous'), individual:capacity('rating'),status:c?.status ?? '未运行',reason:c?.error?.message ?? '',
-        changes:JSON.stringify(sample.changes),artifacts:JSON.stringify(c?.artifact_digests ?? {})};
+        changes:batch ? JSON.stringify(snapshot.definition.driver && (snapshot.definition.driver as {cases?: unknown[]}).cases?.[i] || {}) : JSON.stringify(sample.changes),artifacts:JSON.stringify(c?.artifact_digests ?? {})};
     });
   });
   const exportCsv = () => {
@@ -62,9 +66,9 @@ export function DriverResult({snapshot,output,recommended,runId,inputDigest,outp
   };
   const trace = rows.filter(row=>row.entity === (entities.includes(driver.target_entity ?? '') ? driver.target_entity : entities[0]));
   const plot = trace.length && trace.every(row=>row.axis && row.axis === trace[0].axis && Number.isFinite(row.x));
-  return <ItemContent><ItemTitle>双口径参数扫描</ItemTitle>
+  return <ItemContent><ItemTitle>{batch ? '批量工况' : '双口径参数扫描'}</ItemTitle>
     {Boolean(plot) && <ItemDescription>实线为共同能力，虚线为条件上限 · {trace[0].entity}</ItemDescription>}
-    {Boolean(plot) && <CurveChart data={trace} x={{key:'x',label:trace[0].axis,unit:'SI'}} y={{key:'common',label:'共同能力',unit:'A'}} second={{key:'individual',label:'条件上限',unit:'A'}} reasonKey="reason" />}
+    {Boolean(plot) && <ScanPlot rows={trace} axis={trace[0].axis} />}
     <DataTable locale="zh-CN" columns={[{key:'label',label:'采样点'},{key:'entity',label:'回路'},{key:'common',label:'共同能力 A'},{key:'individual',label:'条件上限 A'},{key:'status',label:'状态'},{key:'reason',label:'原因'}]} rows={rows} />
     <Button variant="outline" onClick={exportCsv}>下载溯源 CSV</Button></ItemContent>;
 }

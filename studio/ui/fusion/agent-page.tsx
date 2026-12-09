@@ -1,98 +1,62 @@
-import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { AssistantRuntimeProvider, ThreadListPrimitive } from '@assistant-ui/react';
+import { useState, useSyncExternalStore } from 'react';
+import { AssistantRuntimeProvider } from '@assistant-ui/react';
+import { Settings2 } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
+import { Separator } from '@/components/ui/separator';
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { ItemDescription } from '@/components/ui/item';
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
-import { ContextChipBar } from '@/kit/chat/context-chip-bar';
-import { Split } from '@/kit/workbench/page';
-import { Icon } from '@/kit/icon';
-import { useChat, useChats, useStatus } from '@/state/queries';
-import { CurrentObject, useCurrentRun } from './current-object';
+import { useChats, useStatus } from '@/state/queries';
+import { ConversationList } from './conversations';
+import { CurrentObject } from './current-object';
 import { FilePreview } from './cards';
 import { ComparedRuns } from './run-comparison';
+import { hostContextStore, useOpen } from './open';
+import { Sidebar, SidebarInset, SidebarProvider, SidebarTrigger } from './session-sidebar';
 import { ShowInStage, type StageSelection } from './stage-selection';
-import { ConversationList } from './conversations';
-import { EvidenceSources, proposalRows, scrollToProposal } from './inspector';
-import { resolveAgentLayout } from './layout';
-import { hostContextStore } from './open';
-import { ObjectCommand, RecentObjects } from './object-index';
 import { useAgentRuntime } from './runtime';
 import { Thread } from './thread';
 
-const COMPACT = typeof window === 'undefined' ? false : new URLSearchParams(window.location.search).get('compact') === '1';
+const compact = new URLSearchParams(window.location.search).get('compact') === '1';
 
-/** The frame's own usable width, measured on this element: the platform's navigation is outside it and does not count. */
-function useFrameWidth() {
-  const frame = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  useLayoutEffect(() => {
-    const element = frame.current;
-    if (!element) return;
-    // Measured before the first paint, so the page does not start as a single column and jump.
-    setWidth(element.getBoundingClientRect().width);
-    const observer = new ResizeObserver(entries => {
-      const box = entries[0]?.contentRect;
-      if (box) setWidth(box.width);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  return [frame, width] as const;
+export function AgentPage({ sessionId }: { sessionId?: string }) {
+  const runtime = useAgentRuntime(sessionId);
+  return <AssistantRuntimeProvider runtime={runtime}><Session key={sessionId || 'new'} sessionId={sessionId} /></AssistantRuntimeProvider>;
 }
 
-export function AgentPage({sessionId}: {sessionId?:string}) {
-  const runtime = useAgentRuntime(sessionId);
-  const chat = useChat(sessionId), chats = useChats(), status = useStatus();
-  const context = useSyncExternalStore(hostContextStore.subscribe,hostContextStore.getState,hostContextStore.getState);
-  const [frame,width] = useFrameWidth();
-  const {stageDrawer,narrow} = resolveAgentLayout({width,compact:COMPACT});
-  const [listOpen,setListOpen] = useState(false), [stageOpen,setStageOpen] = useState(false);
-  const [collapsed,setCollapsed] = useState(false);
-  const [selection,setSelection] = useState<{target:StageSelection; session?:string; workspace?:string}>();
-  const active = selection?.session === sessionId && selection?.workspace === context.workspaceId ? selection?.target : undefined;
-  const stageContext = active?.kind === 'run' ? active.context : context;
-  const saved = useCurrentRun(stageContext);
-  const messages = chat.data?.items ?? [];
-  const pending = proposalRows(messages).filter(row => row.status === 'pending');
-  const hasStage = Boolean(stageContext.workspaceId || active || messages.length);
-  const show = useCallback((target: StageSelection) => {
-    setSelection({target,session:sessionId,workspace:context.workspaceId});
-    setCollapsed(false);
-    if (stageDrawer) setStageOpen(true);
-  },[stageDrawer,sessionId,context.workspaceId]);
-  const stage = <>
-    {active && <Button variant="ghost" size="xs" className="self-start" onClick={() => setSelection(undefined)}>返回当前对象</Button>}
-    {active?.kind === 'file' ? <FilePreview key={active.card.href + active.card.title} card={active.card} />
-      : active?.kind === 'comparison' ? <div className="min-h-0 overflow-auto p-4"><ComparedRuns activity={active.activity} /></div>
-      : stageContext.workspaceId ? <CurrentObject key={[stageContext.workspaceId,stageContext.studyId,stageContext.runId,stageContext.caseId].join('/')} context={stageContext} />
-      : <div className="p-4"><RecentObjects /></div>}
-  </>;
-  const notice = status.isError ? <ItemDescription role="alert">{status.error.message}
-    <Button size="xs" variant="link" onClick={() => void status.refetch()}>重新连接</Button></ItemDescription> : undefined;
-  const thread = <Thread key={sessionId || 'new'} sessionId={sessionId} notice={notice} compact={narrow} />;
-  const leading = <div className="flex shrink-0 items-center gap-1">
-    <Sheet open={listOpen} onOpenChange={setListOpen}><SheetTrigger render={<Button variant="ghost" size="xs" />}>
-      <Icon name="nav/sidebar" />会话{chats.data?.length ? ' (' + chats.data.length + ')' : ''}</SheetTrigger>
-      <SheetContent side="left" closeLabel="关闭会话列表" className="gap-0">
-        <SheetHeader><SheetTitle>会话</SheetTitle></SheetHeader><ConversationList sessionId={sessionId} onSwitch={() => setListOpen(false)} />
-      </SheetContent></Sheet>
-    <ThreadListPrimitive.New render={<Button size="icon-xs" variant="ghost" aria-label="新对话" title="新对话" />}><Icon name="action/add" /></ThreadListPrimitive.New>
-  </div>;
-  const actions = <>
-    <EvidenceSources messages={messages} saved={saved.data} />
-    {pending.length > 0 && <Button size="xs" variant="outline" onClick={() => scrollToProposal(pending[0].id)}>待审 ({pending.length})</Button>}
-    {hasStage && (stageDrawer ? <Sheet open={stageOpen} onOpenChange={setStageOpen}>
-      <SheetTrigger render={<Button size="xs" variant="ghost" />}>工程舞台</SheetTrigger>
-      <SheetContent side="right" closeLabel="关闭工程舞台" className="w-full gap-0 sm:max-w-2xl"><SheetTitle className="sr-only">工程舞台</SheetTitle>{stage}</SheetContent>
-    </Sheet> : <Button size="xs" variant="ghost" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>{collapsed ? '展开工程舞台' : '收起工程舞台'}</Button>)}
-  </>;
-  return <AssistantRuntimeProvider runtime={runtime}><ShowInStage.Provider value={show}>
-    <Card ref={frame} data-slot="agent-workspace" className="h-dvh min-h-0 min-w-0 gap-0 overflow-hidden rounded-none bg-surface py-0 text-ink ring-0">
-      <ContextChipBar context={context} leading={leading} action={actions} picker={COMPACT ? undefined : close => <ObjectCommand onSelect={close} />} />
-      {hasStage && !stageDrawer && !collapsed ? <Split panes={[
-        {id:'conversation',size:40,min:28,children:thread}, {id:'engineering',size:60,min:42,children:stage},
-      ]} /> : thread}
-    </Card>
-  </ShowInStage.Provider></AssistantRuntimeProvider>;
+function Session({ sessionId }: { sessionId?: string }) {
+  const chats = useChats(), status = useStatus(), open = useOpen();
+  const context = useSyncExternalStore(hostContextStore.subscribe, hostContextStore.getState, hostContextStore.getState);
+  const title = chats.data?.find(chat => chat.id === sessionId)?.title || (sessionId ? '会话' : '新对话');
+  const [artifact, showArtifact] = useState<StageSelection>();
+  const object = context.objectTitle || context.studyTitle || context.label;
+  const model = status.data?.agent;
+  const notice = status.isError && <ItemDescription role="alert">{status.error.message}
+    <Button variant="link" size="xs" onClick={() => void status.refetch()}>重新连接</Button></ItemDescription>;
+  return <ShowInStage.Provider value={showArtifact}>
+    <SidebarProvider defaultOpen={!compact} data-slot="agent-workspace" className="h-dvh min-h-0 overflow-hidden bg-subtle">
+      <Sidebar variant="inset" collapsible="offcanvas"><ConversationList sessionId={sessionId} /></Sidebar>
+      <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
+          <SidebarTrigger /><Separator orientation="vertical" className="mr-1 h-4 self-center" />
+          <Breadcrumb className="min-w-0"><BreadcrumbList><BreadcrumbItem className="min-w-0"><BreadcrumbPage className="truncate font-medium" title={title}>{title}</BreadcrumbPage></BreadcrumbItem></BreadcrumbList></Breadcrumb>
+          {object && <Badge variant="secondary" title={object} className="max-w-44 truncate">@ {object}</Badge>}
+          {!compact && <Button size="sm" variant="ghost" className="ml-auto shrink-0" onClick={() => open('cablesim:settings/model')}>
+            <Settings2 />{model ? model.configured ? model.model || '模型设置' : '模型未配置' : '模型设置'}
+          </Button>}
+        </header>
+        <Thread sessionId={sessionId} notice={notice} compact={compact} />
+      </SidebarInset>
+    </SidebarProvider>
+    <Sheet open={Boolean(artifact)} onOpenChange={value => { if (!value) showArtifact(undefined); }}>
+      <SheetContent side="right" closeLabel="关闭产物" className="min-w-0 gap-2 overflow-auto data-[side=right]:w-full data-[side=right]:sm:max-w-3xl">
+        <SheetHeader className="pr-12"><SheetTitle>{artifact?.kind === 'file' ? artifact.card.title : artifact?.kind === 'run' ? artifact.context.objectTitle : artifact?.kind === 'table' ? artifact.title : '保存运行对比'}</SheetTitle></SheetHeader>
+        {artifact?.kind === 'run' && <CurrentObject context={artifact.context} expanded />}
+        {artifact?.kind === 'file' && <FilePreview card={artifact.card} />}
+        {artifact?.kind === 'comparison' && <ComparedRuns activity={artifact.activity} />}
+        {artifact?.kind === 'table' && artifact.content}
+      </SheetContent>
+    </Sheet>
+  </ShowInStage.Provider>;
 }

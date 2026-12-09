@@ -5,20 +5,34 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ItemContent, ItemDescription } from '@/components/ui/item';
 import { DataTable } from '@/components/ui/assistant-ui/elements/data-table';
-import { ComparisonCard } from '@/components/ui/assistant-ui/elements/comparison-card';
+import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart';
+import { BarChart, Bar, XAxis, YAxis } from 'recharts';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Disclosure } from '@/kit/disclosure';
 import { FormalExport, hostResponse, type RunPin } from './formal-export';
 
 export function ComparedRuns({activity}: {activity: Extract<Activity,{kind:'comparison'}>}) {
   const columns = [{key:'name',label:'方案'},{key:'label',label:'工况与量值'},{key:'baseline',label:'基准'},{key:'value',label:'对照'},{key:'difference',label:'差值'},{key:'unit',label:'单位'}];
-  return <><ComparisonCard className="max-w-full [&>div:first-child]:grid [&>div:first-child]:grid-cols-2 lg:[&>div:first-child]:grid-cols-3" traitLabels={[]} recommendedId="" reason={activity.interpretation}
-    options={activity.names.map((name,i)=>({ id:String(i), name, headline:i ? '对照运行' : '基准运行', traits:[] }))} />
+  const units = [...new Set(activity.quantities.map(q => q.unit))];
+  const [unit,setUnit] = useState(units.includes('A') ? 'A' : units[0]);
+  const chart = activity.quantities.filter(q => q.unit === unit).map((q,i) => ({...q, index:i+1}));
+  return <ItemContent className="min-w-0 gap-3">
+    <ItemDescription>{activity.interpretation}</ItemDescription>
+    {chart.length > 0 && <>
+      <Tabs value={unit} onValueChange={setUnit}><TabsList aria-label="对比图单位" className="max-w-full overflow-x-auto">{units.map(u => <TabsTrigger key={u} value={u}>{u}</TabsTrigger>)}</TabsList></Tabs>
+      <ChartContainer config={{baseline:{label:'基准',color:'var(--text-secondary)'},value:{label:'对照',color:'var(--copper)'}}} className="h-44 w-full min-w-0">
+        <BarChart data={chart}><XAxis dataKey="index" /><YAxis unit={unit} width={58} />
+          <ChartTooltip content={<ChartTooltipContent labelFormatter={(_,payload) => payload[0]?.payload.label} />} />
+          <ChartLegend content={<ChartLegendContent />} />
+          <Bar dataKey="baseline" fill="var(--color-baseline)" /><Bar dataKey="value" fill="var(--color-value)" />
+        </BarChart>
+      </ChartContainer>
+    </>}
     <Tabs defaultValue="results"><TabsList aria-label="运行对比"><TabsTrigger value="results">量值</TabsTrigger><TabsTrigger value="inputs">输入与方法</TabsTrigger><TabsTrigger value="cross">交叉校核</TabsTrigger></TabsList>
       <TabsContent value="results"><DataTable locale="zh-CN" columns={columns} rows={activity.quantities.map(q=>({...q}))} /></TabsContent>
       <TabsContent value="inputs"><DataTable locale="zh-CN" columns={[{key:'name',label:'方案'},{key:'input',label:'输入'},{key:'parameters',label:'参数'},{key:'method',label:'方法'}]} rows={activity.conditions ?? []} /></TabsContent>
       <TabsContent value="cross">{activity.crosschecks?.length ? <DataTable locale="zh-CN" columns={columns} rows={activity.crosschecks.map(q=>({...q}))} /> : <ItemDescription>所选运行没有保存交叉校核量值。</ItemDescription>}</TabsContent></Tabs>
-  </>;
+  </ItemContent>;
 }
 
 export function ComparePicker({workspace,run}: {workspace:string;run:string}) {

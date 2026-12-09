@@ -68,7 +68,9 @@ function convert(message: ChatMessage): ThreadMessageLike {
     : message.status === 'error' ? { type: 'incomplete' as const, reason: 'error' as const, error: message.error }
     : message.status === 'stopped' ? { type: 'incomplete' as const, reason: 'cancelled' as const }
     : { type: 'complete' as const, reason: 'stop' as const };
-  return { role: 'assistant', id: message.id, createdAt: new Date(message.created), status, content };
+  const reasoning = (message as ChatMessage & { reasoning?: string }).reasoning;
+  return { role: 'assistant', id: message.id, createdAt: new Date(message.created), status,
+    content: reasoning ? [{ type: 'reasoning', text: reasoning }, ...content] : content };
 }
 
 export function useAgentRuntime(sessionId: string | undefined) {

@@ -1,14 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Button } from '@/components/ui/button';
-import { ItemDescription, ItemTitle } from '@/components/ui/item';
-import { TaskStarter } from '@/kit/chat/empty';
+import { useState, useSyncExternalStore } from 'react';
+import { AtSign } from 'lucide-react';
+import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { formatObjectKind } from '@/kit/chat/context-chip-bar';
 import { hostContextStore, MESSAGE_SOURCE, type ActiveObjectKind, type HostActiveContext } from './open';
 
 interface ObjectRef { kind: string; id: string; name: string }
 interface ObjectCard extends ObjectRef { parent?: ObjectRef; updated?: string; status: {label: string} }
-interface Inbox { items: {object:ObjectCard; title:string; reason:string}[] }
 const kinds: ActiveObjectKind[] = ['project','study','type'];
 
 async function read<T>(path: string, signal: AbortSignal): Promise<T> {
@@ -59,29 +59,14 @@ export function ObjectCommand({onSelect}: {onSelect:()=>void}) {
     </CommandList></Command>;
 }
 
-export function RecentObjects() {
-  const query = useObjects();
-  const inbox = useQuery({queryKey:['agent-index-inbox'], staleTime:30000, queryFn:({signal}) => read<Inbox>('/api/index/inbox',signal)});
-  const objects = query.data || [];
-  const tasks = (inbox.data?.items || []).flatMap(task => {
-    const context = binding(task.object,objects);
-    return context ? [{...task,context}] : [];
-  });
-  return <div className="grid gap-4 sm:grid-cols-3">
-    {(['project','type'] as const).map(kind => {
-      const rows = objects.filter(row => row.kind === kind);
-      return <div key={kind} className="min-w-0"><ItemTitle>最近{formatObjectKind(kind)} · {rows.length}</ItemTitle>
-        {rows.slice(0,2).map(row => <TaskStarter key={row.id} icon={kind === 'type' ? 'resource/cable-type' : 'object/study'}
-          title={row.name} result={row.status.label} onClick={() => bind(binding(row,objects)!)} />)}
-        {!rows.length && <ItemDescription>{query.error?.message || (query.isPending ? '正在读取…' : '暂无记录')}</ItemDescription>}
-      </div>;
-    })}
-    <div className="min-w-0"><ItemTitle>待办 · {inbox.data?.items.length ?? '…'}</ItemTitle>
-      {tasks.slice(0,2).map((task,i) => <TaskStarter key={i} icon="agent/proposal" title={task.title}
-        result={task.object.parent?.name || task.reason} onClick={() => bind(task.context)} />)}
-      {!tasks.length && <ItemDescription>{inbox.error?.message || (inbox.isPending ? '正在读取…' : '暂无关联工程的待办')}</ItemDescription>}
-      {!!inbox.data?.items.length && !tasks.length && <Button size="xs" variant="link" onClick={() =>
-        window.parent.postMessage({source:MESSAGE_SOURCE,type:'open',href:'cablesim:inbox/all'},window.location.origin)}>打开待办</Button>}
-    </div>
-  </div>;
+export function ContextPicker({locked}: {locked: boolean}) {
+  const context = useSyncExternalStore(hostContextStore.subscribe, hostContextStore.getState, hostContextStore.getState);
+  const [open,setOpen] = useState(false);
+  const title = context.objectTitle || context.studyTitle || context.label;
+  return <Popover open={open} onOpenChange={setOpen}>
+    <PopoverTrigger disabled={locked} render={<Button aria-label="选择工作对象" variant="ghost" size="sm" className="min-w-0 max-w-64 text-ink-2" />}>
+      <AtSign /><span className="min-w-0 truncate">{title || '上下文'}</span>
+    </PopoverTrigger>
+    <PopoverContent align="start" className="w-80 max-w-full p-0">{open && <ObjectCommand onSelect={() => setOpen(false)} />}</PopoverContent>
+  </Popover>;
 }

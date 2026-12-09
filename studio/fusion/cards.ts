@@ -201,6 +201,13 @@ export async function describeResult(backend: Backend, tool: string, args: Recor
   const shown: Shown = target ? { target } : {};
   const study = typeof args.study_id === 'string' ? args.study_id : undefined;
   try {
+    const data = result.data;
+    // Bind the visualization to this call's saved source, including the selected sweep case.
+    if (workspace && (tool === 'study_baseline' || tool === 'study_preview') && typeof data.source_run_id === 'string') {
+      const sourceStudy = study || data.study_id || (result as ToolResult & {execution_ref?: {study_id?: string}}).execution_ref?.study_id;
+      if (typeof sourceStudy === 'string') shown.card = {kind:'open', label:tool === 'study_preview' ? '试算基准' : '保存基准',
+        href:href('study',sourceStudy,{workspace,run:data.source_run_id,case:data.source_case_id})};
+    }
     const activity = activityFor(tool, result.data);
     if (activity) return { ...shown, activity };
     const structure = structureImportCard(tool, args, result);
@@ -263,6 +270,11 @@ export async function describeResult(backend: Backend, tool: string, args: Recor
     if (receipt?.kind === 'type' && receipt.type_id) return { ...shown, card: { kind: 'open', label: receipt.title ?? '型号设计', href: href('type', receipt.type_id) } };
     if (tool === 'run_read' && workspace) {
       const saved = await savedRun(backend, workspace, result, signal);
+      if (saved?.card.kind === 'open' && typeof args.case_id === 'string') {
+        const url = new URL(saved.card.href);
+        url.searchParams.set('case',args.case_id);
+        saved.card.href = url.href;
+      }
       if (saved) return { ...shown, ...saved };
     }
     if ((tool === 'run_read' || tool === 'run_list' || tool === 'study_read') && workspace && study) {

@@ -107,12 +107,12 @@ export function WhatIf({studyTitle, baseline, onPreviewChange, document, workspa
       <ItemTitle>What-If 工况试算</ItemTitle>
       <ItemDescription role="status">{result.error || (result.elapsed !== undefined ? '试算未保存 · ' + Math.round(result.elapsed) + ' ms' : active ? '正在试算…' : '拖动查看工况变化')}</ItemDescription>
     </div>
-    <div className="grid grid-cols-2 gap-x-6 gap-y-1">
+    <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
       {controls.filter(c => Number.isFinite(c[2])).map(([key,label,original,unit,min,max,step]) => {
         const value = changes[key] ?? original!;
         return <ItemContent key={key} className="min-w-0 gap-1">
           <ItemDescription className="flex justify-between gap-1">{label}<span className="text-ink tabular-nums">{Number(value.toFixed(3))} {unit}</span></ItemDescription>
-          <Slider aria-label={label} value={[value]} min={Math.min(min, original!)} max={Math.max(max, original!)} step={step}
+          <Slider className="[&_[data-slot=slider-track]]:bg-line [&_[data-slot=slider-track]]:h-1.5" aria-label={label} value={[value]} min={Math.min(min, original!)} max={Math.max(max, original!)} step={step}
             onValueChange={next => change(key, Array.isArray(next) ? next[0] : next)} />
         </ItemContent>;
       })}

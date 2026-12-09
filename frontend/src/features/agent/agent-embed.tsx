@@ -9,6 +9,8 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { FieldDescription, FieldError } from '@/components/ui/field';
 import { AGENT_MESSAGE_SOURCE as SOURCE, readAgentMessage, refreshAgentFacts } from '@/lib/agent-cache';
 import { message as errorMessage } from '@/api/client';
+import plotModule from 'uplot/dist/uPlot.esm.js?url';
+import plotStyles from 'uplot/dist/uPlot.min.css?url&no-inline';
 import './agent.css';
 
 const PAGE = '/agent-app/fusion.html';
@@ -122,7 +124,7 @@ export function buildAgentEmbedQuery({
   objectKind?: AgentObjectKind;
   objectTitle?: string;
 }): URLSearchParams {
-  const query = new URLSearchParams({ theme });
+  const query = new URLSearchParams({ theme, plotModule, plotStyles });
   if (workspaceId) query.set('workspace', workspaceId);
   if (studyId) query.set('study', studyId);
   if (context) query.set('context', context);

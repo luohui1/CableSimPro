@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AgentSession, ExtensionFactory, SessionManager } from '@earendil-works/pi-coding-agent';
-import type { AgentStatus, ChatSummary, ChatView, Proposal, StudioEvent } from '../shared/types.ts';
+import type { ChatMessage, AgentStatus, ChatSummary, ChatView, Proposal, StudioEvent } from '../shared/types.ts';
 import type { StructureAttachment, StructureAttachmentInput } from '../shared/fusion-types.ts';
 import { proposalValueText } from '../shared/fusion-presentation.ts';
 import { failureText, scrubValue, skillReader } from '../host/agent-tools.ts';
@@ -175,10 +175,29 @@ export class FusionAgent {
     for (const proposal of waiting) proposals.set(proposal.step_id, proposal);
     const items = chatMessages({ messages, partial: live?.partial, queued: live?.queued ?? [], running: live?.running ?? false,
       proposals, describe: this.#describe, error: live?.error });
-    const activityByCall = new Map(messages.filter(m => m.role === 'toolResult' && m.toolCallId)
-      .map(m => [m.toolCallId, (m.details as { activity?: Activity } | undefined)?.activity]));
+    const inputs = new Map<string, Record<string, unknown>>();
+    const turns = new Map(items.filter(item => item.role === 'assistant').map(item => [item.id, item]));
+    let turn: (ChatMessage & { reasoning?: string }) | undefined;
+    const visibleMessages = live?.partial ? [...messages, live.partial] : messages;
+    for (const [index, message] of visibleMessages.entries()) {
+      if (message.role === 'user') turn = undefined;
+      if (message.role !== 'assistant') continue;
+      turn ??= turns.get('a' + index);
+      if (!Array.isArray(message.content)) continue;
+      for (const block of message.content) {
+        if (block.type === 'toolCall' && block.id) inputs.set(block.id, block.arguments ?? {});
+        if (block.type === 'thinking' && turn && 'thinking' in block && typeof block.thinking === 'string'
+          && !('redacted' in block && block.redacted) && block.thinking.trim()) {
+          turn.reasoning = turn.reasoning ? turn.reasoning + '\n\n' + block.thinking : block.thinking;
+        }
+      }
+    }
+    const outputs = new Map(messages.filter(m => m.role === 'toolResult' && m.toolCallId).map(m => [m.toolCallId, m]));
     for (const item of items) for (const part of item.parts) {
-      if (part.type === 'step' && activityByCall.has(part.id)) Object.assign(part, { activity: activityByCall.get(part.id) });
+      if (part.type !== 'step') continue;
+      const result = outputs.get(part.id);
+      Object.assign(part, { input: inputs.get(part.id), output: result && plainText(result),
+        activity: (result?.details as {activity?: Activity} | undefined)?.activity });
     }
     const contexts = userTurnContexts(manager?.getBranch() ?? []);
     const lastContext = live?.context ?? [...contexts.values()].at(-1);

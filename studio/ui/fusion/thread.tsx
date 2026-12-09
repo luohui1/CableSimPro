@@ -23,19 +23,17 @@ import { Thread as ConversationThread } from '@/components/ui/assistant-ui/eleme
 import { MessageActions } from '@/components/ui/assistant-ui/elements/message-actions';
 import { ScrollAnchor } from '@/components/ui/assistant-ui/elements/scroll-anchor';
 import { ItemActions } from '@/components/ui/item';
+import { ContextPicker } from './object-index';
 import { Disclosure } from '@/kit/disclosure';
-import { AgentEmpty, TaskStarter } from '@/kit/chat/empty';
-import { ItemTitle, ItemDescription } from '@/components/ui/item';
-import { SectionField, CableSection } from '@/pages/gallery/figures';
-import { RecentObjects } from './object-index';
+import { ReasoningContent, ReasoningRoot, ReasoningTrigger } from '@/components/ui/assistant-ui/elements/reasoning';
 import { AgentPlan } from '@/components/ui/assistant-ui/elements/agent-plan';
 import type { Activity } from '../../fusion/activity';
 import { ComposerAttach, ComposerFrame, ComposerSend, ComposerStop, FileChip } from '@/kit/chat/composer';
 import { AssistantMessage, ThreadColumn, Typing, UserMessage } from '@/kit/chat/messages';
-import { useChat, useStatus } from '@/state/queries';
+import { useChat } from '@/state/queries';
 import { MarkdownText } from '@/components/ui/assistant-ui/elements/markdown-text';
 import { STARTERS } from './starters';
-import { StepGroup } from './steps';
+import { StepGroup, ToolRegistry } from './steps';
 import { hostContextStore } from './open';
 import { readFailureText, sizeText, stopRequest } from './runtime';
 import { attachmentLimitProblem, canResendTurn, resolveTurnStatus, turnStatusLabel } from './turn-state';
@@ -55,6 +53,30 @@ function waitingForReview(parts: readonly { type: string; result?: unknown }[]):
     && (part.result as ChatStep).proposal?.status === 'pending').length;
 }
 
+type PlanStep = ChatStep & { activity?: Activity; input?: Record<string, unknown> };
+interface Requirement {tool: string; arguments: Record<string, unknown>}
+
+function containsInput(actual: unknown, required: unknown): boolean {
+  if (Array.isArray(required)) return Array.isArray(actual) && required.every(r => actual.some(a => containsInput(a,r)));
+  if (required && typeof required === 'object') return Boolean(actual && typeof actual === 'object'
+    && Object.entries(required).every(([key,v]) => containsInput((actual as Record<string,unknown>)[key],v)));
+  return actual === required;
+}
+
+function planForTurn(parts: readonly {type: string}[]) {
+  const steps = parts.filter(p => p.type === 'step') as PlanStep[];
+  const declaration = steps.findLast(p => p.activity?.kind === 'plan');
+  if (declaration?.activity?.kind !== 'plan') return;
+  const requirements = declaration.input?.goals as {id:string; requires:Requirement[]}[] | undefined;
+  const completed = steps.filter(p => p.status === 'done' && (!p.proposal || p.proposal.status === 'accepted')
+    && p.input?.workspace_id === declaration.input?.workspace_id && p.input?.type_id === declaration.input?.type_id);
+  return {goals:declaration.activity.goals.map(goal => {
+    const required = requirements?.find(row => row.id === goal.id)?.requires;
+    return {...goal,satisfied:goal.satisfied || Boolean(required?.length && required.every(r =>
+      completed.some(s => s.tool === r.tool && containsInput(s.input,r.arguments))))};
+  })};
+}
+
 export function Thread({ notice, compact = false, sessionId }: { notice?: ReactNode; compact?: boolean; sessionId?: string }) {
   const view = useChat(sessionId);
   const context = useSyncExternalStore(hostContextStore.subscribe, hostContextStore.getState, hostContextStore.getState);
@@ -65,37 +87,28 @@ export function Thread({ notice, compact = false, sessionId }: { notice?: ReactN
   const failed = view.isError;
   const loading = !failed && Boolean(sessionId) && view.isPending && count === 0;
   const empty = !failed && !loading && count === 0;
-  const configured = useStatus().data?.agent.configured === true;
   const bound = Boolean(context.workspaceId);
   const group = STARTERS[context.objectKind === 'type' ? 1 : 0];
-  const showLanding = empty && !bound;
-  const lastAssistant = view.data?.items.at(-1);
-  const latestPlan = lastAssistant?.role === 'assistant' && lastAssistant.parts.flatMap(part => {
-    const activity = part.type === 'step' && (part as ChatStep & {activity?: Activity}).activity;
-    return activity && activity.kind === 'plan' ? [activity] : [];
-  }).at(-1);
-  const launch = (prompt: string) => configured ? aui.thread().append(prompt) : aui.composer().setText(prompt);
-  const taskButton = (task: typeof group.tasks[number]) => <TaskStarter key={task.title} icon={task.icon} title={task.title} result={task.result} onClick={() => launch(task.prompt)} />;
+  const plan = view.data?.items.map(message => planForTurn(message.parts)).filter(Boolean).at(-1);
+  const tasks = context.objectKind === 'type' ? group.tasks.slice(0,3) : [group.tasks[0],group.tasks[5],group.tasks[6]];
   const draft = <><ComposerDraft key={draftId} identity={draftId} />
-    <Composer placeholder={bound ? '问当前工况，或交办下一步' : '交办工程任务，或拖入厂家结构表'} /></>;
-  return <><ConversationThread compact={compact} message={ThreadMessage}
-    pinned={latestPlan && <AgentPlan className="shrink-0" title="执行计划" steps={latestPlan.goals}
-      activeIndex={latestPlan.goals.findIndex(goal => !goal.satisfied)} />}
-    welcome={showLanding ? <AgentEmpty className="my-0 max-w-page py-4" compact={compact}
-      composer={<>{notice}{draft}<RecentObjects /></>} groups={STARTERS.map((item,i) => ({
-        label:item.label, icon:item.icon, figure:i ? <CableSection /> : <SectionField />,
-        tasks:<Suggestions suggestions={item.tasks.map(task => task.title)} cycle={0} selectedSuggestion={null}
-          onSuggestion={title => {const task = item.tasks.find(x => x.title === title); if (task) aui.composer().setText(task.prompt);}} />,
-      }))} /> : empty && <EmptyState className="items-stretch gap-3 px-4 py-5 text-left">
-      <ItemTitle>{group.label}任务</ItemTitle>
-      <ItemDescription>{configured ? '选择任务立即交办，或在下方描述工况。' : '选择任务可编辑提问。工程试算可直接使用。'}</ItemDescription>
-      <div className="divide-y divide-line">{group.tasks.slice(0,5).map(taskButton)}</div>
-      {group.tasks.length > 5 && <Disclosure title="更多工程任务">{group.tasks.slice(5).map(taskButton)}</Disclosure>}
+    <Composer compact={compact} placeholder={bound ? '询问当前工况，或描述下一步任务…' : '描述工程任务，或用 @ 选择工作对象…'} /></>;
+  const names = [...new Set(view.data?.items.flatMap(item => item.parts.flatMap(part => part.type === 'step' ? [part.tool] : [])))];
+  return <><ToolRegistry names={names} /><ConversationThread compact={compact} message={ThreadMessage}
+    pinned={plan && <ThreadColumn className="max-h-36 shrink-0 overflow-auto">
+      <Disclosure key={String(plan.goals.every(g => g.satisfied))} title="执行计划" aside={plan.goals.filter(g => g.satisfied).length + ' / ' + plan.goals.length} defaultOpen={!plan.goals.every(g => g.satisfied)}>
+        <AgentPlan className="px-4 pb-2 [&>div:first-child]:sr-only" title="任务进度" steps={plan.goals} activeIndex={plan.goals.filter(g => g.satisfied).length} />
+      </Disclosure></ThreadColumn>}
+    welcome={empty && <EmptyState className="mx-auto w-full max-w-3xl items-stretch gap-3 px-5 py-4">
+      {notice}{draft}
+      <Suggestions className="mx-auto max-w-full gap-1 [&_button]:rounded-md [&_button]:bg-transparent [&_button]:px-2 [&_button]:py-1 [&_button]:text-xs [&_button]:text-ink-2 [&_button]:shadow-none [&_button]:ring-0"
+        suggestions={tasks.map(task => task.title)} cycle={0} selectedSuggestion={null}
+        onSuggestion={title => { const task = tasks.find(t => t.title === title); if (task) aui.composer().setText(task.prompt); }} />
     </EmptyState>}
     failure={failed && <ThreadColumn className={compact ? 'px-3 py-6' : 'py-6'}><ErrorState title="读取会话失败"
       detail={readFailureText(view.error)} retrying={view.isFetching} onRetry={() => void view.refetch()} /></ThreadColumn>}
     beforeMessages={<><OpenAtLatestTurn />{loading && <AgentStatus state="working" label="正在打开对话…" />}</>}
-    footer={showLanding ? undefined : <>{notice}{!empty && !failed && <ScrollAnchor />}{draft}</>} /></>;
+    footer={empty ? undefined : <>{notice}{!empty && !failed && <ScrollAnchor />}{draft}</>} /></>;
 }
 
 /** A conversation that is opened shows its latest turn from the person's words on. The history arrives after the page is mounted, so
@@ -124,7 +137,7 @@ function ComposerDraft({ identity }: { identity: string }) {
     onDiscard={() => { sessionStorage.removeItem(key); setRestorable(null); }} /> : null;
 }
 
-function Composer({ placeholder = '问研究结论，或描述要完成的任务' }: { placeholder?: string }) {
+function Composer({ placeholder, compact }: { placeholder: string; compact: boolean }) {
   return <ComposerPrimitive.Root>
     <Field>
       <ComposerPrimitive.AttachmentDropzone render={<ComposerFrame />}>
@@ -134,7 +147,7 @@ function Composer({ placeholder = '问研究结论，或描述要完成的任务
         <ComposerPrimitive.Input render={<InputGroupTextarea variant="composer" className="px-2 text-prose" />}
           placeholder={placeholder} rows={1} autoFocus enterKeyHint="send" aria-label="给 Agent 的消息" />
         <InputGroupAddon align="block-end" className="justify-between gap-2 px-1 pt-1">
-          <ComposerPrimitive.AddAttachment render={<ComposerAttach />} />
+          <ItemActions className="min-w-0"><ContextPicker locked={compact} /><ComposerPrimitive.AddAttachment render={<ComposerAttach />} /></ItemActions>
           <ItemActions>
             <AuiIf condition={state => state.thread.isRunning && state.thread.capabilities.cancel}><ComposerPrimitive.Cancel render={<ComposerStop />} /></AuiIf>
             <ComposerPrimitive.Send render={<ComposerSend />} />
@@ -208,6 +221,8 @@ function AgentMessage() {
         {({ part }) => {
           switch (part.type) {
             case 'group-steps': return <StepGroup indices={part.indices} />;
+            case 'reasoning': return <ReasoningRoot variant="ghost"><ReasoningTrigger label="推理摘要" />
+              <ReasoningContent className="whitespace-pre-wrap break-words">{part.text}</ReasoningContent></ReasoningRoot>;
             case 'text': return <MarkdownText defer />;
             case 'tool-call': return <></>;
             case 'indicator': return <Typing />;
