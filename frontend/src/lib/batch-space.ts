@@ -34,14 +34,14 @@ function samplingLabel(sampling: string): string {
   return sampling || "未输出";
 }
 
-/**
- * 单个采样轴在网格采样下的有效点数：
- * - 离散轴（声明了 `choices` 数组）：取有效选项数（>= 1），空数组返回 `null`；
- * - 连续轴：仅当 `levels` 为 `[2, 10000]` 范围内的整数时返回该值，未完成或非法返回 `null`。
- */
+// 保存响应也会为连续轴返回 choices: []。
+export function hasBatchChoices<T>(choices: T): choices is T & readonly unknown[] {
+  return Array.isArray(choices) && choices.length > 0;
+}
+
 export function batchAxisSampleCount(axis: BatchAxisCountInput): number | null {
-  if (Array.isArray(axis.choices)) {
-    return axis.choices.length > 0 ? axis.choices.length : null;
+  if (hasBatchChoices(axis.choices)) {
+    return axis.choices.length;
   }
   const raw = axis.levels;
   if (raw === null || raw === undefined) return null;
@@ -194,11 +194,10 @@ export function createBatchDatasetSnapshotSummary(
 
   const axisItems = axes.slice(0, 5).map((axis, index) => {
     const label = text(axis.label) || text(axis.name) || `变化轴 ${index + 1}`;
-    if (Array.isArray(axis.choices)) {
-      const count = batchAxisSampleCount({ choices: axis.choices });
+    if (hasBatchChoices(axis.choices)) {
       return {
         label,
-        value: count !== null ? `离散 · ${count} 个选项` : "离散 · 未输出",
+        value: `离散 · ${axis.choices.length} 个选项`,
       };
     }
     const min = numeric(axis.minimum);

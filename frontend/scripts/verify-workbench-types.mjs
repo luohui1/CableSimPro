@@ -272,7 +272,6 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     await conditions.press('Enter');
     await page.waitForURL(url => url.pathname === `/types/${encodeURIComponent(wid)}/rating-table/results`
       && ['theme', 'run', 'revision'].every(key => url.searchParams.get(key) === start.searchParams.get(key)));
-    await expect(page.getByRole('grid', { name: '载流量表', exact: true })).toBeVisible();
     await expect(page.getByRole('dialog', { name: '型号有未保存修改', exact: true })).toHaveCount(0);
     expect(await dirty(), '同一工况表导航保留原草稿状态').toBe(wasDirty);
     if (start.searchParams.has('run')) {
@@ -282,9 +281,9 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
         const row = table.getByRole('row', { name: condition.name, exact: true });
         const nameCell = row.locator('.ag-cell[col-id="name"]');
         await nameCell.focus(); await nameCell.press('Enter');
-        const editor = page.locator('details.type-rating-edit');
-        await expect(editor.locator(':scope > summary')).toHaveText('所选工况条件 · ' + condition.name);
-        if (await editor.getAttribute('open') === null) await editor.locator(':scope > summary').click();
+        const editor = page.locator('.type-rating-edit');
+        const disclosure = editor.getByRole('button', { name: '保存工况条件 · ' + condition.name, exact: true });
+        if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
         await expect(editor.getByLabel('工况名称', { exact: true })).toHaveValue(condition.name);
         await expect(editor.getByLabel('工况名称', { exact: true })).not.toBeEditable();
         const observed = { caseId: condition.case_id, name: condition.name };
@@ -2309,27 +2308,13 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     await field('交流频率 / Hz', '50', dialog);
     await dialog.getByRole('button', { name: '添加到工况表', exact: true }).click();
     await expect(dialog).toBeHidden({ timeout: 90000 });
-    await page.getByText('所选工况条件 · ' + caseName, { exact: true }).click();
+    await expect(page.getByRole('combobox', { name: '编辑工况' })).toContainText(caseName);
     for (const [label, value] of [['环境温度', '25'], ['中心埋深', '1'], ['土壤热阻率', '1'], ['中心距', '0.2']]) {
       await field(caseName + ' ' + label, value);
     }
     await field('条件来源', 'T1 隔离走查明示教学条件：25°C、埋深 1 m、土壤热阻率 1 K·m/W、中心距 0.2 m；不是工程现场实测或批准数据。');
     await choose('接地', '两端接地');
     await save(main.id);
-    const conditionSummary = page.getByRole('grid', { name: '载流量表', exact: true })
-      .getByRole('row', { name: caseName, exact: true }).locator('.type-rating-condition');
-    await expect(conditionSummary).toContainText('25.0 °C · 1.00 m');
-    await conditionSummary.scrollIntoViewIfNeeded();
-    const conditionLayout = await conditionSummary.evaluate(node => {
-      const box = node.getBoundingClientRect(), range = document.createRange();
-      range.selectNodeContents(node);
-      const rects = [...range.getClientRects()].filter(rect => rect.width && rect.height);
-      return { text: node.textContent, font: parseFloat(getComputedStyle(node).fontSize),
-        complete: rects.length > 0 && rects.every(rect => rect.left >= box.left - 1 && rect.right <= box.right + 1
-          && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1),
-        inView: box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth };
-    });
-    check('工况摘要完整显示温度和埋深', conditionLayout.complete && conditionLayout.inView && conditionLayout.font >= 13, conditionLayout);
     await capture('载流量表-工况与来源已保存');
     await page.getByRole('tab', { name: '方法参数', exact: true }).click();
     const teaching = await teachingDesign();
@@ -2397,8 +2382,41 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
       .filter(item => item.freshness === 'current' && item.integrity === 'verified').sort((a, b) => b.created.localeCompare(a.created))[0];
     const results = current && await api(`/api/design/workspaces/${main.id}/rating-table-runs/${current.id}`);
     const value = results?.rows.find(row => row.name === caseName);
+    const conditionSummary = page.getByRole('grid', { name: '载流量表', exact: true })
+      .getByRole('row', { name: caseName, exact: true }).locator('.type-rating-condition');
+    await expect(conditionSummary).toContainText('25.0 °C · 1.00 m');
+    await conditionSummary.scrollIntoViewIfNeeded();
+    const conditionLayout = await conditionSummary.evaluate(node => {
+      const box = node.getBoundingClientRect(), range = document.createRange();
+      range.selectNodeContents(node);
+      const rects = [...range.getClientRects()].filter(rect => rect.width && rect.height);
+      return { text: node.textContent, font: parseFloat(getComputedStyle(node).fontSize),
+        complete: rects.length > 0 && rects.every(rect => rect.left >= box.left - 1 && rect.right <= box.right + 1
+          && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1),
+        inView: box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth };
+    });
+    check('工况摘要完整显示温度和埋深', conditionLayout.complete && conditionLayout.inView && conditionLayout.font >= 13, conditionLayout);
     check('载流量表显示当前工况的真实正电流', Boolean(value && value.value_a > 0)
       && (await table.innerText()).includes(caseName), { row: value, visible: await table.innerText() });
+    const pageHeader = page.locator('[data-type-page="rating-table-results"] [data-slot="page-header"]');
+    const draftName = '待算工况 B ' + tag;
+    await page.getByRole('button', { name: '添加工况', exact: true }).click();
+    await field('工况名称', draftName, dialog);
+    await dialog.getByRole('button', { name: '添加到工况表' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(pageHeader).toContainText('1 项工况');
+    const savedNames = table.locator('.ag-cell[col-id="name"]');
+    await expect(savedNames).toHaveText([caseName]);
+    const editor = page.locator('.type-rating-edit');
+    await choose('编辑工况', caseName, editor);
+    await choose('编辑工况', draftName, editor);
+    await editor.getByRole('textbox', { name: '工况名称', exact: true }).fill(draftName + '（已改）');
+    const include = editor.getByRole('checkbox', { name: '计算 ' + draftName + '（已改）', exact: true });
+    const wasIncluded = await include.isChecked();
+    await include.click();
+    await expect(include).toBeChecked({ checked: !wasIncluded });
+    await expect(table).not.toContainText(draftName);
+    await editor.getByRole('button', { name: '删除工况' }).click();
   });
 
   await attempt('10-缺项草稿拒绝客户交付并定位真实缺项', () => generateSpecification(main.id, '缺项草稿规格书', 'incomplete', true));
@@ -2732,7 +2750,7 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     await field('交流频率 / Hz', condition.frequency_hz, dialog);
     await dialog.getByRole('button', { name: '添加到工况表', exact: true }).click();
     await expect(dialog).toBeHidden({ timeout: 90000 });
-    await page.getByText('所选工况条件 · ' + caseName, { exact: true }).click();
+    await expect(page.getByRole('combobox', { name: '编辑工况' })).toContainText(caseName);
     for (const [key, label] of [['ambient_temperature_c', '环境温度'], ['depth_m', '中心埋深'], ['soil_rho_k_m_w', '土壤热阻率']]) {
       await field(caseName + ' ' + label, condition[key]);
     }

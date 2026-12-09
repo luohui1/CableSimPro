@@ -259,6 +259,10 @@ input { caret-color: var(--text); }
 .select-content-height-compact { max-height: min(calc(var(--space-12) * 3 + var(--space-4)), var(--radix-select-content-available-height)); }
 .select-content-height-roomy { max-height: min(360px, var(--radix-select-content-available-height)); }
 .select-content-height-available { max-height: var(--radix-select-content-available-height); }
+.select-content.create-study-method-menu {
+  width: min(var(--radix-select-trigger-width), var(--radix-select-content-available-width));
+  min-width: 0;
+}
 .select-control-row { display: flex; min-width: 0; align-items: center; gap: var(--space-2); }
 .select-control-row > .select-trigger { flex: 1; width: 100%; text-align: left; }
 .select-chevron { flex: none; color: var(--text-secondary); }
