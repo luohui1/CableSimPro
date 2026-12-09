@@ -25,6 +25,7 @@ import type { DomainDocument } from "@/lib/domain-fields";
 import { downloadBlob } from "@/lib/download";
 import { useStudy } from "./study-provider";
 import { DataTable } from "./data-table";
+import { TraceDisclosure } from "./trace-disclosure";
 import { EngineeringValue } from "./engineering-value";
 import { QueryState } from "./query-state";
 import { EmptyState, StaleBanner } from '@/components/states';
@@ -933,8 +934,8 @@ export function StudyBatch({
           )}
           <section className="evidence-summary">
             <h2>
-              {numeric(result?.valid_count) ?? 0} /{" "}
-              {numeric(result?.sample_count) ?? 0} 个有效样本
+              {numeric(result?.valid_count) ?? '—'} /{" "}
+              {numeric(result?.sample_count) ?? '—'} 个有效样本
             </h2>
             <FieldDescription>
               {statusLabels[text(result?.status)] || text(result?.status)}
@@ -953,17 +954,17 @@ export function StudyBatch({
                     {
                       id: "method",
                       label: "插件与方法",
-                      value: JSON.stringify(result?.method),
+                      value: [text(optionalRecord(result?.method).capability), text(optionalRecord(result?.method).version)].filter(Boolean).join(' · ') || '待回传',
                     },
                     {
                       id: "execution",
                       label: "执行与核时",
-                      value: JSON.stringify(result?.execution),
+                      value: <TraceDisclosure rows={[{ label: '执行与核时记录', value: JSON.stringify(result?.execution) || '待回传', mono: true }]} />,
                     },
                     {
                       id: "source",
                       label: "固定输入",
-                      value: JSON.stringify(result?.source),
+                      value: <TraceDisclosure rows={[{ label: '固定输入记录', value: JSON.stringify(result?.source) || '待回传', mono: true }]} />,
                     },
                     {
                       id: "failure",

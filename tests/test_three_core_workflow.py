@@ -41,6 +41,23 @@ def test_single_core_layout_includes_core_layers_and_corrugation_envelope():
     assert hypot(points[0]['x']-points[1]['x'],points[0]['z']-points[1]['z'])==pytest.approx(expected)
 
 
+def test_single_core_duct_bank_uses_requested_pitch_on_both_axes():
+    from fastapi import HTTPException
+    from backend.domain.migration import convert
+    from backend.kernel.presets import presets
+
+    document = convert(presets()[0]['scenario'])['document']
+    for requested, expected in [(None, .25), (.21, .21)]:
+        layout = apply_layout(deepcopy(document), 'ducts_2x3', depth=1.2, spacing=requested)
+        points = layout['sections'][0]['placements']
+        assert points[1]['x'] - points[0]['x'] == pytest.approx(expected)
+        assert points[3]['z'] - points[0]['z'] == pytest.approx(expected)
+        assert sum(point['z'] for point in points) / len(points) == pytest.approx(-1.2)
+    with pytest.raises(HTTPException) as invalid:
+        apply_layout(document, 'ducts_2x3', depth=1.2, spacing=.15)
+    assert invalid.value.status_code == 422
+
+
 @pytest.mark.parametrize('kind,count,ducts',[
     ('three_core_buried_single',1,0),('three_core_buried_horizontal',3,0),
     ('three_core_ducts_horizontal',3,3),('three_core_ducts_2x3',6,6),('three_core_ducts_3x3',9,9)])

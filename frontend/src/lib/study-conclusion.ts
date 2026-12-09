@@ -42,6 +42,7 @@ export type StudyKpiMetric = {
   sublabelLines?: readonly string[];
   sublabelTail?: string;
   sourceLabel?: string;
+  temperatureLimitC?: number;
 };
 
 export type DerivedStudyConclusion = {
@@ -595,6 +596,9 @@ export function deriveStudyConclusion({
       textValue: !hottest ? '未输出' : undefined,
       unit: hottest?.unit || 'K',
       quantity: 'conductor_temperature',
+      temperatureLimitC: hottest && numeric(temperatureGoal?.target) !== null
+        && (text(temperatureGoal?.entity) === hottest.entityId || !temperatureGoal?.entity && soleRatedCircuit)
+        ? Number(temperatureGoal!.target) - 273.15 : undefined,
       sublabel: !hottest ? operatingErrorMsg || undefined : undefined,
     },
     {

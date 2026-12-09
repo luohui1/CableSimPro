@@ -70,6 +70,7 @@ export function StudySweep({
   );
   const [error, setError] = useState(""),
     [selectedQuantity, setSelectedQuantity] = useState("");
+  const [overlayMetric, setOverlayMetric] = useState('');
   const saved =
     configuration?.input_sources?.["/driver/samples"]?.reference || "";
   let metadata: Partial<ScanForm> = {};
@@ -108,14 +109,14 @@ export function StudySweep({
   }
   const parsed = useMemo(() => {
     try {
-      return {
-        view: run ? sweepView(run, selectedQuantity) : undefined,
-        error: undefined,
-      };
+      const view = run ? sweepView(run, selectedQuantity) : undefined;
+      const matched = view?.metrics.find(item => item.value === overlayMetric && item.value !== view.metric?.value
+        && item.unit === view.metric?.unit && item.key === view.metric?.key);
+      return { view, overlay: run && matched ? sweepView(run, matched.value) : undefined, error: undefined };
     } catch (error) {
       return { view: undefined, error };
     }
-  }, [run, selectedQuantity]);
+  }, [run, selectedQuantity, overlayMetric]);
   function apply() {
     try {
       if (!chosen) throw Error("请选择当前输入中真实存在的变量。");
@@ -349,11 +350,15 @@ export function StudySweep({
     (item) => item.value === variablePath,
   );
   const variableLabel = variable?.label.split(" · ").at(-1) || "采样变量";
+  const singleAxis = !!variablePath && rows.every(row =>
+    Object.keys(row.changes).length === 1 && numeric(row.changes[variablePath]) !== null);
+  const overlayChoices = data.metrics.filter(item => item.key === selected?.key && item.unit === selected.unit && item.value !== selected.value);
+  const plotted = [data, ...(parsed.overlay ? [parsed.overlay] : [])];
   // Only bracket changes in the plugin's saved verdict. Do not interpolate or
   // promote a chart line into an independently calculated critical value.
   const transitions = rows.flatMap((row, index) => {
     const previous = rows[index - 1];
-    return previous && previous.x !== null && row.x !== null && previous.value !== null && row.value !== null &&
+    return singleAxis && previous && previous.x !== null && row.x !== null && previous.value !== null && row.value !== null &&
       ['satisfied','not_satisfied'].includes(previous.verdict) && ['satisfied','not_satisfied'].includes(row.verdict) && previous.verdict !== row.verdict
       ? [`${previous.x}–${row.x} ${displayUnit(variable?.unit || variableUnit)}`] : [];
   });
@@ -391,13 +396,16 @@ export function StudySweep({
         <Select
           label="结果量"
           value={selected?.value}
-          onChange={setSelectedQuantity}
+          onChange={value => { setSelectedQuantity(value); setOverlayMetric(''); }}
           options={data.metrics.map((value) => ({
             value: value.value,
             label: value.label,
             group: "输出物理量",
           }))}
         />
+        {tab === 'curve' && overlayChoices.length > 0 && <Select label="叠加对照曲线"
+          value={parsed.overlay?.metric?.value || 'none'} onChange={setOverlayMetric}
+          options={[{ value: 'none', label: '单曲线' }, ...overlayChoices.map(item => ({ value: item.value, label: item.label }))]} />}
         <div className="spacer" />
         <Button
           size="compact"
@@ -444,18 +452,16 @@ export function StudySweep({
       </Toolbar>
       {tab === "curve" && (
         <Suspense fallback={<LoadingState title="正在加载视图" />}><SeriesChart
-          xLabel={
-            variableLabel + " / " + displayUnit(variable?.unit || variableUnit)
-          }
+          xLabel={singleAxis ? variableLabel + " / " + displayUnit(variable?.unit || variableUnit) : "采样序号"}
           yLabel={selected?.label || "结果"}
           quantity={selected?.key || ""}
           unit={selected?.unit || ""}
-          series={[
-            {
-              id: "saved",
-              label: "保存结果",
-              points: rows.map((row, index) => ({
-                x: row.x ?? index,
+          controls={plotted.length > 1}
+          series={plotted.map(view => ({
+              id: view.metric?.value || "saved",
+              label: view.metric?.label || "保存结果",
+              points: view.points.map((row, index) => ({
+                x: singleAxis ? Number(row.changes[variablePath]) : index + 1,
                 y: row.value,
                 label: displayUnit(row.label),
                 failed: row.value === null || row.status !== "succeeded",
@@ -464,8 +470,7 @@ export function StudySweep({
                   (row.value === null ? "该采样点未生成有效结果" : undefined),
                 status: row.status,
               })),
-            },
-          ]}
+            }))}
         /></Suspense>
       )}
       {tab !== 'curve' && <EngineeringGrid

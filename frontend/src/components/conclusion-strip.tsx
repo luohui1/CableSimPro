@@ -1,5 +1,7 @@
 import { EngineeringValue } from './engineering-value';
 import { StatusMark } from './status-mark';
+import { Progress } from './ui/progress';
+import { FieldDescription } from './ui/field';
 import { engineeringQuantity, formatNumber } from '@/lib/format';
 import { displayText } from '@/lib/display-names';
 import '../styles/conclusion-strip.css';
@@ -21,6 +23,7 @@ export type ConclusionStripMetric = {
   primary?: boolean;
   /** Shown as a compact red dot + text on the primary card only when over limit. */
   alertText?: string;
+  temperatureLimitC?: number;
 };
 
 /** Compact, read-only presentation of a saved headline and its key values (§5 & WP8). */
@@ -104,6 +107,18 @@ export function ConclusionStrip({
                     </>
                   )}
                 </dd>
+                {metric.temperatureLimitC !== undefined && available && (() => {
+                  const current = engineeringQuantity('conductor_temperature', metric.value!, metric.unit || 'K').value;
+                  if (current === null) return null;
+                  const limit = metric.temperatureLimitC;
+                  const start = Math.min(0, current, limit);
+                  const end = Math.max(current, limit, start + 1);
+                  return <>
+                    <Progress className="study-limit-meter" value={100 * (current - start) / (end - start)}
+                      aria-label="导体温度与温限" aria-valuetext={`${formatNumber(current, 1)} °C，温限 ${formatNumber(limit, 1)} °C`} />
+                    <FieldDescription>温限 {formatNumber(limit, 1)} °C{current > limit ? ' · 已超限' : ''}</FieldDescription>
+                  </>;
+                })()}
                 {(metric.sublabelLines?.length || metric.sublabel || metric.sublabelTail) && (
                   <span
                     className={`conclusion-kpi-sub${metric.sublabelLines?.length ? ' is-multiline' : ''}`}

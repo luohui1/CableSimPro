@@ -109,6 +109,8 @@ export function StudyDrawing({
   const [chosen, setChosen] = useState("");
   const [templateOpen, setTemplateOpen] = useState(false), [templateId, setTemplateId] = useState('');
   const [templateDepth, setTemplateDepth] = useState<number | null>(0.8);
+  const [templateSpacing, setTemplateSpacing] = useState<number | null>(null);
+  const spacingInput = useRef<HTMLInputElement | null>(null);
   const [templateBusy, setTemplateBusy] = useState(false), [templateError, setTemplateError] = useState('');
   const templatePending = useRef(false);
   const templateDepthInput = useRef<HTMLInputElement | null>(null);
@@ -170,15 +172,23 @@ export function StudyDrawing({
           { id: "three_core_buried_single", label: "三芯直埋" },
           { id: "three_core_buried_horizontal", label: "三芯多回水平" },
           { id: "three_core_ducts_horizontal", label: "三芯排管" },
+          { id: "three_core_ducts_2x3", label: "三芯排管 · 2 行 × 3 列" },
+          { id: "three_core_ducts_3x3", label: "三芯排管 · 3 行 × 3 列" },
         ]
       : [
           { id: "trefoil", label: "单回品字" },
           { id: "flat", label: "单回水平" },
           { id: "double_trefoil", label: "双回品字" },
+          { id: "double_flat", label: "双回水平" },
           { id: "ducts", label: "排管" },
+          { id: "ducts_2x3", label: "排管 · 2 行 × 3 列" },
+          { id: "ducts_3x3", label: "排管 · 3 行 × 3 列" },
+          { id: "duct_bank", label: "混凝土包封 · 3 行 × 3 列" },
           { id: "backfill", label: "回填" },
         ];
-  async function applyTemplate(id: string, depth = Math.abs(section?.placements[0]?.z || 0.8)) {
+  const centerDepth = section?.placements.length
+    ? Math.abs(section.placements.reduce((sum, placement) => sum + placement.z, 0) / section.placements.length) : 0.8;
+  async function applyTemplate(id: string, depth = centerDepth, spacing?: number) {
     if (!editable) throw new ApiError(409, '当前敷设只读');
     const option = templates.find(item => item.id === id);
     if (!option || !Number.isFinite(depth) || depth <= 0) throw new ApiError(422, '请选择敷设模板并填写正的中心埋深');
@@ -186,7 +196,7 @@ export function StudyDrawing({
       params: {path:{wid:context.study.workspace}}, body:{
         expected_revision: context.domainDraft?.revision ?? numeric(context.workspace.revision)!,
         document: context.domainDraft ? commitFields(context.domainDraft) : document,
-        kind: option.id, depth,
+        kind: option.id, depth, ...(spacing === undefined ? {} : { spacing }),
       },
     })), '敷设模板');
     if (result.schema_version !== 'cablesim.domain/1') throw new ApiError(502, '模板缺少领域输入');
@@ -200,8 +210,13 @@ export function StudyDrawing({
     if (!Number.isFinite(depth) || depth <= 0) {
       setTemplateError('中心埋深：请输入大于 0 的数值，单位 m'); templateDepthInput.current?.focus(); return;
     }
+    const spacingText = spacingInput.current?.value.trim();
+    const spacing = spacingText ? Number(spacingText) : undefined;
+    if (spacing !== undefined && (!Number.isFinite(spacing) || spacing <= 0)) {
+      setTemplateError('中心距须为正数，单位 m。'); spacingInput.current?.focus(); return;
+    }
     templatePending.current = true; setTemplateBusy(true); setTemplateError('');
-    try { await applyTemplate(templateId, depth); setTemplateOpen(false); }
+    try { await applyTemplate(templateId, depth, spacing); setTemplateOpen(false); }
     catch (error) { setTemplateError(message(error)); }
     finally { templatePending.current = false; setTemplateBusy(false); }
   }
@@ -217,12 +232,15 @@ export function StudyDrawing({
       }
     >
       {kind !== 'cable' && editable && <div className="study-template-action"><Button size="compact" variant="ghost" onClick={() => {
-        setTemplateId(templates[0]?.id || ''); setTemplateDepth(Math.abs(section?.placements[0]?.z || 0.8)); setTemplateError(''); setTemplateOpen(true);
+        setTemplateId(templates[0]?.id || ''); setTemplateDepth(centerDepth); setTemplateSpacing(null); setTemplateError(''); setTemplateOpen(true);
       }}>敷设模板</Button></div>}
-      <Dialog open={templateOpen} onOpenChange={open => {if(!templatePending.current) setTemplateOpen(open);}} title="敷设模板" description={context.study.definition.input_source === 'study' ? '应用后进入本研究的独立输入草稿；保存不会修改型号或其他研究。' : '本研究使用的内置布置模板；不是组织发布模板。应用后进入工程模型草稿，保存会影响本工程的相关研究。'} initialFocus="form"
+      <Dialog open={templateOpen} onOpenChange={open => {if(!templatePending.current) setTemplateOpen(open);}} title="敷设模板" description={context.study.definition.input_source === 'study' ? '应用到本研究草稿，核对截面后保存。' : '应用到工程共用模型草稿，保存后供本工程各研究使用。'} initialFocus="form"
         actions={<Button variant="primary" loading={templateBusy} onClick={() => void confirmTemplate()}>应用模板</Button>}>
         <Select label="模板" value={templateId} options={templates.map(item => ({value:item.id,label:item.label,group:'内置布置模板'}))} onChange={setTemplateId} disabled={templateBusy} />
         <NumberField label="中心埋深" unit="m" value={templateDepth} min={0} minExclusive required precision={3} onCommit={setTemplateDepth} inputRef={templateDepthInput} disabled={templateBusy} submitOnEnter />
+        {templateId !== 'three_core_buried_single' && <NumberField label="相邻中心距（留空用模板值）" unit="m"
+          value={templateSpacing} min={0} minExclusive precision={3} onCommit={setTemplateSpacing}
+          inputRef={spacingInput} disabled={templateBusy} submitOnEnter />}
         {templateError && <StudyErrorState title="敷设模板未应用" description={templateError} />}
       </Dialog>
       {(kind === "cable" ? document.cable_types : document.sections).length >

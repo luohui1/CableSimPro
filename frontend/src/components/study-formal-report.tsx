@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { studyModuleRoute } from '@/router';
-import { ApiError, message, optionalRecord, text } from '@/api/client';
+import { ApiError, message, numeric, optionalRecord, text } from '@/api/client';
 import {
   exportFormalPdf, formalCalculationRequest, previewFormalCalculation, readFormalRun, readFormalWorkspace,
   type FormalCalculationRequest, type FormalDocumentDraft, type FormalPdf, type FormalPreview,
@@ -13,6 +13,7 @@ import { savedCaseLabel, savedRunLabel } from './study-run-label';
 import { TraceDisclosure } from './trace-disclosure';
 import { Alert, AlertDescription } from './ui/alert';
 import { Button } from './ui/button';
+import { Dialog } from './ui/dialog';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Field, FieldDescription, FieldLabel } from './ui/field';
 import { Input } from './ui/input';
@@ -60,6 +61,7 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
     organization: '', number: '', revision: '', issued_on: '', header: '', footer: '',
   });
   const [prepared, setPrepared] = useState<Prepared>();
+  const [review, setReview] = useState<Omit<Prepared, 'file'>>();
   const [pdfUrl, setPdfUrl] = useState<{ file: FormalPdf; url: string }>();
   const [error, setError] = useState<Error>();
   const [phase, setPhase] = useState<'idle' | 'preview' | 'pdf' | 'download'>('idle');
@@ -75,6 +77,7 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
     controller.current?.abort();
     controller.current = null;
     setPrepared(undefined);
+    setReview(undefined);
     setError(undefined);
     setPhase('idle');
   }, []);
@@ -159,13 +162,7 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
       const request = formalCalculationRequest(wid, sid, revision, full.data, document);
       const preview = await previewFormalCalculation(request, sid, operation.signal);
       if (!operation.valid()) return;
-      setPhase('pdf');
-      const file = await exportFormalPdf(request, preview, operation.signal);
-      if (operation.valid()) {
-        setPrepared({ scope, request, preview, file });
-        if (tab !== 'preview') void navigate({ params: { sid, module: 'report', tab: 'preview' },
-          search: previous => ({ ...previous, generate: false }) });
-      }
+      setReview({ scope, request, preview });
     } catch (problem) {
       if (operation.valid()) {
         setError(asError(problem));
@@ -173,6 +170,22 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
         const input = field && form.current?.elements.namedItem(field);
         if (input instanceof HTMLInputElement) input.focus();
       }
+    } finally { if (operation.valid()) setPhase('idle'); }
+  }
+  async function approvePdf() {
+    if (!review || review.scope !== scope || busy || sourceError) return;
+    const operation = start();
+    setPhase('pdf');
+    try {
+      const file = await exportFormalPdf(review.request, review.preview, operation.signal);
+      if (operation.valid()) {
+        setPrepared({ ...review, file });
+        setReview(undefined);
+        if (tab !== 'preview') void navigate({ params: { sid, module: 'report', tab: 'preview' },
+          search: previous => ({ ...previous, generate: false }) });
+      }
+    } catch (problem) {
+      if (operation.valid()) { setError(asError(problem)); setReview(undefined); }
     } finally { if (operation.valid()) setPhase('idle'); }
   }
   async function download() {
@@ -196,6 +209,16 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
     action={<Button variant="primary" onClick={onReturnToCalculation}>返回{calculationLabel}</Button>} />;
 
   return <div className="report-module">
+    <Dialog title="核对计算书来源" open={!!review && review.scope === scope}
+      onOpenChange={open => { if (!open && !busy) setReview(undefined); }}
+      description={review ? [review.request.document.organization, review.request.document.number, review.request.document.revision].join(' · ') : ''}
+      actions={<Button variant="primary" loading={phase === 'pdf'} onClick={() => void approvePdf()}>确认生成 PDF</Button>}>
+      <FieldDescription>{context.study.title} · 工程修订 {numeric(revision) ?? '尚未读取'} · {origin.count} 个保存工况</FieldDescription>
+      {review && <TraceDisclosure rows={[
+        {label: '来源校验码', value: review.preview.source_digest, mono: true},
+        {label: '文件模型校验码', value: review.preview.model_digest, mono: true},
+      ]} />}
+    </Dialog>
     <div className="report-toolbar">
       <StatusMark kind={busy ? 'running' : ready ? 'saved' : run.freshness === 'historical' ? 'historical' : 'saved'}
         label={phase === 'preview' ? '核对正式文件来源' : phase === 'pdf' ? '生成 PDF 预览'
@@ -204,7 +227,7 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
       <span>{savedRunLabel({ ...optionalRecord(full.data || run), sequence: context.runOrdinals[rid], study_ordinal: context.runOrdinals[rid] })}</span>
       <div className="spacer" />
       <FormalExport kind="calculation" alternativeKinds={formalRating ? ['rating_table', 'research_report'] : ['research_report']}
-        source={formalSource} triggerLabel="其他交付格式"
+        source={formalSource} triggerLabel="导出 Excel / 其他格式"
         disabledReason={sourceError ? message(sourceError) : sourcePending ? '正在读取完整保存来源' : undefined} />
       <Button type="button" size="compact" onClick={() => void download()}
         title={!ready ? '先预览并核对正式 PDF' : busy ? '等待当前读取完成' : undefined}
@@ -216,7 +239,7 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
         <Card aria-label="文件信息">
           <CardHeader>
             <CardTitle>文件信息</CardTitle>
-            <CardDescription>签发日期可留空；设计、校核、审核、批准只采用已有真实签核记录，没有记录时留空。</CardDescription>
+            <CardDescription>填写单位、文件编号和版次。签栏沿用源运行的签核记录。</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
             <div className="formal-export-fields">
@@ -241,7 +264,6 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
               <Button type="submit" variant="primary" loading={phase === 'preview' || phase === 'pdf'}
                 title={sourcePending ? '正在读取完整保存来源' : sourceError ? '先处理下方来源错误' : busy ? '等待当前文件处理完成' : undefined}
                 disabled={busy || !full.data || sourcePending || !!sourceError}>预览计算书</Button>
-              <FieldDescription>文件直接下载，完整来源随文件保存。</FieldDescription>
             </div>
           </CardContent>
         </Card>
@@ -273,7 +295,6 @@ export function StudyFormalReport({ wid, sid, run, tab, dirty, calculationLabel,
             {ready ? <ol>{(Array.isArray(ready.preview.sections) ? ready.preview.sections : []).map(optionalRecord)
               .map((section, index) => <li key={text(section.id) || index}>{text(section.heading)}</li>)}</ol>
               : <FieldDescription>填写真实文件信息并预览后，这里显示本次正式文件的实际章节。</FieldDescription>}
-            <FieldDescription>正式文件只采用完整保存来源；签栏与原有状态按来源保留。</FieldDescription>
           </section> : previewUrl ? <>
             {optionalRecord(ready?.preview.state).purpose === 'demo' && <FieldDescription>文件按保存来源标为演示用途。</FieldDescription>}
             <iframe className="report-frame" title="计算书预览" src={previewUrl} />

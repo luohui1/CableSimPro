@@ -99,6 +99,7 @@ import type { CadImage } from '@/features/cad/types';
 import { caseRun, hydrateCaseInputs } from '@/features/cad/saved-field-controls';
 import { downloadBlob } from '@/lib/download';
 import { hpcJson } from '@/features/field/run-label';
+import { StudyFieldProfile } from '@/components/study-field-profile';
 
 import { moduleDefinitions, moduleBehavior } from "./study-modules";
 // Optional result viewers load only when opened, leaving the input workbench
@@ -198,7 +199,7 @@ function StudyCanvasPreview({
     /最高.*导体.*温度|导体.*最高.*温度/.test(text(row.title)),
   );
   const status = preview.result
-    ? dirty ? "试算 · 未保存" : "试算"
+    ? "试算 · 未保存"
     : currentSaved ? "已保存" : dirty ? "已修改未计算" : "就绪";
   return (
     <>
@@ -555,7 +556,8 @@ export function StudyWorkspace(): ReactElement {
       selectionError = problem;
     }
   const previewModule = inputModule || module === "report" ? calculatedModule : module;
-  const trialPin=optionalRecord(moduleConfiguration(draft?.definition || study.definition,previewModule)?.method || study.definition.method);
+  const trialConfiguration = moduleConfiguration(draft?.definition || study.definition, previewModule) || study.definition;
+  const trialPin = optionalRecord(trialConfiguration.method);
   const trialPlugin=(catalog.data || []).find(row=>optionalRecord(row.method).plugin_id===trialPin.plugin_id);
   const trialCapability=(Array.isArray(trialPlugin?.capabilities)?trialPlugin.capabilities:[]).map(optionalRecord).find(cap=>cap.id===trialPin.capability);
   const preview = useStudyPreview({module: previewModule,available:trialCapability?.preview===true && text(optionalRecord(trialPlugin?.execution_policy).backend)!=='slurm' &&
@@ -932,20 +934,11 @@ export function StudyWorkspace(): ReactElement {
   };
   // 快速试算：插件声明 preview 且在本机运行的能力，单次计算的研究查看当前输入时开放（选型、扫描的答案跨候选或样本，不用单工况试算代替）
   async function geometryPreview(document: DomainDocument) {
-    if (context.dirty) throw Error('请先保存当前修改，再进行几何试算。');
     geometryRequest.current?.abort();
     const controller = new AbortController(); geometryRequest.current = controller;
     const timer = window.setTimeout(() => controller.abort(), 9000);
     try {
-      const parameters = optionalRecord(savedDrawingCase?.parameters);
-      const response = await fetch(`/api/workspaces/${encodeURIComponent(study.workspace)}/studies/${encodeURIComponent(sid)}/preview`, {
-        method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,
-        body:JSON.stringify({expected_revision:workspace.revision,expected_study_revision:study.revision,domain:document,
-          ...(configuredModule ? {module:configuredModule} : {}), ...(Object.keys(parameters).length ? {parameters} : {})}),
-      });
-      const body=await response.json();
-      if(!response.ok) throw Error(text(optionalRecord(optionalRecord(body).detail).message) || text(optionalRecord(body).detail) || `试算失败（${response.status}）`);
-      return optionalRecord(body);
+      return await preview.requestPreview(controller.signal, document);
     } catch(error) { if(controller.signal.aborted) throw Error('几何试算已取消或超过 9 秒，草稿保留，可重试。'); throw error; }
     finally { window.clearTimeout(timer); }
   }
@@ -1525,6 +1518,8 @@ export function StudyWorkspace(): ReactElement {
         <Button size="compact" variant="ghost" className="study-model-size" aria-pressed={canvasMax} onClick={() => setCanvasMax(value => !value)}>{canvasMax ? '还原模型布局' : '放大模型'}</Button>
         <div data-drawing-toolbar-slot />
         {canvasView==='field' && fieldView?.kind==='fem' && <Button size="compact" variant="ghost" onClick={()=>setFullFieldDomain(value=>!value)}>{fullFieldDomain ? '对准电缆区域' : '适配全域'}</Button>}
+        {canvasView === 'field' && fieldView?.kind === 'fem' && run && !!run.id && !shownRun?.preview &&
+          <StudyFieldProfile key={text(run.id) + text(fieldView.case.case_id)} workspace={study.workspace} runId={text(run.id)} field={fieldView} />}
       </div>
       {canvasView === 'three' && !!run?.id && !!reportImage?.runId && reportImage.runId === run.id && <div className="study-report-image-status"><StatusMark kind="saved" label="三维图已选入计算书" /></div>}
       {canvasView === "field" && fieldView ? (
@@ -1561,7 +1556,7 @@ export function StudyWorkspace(): ReactElement {
         : needsDrawingInput && drawingInput.error ? <ErrorState description={message(drawingInput.error)} action={<Button onClick={() => void drawingInput.refetch()}>重新读取</Button>} />
         : savedCandidateDrawing && !drawingDocument ? <ErrorState title="保存候选模型不可用" description="所选工况没有可核对的模型输入，不能显示当前工程作为替代。" action={<Button onClick={() => void drawingInput.refetch()}>重新读取</Button>} /> : (
         <StudyDrawing document={savedCandidateDrawing ? drawingDocument! : canvasView === 'cable' || context.dirty ? canvasDocument! : drawingDocument!} historical={viewingOldInput} readOnly={canvasReadOnly} kind={canvasView === "cable" ? "cable" : canvasView === "three" ? "scene" : "section"} run={drawingRun} fieldCase={drawingCase} onSelect={inputProps.onSelect} annotations={annotations}
-          preview={capabilityEntry?.preview === true && !methodInfo.hpc && !canvasReadOnly && !independentInput ? geometryPreview : undefined}
+          preview={preview.available && !canvasReadOnly && (trialConfiguration.input_source === 'domain' || trialConfiguration.method_input?.schema_version === 'cablesim.domain/1') ? geometryPreview : undefined}
           onPropose={canvasReadOnly || independentInput ? undefined : changes => { if(context.dirty) throw Error('请先保存当前修改，再审核几何方案。'); setGeometryProposal({changes,revision:Number(workspace.revision),studyRevision:study.revision}); }} onExport={async image => {
           if (!run || context.dirty || image.metadata.field?.provisional || image.metadata.field?.runId !== run.id) throw Error('请从所选保存运行的三维结果导出，试算图不能进入计算书。');
           setReportImage({runId: text(run.id), image});
@@ -1826,7 +1821,8 @@ export function StudyWorkspace(): ReactElement {
             kpi={studyMode === "result" && (answer || preview.result || preview.error) ? (
               <section className="answer-bar" aria-label="结论">
                 {answer}
-                <PreviewStrip preview={preview} saved={run?.headlines || (overallRun.id === run?.id ? overallRun.headlines : undefined)} />
+                <PreviewStrip preview={preview} saved={run?.headlines || (overallRun.id === run?.id ? overallRun.headlines : undefined)}
+                  singleCaseId={savedFieldCases.length === 1 ? text(savedFieldCases[0].case_id) : undefined} />
               </section>
             ) : undefined}
             preview={showCanvas ? canvasSection : undefined}

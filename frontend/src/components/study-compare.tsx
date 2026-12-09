@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearch } from '@tanstack/react-router';
 import { statusLabel } from '@/lib/status-vocabulary';
 import { displayName } from "@/lib/display-names";
-import { savedEntityLabel, savedRunLabel } from './study-run-label';
+import { savedCaseLabel, savedEntityLabel, savedRunLabel } from './study-run-label';
 import { frozenInputDifferences, comparisonCellText } from './run-records-comparison';
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { compareRuns } from "@/api/comparison";
@@ -27,6 +27,7 @@ import {
 } from "@/lib/study-config";
 import { useStudy } from "./study-provider";
 import { DataTable } from "./data-table";
+import { EngineeringGrid } from "./engineering-grid";
 import { QueryState } from "./query-state";
 import { Toolbar } from "./toolbar";
 import { EngineeringValue } from "./engineering-value";
@@ -311,6 +312,27 @@ export function StudyCompare({
         comparisonRun: difference.run_id || (!ids.length ? run?.id : undefined),
         id: index + "/" + at })),
   );
+  type MatrixRow = { id: string; label: string; scope: string; key: string; unit: string; values: Map<string, number | null> };
+  const matrix = new Map<string, MatrixRow>();
+  for (const row of rows) {
+    const key = text(row.key);
+    if (!['ampacity', 'conductor_temperature', 'losses.total'].includes(key)) continue;
+    const caseId = text(row.case_id), unit = text(row.unit), entity = text(row.entity);
+    const id = JSON.stringify([caseId, key, unit, entity, row.condition]);
+    const source = sourceFor(row.baselineRun) || run || {};
+    const caseSource = Array.isArray(optionalRecord(source.output).cases)
+      ? source : { ...source, output: optionalRecord(source.snapshot) };
+    const item = matrix.get(id) || {
+      id, key, unit, label: text(row.title) || displayName(key),
+      scope: [caseId && savedCaseLabel(caseSource, caseId),
+        savedEntityLabel(source, caseId, entity),
+        displayName(text(row.condition))].filter(Boolean).join(' · '),
+      values: new Map<string, number | null>(),
+    };
+    item.values.set(text(row.baselineRun), numeric(row.baseline));
+    item.values.set(text(row.comparisonRun), numeric(row.value));
+    matrix.set(id, item);
+  }
   async function exportComparison() {
     if (exportPending.current) return;
     exportPending.current = true; setExporting(true); setExportError('');
@@ -733,11 +755,20 @@ export function StudyCompare({
           <section className="evidence-summary">
             <h2>{rows.length} 项同量纲结果可比较</h2>
             {sources.length>=2 && <p>{sources.map((source,index)=>`${index===0?'基准':'对照'}：${methodLabel(optionalRecord(optionalRecord(optionalRecord(source.snapshot).definition).method),source.snapshot)}`).join('；')}</p>}
-            <FieldDescription>
-              输入、边界与方法差异见“输入差异”；未配对结果保留在证据中。
-              CSV 逐行保留运行与摘要；完整输入与未配对量可下载“固定记录”。
-            </FieldDescription>
           </section>
+          {sources.length >= 2 && matrix.size > 0 && <EngineeringGrid label="多运行核心指标矩阵"
+            rows={[...matrix.values()]} rowLabel={row => row.label + ' · ' + row.scope}
+            columns={[
+              { id: 'quantity', label: '核心指标', pinned: 'left', minWidth: 130, render: row => row.label },
+              { id: 'scope', label: '工况与对象', minWidth: 160, flex: 1, render: row => row.scope },
+              ...sources.map((source, index) => ({
+                id: source.id, label: (index === 0 ? '基准' : '对照 ' + index) + ' · ' +
+                  savedRunLabel(availableRuns.find(saved => saved.id === source.id) || source),
+                numeric: true, minWidth: 150, sortValue: (item: MatrixRow) => item.values.get(source.id) ?? null,
+                render: (item: MatrixRow) => <EngineeringValue quantity={item.key} unit={item.unit}
+                  value={item.values.get(source.id) ?? null} withUnit />,
+              })),
+            ]} />}
           <Toolbar>
             <h2>结果差异</h2>
             <div className="spacer" />
@@ -821,6 +852,17 @@ export function StudyCompare({
                   />
                 ),
               })),
+              {
+                id: 'relative',
+                label: '相对基准',
+                numeric: true,
+                render: row => {
+                  const base = numeric(row.baseline), difference = numeric(row.difference);
+                  if (!base || difference === null || ['K', '°C'].includes(text(row.unit))) return '—';
+                  const percent = 100 * difference / Math.abs(base);
+                  return (percent > 0 ? '+' : '') + percent.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + '%';
+                },
+              },
             ]}
           />
           <Button

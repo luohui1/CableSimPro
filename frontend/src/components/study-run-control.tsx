@@ -14,6 +14,7 @@ import { moduleConfiguration } from "./study-method-form";
 import { useStudy } from "./study-provider";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Button } from "./ui/button";
+import { Dialog } from "./ui/dialog";
 import { PreflightDialog, needsScopeConfirmation } from "./preflight-dialog";
 import { modelVersions } from "@/api/research";
 import { displayName } from "@/lib/display-names";
@@ -53,6 +54,8 @@ export function StudyRunControl({
   const [open, setOpen] = useState(false),
     [ack, setAck] = useState(false);
   const [inputCheck, setInputCheck] = useState<Record<string, unknown>>();
+  const [saveFirst, setSaveFirst] = useState(false);
+  const [checkAfterSave, setCheckAfterSave] = useState('');
   const request = useRef("");
   const accepted = useRef<{
     wid: string;
@@ -185,11 +188,23 @@ export function StudyRunControl({
     return () => clearInterval(timer);
   }, [execution.isPending]);
   const started = useRef(false);
+  const beginCheck = () => {
+    setOpen(true);
+    setAck(false);
+    setInputCheck(undefined);
+    execution.reset();
+    preflight.mutate();
+  };
+  useEffect(() => {
+    if (!checkAfterSave || checkAfterSave === requestKey && (context.saving || context.dirty)) return;
+    setCheckAfterSave('');
+    if (checkAfterSave === requestKey) beginCheck();
+  }, [checkAfterSave, context.saving, context.dirty, requestKey]);
   useEffect(() => {
     if (autoPreflight && !started.current) {
       started.current = true;
-      setOpen(true);
-      preflight.mutate();
+      if (context.dirty) setSaveFirst(true);
+      else beginCheck();
       onPreflightConsumed?.();
     }
   }, [autoPreflight]);
@@ -198,18 +213,21 @@ export function StudyRunControl({
       <Button
         variant={secondary ? "default" : "run"}
         size="compact"
-        disabled={context.dirty || context.saving || !configuration || activeRun || execution.isPending || preflight.isPending}
+        disabled={context.saving || (!configuration && !context.dirty) || activeRun || execution.isPending || preflight.isPending || !!checkAfterSave}
         title={remoteOnly ? '先在本机检查输入；只有提交与原生检查需要超算。' : undefined}
-        onClick={() => {
-          setOpen(true);
-          setAck(false);
-          setInputCheck(undefined);
-          execution.reset();
-          preflight.mutate();
-        }}
+        onClick={() => context.dirty ? setSaveFirst(true) : beginCheck()}
       >
-        {label}
+        {context.dirty ? '保存并预检' : label}
       </Button>
+      <Dialog open={saveFirst} onOpenChange={value => { if (!context.saving) setSaveFirst(value); }}
+        title="保存输入并预检" description={context.domainDraft && context.study.definition.input_source !== 'study'
+          ? '将保存工程共用模型的修改，并用新修订核对当前研究。' : '将保存当前研究的修改，并用新修订核对方法。'}
+        actions={<Button variant="primary" loading={context.saving} onClick={async () => {
+          if (await context.save()) { setSaveFirst(false); setCheckAfterSave(requestKey); }
+        }}>确认保存并预检</Button>}>
+        {context.saveError ? <ErrorState title="修改尚未保存" description={message(context.saveError)} />
+          : <Alert><AlertDescription>{Object.keys(context.moduleInputs).length ? '先在设置页确认扫描范围或批量工况。' : '预检结束后可核对条件并确认运行。'}</AlertDescription></Alert>}
+      </Dialog>
       <PreflightDialog
         requireConfirmation={!!remoteBudget}
         summary={<>
@@ -298,11 +316,11 @@ export function SavedRunProgress({ run: selected, onRefresh }: { run?: Record<st
       if (!response.ok) throw new ApiError(response.status, "超算进度读取失败，保存运行未改变");
       return record(await response.json(), "运行进度");
     },
-    refetchInterval: query => ["accepted", "running", "validating"].includes(text(query.state.data?.status)) ? 2000 : false,
+    refetchInterval: query => ["accepted", "queued", "running", "validating"].includes(text(query.state.data?.status)) ? 2000 : false,
     retry: false,
   });
   const value = detail.data || selected, execution = optionalRecord(value?.execution);
-  const status = text(execution.state) || text(value?.status), busy = ["accepted", "running", "validating"].includes(text(value?.status));
+  const status = text(execution.state) || text(value?.status), busy = ["accepted", "queued", "running", "validating"].includes(text(value?.status));
   const convergence = useQuery({ queryKey: ['adaptive-convergence', wid, sid], enabled: busy && !!wid && !!sid, retry: false,
     queryFn: async ({ signal }) => {
       const response = await fetch(`/api/hpc/convergence?workspace=${encodeURIComponent(wid)}&study=${encodeURIComponent(sid)}`, { signal });
@@ -328,7 +346,7 @@ export function SavedRunProgress({ run: selected, onRefresh }: { run?: Record<st
   const cancelled = Array.isArray(execution.slurm_states) && execution.slurm_states.includes("CANCELLED");
   return <section className="input-section" aria-label="超算运行记录" aria-live="polite">
     <div className="report-toolbar"><strong>{execution.saved_evidence === true ? '超算实算结果' : cancelled ? STATUS_WORDS.cancelled : execution.cancel_requested && busy ? "正在取消" : remoteStates[status] || '状态未记录'}</strong>
-      <span>作业 {text(execution.job_id) || "等待 Slurm 回执"} · 已用 {((numeric(execution.actual_cpu_seconds) || 0) / 3600).toFixed(4)} 核时{numeric(execution.budget_core_hours) !== null ? ` / 预算 ${Number(execution.budget_core_hours).toFixed(3)} 核时` : ''}</span>
+      <span>作业 {text(execution.job_id) || "等待 Slurm 回执"} · {numeric(execution.actual_cpu_seconds) === null ? '核时待回传' : `已用 ${(Number(execution.actual_cpu_seconds) / 3600).toFixed(4)} 核时`}{numeric(execution.budget_core_hours) !== null ? ` / 预算 ${Number(execution.budget_core_hours).toFixed(3)} 核时` : ''}</span>
       {execution.saved_evidence === true && <span title={`输入摘要 ${text(value?.input_digest || selected?.input_digest)}；完整证据摘要 ${text(execution.evidence_snapshot)}`}>dg83 · {new Date(text(execution.finished)).toLocaleDateString('zh-CN')} · 方法 {text(optionalRecord(optionalRecord(optionalRecord(value?.snapshot || selected?.snapshot).definition).method).version)}</span>}
       {busy && <span title="同分区待调度优先序，不保证开跑顺序">排队位置 {numeric(execution.queue_position) ?? '尚未提供'}</span>}
       {busy && <span>{workflow ? `第 ${(Array.isArray(workflow.rows) ? workflow.rows.length : 0)+1} 级 · ${optionalRecord(workflow.pending).kind === 'domain' ? '扩域' : optionalRecord(workflow.pending).kind === 'rating' ? '最终载流量' : '网格'}` : convergence.error ? '当前级别暂不可读' : '单次运行'}</span>}

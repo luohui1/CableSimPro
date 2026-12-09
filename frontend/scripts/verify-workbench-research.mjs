@@ -595,6 +595,13 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
     check('对比指出改动的具体条件及前后值', /0[.]8/.test(soilText) && /1[.]1/.test(soilText), soilText);
     check('保存输入的土壤材料名称以中文显示', /土壤/.test(soilText) && !/v0 soil/.test(soilText), soilText);
     await page.getByRole('tab', { name: '结果', exact: true }).click();
+    if (report.phase === 'after') {
+      const matrix = page.getByRole('grid', { name: '多运行核心指标矩阵', exact: true });
+      await expect(matrix).toBeVisible();
+      await expect(matrix.getByRole('columnheader').filter({ hasText: '基准' })).toHaveCount(1);
+      await expect(matrix.getByRole('columnheader').filter({ hasText: '对照 1' })).toHaveCount(1);
+      await capture('07-core-quantities-by-saved-run');
+    }
     const results = page.getByRole('table', { name: '方法结果差异', exact: true });
     await expect(results).toBeVisible();
     async function checkResultWidth(position) {
@@ -616,7 +623,7 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
         });
         return { left, right, tableLeft: box.left, tableRight: box.right, width: table.clientWidth, content: table.scrollWidth, containers, clipped };
       });
-      check(`比较结果${position}五列无需横向滚动且差值完整显示`, geometry.tableLeft >= geometry.left - 1
+      check(`比较结果${position}无需横向滚动且差值完整显示`, geometry.tableLeft >= geometry.left - 1
         && geometry.tableRight <= geometry.right + 1 && geometry.content <= geometry.width + 1
         && geometry.containers.every(item => item.content <= item.width + 1) && geometry.clipped.length === 0, geometry);
     }
@@ -787,6 +794,10 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
       await capture('08-formal-real-metadata-ready');
       await previewButton.focus();
       await page.keyboard.press('Enter');
+      const review = page.getByRole('dialog', { name: '核对计算书来源', exact: true });
+      await expect(review).toContainText(metadata.number);
+      expect(requests.some(entry => entry.path.endsWith('/export'))).toBe(false);
+      await review.getByRole('button', { name: '确认生成 PDF', exact: true }).click();
       await expect(page.getByText('正式 PDF 已核对', { exact: true })).toBeVisible({ timeout: 90000 });
       const download = page.getByRole('button', { name: '下载 PDF', exact: true });
       await expect(download).toBeEnabled();
@@ -971,7 +982,7 @@ await walkthrough('research', async ({ page, context, expect, base, api, choose,
       expect(url.searchParams.get('delivery') || '').toBe('');
     } else await expect(page).toHaveURL(/delivery=/);
     const opener = page.getByRole('button', {
-      name: report.phase === 'after' ? '其他交付格式' : '正式交付（PDF / Excel）', exact: true,
+      name: report.phase === 'after' ? '导出 Excel / 其他格式' : '正式交付（PDF / Excel）', exact: true,
     });
     await expect(opener).toBeEnabled({ timeout: 60000 });
     const savedBefore = await api('/api/workspaces/' + wid);

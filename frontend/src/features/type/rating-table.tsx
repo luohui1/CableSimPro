@@ -11,6 +11,7 @@ import { StatusMark, type StatusKind } from '@/components/status-mark';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Disclosure } from '@/components/ui/disclosure';
+import { FormalExport } from '@/components/formal-export';
 import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { CableSection } from '@/features/drawing/cable-section';
@@ -133,6 +134,9 @@ export function TypeRatingTable({ tab }: { tab: string }) {
   const layoutOptions = Object.entries(layouts).filter(([value]) => value.startsWith('three_core_') === threeCore).map(([value, label]) => ({ value, label, group: '敷设排列' }));
   const studies = useQuery({ queryKey: ['type-studies', state.workspace?.id], queryFn: ({ signal }) => typeStudies(state.workspace!.id, signal), enabled: !!state.workspace && !state.readOnly });
   const [editingId, setEditingId] = useState('');
+  const [targetCurrent, setTargetCurrent] = useState('');
+  const requiredCurrent = targetCurrent.trim() ? Number(targetCurrent) : NaN;
+  const checkingCurrent = Number.isFinite(requiredCurrent) && requiredCurrent > 0;
   const [selected, setSelected] = useState(''), [running, setRunning] = useState(false), [open, setOpen] = useState(false), [name, setName] = useState(''), [frequency, setFrequency] = useState('50'), [layout, setLayout] = useState<components['schemas']['RatingRow']['layout']>('trefoil'), [adding, setAdding] = useState(false), [error, setError] = useState('');
   let saved = null as NonNullable<typeof evidence.data>[number] | null, savedStudy: components['schemas']['StudyResponse'] | undefined, projectionError = '', studyProjectionError = '';
   try { saved = evidence.data?.find(item => isRatingDefinition(optionalRecord(item.run.snapshot).definition) && (!location.run || item.run.id === location.run) && (!location.revision || optionalRecord(item.run.snapshot).workspace_revision === location.revision)) || null; } catch (failure) { projectionError = message(failure); }
@@ -310,7 +314,7 @@ export function TypeRatingTable({ tab }: { tab: string }) {
             <PageHeader
               step="步骤 6 / 8 · 分析"
               title="载流量表 · 方法参数"
-              description="本页编辑共用方法参数；每行排列、环境与载流量口径在“结果表 → 所选工况条件”维护。计算时逐行工况优先；全局额定模式只读并保留保存值；未单独设置的可选项按方法声明处理，空白不表示工况未保存。"
+              description="在这里编辑共用方法参数。排列、环境与载流量口径按工况逐行设置。"
               status={methodBadge}
               nextStep={{ label: '下一步：方案对比', onClick: () => navigate(typePath(state.workspace!.id, 'comparison', 'matrix', location.theme)) }}
             />
@@ -403,12 +407,20 @@ export function TypeRatingTable({ tab }: { tab: string }) {
           <PageHeader
             step="步骤 6 / 8 · 分析"
             title="载流量表"
-            description="维护典型敷设排列与环境工况矩阵，批量计算本型号各工况允许电流；仅显示保存运行输出的数值与余量。"
+            description="按敷设工况核对允许电流，可输入目标负荷查看各行余量。"
             count={gridRows.length ? `${gridRows.length} 项工况` : undefined}
             actions={
+              <>
+              <FormalExport kind="rating_table" triggerLabel="导出工况矩阵（PDF / Excel）"
+                source={saved && results.data && state.workspace && saved.run.integrity === 'verified'
+                  && text(saved.run.input_digest) && text(saved.run.output_digest) ? {
+                    workspace_id: state.workspace.id, expected_revision: state.workspace.revision,
+                    runs: [{run_id: text(saved.run.id), input_digest: text(saved.run.input_digest), output_digest: text(saved.run.output_digest)}],
+                  } : null} />
               <Button size="compact" variant="outline" disabled={state.busy || state.readOnly || studies.isPending || !!studies.error || !!studyProjectionError || body.rows.length >= 100} onClick={() => { setOpen(true); setName(''); setLayout(threeCore ? 'three_core_buried_single' : 'trefoil'); }}>
                 添加工况
               </Button>
+              </>
             }
             nextStep={{ label: '下一步：方案对比', onClick: () => navigate(typePath(state.workspace!.id, 'comparison', 'matrix', location.theme)) }}
           />
@@ -416,10 +428,22 @@ export function TypeRatingTable({ tab }: { tab: string }) {
         banner={saved && !current ? <StaleBanner description="型号、方法或工况已变化；电流与拒算原因保留原运行数据。" /> : undefined}
       >
         {bodyState === 'loading' ? <LoadingState title="正在读取载流量工况与结果" /> : bodyState === 'error' ? <ErrorState title="载流量表不可用" description={bodyError} action={<Button onClick={() => { setError(''); void evidence.refetch(); void studies.refetch(); void results.refetch(); }}>重新读取</Button>} /> : <>
+          {!!gridRows.length && <UnitField id="rating-target-current" label="核对目标电流" ariaLabel="核对目标电流 / A"
+            unit="A" value={targetCurrent} onChange={setTargetCurrent} />}
           {!gridRows.length ? <EmptyState title="尚无保存的载流量结果" description="在编辑区添加并保存工况，计算后在此查看结果。" /> : (
             <EngineeringGrid<RatingResultGridRow> label="载流量表" rowLabel={gridRow => gridRow.display.name} selectedId={selected} onSelect={select} rows={gridRows} columns={[
               { id: 'name', label: '工况', pinned: 'left', width: 132, minWidth: 112, sortValue: gridRow => gridRow.display.name, render: gridRow => <span className="engineering-grid-ellipsis" title={gridRow.display.name}>{gridRow.display.name}</span> },
               { id: 'current', label: '允许电流', unit: 'A', numeric: true, flex: 1, minWidth: 96, sortValue: gridRow => numeric(gridRow.result?.value_a), render: gridRow => ratingAmps(gridRow.result?.value_a) },
+              ...(checkingCurrent ? [{
+                id: 'target-margin', label: '距目标电流', unit: 'A', numeric: true, minWidth: 120,
+                sortValue: (item: RatingResultGridRow) => numeric(item.result?.value_a) === null ? null : Number(item.result?.value_a) - requiredCurrent,
+                render: (item: RatingResultGridRow) => {
+                  const capacity = numeric(item.result?.value_a);
+                  return capacity === null ? '未输出' : <Badge variant={capacity < requiredCurrent ? 'warning' : 'outline'}>
+                    {capacity >= requiredCurrent ? '+' : ''}{ratingAmps(capacity - requiredCurrent)}
+                  </Badge>;
+                },
+              }] : []),
               { id: 'status', label: '状态', flex: 0.85, minWidth: 84, sortValue: gridRow => text(gridRow.result?.status) || '未运行', render: gridRow => <StatusMark kind={statusKinds[text(gridRow.result?.status)] || 'unknown'} label={text(gridRow.result?.status) || '未运行'} detail={text(gridRow.result?.reason) || undefined} /> },
               { id: 'margin', label: '余量', unit: 'A', numeric: true, flex: 0.75, minWidth: 74, sortValue: gridRow => numeric(optionalRecord(gridRow.result).margin_a), render: gridRow => ratingAmps(gridRow.result?.margin_a) },
               { id: 'conditions', label: '保存条件', unit: '°C · m', flex: 1.8, minWidth: 150, sortValue: gridRow => gridRow.display.ambientTemperatureC, filterValue: gridRow => `${gridRow.display.conditionSummary} ${gridRow.display.source}`, render: gridRow => <span className="type-rating-condition" title={gridRow.display.conditionTitle}>{gridRow.display.conditionSummary}</span> },

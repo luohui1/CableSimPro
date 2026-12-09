@@ -1,6 +1,7 @@
 import { Suspense, type ReactNode } from "react";
 import { readableCableVersion as versionLabel } from './study-workbench-config';
-import { cableLayerGrid } from '@/lib/heavy-components';
+import { cableLayerGrid, seriesChart } from '@/lib/heavy-components';
+const SeriesChart = seriesChart.Component;
 const CableLayerGrid = cableLayerGrid.Component;
 import { optionalRecord, text, numeric } from "@/api/client";
 import {
@@ -164,24 +165,13 @@ function InputTable({
         </Tooltip>
       ),
     },
-    {
-      id: "fields",
-      label: "参数",
-      wrap: true,
-      render: (row) => (
-        <div className="input-row-fields">
-          {row.fields.map((spec) => (
-            <DomainNumber
-              key={spec.path}
-              spec={spec}
-              document={document}
-              scope={scope}
-              readOnly={historical}
-            />
-          ))}
-        </div>
-      ),
-    },
+    ...Array.from(new Map(rows.flatMap(row => row.fields.map(spec => [spec.label, spec] as const))).values(), spec => ({
+      id: spec.label, label: spec.label, unit: spec.unit,
+      render: (row: InputRow) => {
+        const field = row.fields.find(item => item.label === spec.label);
+        return field ? <DomainNumber spec={field} document={document} scope={scope} readOnly={historical} /> : '—';
+      },
+    })),
     {
       id: "material",
       label: "材料 / 引用",
@@ -468,6 +458,20 @@ export function ConditionsInputs({ document, historical }: InputProps) {
             )}
           </div>
           {Object.keys(load.profile || {}).length > 0 && (
+            <>
+            <Suspense fallback={<LoadingState title="正在加载负荷曲线" />}>
+              {(['absolute', 'relative'] as const).map(scale => {
+                const series = Object.entries(load.profile || {}).filter(([, profile]) =>
+                  scale === 'absolute' ? profile.scale === 'absolute' : profile.scale !== 'absolute'
+                ).map(([entity, profile]) => ({
+                  id: entity, label: entityLabel(document, entity),
+                  points: profile.time.map((x, index) => ({ x, y: profile.value[index] ?? null })),
+                }));
+                return series.length ? <SeriesChart key={scale} xLabel="时间 / s"
+                  yLabel={scale === 'absolute' ? '负荷电流' : '标幺负荷'} quantity={scale === 'absolute' ? 'current' : 'load_factor'}
+                  unit={scale === 'absolute' ? 'A' : '1'} series={series} controls={series.length > 1} /> : null;
+              })}
+            </Suspense>
             <DataTable
               label="保存负荷时间序列"
               columns={[
@@ -511,6 +515,7 @@ export function ConditionsInputs({ document, historical }: InputProps) {
               rowLabel={(row) => row.label + " " + row.time}
               showGroups={false}
             />
+            </>
           )}
         </InputSection>
       ))}
@@ -527,7 +532,7 @@ export function ConditionsInputs({ document, historical }: InputProps) {
         </div>
       </InputSection>
       {document.sections.map((section) => (
-        <InputSection key={section.id} title={section.kind === "ground" ? "直埋单回 · 环境" : section.label + " · 环境"} paths={[pointer("sections", section.id), ...(section.medium.material ? [pointer("materials", section.medium.material)] : [])]} defaultOpen={document.sections[0]?.id === section.id}>
+        <InputSection key={section.id} title={section.label + " · 环境"} paths={[pointer("sections", section.id), ...(section.medium.material ? [pointer("materials", section.medium.material)] : [])]} defaultOpen={document.sections[0]?.id === section.id}>
           <div className="input-form-grid">
             {section.kind === "ground" &&
               (section.medium.surface_temperature == null ||

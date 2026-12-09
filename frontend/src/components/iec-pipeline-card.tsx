@@ -9,7 +9,7 @@ import { IecAmpacityFormula } from "./iec-ampacity-formula";
 import { Badge } from "./ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
 
-const BAR_W = 480;
+import { StudyBreakdownTable } from './study-breakdown-table';
 
 export function resolveIecPipelineSteps(
   caseRow: Record<string, unknown>,
@@ -172,39 +172,7 @@ export function IecPipelineCard({
                       )}
                     </span>
                   </div>
-                  <ul className="loss-bars-list">
-                    {losses.items.map((item) => {
-                      const barWidth =
-                        item.value !== null && item.value > 0 && losses.maxItem > 0
-                          ? Math.max(2, (item.value / losses.maxItem) * BAR_W)
-                          : 0;
-                      return (
-                        <li key={item.id} className="loss-bars-row">
-                          <span className="loss-bars-label">{item.label}</span>
-                          <svg
-                            className="loss-bar-svg"
-                            viewBox={`0 0 ${BAR_W} 8`}
-                            preserveAspectRatio="none"
-                            aria-hidden="true"
-                          >
-                            <rect x={0} y={0} width={BAR_W} height={8} className="loss-bar-track" />
-                            {barWidth > 0 && (
-                              <rect
-                                x={0}
-                                y={0}
-                                width={barWidth}
-                                height={8}
-                                className={`loss-bar-${item.id}`}
-                              />
-                            )}
-                          </svg>
-                          <span className={`loss-bars-value${item.value === null ? " is-muted" : ""}`}>
-                            {item.value === null ? "未输出" : `${formatNumber(item.value, 2)} W/m`}
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  <StudyBreakdownTable label="损耗分解明细" items={losses.items} unit="W/m" digits={2} />
                 </div>
               )}
               {step.index === 3 && thermal?.available && (
@@ -218,61 +186,7 @@ export function IecPipelineCard({
                       <small>{resultBreakdownSourceLabel("thermal")}</small>
                     </span>
                   </div>
-                  <svg
-                    className="thermal-stack-svg"
-                    viewBox={`0 0 ${BAR_W} 14`}
-                    preserveAspectRatio="none"
-                    role="img"
-                    aria-label={
-                      thermal.complete
-                        ? `热阻分解 T1 至 T4，总计 ${formatNumber(thermal.total, 3)} K·m/W`
-                        : `热阻分解，已知分项小计 ${formatNumber(thermal.subtotal, 3)} K·m/W`
-                    }
-                  >
-                    {(() => {
-                      const positive = thermal.segments.filter(
-                        (seg) => seg.value !== null && seg.value > 0,
-                      );
-                      let cursor = 0;
-                      return positive.map((seg, idx) => {
-                        const rawWidth = (seg.value! / thermal.subtotal) * BAR_W;
-                        const gap = idx < positive.length - 1 ? 1.5 : 0;
-                        const segWidth = Math.max(2, rawWidth - gap);
-                        const x = cursor;
-                        cursor += rawWidth;
-                        const share = ((seg.value! / thermal.subtotal) * 100).toFixed(1);
-                        const hoverTitle =
-                          seg.id === "t4" && seg.singleCableValue != null
-                            ? `${seg.label}（${share}%） · ${seg.note}`
-                            : `${seg.label}：${formatNumber(seg.value, 3)} K·m/W（${share}%）${seg.note ? " · " + seg.note : ""}`;
-                        return (
-                          <rect
-                            key={seg.id}
-                            x={x}
-                            y={0}
-                            width={segWidth}
-                            height={14}
-                            className={`thermal-seg-${seg.id}`}
-                          >
-                            <title>{hoverTitle}</title>
-                          </rect>
-                        );
-                      });
-                    })()}
-                  </svg>
-                  <ul className="thermal-stack-legend">
-                    {thermal.segments.map((seg) => (
-                      <li key={seg.id}>
-                        <span className="thermal-legend-name">
-                          <span className={`thermal-swatch is-${seg.id}`} aria-hidden="true" />
-                          <span className="thermal-legend-text">{seg.id.toUpperCase()}</span>
-                        </span>
-                        <span className={`thermal-legend-val${seg.value === null ? " is-muted" : ""}`}>
-                          {seg.value === null ? "未输出" : formatNumber(seg.value, 3)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
+                  <StudyBreakdownTable label="热阻分解明细" items={thermal.segments} unit="K·m/W" digits={3} />
                 </div>
               )}
             </li>
