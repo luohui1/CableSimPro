@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { workspaces, type StudyRow } from "@/api/research";
 import { methodCardsQuery } from '@/lib/study-queries';
-import { message, optionalRecord, text } from "@/api/client";
+import { api, message, numeric, optionalRecord, responseData, text } from "@/api/client";
 import { AppShell } from "@/components/app-shell";
 import { AddStudyDialog } from "@/components/add-study-dialog";
 import { DataTable, type Column } from "@/components/data-table";
@@ -15,6 +15,14 @@ import {StudyRecalculate, studyPresentation} from '@/components/study-status';
 import '@/components/workbench-inspector.css';
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
+import { Dialog } from "@/components/ui/dialog";
+import { PropertyPanel } from '@/components/property-panel';
+import { KpiStrip } from '@/components/page-layout';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Disclosure } from '@/components/ui/disclosure';
+import { formatNumber, significantNumber } from '@/lib/format';
+import { Progress } from '@/components/ui/progress';
+import { Field, FieldLabel } from '@/components/ui/field';
 import { AgentPanel } from "@/features/agent/agent-panel";
 import { CableSection } from "@/features/drawing/cable-section";
 import { LayingSection } from "@/features/drawing/laying-section";
@@ -49,6 +57,10 @@ export function ProjectHome({ workspaceId, theme }: { workspaceId: string; theme
   const navigate = useNavigate();
   useEffect(() => { window.document.documentElement.dataset.theme = theme; }, [theme]);
   const [creating, setCreating] = useState(false);
+  const [chooseEditor, setChooseEditor] = useState(false);
+  const [editStudy, setEditStudy] = useState('');
+  const [resultStudy, setResultStudy] = useState('');
+  const [detailsClosed, setDetailsClosed] = useState(false);
   const [view, setView] = useState<"section" | "cable">("section");
   const [chosen, setChosen] = useState("");
   const [inspector, setInspector] = useState<"project" | "agent">("project");
@@ -91,39 +103,76 @@ export function ProjectHome({ workspaceId, theme }: { workspaceId: string; theme
     { id: "state", label: "状态", wrap: true, render: (row) => { const state=states.get(row.id)!; return <span title={state.reason}><StatusMark kind={state.mark} label={state.label} /></span>; } },
   ];
 
-  const inspectorPanel = <aside className="workbench-inspector study-inspector" aria-label="属性">
-    <div className="inspector-switch" role="tablist" aria-label="属性分页">
-      <Button type="button" variant="ghost" size="compact" role="tab" aria-selected={inspector === "project"} onClick={() => setInspector("project")}><Icon name="object/folder" />工程</Button>
-      <Button type="button" variant="ghost" size="compact" role="tab" aria-selected={inspector === "agent"} onClick={() => setInspector("agent")}><Icon name="agent/agent" />Agent</Button>
-    </div>
-    {inspector === "agent" ? <div className="inspector-agent"><AgentPanel key={workspaceId} workspaceId={workspaceId} context={name} objectKind="project" objectTitle={name} /></div> : <>
-      <section className="inspector-block" aria-label="工程">
-        <header><Icon name="object/folder" /><h2>工程</h2></header>
-        <dl className="inspector-list">
-          <div><dt>名称</dt><dd>{name}</dd></div>
-          <div><dt>模型修订</dt><dd>{workspace.data ? `第 ${String(workspace.data.revision)} 版` : "—"}</dd></div>
-          <div><dt>更新</dt><dd>{workspace.data ? formatDateTime(text(workspace.data.updated_at)) : "—"}</dd></div>
-          <div><dt>引用型号</dt><dd>{text(reference.id) ? <ObjectChip status={false} card={{
-            kind:'cable_version',id:text(reference.id).replace(/^candidate:/,''),name:text(reference.name),
-            version:readableCableVersion(text(reference.version)),status:{code:'unknown',label:'引用版本'},
-          }} /> : "—"}</dd></div>
-        </dl>
-      </section>
-      {document && <section className="inspector-block" aria-label="工程模型">
-        <header><Icon name="object/section" /><h2>工程模型</h2></header>
-        <dl className="inspector-list">
-          {document.sections.map((item) => <div key={item.id}><dt>敷设截面</dt><dd>{item.label || entityLabel(document, item.id)}</dd></div>)}
-          {document.cable_types.map((item) => <div key={item.id}><dt>电缆</dt><dd>{item.label || entityLabel(document, item.id)}</dd></div>)}
-          {document.load_cases.map((item) => <div key={item.id}><dt>工况</dt><dd>{entityLabel(document, item.id)}</dd></div>)}
-        </dl>
-      </section>}
-      <section className="inspector-block" aria-label="工程关联"><header><Icon name="object/folder" /><h2>关联</h2></header><RelationPanel kind="project" id={workspaceId} /></section>
-    </>}
-  </aside>;
+  const calculated = rows.filter(row => {
+    const run = latest.get(row.id);
+    return run?.integrity === 'verified' && Array.isArray(run.headlines) && run.headlines.some(item => numeric(optionalRecord(item).display_value) !== null);
+  })
+    .sort((a, b) => text(latest.get(b.id)?.finished).localeCompare(text(latest.get(a.id)?.finished)));
+  const activeStudy = calculated.find(row => row.id === resultStudy) || calculated[0];
+  const savedRun = activeStudy && latest.get(activeStudy.id);
+  const metrics = Array.isArray(savedRun?.headlines) ? savedRun.headlines.map(optionalRecord)
+    .filter(item => typeof item.display_value === 'number').map(item => ({
+      id: [item.key, item.entity, item.case_id].join('/'), label: text(item.title),
+      value: ['ampacity', 'conductor_temperature'].includes(text(item.key)) ? formatNumber(item.display_value as number, 1) : significantNumber(item.display_value as number, 4), unit: text(item.display_unit),
+    })) : [];
+  const temperature = Array.isArray(savedRun?.headlines) ? savedRun.headlines.map(optionalRecord).find(item => item.key === 'conductor_temperature') : undefined;
+  const thermal = useQuery({
+    queryKey: ['project-conductor-state', workspaceId, activeStudy?.id, savedRun?.id, temperature?.case_id, temperature?.entity],
+    enabled: inspector === 'project' && !!temperature && activeStudy?.definition.method?.plugin_id === 'cablesim.iec60287' && (!activeStudy?.definition.driver?.kind || activeStudy.definition.driver.kind === 'single'),
+    queryFn: async ({ signal }) => {
+      if (!activeStudy || !temperature) return null;
+      const rid = text(savedRun?.id), sid = activeStudy.id;
+      const run = optionalRecord(await responseData(api.GET('/api/workspaces/{wid}/studies/{sid}/runs/{rid}', { params: { path: { wid: workspaceId, sid, rid }, query: { view: 'full' } }, signal })));
+      if (run.id !== rid || run.study !== sid || run.workspace !== workspaceId || run.integrity !== 'verified') throw new Error('固定运行身份核验失败');
+      const cases = optionalRecord(run.output).cases;
+      const selectedCase = Array.isArray(cases) ? cases.map(optionalRecord).find(item => item.case_id === temperature.case_id && item.status === 'succeeded') : undefined;
+      const trace = optionalRecord(optionalRecord(selectedCase?.artifacts)['x-cablesim.iec60287-trace']);
+      const conductors = optionalRecord(trace.operating).cable_states;
+      return Array.isArray(conductors) ? conductors.map(optionalRecord).find(item => item.entity === temperature.entity) || null : null;
+    },
+  });
+  const limit = numeric(thermal.data?.temperature_limit_c), actual = numeric(thermal.data?.conductor_temperature_c);
+  if (thermal.data) metrics.push(
+    { id: 'margin', label: '温度余量', value: formatNumber(numeric(thermal.data.margin_k), 1), unit: 'K' },
+    { id: 'loss', label: '该相总损耗', value: formatNumber(numeric(thermal.data.total_loss_w_m), 2), unit: 'W/m' },
+  );
+  const inspectorPanel = <Tabs value={inspector} onValueChange={value => setInspector(value as typeof inspector)} className="workbench-inspector study-inspector">
+    <TabsList aria-label="属性分页"><TabsTrigger value="project">工程</TabsTrigger><TabsTrigger value="agent">Agent</TabsTrigger></TabsList>
+    <TabsContent value="agent"><AgentPanel key={workspaceId} workspaceId={workspaceId} context={name} objectKind="project" objectTitle={name} /></TabsContent>
+    <TabsContent value="project">
+      {activeStudy && savedRun && <>
+        <Select label="保存结论" value={activeStudy.id} onChange={setResultStudy} options={calculated.map(row => ({ value: row.id, label: shortTitle(row.title, name) }))} />
+        {metrics.length > 0 && <KpiStrip className="project-saved-metrics" label="选中研究的保存结论" items={metrics} />}
+        {limit !== null && limit > 0 && actual !== null && <Field><FieldLabel>导体温度 {formatNumber(actual, 1)} °C / 温限 {formatNumber(limit, 1)} °C</FieldLabel>
+          <Progress aria-label="导体温度与温限" value={Math.max(0, Math.min(100, actual / limit * 100))} /></Field>}
+        {thermal.error && <ErrorState title="温限与损耗读取失败" description={message(thermal.error)} action={<Button size="compact" onClick={() => void thermal.refetch()}>重试</Button>} />}
+        <Button size="compact" variant="link" onClick={() => void open(activeStudy, { run: text(savedRun.id) })}>查看保存运行 #{String(savedRun.sequence)} · {states.get(activeStudy.id)?.label}</Button>
+      </>}
+      <PropertyPanel title="工程资料" collapsed={detailsClosed} onToggle={() => setDetailsClosed(!detailsClosed)} groups={[{ label: '模型', items: [
+        { label: '名称', value: name },
+        { label: '模型修订', value: workspace.data ? `第 ${String(workspace.data.revision)} 版` : '—' },
+        { label: '更新', value: formatDateTime(text(workspace.data?.updated_at)) },
+        { label: '引用型号', value: text(reference.id) ? <ObjectChip status={false} card={{
+          kind:'cable_version', id:text(reference.id).replace(/^candidate:/,''), name:text(reference.name),
+          version:readableCableVersion(text(reference.version)), status:{code:'unknown',label:'引用版本'},
+        }} /> : '—' },
+      ] }]} />
+      {document && <Disclosure title="截面、电缆与工况"><DataTable label="模型组成" showGroups={false} groups={[{ id: 'objects', label: '工程对象', rows: [
+        ...document.sections.map(item => ({ id: item.id, kind: '敷设截面', name: item.label || entityLabel(document, item.id) })),
+        ...document.cable_types.map(item => ({ id: item.id, kind: '电缆', name: item.label || entityLabel(document, item.id) })),
+        ...document.load_cases.map(item => ({ id: item.id, kind: '工况', name: entityLabel(document, item.id) })),
+      ] }]} rowLabel={row => row.name} columns={[{ id: 'kind', label: '类别', render: row => row.kind }, { id: 'name', label: '名称', wrap: true, render: row => row.name }]} /></Disclosure>}
+      <Disclosure title="工程关联"><RelationPanel kind="project" id={workspaceId} /></Disclosure>
+    </TabsContent>
+  </Tabs>;
 
   const commandActions: CommandAction[] = [
     {id:'new-study',label:'新建研究',icon:'action/add',role:'primary',onSelect:()=>setCreating(true)},
-    {id:'edit',label:'编辑模型',icon:'action/edit',priority:80,variant:'ghost',disabledReason:!rows.length?'请先新建研究，在研究中编辑共用模型':undefined,onSelect:()=>{if(rows[0]) void open(rows[0],{view:'section',inspector:'input'},'edit-model');}},
+    {id:'edit',label:'编辑模型',icon:'action/edit',priority:80,variant:'ghost',onSelect:()=>{
+      if (!rows.length) setCreating(true);
+      else if (rows.length === 1) void open(rows[0], { view: 'section', inspector: 'input' }, 'edit-model');
+      else { setEditStudy(''); setChooseEditor(true); }
+    }},
     ...(outdated.length>1 ? [{id:'recalculate',label:'全部重算',priority:60,variant:'ghost' as const,disabledReason:recalculateQueue.length?'正在逐项确认重算':undefined,onSelect:()=>setRecalculateQueue(outdated)}] : []),
     {id:'deliveries',label:'交付记录',icon:'result/report',priority:30,variant:'ghost',onSelect:()=>void navigate({to:'/deliveries',search:{theme,workspace:workspaceId,delivery:''}})},
   ];
@@ -168,6 +217,10 @@ export function ProjectHome({ workspaceId, theme }: { workspaceId: string; theme
         </div>
       </div>
     </AppShell>
+    <Dialog open={chooseEditor} onOpenChange={setChooseEditor} title="选择编辑模型的研究" description="本工程的研究共用同一份敷设模型。"
+      actions={<Button variant="primary" disabled={!editStudy} onClick={() => { const row = rows.find(item => item.id === editStudy); if (row) void open(row, { view: 'section', inspector: 'input' }, 'edit-model'); }}>打开模型</Button>}>
+      <Select label="研究" value={editStudy} onChange={setEditStudy} options={rows.map(row => ({ value: row.id, label: shortTitle(row.title, name) }))} />
+    </Dialog>
     <AddStudyDialog open={creating} onOpenChange={setCreating} theme={theme} workspaceId={workspaceId} projectName={name} />
   </>;
 }

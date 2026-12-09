@@ -37,7 +37,7 @@ try{
   await page.goto(`${fixture.url}/types/${wid}/specification/preview?theme=light`);
   const download=page.waitForEvent('download',{timeout:180000});download.catch(()=>{});
   const generated=page.waitForResponse(response=>response.url().endsWith(`/api/types/${wid}/specification/generate`)&&response.request().method()==='POST',{timeout:180000});
-  await page.getByRole('button',{name:'生成规格书',exact:true}).click();
+  await page.getByRole('button',{name:'生成规格书',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'确认生成并导出',exact:true}).click();
   const response=await generated,body=await response.json();expect(body.status,JSON.stringify(body)).toBe('generated');
   const file=path.join(output,'specification-yjv22-customer.pdf');await (await download).saveAs(file);
   const specification=await fixture.api(`/api/types/${wid}/specification`);await fs.writeFile(path.join(output,'specification-yjv22-source.json'),JSON.stringify(specification));

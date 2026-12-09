@@ -8,6 +8,8 @@ import { Icon } from "@/components/icon";
 import { ListPageLayout, PageHeader } from "@/components/page-layout";
 import { DataTable } from "@/components/data-table";
 import { Toolbar } from "@/components/toolbar";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
+import { Dialog } from '@/components/ui/dialog';
 import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { LoadingState, ErrorState, EmptyState } from "@/components/states";
@@ -27,6 +29,7 @@ export function DeliveriesPage() {
   const { search, theme, navigate } = usePageTheme();
   const [audience, setAudience] = useState<ReportAudience>("customer");
   const [previewId, setPreviewId] = useState('');
+  const [requested, setRequested] = useState<{ row: Row; format: 'pdf' | 'html' } | null>(null);
   const filter = text(search.workspace), did = text(search.delivery);
   const spaces = useQuery({ queryKey: ["workspace-index"], queryFn: ({ signal }) => workspaces(signal) });
   const owners = (spaces.data || []).map(item => ({ wid: text(item.id), name: text(item.name) || text(item.title) || "未命名工程" }));
@@ -123,8 +126,7 @@ export function DeliveriesPage() {
         <>
           {!!download.error && <ErrorState description={message(download.error)} />}
           {did && !pending && !failure && !selected && <ErrorState description="所选交付版本已不可用，或不属于当前筛选" />}
-          {selected && (receipt.isPending ? <LoadingState title="正在核对交付版本" /> : receipt.error ? <ErrorState description={message(receipt.error)} action={<Button onClick={() => void receipt.refetch()}>重新读取</Button>} /> : !previewRequested ? null : document.isPending ? <LoadingState title="正在读取保存的正文" /> : document.error ? <ErrorState description={message(document.error)} action={<Button onClick={() => void document.refetch()}>重新读取</Button>} /> : document.data &&
-            <section className="report-module" aria-label="交付存档预览"><VersionNotice value={document.data} target={{wid:selected.wid,runId:selected.sources[0]?.run_id}} /><iframe className="report-frame" title="交付存档预览" sandbox="" srcDoc={preview} /></section>)}
+          {selected && receipt.error && <ErrorState description={message(receipt.error)} action={<Button onClick={() => void receipt.refetch()}>重新读取</Button>} />}
         </>
       }
     >
@@ -141,8 +143,18 @@ export function DeliveriesPage() {
             {id:"created",label:"生成时间",render:row=>formatDateTime(row.created)},
             {id:"sources",label:"来源",numeric:true,render:row=>`${row.sources.length} 个固定运行`},
             {id:"state",label:"结果状态",render:row=><VersionNotice value={row} target={{wid:row.wid,runId:row.sources[0]?.run_id}} />},
-            {id:"download",label:"操作",render:row=><div className="report-toolbar"><Button size="compact" loading={download.isPending && download.variables?.row.id===row.id} disabled={download.isPending} onClick={event=>{event.stopPropagation();download.mutate({row,format:"pdf"});}}>下载 PDF</Button><Button variant="ghost" size="compact" disabled={download.isPending} onClick={event=>{event.stopPropagation();download.mutate({row,format:"html"});}}>HTML 存档</Button></div>},
+            {id:"download",label:"操作",render:row=><div className="report-toolbar"><Button size="compact" loading={download.isPending && download.variables?.row.id===row.id} disabled={download.isPending} onClick={event=>{event.stopPropagation();setRequested({row,format:"pdf"});}}>下载 PDF</Button><Button variant="ghost" size="compact" disabled={download.isPending} onClick={event=>{event.stopPropagation();setRequested({row,format:"html"});}}>HTML 存档</Button></div>},
           ]} />}
     </ListPageLayout>
+    {previewRequested && selected && <Sheet open onOpenChange={open => { if (!open) setPreviewId(''); }}>
+      <SheetContent className="sm:max-w-3xl"><SheetHeader><SheetTitle>{label(selected)}</SheetTitle>
+        <SheetDescription>生成于 {formatDateTime(selected.created)} · {selected.sources.length} 个固定运行</SheetDescription></SheetHeader>
+        {document.isPending ? <LoadingState title="正在读取保存的正文" /> : document.error ? <ErrorState description={message(document.error)} action={<Button onClick={() => void document.refetch()}>重试</Button>} /> :
+          <><VersionNotice value={document.data} target={{wid:selected.wid,runId:selected.sources[0]?.run_id}} /><iframe className="report-frame min-h-0 flex-1" title="交付存档预览" sandbox="" srcDoc={preview} /></>}
+      </SheetContent>
+    </Sheet>}
+    <Dialog open={!!requested} onOpenChange={open => { if (!open) setRequested(null); }} title="核对下载存档"
+      description={requested ? label(requested.row) + ' · ' + (requested.format === 'pdf' ? (audience === 'customer' ? '客户版 PDF' : '内部审核版 PDF') : 'HTML 存档') : undefined}
+      actions={<Button variant="primary" disabled={!requested || download.isPending} onClick={() => { if (requested) download.mutate(requested); setRequested(null); }}>确认下载</Button>} />
   </CatalogShell>;
 }

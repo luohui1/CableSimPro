@@ -49,7 +49,7 @@ try{
   await page.goto(`${fixture.url}/types/${wid}/specification/preview?theme=light`);
   const downloaded=page.waitForEvent('download',{timeout:180000});downloaded.catch(()=>{});
   const generated=page.waitForResponse(r=>r.url().endsWith(`/api/types/${wid}/specification/generate`)&&r.request().method()==='POST',{timeout:180000});
-  await page.getByRole('button',{name:'生成规格书',exact:true}).click();const body=await(await generated).json();expect(body.status,JSON.stringify(body)).toBe('generated');
+  await page.getByRole('button',{name:'生成规格书',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'确认生成并导出',exact:true}).click();const body=await(await generated).json();expect(body.status,JSON.stringify(body)).toBe('generated');
   const pdf=path.join(output,'specification-yjv22-customer.pdf');await(await downloaded).saveAs(pdf);
   const spec=await fixture.api(`/api/types/${wid}/specification`),geometry=spec.payload.results.geometry.artifact;
   const copper=geometry.layers.filter(l=>l.role==='conductor').reduce((sum,l)=>sum+l.mass_kg_per_km,0);

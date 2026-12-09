@@ -220,7 +220,7 @@ def inspect(upload, designation=None):
             if suggested:
                 used.add(suggested)
             columns.append({'index': index, 'letter': get_column_letter(index + 1), 'header': header,
-                            'suggested': suggested, 'sample': [row[index] if index < len(row) else None for row in grid[start:start + 3]]})
+                            'suggested': suggested, 'sample': [row[index] if index < len(row) else None for row in grid[start:start + 5]]})
         inspected.append({'name': sheet['name'], 'rows': len(grid), 'table': True,
                           'first_data_row': start + 1, 'data_rows': len(grid) - start,
                           'header_rows': [r + 1 for r in headers], 'columns': columns})

@@ -7,6 +7,8 @@ import { CatalogShell, usePageTheme } from "@/components/catalog-shell";
 import { preferences, savePreferences } from "@/lib/preferences";
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { deliveryDefaults, saveDeliveryDefaults } from '@/lib/delivery-defaults';
 import { Dialog } from "@/components/ui/dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -295,13 +297,16 @@ export function SettingsPage() {
   const [reducedMotion, setReducedMotion] = useState(preferences().reducedMotion);
   const [studyGuide, setStudyGuide] = useState(preferences().studyGuide !== false);
   const [restore, setRestore] = useState<Backup | null>(null);
+  const [confirmBackup, setConfirmBackup] = useState(false);
+  const [defaults, setDefaults] = useState(deliveryDefaults);
+  const [defaultsNotice, setDefaultsNotice] = useState('');
   const health = useQuery({ queryKey: ["host-health"], queryFn: async ({ signal }) => record(await responseData(api.GET("/api/health", { signal })), "平台状态"), retry: false });
   const catalog = useQuery({ queryKey: ["method-catalog"], queryFn: ({ signal }) => methodCatalog(signal) });
   const backups = useQuery({ queryKey: ["database-backups"], queryFn: async ({ signal }) => (await responseData(api.GET("/api/database/backups", { signal }))) as unknown as Backup[], enabled: current === "data" });
   const pending = useQuery({ queryKey: ["database-restore"], queryFn: async ({ signal }) => record(await responseData(api.GET("/api/database/restores/current", { signal })), "恢复状态"), enabled: current === "data" });
   const createBackup = useMutation({
     mutationFn: async () => responseData(api.POST("/api/database/backups", { body: { request_id: crypto.randomUUID() } })),
-    onSuccess: () => queries.invalidateQueries({ queryKey: ["database-backups"] }),
+    onSuccess: () => { setConfirmBackup(false); return queries.invalidateQueries({ queryKey: ["database-backups"] }); },
   });
   const requestRestore = useMutation({
     mutationFn: async (backup: Backup) => responseData(api.POST("/api/database/restores", { body: { request_id: crypto.randomUUID(), backup_id: backup.id, sha256: backup.sha256, confirm_replace: true } })),
@@ -325,13 +330,11 @@ export function SettingsPage() {
 
   return (
     <CatalogShell title="设置" status={current === 'ai' ? <StatusMark kind={aiState === 'error' ? 'error' : aiState === 'dirty' || aiState === 'unconfigured' ? 'draft' : aiState === 'saving' || aiState === 'loading' ? 'running' : aiState === 'environment' || aiState === 'cloud' ? 'current' : 'saved'} label={{ loading: '读取中', error: '读取或保存失败', dirty: '修改未保存', saving: '保存中', saved: '已保存 · 下一条消息起生效', unconfigured: '待配置', environment: '使用环境配置', cloud: '使用云端账户' }[aiState]} /> : current === 'general' ? <StatusMark kind="current" label="修改即时生效" /> : null} actions={null}>
-      <div className="settings-page" data-page="settings" data-state={health.isPending ? "loading" : health.error ? "error" : "success"}>
-        <nav className="settings-nav" aria-label="设置分类">
-          {SECTIONS.map((item) => <Button key={item.id} type="button" variant="ghost" className="settings-nav-button" aria-current={item.id === current ? "page" : undefined} onClick={() => go(item.id)}>
-            <Icon name={item.icon} />{item.title}
-          </Button>)}
-        </nav>
-        <section className="settings-content" aria-label={SECTIONS.find((item) => item.id === current)!.title}>
+      <Tabs value={current} onValueChange={value => go(value as SectionId)} orientation="vertical" className="settings-page" data-page="settings" data-state={health.isPending ? "loading" : health.error ? "error" : "success"}>
+        <TabsList className="settings-nav" aria-label="设置分类">
+          {SECTIONS.map(item => <TabsTrigger key={item.id} value={item.id} className="settings-nav-button"><Icon name={item.icon} />{item.title}</TabsTrigger>)}
+        </TabsList>
+        <TabsContent value={current} className="settings-content">
           <SectionHead id={current} />
           {current === "general" && <>
             <div className="settings-card">
@@ -369,9 +372,9 @@ export function SettingsPage() {
           {current === "data" && <>
             {restoreState === "pending_restart" && <Alert variant="warning"><AlertDescription>已安排恢复，重启宿主后生效。</AlertDescription></Alert>}
             <div className="settings-actions">
-              <Button variant="primary" loading={createBackup.isPending} onClick={() => createBackup.mutate()}><Icon name="action/save" />立即备份</Button>
+              <Button variant="primary" loading={createBackup.isPending} onClick={() => { createBackup.reset(); setConfirmBackup(true); }}><Icon name="action/save" />立即备份</Button>
               <FieldDescription>恢复会在下次启动时替换当前数据库，并先保留一份替换前的副本。</FieldDescription>
-              {createBackup.error && <FieldError>{message(createBackup.error)}</FieldError>}
+              {pending.error && <FieldError>恢复状态读取失败。<Button size="compact" onClick={() => void pending.refetch()}>重新读取</Button></FieldError>}
             </div>
             {backups.isError ? <FieldError>{message(backups.error)}</FieldError> : (backups.data || []).length ? (
               <Table>
@@ -380,22 +383,28 @@ export function SettingsPage() {
                   <TableCell>{formatDateTime(b.created)}</TableCell>
                   <TableCell className="numeric">{(b.size_bytes / 1048576).toFixed(1)} MB</TableCell>
                   <TableCell><TraceDisclosure title="追溯信息" copyText={b.sha256}><code>{b.sha256}</code></TraceDisclosure></TableCell>
-                  <TableCell className="settings-row-actions"><a className="button button-ghost button-compact" href={b.download_url} download>下载</a><Button size="compact" variant="ghost" onClick={() => setRestore(b)}>恢复</Button></TableCell>
+                  <TableCell className="settings-row-actions"><Button asChild variant="ghost" size="compact"><a href={b.download_url} download>下载</a></Button><Button size="compact" variant="ghost" disabled={pending.isPending || !!pending.error || restoreState === 'pending_restart'} onClick={() => { requestRestore.reset(); setRestore(b); }}>恢复</Button></TableCell>
                 </TableRow>)}</TableBody>
               </Table>
             ) : <FieldDescription>{backups.isPending ? "正在读取备份" : "还没有备份。"}</FieldDescription>}
           </>}
-          {current === "report" && <div className="settings-card">
-            <Row label="当前模板" hint="封面、输入、方法与插件封签、结论">默认模板</Row>
-            <Row label="企业抬头" hint="自定义抬头与模板需宿主支持后开放">未接入</Row>
-          </div>}
+          {current === "report" && <Card><CardHeader><CardTitle>正式交付文件</CardTitle><CardDescription>此设备新打开的 PDF / Excel 导出表单会预填以下内容。</CardDescription></CardHeader>
+            <CardContent><FieldGroup>{([['organization','单位名称'],['header','页眉'],['footer','页脚']] as const).map(([key,label]) =>
+              <Field key={key}><FieldLabel htmlFor={'defaults-' + key}>{label}</FieldLabel><Input id={'defaults-' + key} maxLength={key === 'organization' ? 120 : 160} value={defaults[key]} onChange={event => { setDefaults({ ...defaults, [key]: event.target.value }); setDefaultsNotice(''); }} /></Field>)}
+              <Button onClick={() => { try { saveDeliveryDefaults(defaults); setDefaultsNotice('已保存到此设备'); } catch (error) { setDefaultsNotice(message(error)); } }}>保存交付设置</Button>
+              {defaultsNotice && <FieldDescription role="status">{defaultsNotice}</FieldDescription>}
+            </FieldGroup></CardContent></Card>}
           {current === "about" && (health.isPending ? <LoadingState title="正在读取平台信息" /> : health.isError ? <ErrorState title="平台信息读取失败" description={message(health.error)} action={<Button onClick={() => void health.refetch()}>重新读取</Button>} /> : <div className="settings-card">
             <Row label="平台">{health.data?.status === "ok" ? "运行正常" : "状态待确认"} · {text(health.data?.version) || "版本未提供"}</Row>
             <Row label="输入格式"><span title={text(health.data?.model_version) || undefined}>{/^cablesim\.domain\/\d+$/.test(text(health.data?.model_version)) ? `电缆工程输入 · 第 ${text(health.data?.model_version).split('/')[1]} 版` : text(health.data?.model_version) ? '格式已声明' : '未提供'}</span></Row>
             <Row label="快捷键">Ctrl+B 侧栏 · Ctrl+S 保存 · Ctrl+Z / Ctrl+Shift+Z 撤销与重做</Row>
           </div>)}
-        </section>
-      </div>
+        </TabsContent>
+      </Tabs>
+      <Dialog open={confirmBackup} onOpenChange={open => { if (!createBackup.isPending) setConfirmBackup(open); }} title="创建工程数据库备份" description="将当前工程、型号、保存运行及交付档案写入一个备份文件。"
+        actions={<Button variant="primary" loading={createBackup.isPending} onClick={() => createBackup.mutate()}>确认创建备份</Button>}>
+        {createBackup.error && <FieldError>{message(createBackup.error)}</FieldError>}
+      </Dialog>
       <Dialog open={!!restore} onOpenChange={(open) => { if (!open) setRestore(null); }} title="恢复到这个备份？"
         description={restore ? `将在下次重启宿主时，用 ${formatDateTime(restore.created)} 的备份替换当前整个工程数据库。替换前会自动保留一份当前数据。` : undefined}
         actions={<Button variant="primary" loading={requestRestore.isPending} onClick={() => restore && requestRestore.mutate(restore)}>安排恢复</Button>}>

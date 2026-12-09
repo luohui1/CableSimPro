@@ -1346,7 +1346,9 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     const listener = item => { download = item; };
     page.on('download', listener);
     try {
-      const response = await responseFor('POST', `/api/types/${id}/specification/generate`, () => generate.click(), 360000);
+      await generate.click();
+      const response = await responseFor('POST', `/api/types/${id}/specification/generate`,
+        () => page.getByRole('dialog').getByRole('button', { name: '确认生成并导出', exact: true }).click(), 360000);
       await expect(page.locator('[data-type-page="specification-results"]')).not.toHaveAttribute('data-type-state', 'loading', { timeout: 180000 });
       if (expectedIncomplete) {
         const spec = await api(`/api/types/${id}/specification?audience=customer&view=detail`);
@@ -2436,7 +2438,10 @@ await walkthrough('types', async ({ page, expect, base, api, choose, capture, st
     try {
       const [download] = await Promise.all([
         page.waitForEvent('download', { timeout: 180000 }),
-        page.getByRole('button', { name: '导出内部审核稿', exact: true }).click(),
+        (async () => {
+          await page.getByRole('button', { name: '导出内部审核稿', exact: true }).click();
+          await page.getByRole('dialog').getByRole('button', { name: '确认导出', exact: true }).click();
+        })(),
       ]);
       const filename = path.join(out, `types-${size.width}-${tag}-internal.pdf`);
       await download.saveAs(filename); downloaded = filename;

@@ -31,6 +31,7 @@ export function TypeSpecification({ tab }: { tab: string }) {
   const query = useQuery({ queryKey: ['type-specification', state.workspace!.id, audience], queryFn: ({ signal }) => typeSpecification(state.workspace!.id, signal, audience) });
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [chapter, setChapter] = useState('cover'), [blockedChannel, setBlockedChannel] = useState('');
   const [action, setAction] = useState<'adopt' | 'submissions' | 'approve' | 'publish' | null>(null), [ack, setAck] = useState(false), [summary, setSummary] = useState(''), [author, setAuthor] = useState('');
+  const [generation, setGeneration] = useState<'current' | 'internal' | null>(null);
   const pending = useRef(false), request = useRef(''), currentState = useRef(state), mounted = useRef(true);
   const preview = useRef<HTMLIFrameElement>(null), [previewHeight,setPreviewHeight]=useState(800);
   currentState.current = state;
@@ -99,19 +100,19 @@ export function TypeSpecification({ tab }: { tab: string }) {
   }
   const revisionRows = spec ? array(spec.payload.revisions, '文档修订记录').map((value, index) => ({ ...optionalRecord(value), id: String(index) }) as Record<string, unknown> & { id: string }) : [];
   const blockedTarget = destinations[blockedChannel];
-  const inCommand=useTypeCommand({id:'specification-generate',label:status==='published'?'导出 PDF':'生成规格书',role:'primary',loading:busy,disabledReason:!spec?'规格书尚未读取':reason||(state.readOnly&&status!=='published'?'此版本不可生成':undefined),onSelect:()=>void generate()});
+  const inCommand=useTypeCommand({id:'specification-generate',label:status==='published'?'导出 PDF':'生成规格书',role:'primary',loading:busy,disabledReason:!spec?'规格书尚未读取':reason||(state.readOnly&&status!=='published'?'此版本不可生成':undefined),onSelect:()=>setGeneration('current')});
   return <div className="type-page" data-type-page="specification-results" data-type-state={bodyState}>
     <PageHeader
       step="步骤 8 / 8 · 交付"
       title="规格书与发布评审"
       description="汇总当前固定结果生成客户版/内部审核版规格书，处理发布阻塞并执行人工评审与发布。"
     />
-    <div className="type-result-toolbar">{!inCommand&&<Button variant="primary" size="compact" loading={busy} disabled={!spec || !!reason || state.readOnly && status !== 'published'} onClick={() => void generate()}>{status === 'published' ? '导出 PDF' : '生成规格书'}</Button>}
+    <div className="type-result-toolbar">{!inCommand&&<Button variant="primary" size="compact" loading={busy} disabled={!spec || !!reason || state.readOnly && status !== 'published'} onClick={() => setGeneration('current')}>{status === 'published' ? '导出 PDF' : '生成规格书'}</Button>}
       <FormalExport kind="specification" source={spec && /^[a-f0-9]{64}$/.test(spec.digest) ? {
         workspace_id: state.workspace!.id, expected_revision: state.workspace!.revision, specification_digest: spec.digest,
       } : null} disabledReason={reason || (historical ? '当前规格书来源已过期，请先重新生成并保存。' : '')} />
       <Select label="文档版本" value={audience} disabled={busy} options={[{ value: 'customer', label: '客户版', group: '文档版本' }, { value: 'internal', label: '内部审核版', group: '文档版本' }]} onChange={value => setAudience(value as SpecificationAudience)} />
-      {audience === 'internal' && <Button size="compact" disabled={!spec || !!reason || busy} onClick={() => void generate(true)}>导出内部审核稿</Button>}
+      {audience === 'internal' && <Button size="compact" disabled={!spec || !!reason || busy} onClick={() => setGeneration('internal')}>导出内部审核稿</Button>}
       {spec && <StatusMark kind={historical ? 'historical' : status === 'published' || status === 'approved' ? 'success' : 'draft'} label={historical ? '已过期' : statuses[status as keyof typeof statuses]} detail={historical ? '输入或来源已变化；重新生成后才能交付当前客户版。' : undefined} />}{reason && <FieldDescription>{reason}</FieldDescription>}
     </div>
     {error && !action && <><Alert variant="destructive" role="alert" className="type-notice-alert"><AlertDescription>{methodErrorText(error)}{blockedTarget && <Button size="compact" onClick={() => navigation.navigate(typePath(state.workspace!.id, ...blockedTarget, navigation.location.theme))}>查看{channelLabels[blockedChannel]}条件</Button>}</AlertDescription></Alert><MethodErrorDetail value={error} /></>}
@@ -133,6 +134,12 @@ export function TypeSpecification({ tab }: { tab: string }) {
         {audience === 'internal' && <Disclosure className="type-specification-checks" title="来源与运行">{sources.map((source, index) => <FieldDescription key={index}>{channelLabels[text(source.channel)]} · <EvidenceDigest value={source.run_id} /></FieldDescription>)}<FieldDescription>规格书 <EvidenceDigest value={spec.digest} /></FieldDescription></Disclosure>}
       </div>}
     </>}
+    <Dialog open={generation !== null} onOpenChange={open => { if (!open) setGeneration(null); }}
+      title={generation === 'internal' || status === 'published' ? '导出规格书 PDF' : '生成型号规格书'}
+      description={`${text(spec?.payload.name)} · 型号第 ${state.workspace!.revision} 版 · ${audience === 'customer' ? '客户版' : '内部审核版'}`}
+      actions={<Button variant="primary" disabled={busy || !!reason || !spec} onClick={() => { const internal = generation === 'internal'; setGeneration(null); void generate(internal); }}>确认{generation === 'internal' || status === 'published' ? '导出' : '生成并导出'}</Button>}>
+      <FieldDescription>{generation === 'internal' || status === 'published' ? '使用此版本的保存来源。' : '按当前型号修订预检并运行所需方法。已完成的运行将保存到工程。'}</FieldDescription>
+    </Dialog>
     <Dialog open={!!action} onOpenChange={value => { if (!value && !busy) setAction(null); }} title={action ? names[action] : '规格书操作'} description={action === 'approve' || action === 'publish' ? '本人确认后再次核验内容与批准记录。' : '提交绑定当前输入与保存的计算结果。'} actions={<Button variant="primary" loading={busy} disabled={!ack || action === 'submissions' && (!summary.trim() || !author.trim())} onClick={() => void commit()}>{action ? names[action] : '确认'}</Button>}>
       <div className="type-create-fields">{action === 'submissions' && <><FieldDescription>文件版本 {text(spec?.revisionDraft.version)}</FieldDescription><Field><FieldLabel htmlFor="spec-change-summary">变更摘要</FieldLabel><Input id="spec-change-summary" aria-label="变更摘要" className="type-name-input" value={summary} maxLength={500} disabled={busy} onChange={event => setSummary(event.target.value)} /></Field><Field><FieldLabel htmlFor="spec-author">编制人</FieldLabel><Input id="spec-author" aria-label="编制人" className="type-name-input" value={author} maxLength={120} disabled={busy} onChange={event => setAuthor(event.target.value)} /></Field></>}
         <Field orientation="horizontal" className="type-check-label"><Checkbox id="spec-action-ack" checked={ack} disabled={busy} onCheckedChange={value => setAck(value===true)} aria-label="已核对当前版本与提交前校核清单" /><FieldLabel htmlFor="spec-action-ack">{action === 'approve' || action === 'publish' ? '我本人已核对来源、校核清单并确认此操作' : '已核对当前版本与提交前校核清单'}</FieldLabel></Field>{error && <FieldError className="field-error">{error}</FieldError>}

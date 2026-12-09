@@ -26,6 +26,7 @@ try{
   const generation=page.waitForResponse(response=>response.url().endsWith(`/api/types/${wid}/specification/generate`)&&response.request().method()==='POST',{timeout:180000});
   await expect(page.getByRole('button',{name:'生成规格书',exact:true})).toBeEnabled();
   await page.getByRole('button',{name:'生成规格书',exact:true}).focus();await page.keyboard.press('Enter');
+  await page.getByRole('dialog').getByRole('button',{name:'确认生成并导出',exact:true}).click();
   await expect(page.getByRole('button',{name:'生成规格书',exact:true})).toBeDisabled();
   await expect(page.locator('[data-type-page=specification-results]')).toHaveAttribute('data-type-state','loading');
   const generated=await generation;expect(generated.ok()).toBe(true);const generationResult=await generated.json();expect(generationResult.status,JSON.stringify(generationResult)).toBe('generated');
@@ -41,7 +42,7 @@ try{
   expect(runIds).toHaveLength(5);
   result.workflows.push({name:'Enter一键预检、五项真实保存运行、客户PDF自动下载；原始输入不变且未伪造实测',wid,revision:after.revision,runIds});
   await shot('specification-customer');
-  const repeat=page.waitForEvent('download',{timeout:90000});await page.getByRole('button',{name:'生成规格书',exact:true}).click();await repeat;
+  const repeat=page.waitForEvent('download',{timeout:90000});await page.getByRole('button',{name:'生成规格书',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'确认生成并导出',exact:true}).click();await repeat;
   for(const study of studies)expect((await fixture.api(`/api/workspaces/${wid}/studies/${study.id}/runs`)).items).toHaveLength(1);
   result.workflows.push({name:'重复生成复用当前结果，五项运行未重复执行'});
   await edition('内部审核版');
@@ -49,7 +50,7 @@ try{
   await expect(frame.getByRole('heading',{name:'发布前待完成事项',exact:true})).toBeVisible();
   await expect(frame.locator('[data-specification-inapplicable]')).toHaveCount(1);
   expect(await frame.locator('[data-specification-inapplicable]').getAttribute('open')).toBeNull();
-  const internalDownload=page.waitForEvent('download');await page.getByRole('button',{name:'导出内部审核稿',exact:true}).click();await pdf(await internalDownload,'internal',spec.digest);
+  const internalDownload=page.waitForEvent('download');await page.getByRole('button',{name:'导出内部审核稿',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'确认导出',exact:true}).click();await pdf(await internalDownload,'internal',spec.digest);
   await shot('specification-internal');
   result.workflows.push({name:'客户/内部版本隔离，内部保留偏离、来源摘要和折叠不适用清单'});
   for(const width of [1366,1920])for(const theme of ['light','dark']){
@@ -87,8 +88,8 @@ try{
   await visit(wid,'specification','revisions');await expect(page.getByRole('table',{name:'文档修订记录',exact:true})).toBeVisible();
   expect(await page.getByRole('table',{name:'文档修订记录',exact:true}).innerText()).not.toMatch(/保存领域文档|保存研究/);
   // Deliver the same reviewed content in both editions, with no approval or publication.
-  await visit(wid,'specification','preview');const customerReviewed=page.waitForEvent('download');await page.getByRole('button',{name:'生成规格书',exact:true}).click();await pdf(await customerReviewed,'customer',reviewed.digest);
-  await edition('内部审核版');const internalReviewed=page.waitForEvent('download');await page.getByRole('button',{name:'导出内部审核稿',exact:true}).click();await pdf(await internalReviewed,'internal',reviewed.digest);
+  await visit(wid,'specification','preview');const customerReviewed=page.waitForEvent('download');await page.getByRole('button',{name:'生成规格书',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'确认生成并导出',exact:true}).click();await pdf(await customerReviewed,'customer',reviewed.digest);
+  await edition('内部审核版');const internalReviewed=page.waitForEvent('download');await page.getByRole('button',{name:'导出内部审核稿',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'确认导出',exact:true}).click();await pdf(await internalReviewed,'internal',reviewed.digest);
   result.workflows.push({name:'提交生成一次正式文档修订；含版本、摘要、编制人、日期；未覆盖仍阻止发布',revision:reviewed.payload.revisions[0]});
   const edited=structuredClone(after.domain);edited.name+=' · 历史校核';await fixture.api(`/api/workspaces/${wid}/domain`,'PUT',{expected_revision:after.revision,document:edited});
   expect((await fixture.api(`/api/types/${wid}/specification`)).payload.revisions).toEqual(reviewed.payload.revisions);

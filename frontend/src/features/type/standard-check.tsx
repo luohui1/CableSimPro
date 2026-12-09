@@ -7,6 +7,8 @@ import { KpiStrip, PageHeader, ResultPageLayout } from '@/components/page-layout
 import { InlineEmpty, ErrorState, LoadingState, StaleBanner } from '@/components/states';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { Toolbar } from '@/components/toolbar';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,6 +31,7 @@ import { ResultTrace } from './result-detail';
 import { MeasurementEntry, measuredEntries, measurementSource } from './measurements';
 import { EngineeringInputEntry, hasEngineeringInputs } from './engineering-inputs';
 import { BasisInputRepair } from './basis-input-repair';
+import { StandardSection } from './standard-section';
 
 const verdicts: Record<string, { variant: 'success' | 'destructive' | 'warning' | 'outline'; label: string }> = {
   passed: { variant: 'success', label: '满足' },
@@ -406,7 +409,7 @@ export function TypeStandardCheck() {
       { label: '要求与结果', items: [ { label: '要求', value: requirement(row), source: 'standard', sourceDetail: text(row.standard) + ' · ' + text(row.clause) }, { label: '实际值', value: text(row.rule_actual) || resultValue(row.actual, row), source: 'calculation', sourceDetail: methodLabel(saved!.run) }, { label: '余量', value: resultValue(row.margin, row), source: 'calculation' }, { label: '判定', value: verdicts[text(row.verdict)].label }, { label: '原因', value: issue.kind === 'history' ? issue.reason : displayText(text(row.reason)) || '—' } ] },
       { label: '依据', items: [ { label: '标准', value: text(row.standard) || '未提供' }, { label: '条款', value: text(row.clause) || '未提供' }, { label: '正文页码', value: numeric(row.printed_page) ?? (row.source_status === 'input-missing' ? '补齐字段后查询' : '本库暂未收录') }, { label: 'PDF 页码', value: numeric(row.pdf_page) ?? (row.source_status === 'input-missing' ? '补齐字段后查询' : '本库暂未收录') }, { label: '依据', value: issue.kind === 'history' ? issue.label : row.source_status === 'original-verified' ? '依据已核验' : row.source_status === 'input-missing' ? text(row.reason) : '本库暂未收录' }, { label: '输入来源', value: measurementSource(row.input_source) } ] },
       ...(located ? [{ label: '关联结构', items: [{ label: '对象', value: <Button variant="ghost" size="compact" onClick={() => navigation.navigate(typePath(state.workspace!.id, 'structure', 'table', navigation.location.theme) + '&layer=' + encodeURIComponent(located))}>定位结构层</Button> }] }] : []),
-    ], <ResultTrace items={[{ label: '完整实际值', value: row.actual == null ? '未提供' : String(row.actual) + ' ' + text(row.unit) }, { label: '完整余量', value: row.margin == null ? '未提供' : String(row.margin) + ' ' + text(row.unit) }]} />);
+    ], <>{state.document && state.workspace && <StandardSection document={state.document} revision={state.workspace.revision} selectedLayer={current ? located : undefined} />}<ResultTrace items={[{ label: '完整实际值', value: row.actual == null ? '未提供' : String(row.actual) + ' ' + text(row.unit) }, { label: '完整余量', value: row.margin == null ? '未提供' : String(row.margin) + ' ' + text(row.unit) }]} /></>);
   }
 
   const bodyState = running || evidence.isPending ? 'loading' : error || evidence.error ? 'error' : !saved ? 'empty' : current ? 'success' : 'historical';
@@ -414,7 +417,13 @@ export function TypeStandardCheck() {
   const extraCoreIds = collectExtraCoreIds(rows, coreRows);
   const groupFor = (row: StandardRow) => resolveStandardCheckGroup(row, coreRows, extraCoreIds);
   const standards = [...new Set(rows.map(row => text(row.standard)).filter(Boolean))];
-  const groupedRows = groupStandardCheckRows(rows, coreRows, filter);
+  const [search, setSearch] = useState('');
+  const needle = search.trim().toLocaleLowerCase();
+  const groupedRows = groupStandardCheckRows(rows, coreRows, filter).map(group => {
+    if (!needle) return group;
+    const matches = group.rows.filter(row => [row.standard, row.clause, row.title, row.citation, row.reason, group.baseLabel].map(text).join(' ').toLocaleLowerCase().includes(needle));
+    return { ...group, rows: matches, label: `${group.baseLabel} · ${matches.length} 项匹配` };
+  }).filter(group => group.rows.length);
 
   const [measurementOpen, setMeasurementOpen] = useState(false);
   const [engineeringOpen, setEngineeringOpen] = useState(false);
@@ -499,13 +508,14 @@ export function TypeStandardCheck() {
         banner={saved && !current ? <StaleBanner description="输入或方法已变化；保留原要求与判定，人工批准保持关闭。" /> : undefined}
         kpi={bodyState !== 'loading' && bodyState !== 'error' && saved ? <KpiStrip label="标准核对判定统计" items={kpiItems} /> : undefined}
       >
+        {saved && <Toolbar label="检索标准要求"><Input type="search" aria-label="检索标准条款" className="search-field" placeholder="标准号、条款、线芯或核对项" value={search} onChange={event => setSearch(event.target.value)} /></Toolbar>}
         {bodyState === 'loading' ? (
           <LoadingState title="正在读取或核对型号要求" />
         ) : bodyState === 'error' ? (
           <ErrorState title="标准核对不可用" description={error || message(evidence.error)} action={<Button onClick={() => void evidence.refetch()}>重新读取</Button>} />
         ) : !saved ? (
           <InlineEmpty title="尚无标准核对结果，使用命令栏执行核对。" />
-        ) : filter !== 'all' && !groupedRows.length ? (
+        ) : needle && !groupedRows.length ? <InlineEmpty title="没有匹配的核对项" action={<Button size="compact" onClick={() => setSearch('')}>清除检索</Button>} /> : filter !== 'all' && !groupedRows.length ? (
           <InlineEmpty
             title={`当前没有“${verdicts[filter]?.label || filter}”项`}
             action={<Button size="compact" variant="outline" onClick={() => setFilter('all')}>显示全部（{totalRequirements} 项）</Button>}

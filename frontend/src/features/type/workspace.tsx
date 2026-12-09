@@ -41,6 +41,7 @@ import { StructurePropertyInputs, StructureSourceInput, TypeRatingInputs } from 
 import { TypeInspectorContext } from './inspector';
 const TypeModulePage = deferredView(() => import('./module-page').then(module => ({ default: module.TypeModulePage })));
 import { DesignCard } from './design-card';
+import { StandardSection } from './standard-section';
 import { typeComparison, typeSpecification } from './version-api';
 import { ResourceBindings } from './resource-bindings';
 const AgentPanel = deferredView(() => import('@/features/agent/agent-panel').then(module => ({ default: module.AgentPanel })));
@@ -246,6 +247,7 @@ export function TypeWorkspace() {
     {document && document.cable_types.length > 1 && <section className="inspector-block" aria-label="型号">
       <Select label="电缆结构" value={cable?.id} disabled={state.busy} options={document.cable_types.map(item => ({ value: item.id, label: cleanLabel(item.label), group: '电缆结构' }))} onChange={value => { setCableId(value); choose(null); }} />
     </section>}
+    {location.module === 'standard-check' && !resultProperty && document && state.workspace && <StandardSection document={document} revision={state.workspace.revision} />}
     {property}{location.module === 'structure' && cable && <StructureSourceInput cableId={cable.id} />}</>}
     {agentOpened && state.workspace && <div className="type-agent-panel" hidden={inspectorView !== 'agent'}><AgentPanel key={state.workspace.id} workspaceId={state.workspace.id} context={cleanLabel(document?.name || '型号设计')} objectKind="type" objectTitle={cleanLabel(document?.name || '型号设计')} /></div>}
   </div>;

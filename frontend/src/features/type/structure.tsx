@@ -23,6 +23,10 @@ import { MaterialBatchBindings, MaterialBatchDensity } from './material-batch';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { StructureIssue } from './structure-issue';
+import { DimensionGrid } from './dimension-grid';
+import { Toolbar } from '@/components/toolbar';
+import { Button } from '@/components/ui/button';
+import { KpiStrip } from '@/components/page-layout';
 
 export function TypeNumericField({ row }: { row: LayerRow }) {
   const state = useTypeWorkspace(), doc = state.document!, provenance = fieldSource(doc, row.path);
@@ -34,13 +38,22 @@ export function TypeNumericField({ row }: { row: LayerRow }) {
 export const LayerTable = memo(function LayerTable({ rows, selected, onSelect, compact = false }: { rows: LayerRow[]; selected: LayerTarget | null; onSelect: (target: LayerTarget | null) => void; compact?: boolean }) {
   const state = useTypeWorkspace();
   const [selectedMaterials, setSelectedMaterials] = useState<string[]>([]);
+  const [bulk, setBulk] = useState(false);
   const materialIds = [...new Set(rows.map(r => r.material.id))];
   const selectedId = selected ? targetId(selected) : undefined;
   useEffect(() => {
     const row = selectedId ? document.getElementById(`row-型号分层-${selectedId}`) : null;
     if (row) row.scrollIntoView({ block: row.getBoundingClientRect().bottom > window.innerHeight ? 'center' : 'nearest', inline: 'nearest' });
   }, [selectedId]);
-  return <>{!compact && <div className="type-material-actions"><MaterialBatchBindings rows={rows} selectedIds={selectedMaterials} /><MaterialBatchDensity rows={rows} selectedIds={selectedMaterials} /></div>}<DataTable label="型号分层" selectedId={selected ? targetId(selected) : undefined} onSelect={row => onSelect(row.target)} rowLabel={row => `${row.number} ${row.label}`} showGroups={false}
+  return <>{!compact && <>
+    <KpiStrip label="当前结构" items={[
+      { id: 'layers', label: '结构层', value: rows.length, unit: '层' },
+      { id: 'materials', label: '设计材料', value: materialIds.length, unit: '种' },
+      { id: 'cores', label: '线芯', value: new Set(rows.flatMap(row => row.target.scope === 'core' ? [row.target.coreId] : [])).size, unit: '芯' },
+    ]} />
+    <Toolbar label="结构批量操作"><Button size="compact" disabled={state.readOnly || state.busy} onClick={() => setBulk(true)}>批量编辑尺寸</Button><MaterialBatchBindings rows={rows} selectedIds={selectedMaterials} /><MaterialBatchDensity rows={rows} selectedIds={selectedMaterials} /></Toolbar>
+    {bulk && <DimensionGrid rows={rows} close={() => setBulk(false)} />}
+  </>}<DataTable label="型号分层" selectedId={selected ? targetId(selected) : undefined} onSelect={row => onSelect(row.target)} rowLabel={row => `${row.number} ${row.label}`} showGroups={false}
     groups={[{ id: 'layers', label: '结构层', rows }]} columns={[
       { id: 'number', label: '序号', numeric: true, render: row => <span className="type-layer-select" onClick={e => e.stopPropagation()}>{!compact && !state.readOnly && <Checkbox aria-label={`选择全部${materialLabel(row.material.label)}层`} checked={selectedMaterials.includes(row.material.id)} onCheckedChange={checked => setSelectedMaterials(current => checked ? [...new Set([...current, row.material.id])] : current.filter(id => id !== row.material.id))} />}{row.number}</span> },
       { id: 'name', label: compact ? '层次' : '层次与材料', wrap: true, render: row => <div className="type-layer-identity"><span>{row.label}</span>{!compact && <MaterialResourceCell id={row.material.id} name={materialLabel(cleanLabel(row.material.label))} />}</div> },

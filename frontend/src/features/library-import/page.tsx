@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useSearch } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { EngineeringGrid } from '@/components/engineering-grid';
+import { Disclosure } from '@/components/ui/disclosure';
 import { message } from '@/api/client';
 import { CatalogShell } from '@/components/catalog-shell';
 import { DataTable } from '@/components/data-table';
@@ -37,7 +40,7 @@ export function LibraryImportPage() {
     setTab('series');
     void navigate({ to: '.', search: (previous: Record<string, unknown>) => ({ ...previous, item: id || undefined }), replace: true });
   };
-  return <CatalogShell title="结构表导入与系列" path="电缆型号库" actions={<Button asChild><a href="/resources/cables">电缆型号版本</a></Button>}>
+  return <CatalogShell title="结构表导入与系列" path="电缆型号库" actions={<Button asChild><Link to="/resources/cables" search={{ theme: search.theme === 'dark' ? 'dark' : 'light' }}>电缆型号版本</Link></Button>}>
     <Tabs value={tab} onValueChange={setTab} className="library-import-page">
       <TabsList aria-label="型号库操作"><TabsTrigger value="import">导入结构表</TabsTrigger><TabsTrigger value="series">系列与规格</TabsTrigger><TabsTrigger value="comparison">公开样本对照</TabsTrigger><TabsTrigger value="reference">材料与环境</TabsTrigger><TabsTrigger value="applications">部件与研究模板</TabsTrigger><TabsTrigger value="exchange">数据交换</TabsTrigger></TabsList>
       <TabsContent value="import" forceMount><ImportWizard onOpenSeries={openSeries} /></TabsContent>
@@ -140,9 +143,19 @@ function ImportWizard({ onOpenSeries }: { onOpenSeries: (id: string) => void }) 
   function applyMapping(name: string) {
     const saved = vocabulary.mappings.find(item => item.name === name);
     if (!saved) return;
-    const mismatch = Object.entries(saved.mapping).filter(([field, index]) => saved.headers[field] !== columns.find(column => column.index === index)?.header);
-    if (mismatch.length) { setError('该映射与当前表头不一致，请逐列核对后保存新的映射。'); return; }
-    setMapping({ ...saved.mapping }); setMappingName(saved.name); setActiveMapping(saved.name); setMappingNotice(`已复用“${saved.name}”，请核对各列。`); setError(''); invalidatePreview();
+    const remapped: Record<string, number> = {};
+    for (const field of Object.keys(saved.mapping)) {
+      const header = saved.headers[field];
+      const candidates = columns.filter(column => column.header === header);
+      if (!header || candidates.length !== 1) {
+        setError(`模板“${saved.name}”的「${header || field}」${candidates.length > 1 ? '在当前表中重名' : '没有唯一对应列'}，请手动核对。`);
+        return;
+      }
+      remapped[field] = candidates[0].index;
+    }
+    setMapping(remapped); setMappingName(saved.name); setActiveMapping(saved.name);
+    setMappingNotice(`已按原表列名匹配“${saved.name}”的 ${Object.keys(remapped).length} 列。`);
+    setError(''); invalidatePreview();
   }
   const headers = () => Object.fromEntries(Object.entries(mapping).map(([key, index]) => [key, columns.find(column => column.index === index)?.header || '']));
 
@@ -169,12 +182,10 @@ function ImportWizard({ onOpenSeries }: { onOpenSeries: (id: string) => void }) 
         {fileName && <Alert role="status">{fileName}</Alert>}
         <Input ref={picker} type="file" hidden tabIndex={-1} aria-label="结构表文件" accept=".xlsx,.xls,.csv" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) chooseFile(file); }} />
       </div>
-      <section className="library-import-stack">
-        <h2>公开样本</h2>
-        <FieldDescription>人民电缆结构表与 Bahra 结构性能表保留厂家目录原值、来源与列名；下载后可通过上面的文件入口导入。独立工程计算仍需完整结构和工况。</FieldDescription>
-        <div><Button asChild><a href="/api/type-library/samples/people-mv.xlsx" download>下载人民电缆示例结构表</a></Button></div>
-        <div><Button asChild><a href="/api/type-library/samples/bahra-mv.xlsx" download>下载 Bahra 示例结构性能表</a></Button></div>
-      </section>
+      <Card><CardHeader><CardTitle>公开样本</CardTitle><CardDescription>按厂家目录的原始列名、单位和来源试导入。</CardDescription></CardHeader>
+        <CardContent className="library-import-actions"><Button asChild><a href="/api/type-library/samples/people-mv.xlsx" download>下载人民电缆示例结构表</a></Button>
+        <Button asChild><a href="/api/type-library/samples/bahra-mv.xlsx" download>下载 Bahra 示例结构性能表</a></Button></CardContent>
+      </Card>
     </div>;
   } else if (step === 1) {
     body = <div className="library-import-stack">
@@ -196,6 +207,17 @@ function ImportWizard({ onOpenSeries }: { onOpenSeries: (id: string) => void }) 
         <Field><FieldLabel>数据起始行</FieldLabel><Input aria-label="数据起始行" type="number" min={1} step={1} value={first || ''} onChange={event => { setFirst(Number(event.target.value)); invalidatePreview(); }} /></Field>
         <Select label="复用已保存映射" value={activeMapping} onChange={applyMapping} options={[{ value: '', label: '选择列映射模板', group: '默认' }, ...vocabulary.mappings.map(item => ({ value: item.name, label: item.name, group: '已保存模板' }))]} />
       </div>
+      <Disclosure title="原表行预览" defaultOpen>
+        <EngineeringGrid label="原表行预览" rows={Array.from({ length: Math.max(0, ...columns.map(column => column.sample.length)) }, (_, offset) => ({
+          id: String((selectedSheet?.first_data_row || 1) + offset), offset,
+        }))} columns={[
+          { id: 'row', label: '原表行', pinned: 'left', width: 82, render: row => row.id },
+          ...columns.map(column => ({
+            id: column.letter, label: column.letter + ' · ' + tableHeaderText(column.header), minWidth: 128,
+            sortable: false, filter: false, render: (row: { offset: number }) => column.sample[row.offset] ?? '—',
+          })),
+        ]} />
+      </Disclosure>
       <DataTable label="列映射" showGroups={false} groups={[{ id: 'columns', label: '列映射', rows: columns.map(column => ({ ...column, id: String(column.index) })) }]} rowLabel={row => `${row.letter} 列映射`} columns={[
         { id: 'column', label: '原表列名', wrap: true, render: row => `${row.letter} · ${tableHeaderText(row.header) || '无列名'}` },
         { id: 'sample', label: '示例值', wrap: true, render: row => row.sample.filter(value => value !== null).join(' / ') || '空值' },

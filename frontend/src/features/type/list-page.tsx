@@ -9,6 +9,8 @@ import { StatusMark } from '@/components/status-mark';
 import { Icon } from '@/components/icon';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Button } from '@/components/ui/button';
+import { Link } from '@tanstack/react-router';
+import { Toolbar } from '@/components/toolbar';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
@@ -16,6 +18,7 @@ import { Select } from '@/components/ui/select';
 import { Tooltip } from '@/components/ui/tooltip';
 import { listTypes } from './api';
 import { CreateTypeDialog } from './create-dialog';
+import { SeriesDelivery } from './series-delivery';
 import { typePath, useTypeNavigation } from './navigation';
 import './type.css';
 import './batch.css';
@@ -48,11 +51,13 @@ export function TypeListPage() {
           title="型号设计"
           description="管理电缆型号基准版本与设计方案；点击行查看摘要名片，点击名称进入型号工作区。"
           count={types.isPending ? '正在读取型号' : types.isError ? '读取失败' : `${types.data.length} 项`}
-          actions={<Button size="compact" variant={selectedRows.length || open ? 'outline' : 'primary'} onClick={() => setOpen(true)}>新建型号</Button>}
+          actions={<><Button asChild size="compact" variant="outline"><Link to="/resources/cables" search={{ theme: location.theme }}>型号版本库</Link></Button>
+            <Button asChild size="compact" variant="outline"><Link to="/resources/cables/structure-import" search={{ theme: location.theme }}>导入结构表</Link></Button>
+            <Button size="compact" variant={selectedRows.length || open ? 'outline' : 'primary'} onClick={() => setOpen(true)}>新建型号</Button></>}
         />
       }
       toolbar={
-        <div className="type-list-toolbar" role="group" aria-label="型号目录筛选">
+        <Toolbar label="型号目录筛选">
           <Field className="search-field type-list-search">
             <FieldLabel htmlFor="type-search" className="sr-only">查找型号</FieldLabel>
             <InputGroup>
@@ -63,9 +68,10 @@ export function TypeListPage() {
           <ToggleGroup type="single" value={statusFilter} onValueChange={value => { if (value) setStatusFilter(value); }} aria-label="发布状态"><ToggleGroupItem value="all">全部</ToggleGroupItem>{Object.entries(publicationLabels).map(([value, label]) => <ToggleGroupItem key={value} value={value}>{label}</ToggleGroupItem>)}</ToggleGroup>
           <Select label="分组" value={groupBy} onChange={setGroupBy} options={[{ value: 'status', label: '按状态', group: '分组方式' }, { value: 'none', label: '不分组', group: '分组方式' }]} />
           {!!rows.length && <Field orientation="horizontal" className="type-list-selection w-auto"><Checkbox id="type-select-filtered" checked={selectedVisible === rows.length ? true : selectedVisible ? 'indeterminate' : false} onCheckedChange={value => setSelected(previous => { const next = new Set(previous); for (const row of rows) { if (value === true) next.add(row.id); else next.delete(row.id); } return next; })} /><FieldLabel htmlFor="type-select-filtered">选择筛选结果（{rows.length} 项）</FieldLabel></Field>}
+          <SeriesDelivery key={selectedRows.map(row => row.id + ':' + row.raw.revision).join('|')} rows={selectedRows} />
           <div className="spacer" />
           <Button variant="outline" size="compact" loading={types.isFetching && !types.isPending} onClick={() => void types.refetch()}><Icon name="action/refresh" />刷新</Button>
-        </div>
+        </Toolbar>
       }
       secondaryToolbar={!types.isPending && !types.error && !!types.data?.length ? <TypeBatchActions selected={selectedRows} hiddenCount={selectedRows.length - selectedVisible} inactive={open} onClear={() => setSelected(new Set())} /> : undefined}
     >
