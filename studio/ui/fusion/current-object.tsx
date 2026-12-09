@@ -123,7 +123,7 @@ export async function currentRun(context: HostActiveContext, signal: AbortSignal
     ? modelFromField(artifact, scene.ambient, scene.cables.flatMap(c=>c.state ?? [])) : null;
   const rating = rows.length ? headlines.find(h => h.case_id === selected?.case_id && h.key === 'ampacity' && h.display_unit === 'A') : undefined;
   const phaseRows = scene?.cables.flatMap(cable => cable.state ? [{
-    phase: `${cable.state.phase} 相`, name: cable.name, temperature: quantityValue(cable.state.conductor_c,'°C'), margin: quantityValue(cable.state.margin_k,'K'),
+    phase: cable.state.phase, name: cable.name, temperature: quantityValue(cable.state.conductor_c,'°C'), margin: quantityValue(cable.state.margin_k,'K'),
     loss: quantityValue(cable.state.losses_w_m.total,'W/m'), t1: quantityValue(cable.state.thermal_k_m_w.t1),
     t3: quantityValue(cable.state.thermal_k_m_w.t3), t4: quantityValue(cable.state.thermal_k_m_w.t4_soil),
   }] : []) ?? [];
@@ -205,7 +205,7 @@ function RunResult({saved, expanded, interactive, selectCase}: {saved: Saved; ex
     <RunResults saved={saved} />
     {expanded && <>
       {saved.phaseRows.length > 0 && <Disclosure title="分相温度与热阻"><DataTable locale="zh-CN" rows={saved.phaseRows} columns={[
-        {key:'phase',label:'相别',format:{kind:'badge',tones:{'A 相':'phaseA','B 相':'phaseB','C 相':'phaseC'}}},
+        {key:'phase',label:'相别',format:{kind:'phase'}},
         {key:'temperature',label:'导体 °C',nowrap:true}, {key:'margin',label:'余量 K',nowrap:true}, {key:'loss',label:'损耗 W/m',nowrap:true},
         {key:'t1',label:'T1 K·m/W',nowrap:true}, {key:'t3',label:'T3 K·m/W',nowrap:true}, {key:'t4',label:'T4 K·m/W',nowrap:true}]} /></Disclosure>}
       <Disclosure title="保存量值与来源"><SpecSheet title={run.snapshot.definition.title} rows={saved.rows.map(engineeringRow)} visibleCount={saved.rows.length} /></Disclosure>

@@ -118,6 +118,11 @@ const ReasoningRoot = forwardRef<
         "group/reasoning-root",
         reasoningVariants({ variant, className }),
       )}
+      style={
+        {
+          "--animation-duration": `${ANIMATION_DURATION}ms`,
+        } as React.CSSProperties
+      }
       {...props}
     >
       <ReasoningPreviewContext.Provider value={isPreview}>
@@ -138,8 +143,8 @@ function ReasoningFade({
         data-slot="reasoning-fade"
         className={cn(
           "aui-reasoning-fade pointer-events-none absolute inset-x-0 top-0 z-10 h-8",
-          "bg-transparent",
-          "group-data-[variant=muted]/reasoning-root:bg-transparent",
+          "bg-[linear-gradient(to_bottom,var(--color-background),transparent)]",
+          "group-data-[variant=muted]/reasoning-root:bg-[linear-gradient(to_bottom,color-mix(in_oklab,var(--color-muted)_50%,var(--color-background)),transparent)]",
           "fade-in-0 animate-in",
           "animation-duration-(--animation-duration)",
           className,
@@ -154,8 +159,8 @@ function ReasoningFade({
       data-slot="reasoning-fade"
       className={cn(
         "aui-reasoning-fade pointer-events-none absolute inset-x-0 bottom-0 z-10 h-8",
-        "bg-transparent",
-        "group-data-[variant=muted]/reasoning-root:bg-transparent",
+        "bg-[linear-gradient(to_top,var(--color-background),transparent)]",
+        "group-data-[variant=muted]/reasoning-root:bg-[linear-gradient(to_top,color-mix(in_oklab,var(--color-muted)_50%,var(--color-background)),transparent)]",
         "fade-in-0 animate-in",
         "animation-duration-(--animation-duration)",
         className,
@@ -182,7 +187,7 @@ function ReasoningTrigger({
     <CollapsibleTrigger
       data-slot="reasoning-trigger"
       className={cn(
-        "aui-reasoning-trigger group/trigger text-muted-foreground hover:text-foreground flex max-w-3/4 origin-left items-center gap-2 py-1.5 text-sm transition active:scale-95",
+        "aui-reasoning-trigger group/trigger text-muted-foreground hover:text-foreground flex max-w-[75%] origin-left items-center gap-2 py-1.5 text-sm transition-[color,scale] active:scale-[0.98]",
         className,
       )}
       {...props}
@@ -205,7 +210,7 @@ function ReasoningTrigger({
         data-slot="reasoning-trigger-chevron"
         className={cn(
           "aui-reasoning-trigger-chevron mt-0.5 size-4 shrink-0",
-          "transition-transform duration-(--animation-duration) ease-std motion-reduce:transition-none",
+          "transition-transform duration-(--animation-duration) ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
           "-rotate-90",
           "group-data-open/trigger:rotate-0",
           "group-data-panel-open/trigger:rotate-0",
@@ -227,12 +232,12 @@ function ReasoningContent({
       data-slot="reasoning-content"
       className={cn(
         "aui-reasoning-content text-muted-foreground relative overflow-hidden text-sm outline-none",
-        "group/collapsible-content ease-std motion-reduce:animate-none",
+        "group/collapsible-content ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:animate-none",
         "data-closed:animate-collapsible-up",
         "data-open:animate-collapsible-down",
         "data-closed:fill-mode-forwards",
         "data-closed:pointer-events-none",
-        "duration-std",
+        "[--tw-duration:var(--animation-duration)]",
         className,
       )}
       {...props}
@@ -303,7 +308,7 @@ function ReasoningText({
       data-slot="reasoning-text"
       className={cn(
         "aui-reasoning-text relative z-0 max-h-64 overflow-y-auto ps-6 pt-2 pb-2 leading-relaxed text-pretty",
-        "transform-gpu transition ease-std",
+        "transform-gpu transition-[transform,opacity] ease-[cubic-bezier(0.32,0.72,0,1)]",
         "motion-reduce:animate-none",
         "group-data-open/collapsible-content:animate-in",
         "group-data-closed/collapsible-content:animate-out",
@@ -311,8 +316,8 @@ function ReasoningText({
         "group-data-closed/collapsible-content:fade-out-0",
         "group-data-open/collapsible-content:slide-in-from-top-4",
         "group-data-closed/collapsible-content:slide-out-to-top-4",
-        "group-data-open/collapsible-content:fade-in",
-        "group-data-closed/collapsible-content:fade-out",
+        "group-data-open/collapsible-content:blur-in-[2px]",
+        "group-data-closed/collapsible-content:blur-out-[2px]",
         "group-data-open/collapsible-content:animation-duration-(--animation-duration)",
         "group-data-closed/collapsible-content:animation-duration-(--animation-duration)",
         className,

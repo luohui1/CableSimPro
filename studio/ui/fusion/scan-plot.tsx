@@ -36,14 +36,25 @@ export function ScanPlot({rows, axis, entity}: {rows: Sample[]; axis: string; en
       const blue = palette.getPropertyValue('--chart-1').trim();
       const copper = palette.getPropertyValue('--chart-2').trim();
       const size = () => ({width:Math.max(1,element.clientWidth),height:220});
+      const missing = samples.filter(row => row.individual === null);
+      const warning = palette.getPropertyValue('--state-warning-ink').trim();
       plot = new UPlot({...size(),scales:{x:{time:false}},legend:{show:false},
+        hooks:{draw:[(u:{ctx:CanvasRenderingContext2D;bbox:{top:number;height:number};valToPos:(value:number,scale:string,canvas:boolean)=>number})=>{
+          const {ctx,bbox} = u;
+          ctx.save(); ctx.strokeStyle=warning; ctx.setLineDash([3,4]);
+          for (const row of missing) {
+            const x = u.valToPos(row.x!, 'x', true);
+            ctx.beginPath(); ctx.moveTo(x,bbox.top); ctx.lineTo(x,bbox.top+bbox.height); ctx.stroke();
+          }
+          ctx.restore();
+        }]},
         axes:[{label:axis,stroke:ink},{label:'允许电流 / A',stroke:ink}],
         series:[{}, {label:'共同能力',stroke:blue,width:2.25,spanGaps:false,fill:(u:{ctx:CanvasRenderingContext2D;bbox:{top:number;height:number}})=>{
           const gradient=u.ctx.createLinearGradient(0,u.bbox.top,0,u.bbox.top+u.bbox.height);
           gradient.addColorStop(0,`color-mix(in oklab, ${blue} 16%, transparent)`);
           gradient.addColorStop(1,'transparent');
           return gradient;
-        }}, {label:'条件上限',stroke:copper,show:complete,width:2,dash:[6,4],spanGaps:false}]},
+        }}, {label:'条件上限',stroke:copper,width:2,points:{show:true},dash:[6,4],spanGaps:false}]},
         [samples.map(r=>r.x), samples.map(r=>r.common), samples.map(r=>r.individual)], element);
       resize = new ResizeObserver(() => plot?.setSize(size()));
       resize.observe(element);
@@ -53,6 +64,7 @@ export function ScanPlot({rows, axis, entity}: {rows: Sample[]; axis: string; en
   return <><div className="flex flex-wrap items-center gap-2">
     <Badge variant="current">共同能力</Badge>
     <Badge variant={complete ? 'outline' : 'warning'}>{complete ? '虚线 · 条件上限' : `条件上限 · ${available} / ${rows.length} 点有值`}</Badge>
+    {!complete && <ItemDescription>竖虚线表示该采样点缺少条件上限。</ItemDescription>}
     {entity && <ItemDescription>{entity}</ItemDescription>}
   </div>
   <CardContent ref={host} aria-label="双口径载流量曲线" className="w-full min-w-0 p-0" />{error && <ItemDescription>{error}</ItemDescription>}</>;

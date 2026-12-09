@@ -47,19 +47,19 @@ export function ComparisonCard({
               key={option.id}
               className={cn(
                 "flex min-w-0 flex-1 flex-col gap-2 rounded-xl p-3 transition-colors",
-                recommended ? "bg-agent-fill dark:bg-agent-fill" : field,
+                recommended ? "bg-blue-500/[0.07] dark:bg-blue-400/10" : field,
               )}
             >
               <div className="flex flex-col gap-0.5">
                 <span className="flex items-baseline gap-1.5">
-                  <span className="truncate text-sm font-medium">
+                  <span className="truncate text-[13px] font-medium">
                     {option.name}
                   </span>
                   {recommended && (
                     <span
                       className={cn(
                         mono,
-                        "shrink-0 text-agent dark:text-agent",
+                        "shrink-0 text-blue-600 dark:text-blue-400",
                       )}
                     >
                       pick
@@ -83,14 +83,14 @@ export function ComparisonCard({
                       {absent ? (
                         <MinusIcon className="text-muted-foreground size-3 shrink-0" />
                       ) : (
-                        <CheckIcon className="size-3 shrink-0 text-success" />
+                        <CheckIcon className="size-3 shrink-0 text-emerald-500" />
                       )}
                       <span
                         className={cn(
                           "min-w-0 truncate",
                           absent
                             ? "text-muted-foreground"
-                            : "text-ink-2",
+                            : "text-foreground/65",
                         )}
                       >
                         {absent ? label : trait}

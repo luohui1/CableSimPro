@@ -26,7 +26,7 @@ export function ArtifactCard({
       data-slot="artifact-card"
       className={cn(
         paper,
-        "group flex w-full max-w-full items-center gap-3 rounded-card p-3.5 transition-transform duration-150 hover:-translate-y-px active:scale-95",
+        "group flex w-full max-w-xs items-center gap-3 rounded-[20px] p-3.5 transition-transform duration-150 hover:-translate-y-px active:scale-[0.98]",
         className,
       )}
 
@@ -41,7 +41,7 @@ export function ArtifactCard({
         />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium">{title}</p>
+        <p className="truncate text-[13.5px] font-medium">{title}</p>
         {generating ? (
           <p
             className={cn(
@@ -59,14 +59,14 @@ export function ArtifactCard({
           <p
             className={cn(
               mono,
-              "fade-in fade-in animate-in text-muted-foreground duration-300 motion-reduce:animate-none",
+              "fade-in blur-in-[2px] animate-in text-muted-foreground duration-300 motion-reduce:animate-none",
             )}
           >
             {meta}
           </p>
         )}
       </div>
-      <ArrowUpRightIcon className="text-ink-2 size-3.5 opacity-0 transition-opacity group-hover:opacity-100" />
+      <ArrowUpRightIcon className="text-foreground/35 size-3.5 opacity-0 transition-opacity group-hover:opacity-100" />
     </div>
   );
 }

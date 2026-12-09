@@ -87,7 +87,7 @@ export function ApprovalCard({
       aria-describedby={description ? descriptionId : undefined}
       className={cn(
         paper,
-        "flex w-full max-w-full flex-col gap-3.5 rounded-card p-4",
+        "flex w-full min-w-0 flex-col gap-3 rounded-lg p-4",
         className,
       )}
     >
@@ -97,22 +97,23 @@ export function ApprovalCard({
           className={cn(
             "flex size-9 shrink-0 items-center justify-center rounded-xl",
             variant === "destructive"
-              ? "bg-error-fill text-error dark:bg-error-fill dark:text-error"
-              : "bg-state-trial-fill text-state-trial-ink",
+              ? "bg-red-600/10 text-red-600 dark:bg-red-400/10 dark:text-red-400"
+              : "bg-foreground/[0.05] text-muted-foreground",
           )}
         >
           {icon ?? <TerminalIcon className="size-4" />}
         </span>
         <div className="flex flex-col">
-          <p id={titleId} className="text-sm font-medium">
+          <p id={titleId} className="text-[13.5px] font-medium">
             {title}
           </p>
-          {subtitle && <Badge variant="review"><span aria-hidden className="size-1.5 rounded-full bg-current" />{subtitle}</Badge>}
+          {subtitle && <p className="text-muted-foreground text-xs">{subtitle}</p>}
+          {state === 'request' && <Badge variant="review">{statusLabel || '待审阅'}</Badge>}
         </div>
       </div>
 
       {description ? (
-        <p id={descriptionId} className="text-ink-2 text-sm">
+        <p id={descriptionId} className="text-foreground/60 text-[13px]">
           {description}
         </p>
       ) : null}
@@ -121,7 +122,7 @@ export function ApprovalCard({
         <div
           className={cn(
             field,
-            "text-ink-2 rounded-xl px-3.5 py-2.5 font-mono text-xs",
+            "text-foreground/70 rounded-xl px-3.5 py-2.5 font-mono text-xs",
           )}
         >
           {command}
@@ -135,26 +136,26 @@ export function ApprovalCard({
           {details.map((detail, index) => (
             <div
               key={`${detail.label}-${index}`}
-              className="grid grid-cols-2 gap-4 text-xs"
+              className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-4 text-xs"
             >
               <dt className={cn(mono, "text-muted-foreground")}>
                 {detail.label}
               </dt>
-              <dd className="text-ink-2 break-words">{detail.value}</dd>
+              <dd className="text-foreground/80 break-words">{detail.value}</dd>
             </div>
           ))}
         </dl>
       ) : null}
 
       <div className={cn("space-y-2",state === "request" && "max-h-[32dvh] min-h-0 overflow-y-auto")}>{children}</div>
-      <div className="sticky bottom-0 z-10 flex min-h-8 flex-wrap items-center justify-end gap-2 border-t border-line bg-card pt-2">
+      <div className="sticky bottom-0 flex min-h-8 flex-wrap items-center justify-end gap-2 border-t border-line bg-card pt-2">
         {state === "request" ? (
           <>
             {onDeny && (
               <button
                 type="button"
-                disabled={disabled}
                 data-slot="approval-card-deny"
+                disabled={disabled}
                 onClick={onDeny}
                 className={cn(
                   ghostButton,
@@ -167,8 +168,8 @@ export function ApprovalCard({
             {onAlwaysAllow && (
               <button
                 type="button"
-                disabled={disabled}
                 data-slot="approval-card-always-allow"
+                disabled={disabled}
                 onClick={onAlwaysAllow}
                 className={cn(
                   ghostButton,
@@ -181,13 +182,13 @@ export function ApprovalCard({
             {onAllowOnce && (
               <button
                 type="button"
-                disabled={disabled}
                 data-slot="approval-card-allow-once"
+                disabled={disabled}
                 onClick={onAllowOnce}
                 className={cn(
                   variant === "destructive"
-                    ? "text-background bg-error transition duration-150 hover:bg-error-fill active:scale-95 motion-reduce:transition-none dark:bg-error dark:text-error dark:hover:bg-error-fill"
-                    : cn(inkButton,"bg-primary text-primary-foreground hover:bg-primary/85"),
+                    ? "text-background bg-red-600 transition-[background-color,scale] duration-150 hover:bg-red-600/90 active:scale-[0.96] motion-reduce:transition-none dark:bg-red-400 dark:text-red-950 dark:hover:bg-red-400/90"
+                    : inkButton,
                   "flex h-8 items-center rounded-full px-3.5 text-xs font-medium whitespace-nowrap",
                 )}
               >
@@ -215,7 +216,7 @@ export function ApprovalCard({
               </>
             ) : (
               <>
-                <CheckIcon className="size-3.5 text-success" />
+                <CheckIcon className="size-3.5 text-emerald-500" />
                 {statusLabel ?? receiptText.done}
               </>
             )}

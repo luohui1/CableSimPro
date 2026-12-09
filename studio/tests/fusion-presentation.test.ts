@@ -6,10 +6,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 import { Backend, type ToolResult } from '../fusion/backend.ts';
 import { describeResult } from '../fusion/cards.ts';
-import { displayNumber, displayQuantity, engineeringText, isTraceChange, proposalValueText } from '../shared/fusion-presentation.ts';
+import { displayNumber, quantityText, displayQuantity, engineeringText, isTraceChange, proposalValueText } from '../shared/fusion-presentation.ts';
 import type { Proposal } from '../shared/types.ts';
 
-test('resistance display uses Ω/km without modifying the saved SI value or confusing resistivity', async () => {
+test('resistance display uses engineering units without modifying the saved SI value or confusing resistivity', async () => {
   const data = { object: { name: '110 kV 单芯电缆' }, items: [{ section: 'structure', label: '20 °C 直流电阻', value: 0.0000601, unit: 'ohm/m',
     source: { provenance: { kind: 'standard', reviewed: false } } }], next_page: null };
   const result: ToolResult = { status: 'ok', summary: '已读取保存结构。', data, diagnostics: [], next_actions: [] };
@@ -25,6 +25,7 @@ test('resistance display uses Ω/km without modifying the saved SI value or conf
     'the model display annotation must not expose a binary multiplication tail');
   assert.equal(JSON.stringify(result), original, 'card and review projection must not rewrite saved facts');
   assert.deepEqual(displayQuantity(1.724e-8, 'Ω·m'), { value: 1.724e-8, unit: 'Ω·m' }, 'material resistivity is a different quantity');
+  assert.equal(quantityText(0.02796, 'Ω/km'), '0.0280 Ω/km', 'small resistance values use a readable engineering unit');
   assert.deepEqual(displayQuantity(0.0601, 'ohm/km'), { value: 0.0601, unit: 'Ω/km' }, 'already scaled values must not be multiplied again');
   assert.equal(proposalValueText(null, 'ohm/m'), '—', 'missing resistance must stay missing');
   assert.equal(displayNumber(0.0045000000000000005), '0.0045');

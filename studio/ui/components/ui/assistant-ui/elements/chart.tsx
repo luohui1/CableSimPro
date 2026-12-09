@@ -83,7 +83,7 @@ export function Chart({
       data-slot="chart"
       className={cn(
         paper,
-        "flex w-full max-w-full flex-col gap-3 rounded-2xl p-4",
+        "flex w-full max-w-sm flex-col gap-3 rounded-2xl p-4",
         className,
       )}
 
@@ -100,8 +100,8 @@ export function Chart({
               good === undefined
                 ? "text-muted-foreground"
                 : good
-                  ? "text-success dark:text-success"
-                  : "text-error dark:text-error",
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-red-600 dark:text-red-400",
             )}
           >
             {delta}
@@ -117,7 +117,7 @@ export function Chart({
         viewBox={`0 0 ${W} ${H}`}
         role="img"
         aria-label={`${label}: ${value}`}
-        className="h-22 w-full overflow-visible"
+        className="h-[88px] w-full overflow-visible"
         preserveAspectRatio="none"
       >
         <line
@@ -144,9 +144,10 @@ export function Chart({
                 className={cn(
                   "fade-in animate-in fill-mode-both duration-300",
                   i === lastIndex
-                    ? "fill-agent dark:fill-agent"
+                    ? "fill-blue-500 dark:fill-blue-400"
                     : "fill-foreground/25",
                 )}
+                style={{ animationDelay: `${i * 40}ms` }}
               />
             );
           })
@@ -155,7 +156,7 @@ export function Chart({
             {variant === "area" && shown.length > 1 && (
               <path
                 d={area}
-                className="fill-agent-fill dark:fill-agent-fill"
+                className="fill-blue-500/12 dark:fill-blue-400/15"
               />
             )}
             <polyline
@@ -165,14 +166,14 @@ export function Chart({
               strokeLinecap="round"
               strokeLinejoin="round"
               vectorEffect="non-scaling-stroke"
-              className="stroke-agent dark:stroke-agent"
+              className="stroke-blue-500 dark:stroke-blue-400"
             />
             {last && (
               <circle
                 cx={last.x}
                 cy={last.y}
                 r="3"
-                className="fill-agent dark:fill-agent"
+                className="fill-blue-500 dark:fill-blue-400"
               />
             )}
           </>

@@ -36,7 +36,7 @@ export function AgentStatus({
       {...props}
     >
       {state === "done" ? (
-        <CheckIcon aria-hidden className="size-3 shrink-0 text-success" />
+        <CheckIcon aria-hidden className="size-3 shrink-0 text-emerald-500" />
       ) : state === "failed" ? (
         <XIcon aria-hidden className="text-destructive size-3 shrink-0" />
       ) : (
@@ -45,7 +45,7 @@ export function AgentStatus({
           className={cn(
             "size-1.5 shrink-0 rounded-full motion-reduce:animate-none",
             state === "working"
-              ? "animate-pulse bg-agent dark:bg-agent"
+              ? "animate-pulse bg-blue-500 dark:bg-blue-400"
               : "border-foreground/35 border",
           )}
         />
@@ -53,7 +53,7 @@ export function AgentStatus({
       <span className="sr-only">{state}</span>
       <span
         key={label}
-        className="fade-in fade-in animate-in max-w-44 truncate text-xs duration-300 motion-reduce:animate-none"
+        className="fade-in blur-in-[2px] animate-in max-w-44 truncate text-xs duration-300 motion-reduce:animate-none"
       >
         {label}
       </span>

@@ -8,7 +8,6 @@ import { announced, pct, progressOf } from "../utils/range";
 
 export type AgentPlanStep = {
   id?: string | undefined;
-  satisfied?: boolean;
   label: string;
   description?: string | undefined;
 };
@@ -16,7 +15,7 @@ export type AgentPlanStep = {
 export function AgentPlan({
   steps,
   activeIndex,
-  title = "执行计划",
+  title = "Plan",
   className,
   ...props
 }: Omit<ComponentProps<"div">, "children" | "steps" | "activeIndex"> & {
@@ -32,38 +31,42 @@ export function AgentPlan({
   return (
     <div
       data-slot="agent-plan"
-      className={cn("flex w-full max-w-full flex-col gap-3", className)}
+      className={cn("flex w-full max-w-sm flex-col gap-3", className)}
 
       {...props}
     >
       <div className="flex items-center justify-between">
-        <span className="text-sm font-medium">{title}</span>
+        <span className="text-[13.5px] font-medium">{title}</span>
         <span className={cn(mono, "text-muted-foreground tabular-nums")}>
-          {completed} / {total}
+          {completed} of {total}
         </span>
       </div>
       <div
         role="progressbar"
-        aria-label={`${title}进度`}
+        aria-label={`${title} progress`}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={announced(progress)}
-        aria-valuetext={`已完成 ${completed} / ${total} 步`}
-        className="bg-foreground/[0.06] inset-ring-border h-1 w-full overflow-hidden rounded-full inset-ring forced-colors:outline"
+        aria-valuetext={`${completed} of ${total} steps`}
+        className="bg-foreground/[0.06] inset-ring-border h-[3px] w-full overflow-hidden rounded-full inset-ring forced-colors:outline"
       >
-        <progress aria-hidden max={100} value={progress} className="block h-full w-full accent-primary" />
+        <span
+          aria-hidden
+          className="bg-foreground/80 block h-full rounded-full transition-[width] duration-500 forced-color-adjust-none motion-reduce:transition-none"
+          style={{ width: `${progress}%` }}
+        />
       </div>
       <ul className="flex flex-col gap-2.5">
         {steps.map((step, i) => {
           const item = typeof step === "string" ? { label: step } : step;
-          const done = item.satisfied ?? (allDone || i < completed);
-          const active = !done && i === steps.findIndex(s => typeof s !== "string" && s.satisfied === false);
-          const status = done ? "已完成" : active ? "待完成" : "未开始";
+          const done = allDone || i < completed;
+          const active = !allDone && i === completed;
+          const status = done ? "done" : active ? "in progress" : "not started";
           return (
             <li
               key={typeof step === "string" ? i : (step.id ?? i)}
               className={cn(
-                "flex gap-2.5 text-sm",
+                "flex gap-2.5 text-[13.5px]",
                 active && item.description ? "items-start" : "items-center",
               )}
             >
@@ -71,12 +74,12 @@ export function AgentPlan({
                 {done ? (
                   <CheckIcon
                     aria-hidden
-                    className="text-state-success-ink size-3.5"
+                    className="text-muted-foreground size-3.5"
                   />
                 ) : active ? (
                   <Loader2Icon
                     aria-hidden
-                    className="text-ink size-3.5 animate-spin motion-reduce:animate-none"
+                    className="text-foreground/90 size-3.5 animate-spin motion-reduce:animate-none"
                   />
                 ) : (
                   <span
@@ -89,7 +92,7 @@ export function AgentPlan({
                 <span
                   className={cn(
                     done && "text-muted-foreground",
-                    active && "text-ink",
+                    active && "text-foreground/90",
                     !done && !active && "text-muted-foreground",
                   )}
                 >

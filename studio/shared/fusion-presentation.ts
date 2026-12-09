@@ -8,7 +8,8 @@ export function displayQuantity(value: number, unit?: string | null): { value: n
 
 export function quantityValue(value: number | null | undefined, unit?: string | null): string {
   if (value == null || !Number.isFinite(value)) return '—';
-  if (unit === 'Ω/km' || unit === 'Ω/m' || unit === 'ohm/km') return value.toExponential(3);
+
+  if (unit === 'Ω/km' || unit === 'Ω/m' || unit === 'ohm/km') return value.toFixed(4);
   const digits = unit === 'W/m' ? 2 : ['A', '°C', 'K'].includes(unit ?? '') ? 1 : undefined;
   return digits === undefined ? String(Number(value.toPrecision(4))) : value.toFixed(digits);
 }

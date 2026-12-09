@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { comparedActivity, type Activity, type ComparedQuantity } from '../../fusion/activity';
 import { caseName, conditionName, displayQuantity, entityName, quantityName, quantityValue } from '@shared/fusion-presentation';
@@ -7,49 +7,94 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ItemContent, ItemDescription } from '@/components/ui/item';
 import { DataTable } from '@/components/ui/assistant-ui/elements/data-table';
+import { ComparisonCard } from '@/components/ui/assistant-ui/elements/comparison-card';
+import { Chart } from '@/components/ui/assistant-ui/elements/chart';
+import { NumberTicker } from '@/components/ui/assistant-ui/elements/number-ticker';
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Disclosure } from '@/kit/disclosure';
 import { FormalExport, hostResponse, type RunPin } from './formal-export';
+import { Badge } from '@/components/ui/badge';
+import { Gauge, Thermometer, Zap, Waves } from 'lucide-react';
 
 function comparisonRow(q: ComparedQuantity) {
   const [key, ...details] = q.label.split(' · ');
   const quantity = quantityName(key, q.quantity ?? key);
-  const scope = q.scope ?? details.map(detail => /^case-\d+$/.test(detail) ? caseName(detail) : conditionName(entityName(detail))).join(' · ');
+  const rawScope = q.scope ?? details.map(detail => /^case-\d+$/.test(detail) ? caseName(detail) : conditionName(entityName(detail))).join(' · ');
+  const phase = rawScope.match(/(?:^| · )([ABC]) 相$/)?.[1] ?? '';
+  const scope = rawScope.replace(/(?: · )?[ABC] 相$/, '').trim();
   const {value, unit} = displayQuantity(q.value, q.unit);
-  return {name:q.name, quantity, scope, unit:unit ?? '', value,
+  return {name:q.name, quantity, scope, phase, unit:unit ?? '', value,
     baseline:displayQuantity(q.baseline,q.unit).value, difference:displayQuantity(q.difference,q.unit).value};
 }
 
-function resultRows(rows: ReturnType<typeof comparisonRow>[]) {
-  return rows.map(row => ({...row, label:[row.quantity,row.scope].filter(Boolean).join(' · '),
-    baseline:quantityValue(row.baseline,row.unit), value:quantityValue(row.value,row.unit),
-    difference:(row.difference > 0 ? '+' : '') + quantityValue(row.difference,row.unit)}));
+function quantityIcon(quantity: string) {
+  if (/温度/.test(quantity)) return Thermometer;
+  if (/电流/.test(quantity)) return Zap;
+  if (/电阻|电容|热阻|损耗/.test(quantity)) return Waves;
+  return Gauge;
 }
 
 export function ComparedRuns({activity}: {activity: Extract<Activity,{kind:'comparison'}>}) {
-  const columns = [{key:'name',label:'方案'},{key:'label',label:'工况与量值'},{key:'baseline',label:'基准',nowrap:true},{key:'value',label:'对照',nowrap:true},{key:'difference',label:'差值',nowrap:true},{key:'unit',label:'单位',nowrap:true}];
-  const rows = activity.quantities.map(comparisonRow);
-  const groups = [...new Map(rows.map(row => [row.quantity + '/' + row.unit, row])).entries()];
+  const rows = useMemo(() => activity.quantities.map(comparisonRow), [activity.quantities]);
+  const groups = useMemo(() => [...new Map(rows.map(row => [row.quantity + '/' + row.unit, row])).entries()], [rows]);
   const [selection,setSelection] = useState<string>();
   const selected = groups.find(([key]) => key === selection) ?? groups.find(([,row]) => row.quantity === '允许电流') ?? groups[0];
   const unit = selected?.[1].unit;
   const chart = rows.filter(q => q.quantity === selected?.[1].quantity && q.unit === unit);
+  const comparisonNames = activity.names.slice(1);
+  const buildRows = (groupRows: ReturnType<typeof comparisonRow>[]) => {
+    const byScope = new Map<string, {scope:string;phase:string;baseline:number|null;deltas:Map<string,number|null>} >();
+    for (const row of groupRows) {
+      const key = row.scope + '/' + row.phase;
+      const current = byScope.get(key) ?? {scope:row.scope || '整体', phase:row.phase, baseline:null, deltas:new Map()};
+      current.baseline = row.baseline;
+      current.deltas.set(row.name ?? '', row.value);
+      current.deltas.set('Δ ' + (row.name ?? ''), row.difference);
+      byScope.set(key,current);
+    }
+    return [...byScope.values()].map(row => Object.fromEntries([
+      ['scope',row.scope], ['phase',row.phase || null], ['baseline',row.baseline],
+      ...comparisonNames.flatMap(name => [['run:' + name,row.deltas.get(name) ?? null], ['delta:' + name,row.deltas.get('Δ ' + name) ?? null]])
+    ]));
+  };
+  const grouped = groups.map(([key, first]) => ({key, quantity:first.quantity, unit:first.unit,
+    rows:rows.filter(row => row.quantity === first.quantity && row.unit === first.unit)}));
+  const selectedRow = chart[0];
+  const ChartIcon = selected ? quantityIcon(selected[1].quantity) : Gauge;
   return <ItemContent className="min-w-0 gap-3">
-    <ItemDescription>{activity.interpretation}</ItemDescription>
+    {activity.interpretation && <ItemDescription>{activity.interpretation}</ItemDescription>}
+    <div className="flex items-center gap-3 border-y border-line py-2">
+      <NumberTicker value={rows.length} label="对比量值" className="flex-row gap-2 [&>span:first-child]:text-2xl" />
+      <ItemDescription className="min-w-0">{activity.names[0] || '基准运行'} 对照 {comparisonNames.length} 个保存运行</ItemDescription>
+    </div>
     {chart.length > 0 && <>
       <Select value={selected?.[0]} onValueChange={key => key && setSelection(key)}>
-        <SelectTrigger aria-label="对比量" className="w-fit max-w-full"><SelectValue>{selected?.[1].quantity}{unit ? ' · ' + unit : ''}</SelectValue></SelectTrigger>
+        <SelectTrigger aria-label="对比量" className="w-fit max-w-full"><SelectValue><span className="flex items-center gap-2"><ChartIcon className="size-4 text-primary" />{selected?.[1].quantity}{unit ? ' · ' + unit : ''}</span></SelectValue></SelectTrigger>
         <SelectContent>{groups.map(([key,row]) => <SelectItem key={key} value={key}>{row.quantity}{row.unit ? ' · ' + row.unit : ''}</SelectItem>)}</SelectContent>
       </Select>
+      {selectedRow && <>
+        <Chart label={selectedRow.quantity + (selectedRow.scope ? ' · ' + selectedRow.scope : '')}
+          value={quantityValue(selectedRow.value,selectedRow.unit) + (selectedRow.unit ? ' ' + selectedRow.unit : '')}
+          delta={quantityValue(selectedRow.difference,selectedRow.unit) + (selectedRow.unit ? ' ' + selectedRow.unit : '')}
+          points={chart.map(row=>row.value)} visibleCount={chart.length} variant="line" trend={selectedRow.difference > 0 ? 'up' : selectedRow.difference < 0 ? 'down' : 'flat'}
+          className="max-w-none rounded-lg border-line bg-card p-3" />
+        <ComparisonCard traitLabels={['工况范围','差值']} recommendedId="" reason="差值仅表示对照运行相对基准的变化。"
+          className="max-w-none rounded-lg border-line bg-card p-3"
+          options={[
+            {id:'baseline',name:activity.names[0] || '基准运行',headline:quantityValue(selectedRow.baseline,unit) + (unit ? ' ' + unit : ''),traits:[selectedRow.scope || '整体','作为差值基准']},
+            {id:'current',name:selectedRow.name || comparisonNames[0] || '对照运行',headline:quantityValue(selectedRow.value,unit) + (unit ? ' ' + unit : ''),traits:[selectedRow.scope || '整体',(selectedRow.difference > 0 ? '+' : '') + quantityValue(selectedRow.difference,unit) + (unit ? ' ' + unit : '')]},
+          ]} />
+      </>}
       <ChartContainer config={{baseline:{label:'基准',color:'var(--chart-1)'},value:{label:'对照',color:'var(--chart-2)'}}} className="h-48 w-full min-w-0">
         <BarChart data={chart}><CartesianGrid vertical={false} /><XAxis dataKey="scope" tick={({x,y,payload}) => {
           const scope = String(payload.value);
-          const phase = scope.match(/([ABC]) 相/)?.[1].toLowerCase();
-          return <text x={x} y={y} dy={12} textAnchor="middle" fill={phase ? `var(--phase-${phase}-ink)` : 'var(--muted-foreground)'}>{scope.match(/回路 \d+(?: · [ABC] 相)?/)?.[0] ?? selected?.[1].quantity}</text>;
+          const label = scope.match(/回路 \d+/)?.[0] ?? selected?.[1].quantity;
+          const phase = (chart.find(row=>row.scope===scope)?.phase || 'A').toLowerCase();
+          return <g><circle cx={Number(x)} cy={Number(y)+8} r="3" fill={`var(--phase-${phase})`}/><text x={Number(x)} y={Number(y)+22} textAnchor="middle" fill="var(--muted-foreground)">{label}</text></g>;
         }} label={{value:selected?.[1].quantity,position:'insideBottom',offset:-2}} height={42} /><YAxis tickFormatter={value=>quantityValue(value,unit)} width={76} />
-          <ChartTooltip content={<ChartTooltipContent labelFormatter={(_,payload) => [payload[0]?.payload.quantity,payload[0]?.payload.scope,payload[0]?.payload.name].filter(Boolean).join(' · ')}
+          <ChartTooltip content={<ChartTooltipContent labelFormatter={(_,payload) => [selected?.[1].quantity,payload[0]?.payload.scope].filter(Boolean).join(' · ')}
             formatter={(value,name) => <span>{name === 'baseline' ? '基准' : '对照'} {quantityValue(Number(value),unit)} {unit}</span>} />} />
           <ChartLegend content={<ChartLegendContent />} />
           <Bar dataKey="baseline" fill="var(--color-baseline)" /><Bar dataKey="value" fill="var(--color-value)" />
@@ -57,9 +102,21 @@ export function ComparedRuns({activity}: {activity: Extract<Activity,{kind:'comp
       </ChartContainer>
     </>}
     <Tabs defaultValue="results"><TabsList aria-label="运行对比"><TabsTrigger value="results">量值</TabsTrigger><TabsTrigger value="inputs">输入与方法</TabsTrigger><TabsTrigger value="cross">交叉校核</TabsTrigger></TabsList>
-      <TabsContent value="results"><DataTable locale="zh-CN" columns={columns} rows={resultRows(rows)} /></TabsContent>
+      <TabsContent value="results" className="space-y-4">{grouped.map(group => {
+        const Icon = quantityIcon(group.quantity);
+        const columns = [{key:'scope',label:'工况与回路',priority:'primary' as const}, {key:'phase',label:'相',format:{kind:'phase' as const},sortable:false},
+          {key:'baseline',label:`基准 · ${activity.names[0] || '保存运行'}`,format:{kind:'number' as const,decimals:group.unit === 'mΩ/km' ? 2 : 4,unit:group.unit || undefined},nowrap:true},
+          ...comparisonNames.flatMap(name => [
+            {key:'run:'+name,label:name,format:{kind:'number' as const,decimals:group.unit === 'mΩ/km' ? 2 : 4,unit:group.unit || undefined},nowrap:true},
+            {key:'delta:'+name,label:'Δ '+name,format:{kind:'delta' as const,decimals:group.unit === 'mΩ/km' ? 2 : 4,unit:group.unit || undefined},nowrap:true},
+          ])];
+        return <section key={group.key} className="space-y-2 border-t border-line pt-3 first:border-t-0 first:pt-0">
+          <div className="flex items-center gap-2"><Icon className="size-4 text-primary" /><h3 className="text-sm font-semibold">{group.quantity}{group.unit ? ` · ${group.unit}` : ''}</h3><Badge variant="secondary">{group.rows.length} 项</Badge></div>
+          <DataTable locale="zh-CN" columns={columns} rows={buildRows(group.rows)} />
+        </section>;
+      })}</TabsContent>
       <TabsContent value="inputs"><DataTable locale="zh-CN" columns={[{key:'name',label:'方案'},{key:'input',label:'输入'},{key:'parameters',label:'参数'},{key:'method',label:'方法'}]} rows={activity.conditions ?? []} /></TabsContent>
-      <TabsContent value="cross">{activity.crosschecks?.length ? <DataTable locale="zh-CN" columns={columns} rows={resultRows(activity.crosschecks.map(comparisonRow))} /> : <ItemDescription>所选运行没有保存交叉校核量值。</ItemDescription>}</TabsContent></Tabs>
+      <TabsContent value="cross">{activity.crosschecks?.length ? <DataTable locale="zh-CN" columns={[{key:'label',label:'工况与量值'},{key:'baseline',label:'保存运行',nowrap:true},{key:'value',label:'交叉校核',nowrap:true},{key:'difference',label:'差值',nowrap:true}]} rows={activity.crosschecks.map(comparisonRow).map(row=>({label:[row.quantity,row.scope].filter(Boolean).join(' · '),baseline:row.baseline,value:row.value,difference:row.difference}))} /> : <ItemDescription>所选运行没有保存交叉校核量值。</ItemDescription>}</TabsContent></Tabs>
   </ItemContent>;
 }
 

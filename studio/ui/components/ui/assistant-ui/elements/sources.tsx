@@ -11,7 +11,6 @@ import { collapsePanel, fieldInteractive, mono, paper } from "./surfaces";
 import { hostOf, safeHref } from "../utils/href";
 
 export interface Source {
-  onClick?: () => void;
   domain?: string | undefined;
   title: string;
   url?: string | undefined;
@@ -34,7 +33,7 @@ export function SourceGlyph({ domain }: { domain: string }) {
   return (
     <span
       aria-hidden
-      className="bg-foreground/[0.06] text-muted-foreground flex size-4 shrink-0 items-center justify-center rounded text-sm font-medium"
+      className="bg-foreground/[0.06] text-muted-foreground flex size-4 shrink-0 items-center justify-center rounded text-[9px] font-medium"
     >
       {domain.charAt(0).toUpperCase()}
     </span>
@@ -78,13 +77,13 @@ export function Sources({
       data-layout={layout}
       open={open}
       onOpenChange={onOpenChange}
-      className={cn("w-full max-w-full", className)}
+      className={cn("w-full max-w-sm", className)}
     >
       {hideTrigger ? null : (
         <CollapsibleTrigger
           className={cn(
             fieldInteractive,
-            "group/trigger text-ink-2 hover:text-ink inline-flex w-fit items-center gap-1.5 rounded-full px-3.5 py-2 text-xs outline-none",
+            "group/trigger text-foreground/60 hover:text-foreground/90 inline-flex w-fit items-center gap-1.5 rounded-full px-3.5 py-2 text-xs outline-none",
           )}
         >
           {badgeDomains.length > 0 ? (
@@ -93,18 +92,18 @@ export function Sources({
                 <span
                   key={`${domain}-${index}`}
                   data-slot="sources-badge"
-                  className="bg-foreground/[0.08] text-muted-foreground ring-background dark:ring-popover flex size-4 items-center justify-center rounded-full text-sm font-medium ring-1"
+                  className="bg-foreground/[0.08] text-muted-foreground ring-background dark:ring-popover flex size-4 items-center justify-center rounded-full text-[8px] font-medium ring-1"
                 >
                   {domain.charAt(0).toUpperCase()}
                 </span>
               ))}
             </span>
           ) : null}
-          <span>来源</span>
+          <span>Sources</span>
           <span className={cn(mono, "text-muted-foreground tabular-nums")}>
             {sources.length}
           </span>
-          <ChevronDownIcon className="size-3 opacity-60 transition-transform duration-200 ease-std group-data-open/trigger:rotate-180 group-data-panel-open/trigger:rotate-180 motion-reduce:transition-none" />
+          <ChevronDownIcon className="size-3 opacity-60 transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] group-data-open/trigger:rotate-180 group-data-panel-open/trigger:rotate-180 motion-reduce:transition-none" />
         </CollapsibleTrigger>
       )}
       <CollapsibleContent className={cn(collapsePanel, "outline-none")}>
@@ -151,14 +150,14 @@ export function Sources({
                 <>
                   <div className="flex min-w-0 items-center gap-2.5">
                     {glyph}
-                    <span className="text-ink min-w-0 flex-1 truncate text-sm">
+                    <span className="text-foreground/90 min-w-0 flex-1 truncate text-[13.5px]">
                       {source.title}
                     </span>
                     {domain ? (
                       <span
                         className={cn(
                           mono,
-                          "text-muted-foreground max-w-2/5 min-w-0 truncate",
+                          "text-muted-foreground max-w-[40%] min-w-0 truncate",
                         )}
                       >
                         {domain}
@@ -189,7 +188,7 @@ export function Sources({
                     </div>
                   ) : null}
                   <div className="flex min-w-0 flex-col gap-1">
-                    <span className="text-ink line-clamp-2 text-sm leading-snug font-medium">
+                    <span className="text-foreground/90 line-clamp-2 text-[13px] leading-snug font-medium">
                       {source.title}
                     </span>
                     {details}
@@ -197,8 +196,6 @@ export function Sources({
                 </>
               );
 
-            if (source.onClick) return <button key={index} type="button" data-slot="source-card"
-              onClick={source.onClick} className={cn(cardClassName, "text-left")}>{content}</button>;
             if (href) {
               return (
                 <a

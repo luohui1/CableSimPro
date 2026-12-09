@@ -1,6 +1,7 @@
 "use client";
 
 import { CheckIcon, ChevronRightIcon, XIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import {
   CollapsibleRoot as Collapsible,
@@ -25,6 +26,9 @@ export interface ToolCallProps {
   failed?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  icon?: ReactNode;
+  status?: ReactNode;
+  children?: ReactNode;
   className?: string;
 }
 
@@ -38,6 +42,9 @@ export function ToolCall({
   failed = false,
   open,
   onOpenChange,
+  icon,
+  status,
+  children,
   className,
 }: ToolCallProps) {
   return (
@@ -45,13 +52,15 @@ export function ToolCall({
       data-slot="tool-call"
       open={open}
       onOpenChange={onOpenChange}
-      className={cn("w-full max-w-full", className)}
+      className={cn("w-full max-w-sm", className)}
     >
-      <CollapsibleTrigger className="group/trigger text-muted-foreground hover:text-ink flex w-full items-center gap-2 rounded-md py-1 text-sm transition-colors outline-none">
-        <ChevronRightIcon className="size-3.5 shrink-0 opacity-60 transition-transform duration-200 ease-std group-data-open/trigger:rotate-90 group-data-panel-open/trigger:rotate-90 motion-reduce:transition-none" />
+      <CollapsibleTrigger className="group/trigger flex w-full min-w-0 items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
+        <ChevronRightIcon className="size-3.5 shrink-0 opacity-60 transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] group-data-open/trigger:rotate-90 group-data-panel-open/trigger:rotate-90 motion-reduce:transition-none" />
+        {icon}
+        <span className="min-w-0 flex-1 text-start">
         <SwapLabel
           active={running ? 0 : 1}
-          className="shrink-0 text-start whitespace-nowrap"
+          className="text-start font-medium wrap-anywhere"
         >
           <ShimmerLabel
             active={running}
@@ -61,41 +70,36 @@ export function ToolCall({
           </ShimmerLabel>
           <>{label}</>
         </SwapLabel>
-        <span
-          className={cn(
-            mono,
-            "bg-foreground/[0.06] text-ink-2 min-w-0 truncate rounded-md px-1.5 py-0.5",
-          )}
-        >
-          {query}
+          {query && <span className="block text-xs text-muted-foreground wrap-anywhere">{query}</span>}
         </span>
-        <span className="ms-auto flex w-4 shrink-0 items-center justify-end">
+        {status ?? <span className="ms-auto flex w-4 shrink-0 items-center justify-end">
           {running ? null : failed ? (
             <XIcon
               role="img"
               aria-label="失败"
-              className="fade-in zoom-in-90 animate-in size-3.5 text-error duration-200"
+              className="fade-in zoom-in-90 animate-in size-3.5 text-red-500 duration-200"
             />
           ) : (
-            <CheckIcon className="fade-in zoom-in-90 animate-in size-3.5 text-success duration-200" />
+            <CheckIcon className="fade-in zoom-in-90 animate-in size-3.5 text-emerald-500 duration-200" />
           )}
-        </span>
+        </span>}
       </CollapsibleTrigger>
       <CollapsibleContent className={cn(collapsePanel, "outline-none")}>
-        <div className={cn(field, "mt-2 overflow-hidden rounded-2xl text-xs")}>
+        <div className={cn(field, "mx-3 mb-2 max-h-64 overflow-auto rounded-lg text-xs")}>
           <div className="px-3.5 pt-2.5 pb-2">
-            <p className={cn(mono, "text-muted-foreground mb-1")}>请求参数</p>
-            <p className="text-muted-foreground font-mono break-words">
+            <p className={cn(mono, "text-muted-foreground mb-1")}>输入</p>
+            <pre className="whitespace-pre-wrap font-mono wrap-anywhere">
               {request}
-            </p>
+            </pre>
           </div>
           <div className="bg-foreground/[0.06] mx-3.5 h-px" />
           <div className="px-3.5 pt-2 pb-2.5">
-            <p className={cn(mono, "text-muted-foreground mb-1")}>工具结果</p>
-            <p className="text-ink break-words">{result}</p>
+            <p className={cn(mono, "text-muted-foreground mb-1")}>输出</p>
+            <pre className="whitespace-pre-wrap font-mono wrap-anywhere">{result}</pre>
           </div>
         </div>
       </CollapsibleContent>
+      {children}
     </Collapsible>
   );
 }

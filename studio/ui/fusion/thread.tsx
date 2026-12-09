@@ -24,16 +24,16 @@ import { MessageActions } from '@/components/ui/assistant-ui/elements/message-ac
 import { ScrollAnchor } from '@/components/ui/assistant-ui/elements/scroll-anchor';
 import { ItemActions } from '@/components/ui/item';
 import { ContextPicker } from './object-index';
-import { Disclosure } from '@/kit/disclosure';
-import { ReasoningContent, ReasoningRoot, ReasoningTrigger } from '@/components/ui/assistant-ui/elements/reasoning';
-import { AgentPlan } from '@/components/ui/assistant-ui/elements/agent-plan';
+import { ReasoningPanel } from '@/components/ui/assistant-ui/elements/reasoning-panel';
+import { ThinkingIndicator } from '@/components/ui/assistant-ui/elements/thinking-indicator';
+import { TodoList } from '@/components/ui/assistant-ui/elements/todo-list';
 import type { Activity } from '../../fusion/activity';
 import { ComposerAttach, ComposerFrame, ComposerSend, ComposerStop, FileChip } from '@/kit/chat/composer';
-import { AssistantMessage, ThreadColumn, Typing, UserMessage } from '@/kit/chat/messages';
+import { AssistantMessage, ThreadColumn, UserMessage } from '@/kit/chat/messages';
 import { useChat } from '@/state/queries';
 import { MarkdownText } from '@/components/ui/assistant-ui/elements/markdown-text';
 import { STARTERS } from './starters';
-import { StepGroup, ToolRegistry } from './steps';
+import { ToolCalls, ToolRegistry } from './steps';
 import { hostContextStore } from './open';
 import { readFailureText, sizeText, stopRequest } from './runtime';
 import { attachmentLimitProblem, canResendTurn, resolveTurnStatus, turnStatusLabel } from './turn-state';
@@ -63,22 +63,44 @@ function containsInput(actual: unknown, required: unknown): boolean {
   return actual === required;
 }
 
-function planForTurn(parts: readonly {type: string}[]) {
-  const steps = parts.filter(p => p.type === 'step') as PlanStep[];
-  const declaration = steps.findLast(p => p.activity?.kind === 'plan');
-  if (declaration?.activity?.kind !== 'plan') return;
-  const requirements = declaration.input?.goals as {id:string; requires:Requirement[]}[] | undefined;
-  const completed = steps.filter(p => p.status === 'done' && (!p.proposal || p.proposal.status === 'accepted')
-    && p.input?.workspace_id === declaration.input?.workspace_id && p.input?.type_id === declaration.input?.type_id);
+function planForTurn(parts: readonly {type: string; result?: unknown}[]) {
+  const steps = parts.flatMap(part => {
+    const step = part.type === 'tool-call' ? part.result as PlanStep | undefined : undefined;
+    return step?.type === 'step' ? [step] : [];
+  });
+  const declarations = steps.filter((step): step is PlanStep & {activity: Extract<Activity,{kind:'plan'}>} => step.activity?.kind === 'plan');
+  if (!declarations.length) return;
+  const completed = steps.filter(p => p.status === 'done' && (!p.proposal || p.proposal.status === 'accepted'));
   const goals = new Map<string, { id: string; label: string; satisfied: boolean }>();
-  for (const goal of declaration.activity.goals) {
-    const required = requirements?.find(row => row.id === goal.id)?.requires;
-    const satisfied = goal.satisfied || Boolean(required?.length && required.every(r =>
-      completed.some(s => s.tool === r.tool && containsInput(s.input,r.arguments))));
-    const previous = goals.get(goal.id);
-    goals.set(goal.id, {...goal,satisfied:satisfied || Boolean(previous?.satisfied)});
+  for (const declaration of declarations) {
+    const requirements = declaration.input?.goals as {id:string; requires:Requirement[]}[] | undefined;
+    const matching = completed.filter(step => step.input?.workspace_id === declaration.input?.workspace_id
+      && step.input?.type_id === declaration.input?.type_id);
+    for (const goal of declaration.activity.goals) {
+      const required = requirements?.find(row => row.id === goal.id)?.requires;
+      const satisfied = goal.satisfied || Boolean(required?.length && required.every(r =>
+        matching.some(s => s.tool === r.tool && containsInput(s.input,r.arguments))));
+      const key = goal.label.trim();
+      const previous = goals.get(key);
+      goals.set(key, {...goal,satisfied:satisfied || Boolean(previous?.satisfied)});
+    }
   }
-  return {goals:[...goals.values()]};
+  return [...goals.values()];
+}
+
+function ExecutionPlan({parts}: {parts: readonly {type: string; result?: unknown}[]}) {
+  const goals = planForTurn(parts);
+  if (!goals?.length) return null;
+  return <TodoList title="执行计划" maxVisible={4}
+    className="max-w-none rounded-lg border border-state-current-line bg-primary-soft/50 px-4 py-3"
+    items={goals.map(goal => ({id:goal.id, text:goal.label, status:goal.satisfied ? 'done' : 'pending'}))} />;
+}
+
+function TurnReasoning({text, streaming}: {text: string; streaming: boolean}) {
+  const [open, setOpen] = useState(false);
+  return <ReasoningPanel className="max-w-none rounded-lg border border-line bg-surface px-3 py-1"
+    steps={[{title:'推理摘要',body:text}]} visibleSteps={1} restingLabel="查看推理摘要"
+    streaming={streaming} open={open} onOpenChange={setOpen} />;
 }
 
 export function Thread({ notice, compact = false, sessionId }: { notice?: ReactNode; compact?: boolean; sessionId?: string }) {
@@ -93,16 +115,11 @@ export function Thread({ notice, compact = false, sessionId }: { notice?: ReactN
   const empty = !failed && !loading && count === 0;
   const bound = Boolean(context.workspaceId);
   const group = STARTERS[context.objectKind === 'type' ? 1 : 0];
-  const plan = view.data?.items.map(message => planForTurn(message.parts)).filter(Boolean).at(-1);
   const tasks = context.objectKind === 'type' ? group.tasks.slice(0,3) : [group.tasks[0],group.tasks[5],group.tasks[6]];
   const draft = <><ComposerDraft key={draftId} identity={draftId} />
     <Composer compact={compact} placeholder={bound ? '询问当前工况，或描述下一步任务…' : '描述工程任务，或用 @ 选择工作对象…'} /></>;
   const names = [...new Set(view.data?.items.flatMap(item => item.parts.flatMap(part => part.type === 'step' ? [part.tool] : [])))];
   return <><ToolRegistry names={names} /><ConversationThread compact={compact} message={ThreadMessage}
-    pinned={plan && <ThreadColumn className="max-h-36 shrink-0 overflow-auto">
-      <Disclosure key={String(plan.goals.every(g => g.satisfied))} title="执行计划" aside={<Badge variant={plan.goals.every(g => g.satisfied) ? 'passed' : 'current'}>完成 {plan.goals.filter(g => g.satisfied).length} / {plan.goals.length} 项</Badge>} defaultOpen={!plan.goals.every(g => g.satisfied)}>
-        <AgentPlan className="px-4 pb-2 [&>div:first-child]:sr-only" title="任务进度" steps={plan.goals} activeIndex={plan.goals.filter(g => g.satisfied).length} />
-      </Disclosure></ThreadColumn>}
     welcome={empty && <EmptyState className="mx-auto w-full max-w-3xl items-stretch gap-3 px-5 py-4">
       {notice}{draft}
       <Suggestions className="mx-auto max-w-full gap-1 [&_button]:rounded-md [&_button]:bg-transparent [&_button]:px-2 [&_button]:py-1 [&_button]:text-xs [&_button]:text-ink-2 [&_button]:shadow-none [&_button]:ring-0"
@@ -212,6 +229,7 @@ function SentChip() {
 
 function AgentMessage() {
   const status = useAuiState(state => sidecarStatus(state.message.status));
+  const parts = useAuiState(state => state.message.parts);
   // A turn the sidecar recorded as interrupted is not a finished one: only the step records carry that state.
   const interrupted = useAuiState(state => state.message.parts.some(part => part.type === 'tool-call'
     && (part.result as ChatStep | undefined)?.type === 'step' && (part.result as ChatStep).status === 'interrupted'));
@@ -225,16 +243,16 @@ function AgentMessage() {
     lastAssistantStatus: status === 'done' && interrupted ? 'interrupted' : status });
   return <MessagePrimitive.Root className="pt-8">
     <AssistantMessage>
+      <ExecutionPlan parts={parts} />
       {/* Adjacent tool calls are one stretch of work: one line for them, then their cards. */}
       <MessagePrimitive.GroupedParts groupBy={groupPartByType({ 'tool-call': ['group-steps'] })}>
         {({ part }) => {
           switch (part.type) {
-            case 'group-steps': return <StepGroup indices={part.indices} />;
-            case 'reasoning': return <ReasoningRoot variant="ghost"><ReasoningTrigger label="推理摘要" />
-              <ReasoningContent className="whitespace-pre-wrap break-words">{part.text}</ReasoningContent></ReasoningRoot>;
+            case 'group-steps': return <ToolCalls indices={part.indices} />;
+            case 'reasoning': return <TurnReasoning text={part.text} streaming={current && part.status.type === 'running'} />;
             case 'text': return <MarkdownText defer />;
             case 'tool-call': return <></>;
-            case 'indicator': return <Typing />;
+            case 'indicator': return <ThinkingIndicator label="正在生成回答" />;
             default: return null;
           }
         }}

@@ -43,53 +43,53 @@ export function ToolError({
       data-slot="tool-error"
       className={cn(
         paper,
-        "flex w-full max-w-full flex-col gap-3 rounded-2xl p-3.5",
+        "flex w-full max-w-sm flex-col gap-3 rounded-2xl p-3.5",
         className,
       )}
 
       {...props}
     >
       <div className="flex items-center gap-2.5">
-        <AlertCircleIcon className="size-3.5 shrink-0 text-error" />
+        <AlertCircleIcon className="size-3.5 shrink-0 text-red-500" />
         <span
           className={cn(mono, "text-muted-foreground min-w-0 wrap-anywhere")}
         >
           {name}
         </span>
-        <span className="text-ink-2 min-w-0 flex-1 truncate text-sm">
+        <span className="text-foreground/80 min-w-0 flex-1 truncate text-[13px]">
           {target}
         </span>
         <span
           className={cn(mono, "text-muted-foreground shrink-0 tabular-nums")}
         >
-          {attempt !== undefined && maxAttempts !== undefined && attempt + "/" + maxAttempts}
+          {attempt !== undefined && maxAttempts !== undefined && `${attempt}/${maxAttempts}`}
         </span>
       </div>
 
       <div
         className={cn(
           field,
-          "rounded-xl px-3 py-2 font-mono text-sm leading-relaxed break-words text-error dark:text-error",
+          "rounded-xl px-3 py-2 font-mono text-[11px] leading-relaxed break-words text-red-700 dark:text-red-300",
         )}
       >
         {message}
       </div>
 
       {(onSkip || onRetry) && <div className="flex items-center justify-end gap-2">
-        <button
+        {onSkip && <button
           type="button"
           onClick={onSkip}
           disabled={!onSkip}
-          className="text-muted-foreground hover:bg-foreground/[0.06] hover:text-ink h-7 rounded-full px-2.5 text-xs font-medium transition duration-150 active:scale-95 disabled:pointer-events-none disabled:opacity-30"
+          className="text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground/90 h-7 rounded-full px-2.5 text-xs font-medium transition-[background-color,color,scale] duration-150 active:scale-[0.96] disabled:pointer-events-none disabled:opacity-30"
         >
           跳过
-        </button>
-        <button
+        </button>}
+        {onRetry && <button
           type="button"
           onClick={onRetry}
           disabled={retrying || exhausted}
           className={cn(
-            "text-ink-2 hover:bg-foreground/[0.06] hover:text-ink flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition duration-150 active:scale-95 disabled:pointer-events-none",
+            "text-foreground/70 hover:bg-foreground/[0.06] hover:text-foreground/95 flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-[background-color,color,scale] duration-150 active:scale-[0.96] disabled:pointer-events-none",
             exhausted && "disabled:opacity-30",
           )}
         >
@@ -98,8 +98,8 @@ export function ToolError({
           ) : (
             <RotateCwIcon className="size-3" />
           )}
-          {retrying ? "重试中" : "重试"}
-        </button>
+          {retrying ? "正在重试" : "重试"}
+        </button>}
       </div>}
     </div>
   );

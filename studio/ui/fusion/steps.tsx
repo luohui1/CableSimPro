@@ -1,11 +1,12 @@
 // The tool calls of one stretch of the agent's work, between its sentences: one line that opens into the timeline, then the card of what
 // they read. The sidecar sends each step whole as the tool call's result, so one component draws them all.
 import { useState } from 'react';
-import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Disclosure } from '@/kit/disclosure';
 import { makeAssistantToolUI, MessagePrimitive, type ToolCallMessagePartProps } from '@assistant-ui/react';
-import { ReasoningRoot, ReasoningTrigger, ReasoningContent } from '@/components/ui/assistant-ui/elements/reasoning';
+import { ReasoningRoot, ReasoningTrigger, ReasoningContent } from '@/components/ui/assistant-ui/elements/reasoning.aui';
+import { ToolCall } from '@/components/ui/assistant-ui/elements/tool-call';
+import { ToolGroup } from '@/components/ui/assistant-ui/elements/tool-group.aui';
+import { MessageTiming } from '@/components/ui/assistant-ui/elements/message-timing';
 import { ItemDescription } from '@/components/ui/item';
 import { CheckCircle2, CircleAlert, ClipboardList, Clock3, FileCheck2, FileOutput, FlaskConical, Gauge, Layers3, LoaderCircle, Terminal } from 'lucide-react';
 import { useAuiState } from '@assistant-ui/react';
@@ -49,6 +50,10 @@ export function toStep(step: ChatStep): Step {
     seconds: step.duration_ms === undefined ? undefined : step.duration_ms / 1000,
     parameters: stepParameters(step),
   };
+}
+
+function elapsed(ms: number) {
+  return ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' s';
 }
 
 interface RecordedStep extends ChatStep { input?: Record<string,unknown>; output?: string }
@@ -110,31 +115,32 @@ function callSummary(step: RecordedStep) {
 function Call({result}: ToolCallMessagePartProps) {
   const step = result as RecordedStep | undefined;
   const parts = useAuiState(state => state.message.parts);
+  const [open, setOpen] = useState(false);
   if (!step || step.type !== 'step') return null;
   const repeated = repeatedOpens(parts).has(step.id);
-  const seconds = step.duration_ms == null ? '' : step.duration_ms < 1000 ? step.duration_ms + ' ms' : (step.duration_ms / 1000).toFixed(1) + ' s';
   const target = callSummary(step);
   const Icon = toolIcon(step);
   const StatusIcon = step.status === 'done' ? CheckCircle2 : step.status === 'running' ? LoaderCircle
     : step.status === 'failed' || step.status === 'rejected' ? CircleAlert : Clock3;
-  return <Disclosure key={step.proposal?.status === 'pending' ? 'review' : 'call'}
-    title={<span className="flex items-center gap-2.5"><span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary-soft text-primary"><Icon className="size-4" /></span>
-      <span className="min-w-0">{step.label}{target && <span className="block text-xs font-normal text-muted-foreground">{target}</span>}</span></span>}
-    aside={<span className="flex shrink-0 flex-wrap items-center justify-end gap-1.5"><Badge variant={statusBadge[step.status]}><StatusIcon />{STEP_STATUS[step.status]}</Badge>
-      {seconds && <span className="whitespace-nowrap text-xs font-normal tabular-nums text-muted-foreground">{seconds}</span>}</span>}
-    defaultOpen={Boolean(step.proposal?.status === 'pending')} className="[&>button]:h-auto [&>button]:min-h-10 [&>button]:py-2" >
-    <CardContent className="min-w-0 space-y-3 px-3 pb-3">
+  const hasResult = Boolean(step.card || step.proposal || ('activity' in step && step.activity) || step.notes?.length || step.reason);
+  return <ToolCall
+    label={step.label} activeLabel={step.label} query={target} open={open} onOpenChange={setOpen}
+    running={step.status === 'running'}
+    icon={<span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary-soft text-primary"><Icon className="size-4" /></span>}
+    status={<span className="flex shrink-0 flex-col items-end gap-0.5 sm:flex-row sm:items-center sm:gap-2">
+      <Badge variant={statusBadge[step.status]}><StatusIcon />{STEP_STATUS[step.status]}</Badge>
+      {step.duration_ms != null && <MessageTiming className="w-auto whitespace-nowrap" stats={[{label:'耗时',value:elapsed(step.duration_ms)}]} />}
+    </span>}
+    request={step.input ? JSON.stringify(displayTrace(step.input), null, 2) : '此记录未提供参数'}
+    result={step.output ? traceOutput(step.output) : step.reason || (step.status === 'running' ? '等待工具返回' : STEP_STATUS[step.status])}
+    className="min-w-0 max-w-none rounded-lg border border-line bg-card"
+  >
+    {hasResult && <div className="min-w-0 space-y-2 px-3 pb-3 empty:hidden">
       <StepCards step={repeated && step.card?.kind === 'open' && !new URL(step.card.href).searchParams.has('run') ? {...step,card:undefined} : step} />
       {step.notes?.length ? <ReasoningRoot variant="ghost"><ReasoningTrigger label="判读依据" />
         <ReasoningContent>{step.notes.map((note,i) => <ItemDescription key={i}>{note}</ItemDescription>)}</ReasoningContent></ReasoningRoot> : null}
-      <Disclosure title="输入与输出"><CardContent className="max-h-72 overflow-auto px-3 pb-3">
-        <ItemDescription>输入</ItemDescription>
-        <pre className="whitespace-pre-wrap break-all text-xs">{step.input ? JSON.stringify(displayTrace(step.input),null,2) : '此记录未提供参数'}</pre>
-        <ItemDescription>输出</ItemDescription>
-        <pre className="whitespace-pre-wrap break-all text-xs">{step.output ? traceOutput(step.output) : step.reason || (step.status === 'running' ? '等待工具返回' : step.notes?.join('\n') || STEP_STATUS[step.status])}</pre>
-      </CardContent></Disclosure>
-    </CardContent>
-  </Disclosure>;
+    </div>}
+  </ToolCall>;
 }
 
 function RegisterTool({ name }: { name: string }) {
@@ -148,7 +154,7 @@ export function ToolRegistry({names}: {names: string[]}) {
 
 const components = {tools:{Fallback:Call}};
 
-export function StepGroup({ indices }: { indices: readonly number[] }) {
+export function ToolCalls({ indices }: { indices: readonly number[] }) {
   const parts = useAuiState(state => state.message.parts);
   const stepAt = (i: number) => (parts[i] as {result?: RecordedStep})?.result;
   const visible = indices.filter(i => stepAt(i)?.tool !== 'task_plan' || stepAt(i)?.status !== 'done');
@@ -158,10 +164,12 @@ export function StepGroup({ indices }: { indices: readonly number[] }) {
   const running = steps.some(step => step?.status === 'running');
   const failed = steps.some(step => step?.status === 'failed' || step?.status === 'interrupted' || step?.status === 'rejected');
   const calls = visible.map(i => <MessagePrimitive.PartByIndex key={i} index={i} components={components} />);
-  return <Card data-slot="tool-group" className="min-w-0 gap-0 rounded-lg border-line bg-card py-0">
-    {visible.length > 1 ? <Disclosure key={String(pending)} title={<span className="flex items-center gap-2"><Layers3 className="size-4 text-primary" />工具调用 · {visible.length} 步</span>}
-      aside={<Badge variant={pending ? 'review' : failed ? 'failed' : running ? 'current' : 'passed'}>{pending ? '待审' : failed ? '有未完成步骤' : running ? '运行中' : '已完成'}</Badge>}
-      defaultOpen={pending}>
-      {calls}</Disclosure> : calls}
-  </Card>;
+  if (visible.length === 1) return <>{calls}</>;
+  return <ToolGroup.Root key={pending ? 'review' : 'calls'} defaultOpen={pending} className="min-w-0 border-line bg-surface">
+    <ToolGroup.Trigger count={visible.length} active={running} label={<span className="flex flex-wrap items-center gap-2">
+      <Layers3 className="size-4 text-primary" />工具调用 · {visible.length} 步
+      <Badge variant={pending ? 'review' : failed ? 'failed' : running ? 'current' : 'passed'}>{pending ? '待审' : failed ? '有未完成步骤' : running ? '运行中' : '已完成'}</Badge>
+    </span>} />
+    <ToolGroup.Content>{calls}</ToolGroup.Content>
+  </ToolGroup.Root>;
 }

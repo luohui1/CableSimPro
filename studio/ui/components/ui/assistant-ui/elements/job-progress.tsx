@@ -78,8 +78,8 @@ export function JobProgress({
     | undefined;
   elapsedMs?: number | undefined;
 }) {
-  if (recordedStatus) return <div data-slot="job-progress" role="status" className={cn(paper, "rounded-card p-4", className)}>
-    <p className="font-medium">{title}</p><p className="text-sm text-ink-2">{recordedStatus}</p></div>;
+  if (recordedStatus) return <div data-slot="job-progress" role="status" className={cn(paper, "w-full rounded-lg border border-line p-4", className)}>
+    <p className="font-medium">{title}</p><p className="mt-1 text-sm text-muted-foreground">{recordedStatus}</p></div>;
   const stage = progressOf(stageIndex, stages.length);
   const progress = clamp(stageProgress, 0, 1);
   const totalWeight = stages.reduce((sum, item) => sum + item.weight, 0) || 1;
@@ -106,6 +106,16 @@ export function JobProgress({
       : finished
         ? "Job done"
         : "Job running";
+  const outcomeBar =
+    outcome?.status === "success"
+      ? "bg-emerald-500"
+      : outcome?.status === "partial"
+        ? "bg-amber-500 dark:bg-amber-400"
+        : outcome?.status === "failed"
+          ? "bg-red-600 dark:bg-red-400"
+          : outcome?.status === "cancelled"
+            ? "bg-foreground/20"
+            : undefined;
   const progressPercent = outcome?.status === "success" ? 100 : overall;
 
   return (
@@ -114,24 +124,24 @@ export function JobProgress({
       data-state={state}
       className={cn(
         paper,
-        "flex w-full max-w-full flex-col gap-3 rounded-2xl p-4",
+        "flex w-full max-w-sm flex-col gap-3 rounded-2xl p-4",
         className,
       )}
       {...props}
     >
       <div className="flex items-center gap-2.5">
         {outcome?.status === "partial" ? (
-          <CircleAlertIcon className="size-3.5 shrink-0 text-attention dark:text-attention" />
+          <CircleAlertIcon className="size-3.5 shrink-0 text-amber-500 dark:text-amber-400" />
         ) : outcome?.status === "failed" ? (
-          <XIcon className="size-3.5 shrink-0 text-error dark:text-error" />
+          <XIcon className="size-3.5 shrink-0 text-red-600 dark:text-red-400" />
         ) : outcome?.status === "cancelled" ? (
           <CircleSlashIcon className="text-muted-foreground size-3.5 shrink-0" />
         ) : !running ? (
-          <CheckIcon className="size-3.5 shrink-0 text-success" />
+          <CheckIcon className="size-3.5 shrink-0 text-emerald-500" />
         ) : (
           <Loader2Icon className="text-muted-foreground size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
         )}
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">
+        <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium">
           {title}
         </span>
         <span
@@ -165,7 +175,14 @@ export function JobProgress({
         aria-valuenow={announced(progressPercent)}
         className="bg-foreground/[0.06] inset-ring-border h-1 w-full overflow-hidden rounded-full inset-ring forced-colors:border"
       >
-        <progress aria-hidden max={100} value={progressPercent} className="block h-full w-full" />
+        <span
+          className={cn(
+            "block h-full rounded-full transition-[width] duration-500 ease-out forced-color-adjust-none motion-reduce:transition-none",
+            outcomeBar ??
+              (finished ? "bg-emerald-500" : "bg-blue-500 dark:bg-blue-400"),
+          )}
+          style={{ width: `${progressPercent}%` }}
+        />
       </span>
 
       <div className="flex flex-col gap-0.5">
@@ -175,7 +192,7 @@ export function JobProgress({
               key={item.name}
               className={cn(
                 mono,
-                i === stage ? "text-ink" : "text-muted-foreground",
+                i === stage ? "text-foreground/90" : "text-muted-foreground",
               )}
             >
               {item.name}
@@ -189,7 +206,7 @@ export function JobProgress({
         ) : null}
       </div>
       {outcome?.summary ? (
-        <p className="text-ink-2 text-sm leading-snug break-words">
+        <p className="text-foreground/60 text-[13px] leading-snug break-words">
           {outcome.summary}
         </p>
       ) : null}

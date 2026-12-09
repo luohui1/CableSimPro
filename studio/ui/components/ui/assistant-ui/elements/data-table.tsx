@@ -56,6 +56,7 @@ export type DataTableFormat =
         | Readonly<Record<string, "neutral" | "success" | "warning" | "danger" | "phaseA" | "phaseB" | "phaseC">>
         | undefined;
     }
+  | { kind: "phase" }
   | { kind: "list"; max?: number | undefined };
 
 export interface DataTableColumn {
@@ -212,7 +213,7 @@ const withUnit = (text: string, unit: string | undefined) =>
       ? `${text}${unit}`
       : `${text} ${unit}`;
 
-const EmptyValue = () => <span className="text-muted-foreground">none</span>;
+const EmptyValue = () => <span className="text-muted-foreground">无值</span>;
 
 function Value({
   column,
@@ -289,8 +290,8 @@ function Value({
           number === 0
             ? "text-muted-foreground"
             : good
-              ? "text-success dark:text-success"
-              : "text-error dark:text-error",
+              ? "text-emerald-600 dark:text-emerald-400"
+              : "text-red-600 dark:text-red-400",
         )}
       >
         {direction} {withUnit(content, format.unit)}
@@ -354,15 +355,20 @@ function Value({
 
   if (format.kind === "badge") {
     const tone = format.tones?.[textValue(value)] ?? "neutral";
+    const variant = {neutral:"outline",success:"passed",warning:"warning",danger:"failed",phaseA:"phaseA",phaseB:"phaseB",phaseC:"phaseC"}[tone] as "outline" | "passed" | "warning" | "failed" | "phaseA" | "phaseB" | "phaseC";
     return (
-      <Badge variant={{
-        neutral: "outline", success: "passed", warning: "warning", danger: "failed",
-        phaseA: "phaseA", phaseB: "phaseB", phaseC: "phaseC",
-      }[tone] as "outline" | "passed" | "warning" | "failed" | "phaseA" | "phaseB" | "phaseC"}>
-        <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
+      <Badge variant={variant}>
+        {tone !== "neutral" && <span aria-hidden className="size-1.5 rounded-full bg-current" />}
         {textValue(value)}
       </Badge>
     );
+  }
+
+  if (format.kind === "phase") {
+    const phase = textValue(value).toUpperCase();
+    if (!(phase === "A" || phase === "B" || phase === "C")) return <EmptyValue />;
+    const variant = {A:"phaseA",B:"phaseB",C:"phaseC"}[phase] as "phaseA" | "phaseB" | "phaseC";
+    return <Badge variant={variant} title={`${phase} 相`} aria-label={`${phase} 相`}><span aria-hidden className="size-2 rounded-full bg-current" /><span className="sr-only">{phase} 相</span></Badge>;
   }
 
   if (format.kind === "list" && Array.isArray(value)) {
@@ -375,7 +381,7 @@ function Value({
             key={index}
             className={cn(
               field,
-              "text-ink-2 rounded-md px-1.5 py-0.5 text-xs",
+              "text-foreground/60 rounded-md px-1.5 py-0.5 text-xs",
             )}
           >
             {item}
@@ -446,7 +452,7 @@ export function DataTable({
   sort,
   onSortChange,
   locale = "en-US",
-  emptyMessage = "没有保存行",
+  emptyMessage = "No rows",
   relativeTo,
   className,
   ...props
@@ -518,8 +524,8 @@ export function DataTable({
 
   const cellClass = (column: DataTableColumn) =>
     cn(
-      "text-ink-2 wrap-anywhere whitespace-pre-wrap px-4 py-2.5 align-top text-sm leading-5",
-      column.nowrap && "whitespace-nowrap wrap-normal font-medium text-ink",
+      "text-foreground/80 px-4 py-2.5 align-top text-[13px] leading-5 wrap-anywhere",
+      column.nowrap && "whitespace-nowrap wrap-normal font-medium text-foreground",
       (column.align ?? (isNumeric(column.format) ? "end" : "start")) ===
         "end" && "text-end tabular-nums",
     );
@@ -534,7 +540,7 @@ export function DataTable({
       )}
       {...props}
     >
-      <table className="hidden w-full table-fixed border-collapse @md:table">
+      <table className="hidden w-full border-collapse @md:table">
         {caption ? <caption className="sr-only">{caption}</caption> : null}
         <thead className="border-foreground/10 border-b">
           <tr>
@@ -554,6 +560,7 @@ export function DataTable({
                           direction === "asc" ? "ascending" : "descending",
                       }
                     : {})}
+                  style={column.width ? { width: column.width } : undefined}
                   className={cn(
                     mono,
                     "text-muted-foreground px-4 py-3 font-medium",
@@ -567,7 +574,7 @@ export function DataTable({
                     <button
                       type="button"
                       onClick={() => changeSort(column)}
-                      aria-label={`按${column.label}排序`}
+                      aria-label={`Sort by ${column.label}`}
                       className="focus-visible:ring-foreground/20 -mx-1 rounded px-1 outline-none focus-visible:ring-1"
                     >
                       {column.label}
@@ -590,7 +597,7 @@ export function DataTable({
             <tr>
               <td
                 colSpan={Math.max(columns.length, 1)}
-                className="text-muted-foreground px-4 py-6 text-center text-sm"
+                className="text-muted-foreground px-4 py-6 text-center text-[13px]"
               >
                 <span role="status">{emptyMessage}</span>
               </td>
@@ -620,7 +627,7 @@ export function DataTable({
         {sortedRows.length === 0 ? (
           <div
             role="status"
-            className="text-muted-foreground px-2 py-3 text-center text-sm"
+            className="text-muted-foreground px-2 py-3 text-center text-[13px]"
           >
             {emptyMessage}
           </div>
@@ -632,7 +639,7 @@ export function DataTable({
               className="bg-foreground/[0.025] hover:bg-foreground/[0.04] rounded-xl px-3 py-2 transition-colors motion-reduce:transition-none"
             >
               {primaryColumn ? (
-                <div className="text-ink text-sm leading-5 font-medium">
+                <div className="text-foreground/90 text-[13px] leading-5 font-medium">
                   <Value
                     column={primaryColumn}
                     row={row}
@@ -642,18 +649,18 @@ export function DataTable({
                 </div>
               ) : null}
               {columns.length > 1 ? (
-                <dl className="mt-1.5 grid grid-cols-1 gap-x-4 gap-y-1 text-sm leading-4 @xs:grid-cols-2">
+                <dl className="mt-1.5 grid grid-cols-1 gap-x-4 gap-y-1 text-[12px] leading-4 @xs:grid-cols-2">
                   {columns
                     .filter((column) => column.key !== primaryColumn?.key)
                     .map((column) => (
                       <div
                         key={column.key}
-                        className="flex min-w-0 flex-col gap-0.5"
+                        className="flex min-w-0 items-baseline justify-between gap-2"
                       >
                         <dt className="text-muted-foreground truncate">
                           {column.label}
                         </dt>
-                        <dd className="text-ink-2 min-w-0 wrap-anywhere whitespace-pre-wrap tabular-nums">
+                        <dd className="text-foreground/75 shrink-0 text-end tabular-nums">
                           <Value
                             column={column}
                             row={row}

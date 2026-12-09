@@ -4,8 +4,7 @@
 import type { CardRef } from '../shared/types.ts';
 import type { SavedRunView } from '../shared/fusion-types.ts';
 import { compact, fixed } from '../shared/format.ts';
-import { engineeringText } from '../shared/fusion-presentation.ts';
-import { resultValue } from '../shared/products.ts';
+import { displayQuantity, engineeringText, quantityValue } from '../shared/fusion-presentation.ts';
 import type { Backend, ToolResult } from './backend.ts';
 import { activityFor, comparedActivity, type Activity } from './activity.ts';
 import { savedRatingTable } from './rating-table.ts';
@@ -286,10 +285,9 @@ export async function describeResult(backend: Backend, tool: string, args: Recor
       const data = result.data;
       const fields = (data.items ?? []).filter((item: any) => item.section === 'structure' && (typeof item.value === 'number' || item.material?.name))
         .map((item: any) => {
-          const resistance = typeof item.value === 'number' && ['ohm/m', 'Ω/m'].includes(item.unit)
-            ? resultValue({ value: item.value, unit: item.unit }) : undefined;
-          return { label: item.label, value: item.material?.name ?? resistance?.value ?? compact(item.value),
-            unit: resistance?.unit ?? (item.unit && item.unit !== '1' ? item.unit : null),
+          const quantity = typeof item.value === 'number' ? displayQuantity(item.value, item.unit) : undefined;
+          return { label: item.label, value: item.material?.name ?? (quantity ? quantityValue(quantity.value, quantity.unit) : compact(item.value)),
+            unit: quantity?.unit ?? (item.unit && item.unit !== '1' ? item.unit : null),
             source: item.source?.provenance?.reviewed ? '来源已人工核对' : '保存的设计输入，来源待核对' };
         });
       if (fields.length) return { ...shown, card: { kind: 'saved_type', href: href('type', args.type_id), view: {

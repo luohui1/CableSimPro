@@ -1,4 +1,13 @@
 @import '../styles/app.css';
+@import 'tw-shimmer';
+
+@theme inline {
+  --animate-shimmer: shimmer-sweep var(--shimmer-duration, 1000ms) linear infinite both;
+  @keyframes shimmer-sweep {
+    from { background-position: 150% 0; }
+    to { background-position: -100% 0; }
+  }
+}
 
 /* 8100 embedded Agent palette. The frozen Studio entry does not import this file. */
 :root {

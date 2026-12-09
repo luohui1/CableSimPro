@@ -33,10 +33,11 @@ function Session({ sessionId }: { sessionId?: string }) {
   const [artifact, showArtifact] = useState<StageSelection>();
   const object = context.objectTitle || context.studyTitle || context.label;
   const model = status.data?.agent;
+  const modelLabel = model?.model === 'faux-1' ? '本地验收模型' : model?.model;
   const notice = status.isError && <ItemDescription role="alert">{status.error.message}
     <Button variant="link" size="xs" onClick={() => void status.refetch()}>重新连接</Button></ItemDescription>;
   return <ShowInStage.Provider value={showArtifact}>
-    <SidebarProvider defaultOpen={!compact && window.innerWidth >= 1536} data-slot="agent-workspace" className="h-dvh min-h-0 overflow-hidden bg-sidebar">
+    <SidebarProvider defaultOpen={!compact} data-slot="agent-workspace" className="h-dvh min-h-0 overflow-hidden bg-sidebar">
       <Sidebar variant="inset" collapsible="offcanvas"><ConversationList sessionId={sessionId} /></Sidebar>
       <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
         <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
@@ -44,7 +45,7 @@ function Session({ sessionId }: { sessionId?: string }) {
           <Breadcrumb className="min-w-0"><BreadcrumbList><BreadcrumbItem className="min-w-0"><BreadcrumbPage className="truncate font-medium" title={title}>{title}</BreadcrumbPage></BreadcrumbItem></BreadcrumbList></Breadcrumb>
           {object && <Badge variant="current" title={object} className="h-auto min-w-0 max-w-64 whitespace-normal"><ObjectGlyph kind={context.objectKind} className="size-5" />{object}</Badge>}
           {!compact && <Button size="sm" variant="ghost" className="ml-auto shrink-0" onClick={() => open('cablesim:settings/model')}>
-            <Settings2 />{model ? model.configured ? model.model || '模型设置' : '模型未配置' : '模型设置'}
+            <Settings2 />{model?.configured && modelLabel ? <Badge variant="current">{modelLabel}</Badge> : model ? '模型未配置' : '模型设置'}
           </Button>}
         </header>
         <Thread sessionId={sessionId} notice={notice} compact={compact} />

@@ -51,10 +51,10 @@ export function ToolTimeline({
       data-slot="tool-timeline"
       open={open}
       onOpenChange={onOpenChange}
-      className={cn("w-full max-w-full", className)}
+      className={cn("w-full max-w-sm", className)}
     >
-      <CollapsibleTrigger className="group/trigger text-muted-foreground hover:text-ink flex items-center gap-1.5 rounded-md py-1 text-sm transition-colors outline-none">
-        <ChevronRightIcon className="size-3.5 shrink-0 opacity-60 transition-transform duration-200 ease-std group-data-open/trigger:rotate-90 group-data-panel-open/trigger:rotate-90 motion-reduce:transition-none" />
+      <CollapsibleTrigger className="group/trigger text-muted-foreground hover:text-foreground/90 flex items-center gap-1.5 rounded-md py-1 text-[13.5px] transition-colors outline-none">
+        <ChevronRightIcon className="size-3.5 shrink-0 opacity-60 transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] group-data-open/trigger:rotate-90 group-data-panel-open/trigger:rotate-90 motion-reduce:transition-none" />
         <SwapLabel
           active={streaming ? 0 : 1}
           className="text-start tabular-nums"
@@ -77,7 +77,7 @@ export function ToolTimeline({
             return (
               <div
                 key={step.id ? `id:${step.id}` : index}
-                className="fade-in slide-in-from-bottom-1 animate-in fill-mode-both text-muted-foreground flex items-center gap-2 text-sm duration-300"
+                className="fade-in slide-in-from-bottom-1 animate-in fill-mode-both text-muted-foreground flex items-center gap-2 text-[13.5px] duration-300"
               >
                 <Icon className="text-muted-foreground size-3.5 shrink-0" />
                 <ShimmerLabel
@@ -86,7 +86,7 @@ export function ToolTimeline({
                 >
                   {step.verb}
                 </ShimmerLabel>
-                <span className="bg-foreground/[0.06] text-ink-2 rounded-md px-1.5 py-0.5 font-mono text-sm">
+                <span className="bg-foreground/[0.06] text-foreground/70 rounded-md px-1.5 py-0.5 font-mono text-[11px]">
                   {step.chip}
                 </span>
               </div>
@@ -97,16 +97,16 @@ export function ToolTimeline({
               {stats.map((stat) => (
                 <span
                   key={stat.file}
-                  className="bg-foreground/[0.06] text-ink-2 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-sm"
+                  className="bg-foreground/[0.06] text-foreground/70 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[11px]"
                 >
                   <span>{stat.file}</span>
                   {stat.added !== undefined && (
-                    <span className="text-success dark:text-success">
+                    <span className="text-emerald-600 dark:text-emerald-400">
                       +{stat.added}
                     </span>
                   )}
                   {stat.removed !== undefined && (
-                    <span className="text-error dark:text-error">
+                    <span className="text-red-600 dark:text-red-400">
                       −{stat.removed}
                     </span>
                   )}
