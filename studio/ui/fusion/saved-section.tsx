@@ -49,6 +49,8 @@ export function savedScene(document: DomainDocument, trace?: SavedTrace) {
 
 export function SavedSection({ scene, field = null, preview = false, fieldReason, className = 'h-80' }: { scene: Scene; field?: FieldModel | null; preview?: boolean; fieldReason?: string; className?: string }) {
   const hasTemperatures = scene.cables.some(c => c.state !== null);
-  return <CardContent className={`flex min-w-0 flex-col p-0 ${className}`}><Suspense fallback="正在加载截面…"><SectionCanvas scene={scene} field={field} edit={null}
+  const hottest = Math.max(...scene.cables.flatMap(c => c.state ? [c.state.conductor_c / c.state.limit_c] : []));
+  const tone = hottest > 1 ? 'failed' : hottest > .75 ? 'warning' : 'passed';
+  return <CardContent data-agent-section={tone} className={`flex min-w-0 flex-col p-0 ${className}`}><Suspense fallback="正在加载截面…"><SectionCanvas scene={scene} field={field} edit={null}
     result={hasTemperatures} status={preview ? '试算截面 · 未保存' : '保存输入截面'} notice={field ? '负荷点温度场' : fieldReason || (hasTemperatures ? '导体温度来自此工况的负荷点。' : '此工况仅展示几何。')} /></Suspense></CardContent>;
 }

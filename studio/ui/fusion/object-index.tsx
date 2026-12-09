@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Button } from '@/components/ui/button';
-import { useState, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import { AtSign } from 'lucide-react';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { formatObjectKind } from '@/kit/chat/context-chip-bar';
+import { ObjectGlyph } from './object-glyph';
 import { hostContextStore, MESSAGE_SOURCE, type ActiveObjectKind, type HostActiveContext } from './open';
 
 interface ObjectRef { kind: string; id: string; name: string }
@@ -54,18 +55,17 @@ export function ObjectCommand({onSelect}: {onSelect:()=>void}) {
         {objects.filter(item => item.kind === kind).map(item => <CommandItem key={item.id} value={item.id}
           keywords={[item.name,item.parent?.name || '',formatObjectKind(kind)]} onSelect={() => {
             const context = binding(item,objects); if (context) { onSelect(); bind(context); }
-          }}><span className="min-w-0 truncate">{item.name}</span></CommandItem>)}
+          }}><ObjectGlyph kind={kind} /><span className="min-w-0 break-words">{item.name}</span></CommandItem>)}
       </CommandGroup>)}
     </CommandList></Command>;
 }
 
-export function ContextPicker({locked}: {locked: boolean}) {
+export function ContextPicker({locked,open,setOpen}: {locked: boolean; open: boolean; setOpen: (open:boolean)=>void}) {
   const context = useSyncExternalStore(hostContextStore.subscribe, hostContextStore.getState, hostContextStore.getState);
-  const [open,setOpen] = useState(false);
   const title = context.objectTitle || context.studyTitle || context.label;
   return <Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger disabled={locked} render={<Button aria-label="选择工作对象" variant="ghost" size="sm" className="min-w-0 max-w-64 text-ink-2" />}>
-      <AtSign /><span className="min-w-0 truncate">{title || '上下文'}</span>
+      {title && context.objectKind ? <ObjectGlyph kind={context.objectKind} /> : <AtSign />}<span className="min-w-0 truncate" title={title}>{title || '上下文'}</span>
     </PopoverTrigger>
     <PopoverContent align="start" className="w-80 max-w-full p-0">{open && <ObjectCommand onSelect={() => setOpen(false)} />}</PopoverContent>
   </Popover>;

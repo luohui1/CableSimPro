@@ -10,6 +10,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { ShieldCheck } from 'lucide-react';
 
 import { approvalLabel, DIFF_LIMIT, executionState, EXECUTION_LABELS, proposalPhase } from '@/kit/chat/proposal-state';
 
@@ -54,6 +55,7 @@ export function ProposalBlock({ proposal, step }: { proposal: Proposal; step: Ch
   });
   const business = proposal.changes.filter(change => !isTraceChange(change));
   const trace = proposal.changes.filter(isTraceChange);
+  const checks = [...(proposal.checks ?? []), ...(proposal.assumptions ?? [])];
   const long = business.length > DIFF_LIMIT;
   const pending = proposal.status === 'pending';
   const enabled = Boolean(sessionId) && pending && !submitted && (!long || expanded);
@@ -67,8 +69,8 @@ export function ProposalBlock({ proposal, step }: { proposal: Proposal; step: Ch
   const phase = proposalPhase({ proposal: proposal.status, step: step.status,
     checkStatus: step.card?.kind === 'structure_check' ? step.card.view.status : undefined });
   const label = pending && submitted ? decide.isPending ? '正在提交决定' : '待核对' : EXECUTION_LABELS[executionState(phase)];
-  return <ApprovalCard data-proposal-id={proposal.id} className={pending ? "border border-agent" : undefined} state={pending ? 'request' : phase === 'rejected' ? 'denied' : phase === 'running' ? 'running' : 'done'}
-    title={proposal.title} subtitle={pending ? label : ''} statusLabel={label} disabled={!enabled}
+  return <ApprovalCard data-proposal-id={proposal.id} icon={<ShieldCheck className="size-4" />} className={pending ? "border border-state-trial-line bg-card" : undefined} state={pending ? 'request' : phase === 'rejected' ? 'denied' : phase === 'running' ? 'running' : 'done'}
+    title={proposal.title} subtitle="" statusLabel={label} disabled={!enabled}
     allowOnceLabel={rejecting ? '取消' : approvalLabel(proposal.operation)} denyLabel={rejecting ? '确认拒绝' : '拒绝提案'}
     onAllowOnce={pending && !submitted ? () => rejecting ? setRejecting(false) : submit(true) : undefined}
     onDeny={pending && !submitted ? () => { if (enabled) rejecting ? submit(false) : setRejecting(true); } : undefined}>
@@ -84,7 +86,7 @@ export function ProposalBlock({ proposal, step }: { proposal: Proposal; step: Ch
       {items?.length===0 && <AlertDescription>接受前请至少选择一项。</AlertDescription>}</fieldset>}
     {proposal.operation === 'propose_type_changes' && (pending ? <TypeImpact id={proposal.id} /> :
       proposal.status === 'accepted' && proposal.project_id && <TypeReview workspace={proposal.project_id} />)}
-    {[...(proposal.checks ?? []), ...(proposal.assumptions ?? [])].map((line, index) => <AlertDescription key={index}>{line}</AlertDescription>)}
+    {checks.length > 0 && <Disclosure title={`核验依据与前提 · ${checks.length} 项`}><ul className="list-disc space-y-1 px-5 py-2 text-sm text-muted-foreground">{checks.map((line,i) => <li key={i}>{line}</li>)}</ul></Disclosure>}
     {phase === 'incomplete' && <Alert variant="destructive"><AlertDescription>{failureSummary(step.reason) || '执行中断，请核对已保存记录。'}</AlertDescription></Alert>}
     {rejecting && enabled && <Textarea aria-label="拒绝原因" placeholder="拒绝原因（可选）" value={note} onChange={e => setNote(e.target.value)} />}
     {pending && submitted && !decide.isPending && <Alert><AlertDescription>决定回执待核对。</AlertDescription><AlertAction>

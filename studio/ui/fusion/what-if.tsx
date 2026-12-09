@@ -9,6 +9,9 @@ import type { Scene } from '@/canvas/scene';
 import type { FieldModel } from '@/canvas/field-model';
 import { ItemContent, ItemDescription, ItemTitle } from '@/components/ui/item';
 import { savedScene, type SavedTrace } from './saved-section';
+import { Badge } from '@/components/ui/badge';
+import { quantityText } from '@shared/fusion-presentation';
+import { FlaskConical } from 'lucide-react';
 
 export interface Preview {
   scene?: Scene; field: FieldModel | null; fieldReason?: string; current?: number;
@@ -104,14 +107,14 @@ export function WhatIf({studyTitle, baseline, onPreviewChange, document, workspa
   };
   return <section aria-label="What-If 工况试算" className="shrink-0 space-y-1 border-t border-line bg-surface px-4 py-2">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <ItemTitle>What-If 工况试算</ItemTitle>
-      <ItemDescription role="status">{result.error || (result.elapsed !== undefined ? '试算未保存 · ' + Math.round(result.elapsed) + ' ms' : active ? '正在试算…' : '拖动查看工况变化')}</ItemDescription>
+      <ItemTitle className="gap-2"><FlaskConical className="size-4 text-chart-3" />What-If 工况试算</ItemTitle>
+      <ItemDescription role="status">{result.error ? <span className="text-state-danger-ink">{result.error}</span> : result.elapsed !== undefined ? <Badge variant="trial">试算未保存 · {Math.round(result.elapsed)} ms</Badge> : active ? '正在试算…' : '拖动查看工况变化'}</ItemDescription>
     </div>
     <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
       {controls.filter(c => Number.isFinite(c[2])).map(([key,label,original,unit,min,max,step]) => {
         const value = changes[key] ?? original!;
         return <ItemContent key={key} className="min-w-0 gap-1">
-          <ItemDescription className="flex justify-between gap-1">{label}<span className="text-ink tabular-nums">{Number(value.toFixed(3))} {unit}</span></ItemDescription>
+          <ItemDescription className="flex justify-between gap-1">{label}<span className="whitespace-nowrap text-ink tabular-nums">{quantityText(value,unit)}</span></ItemDescription>
           <Slider className="[&_[data-slot=slider-track]]:bg-line [&_[data-slot=slider-track]]:h-1.5" aria-label={label} value={[value]} min={Math.min(min, original!)} max={Math.max(max, original!)} step={step}
             onValueChange={next => change(key, Array.isArray(next) ? next[0] : next)} />
         </ItemContent>;

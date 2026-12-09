@@ -3,6 +3,7 @@
 import { useId, type ComponentProps, type ReactNode } from "react";
 import { CheckIcon, Loader2Icon, TerminalIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
 import { field, ghostButton, inkButton, mono, paper } from "./surfaces";
 import { useReceiptFocus } from "./receipt-focus";
 
@@ -97,7 +98,7 @@ export function ApprovalCard({
             "flex size-9 shrink-0 items-center justify-center rounded-xl",
             variant === "destructive"
               ? "bg-error-fill text-error dark:bg-error-fill dark:text-error"
-              : "bg-foreground/[0.05] text-muted-foreground",
+              : "bg-state-trial-fill text-state-trial-ink",
           )}
         >
           {icon ?? <TerminalIcon className="size-4" />}
@@ -106,7 +107,7 @@ export function ApprovalCard({
           <p id={titleId} className="text-sm font-medium">
             {title}
           </p>
-          <p className="text-muted-foreground text-xs">{subtitle}</p>
+          {subtitle && <Badge variant="review"><span aria-hidden className="size-1.5 rounded-full bg-current" />{subtitle}</Badge>}
         </div>
       </div>
 
@@ -145,8 +146,8 @@ export function ApprovalCard({
         </dl>
       ) : null}
 
-      {children}
-      <div className="flex min-h-8 flex-wrap items-center justify-end gap-2">
+      <div className={cn("space-y-2",state === "request" && "max-h-[32dvh] min-h-0 overflow-y-auto")}>{children}</div>
+      <div className="sticky bottom-0 z-10 flex min-h-8 flex-wrap items-center justify-end gap-2 border-t border-line bg-card pt-2">
         {state === "request" ? (
           <>
             {onDeny && (
@@ -186,7 +187,7 @@ export function ApprovalCard({
                 className={cn(
                   variant === "destructive"
                     ? "text-background bg-error transition duration-150 hover:bg-error-fill active:scale-95 motion-reduce:transition-none dark:bg-error dark:text-error dark:hover:bg-error-fill"
-                    : inkButton,
+                    : cn(inkButton,"bg-primary text-primary-foreground hover:bg-primary/85"),
                   "flex h-8 items-center rounded-full px-3.5 text-xs font-medium whitespace-nowrap",
                 )}
               >

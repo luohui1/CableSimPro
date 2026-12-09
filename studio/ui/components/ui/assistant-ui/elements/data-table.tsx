@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ComponentProps } from "react";
 import { cn } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
 import { safeHref } from "../utils/href";
 import { clamp } from "../utils/range";
 import { useIsomorphicLayoutEffect } from "../utils/useIsomorphicLayoutEffect";
@@ -52,7 +53,7 @@ export type DataTableFormat =
   | {
       kind: "badge";
       tones?:
-        | Readonly<Record<string, "neutral" | "success" | "warning" | "danger">>
+        | Readonly<Record<string, "neutral" | "success" | "warning" | "danger" | "phaseA" | "phaseB" | "phaseC">>
         | undefined;
     }
   | { kind: "list"; max?: number | undefined };
@@ -65,6 +66,7 @@ export interface DataTableColumn {
   sortable?: boolean | undefined;
   priority?: "primary" | "secondary" | undefined;
   width?: string | undefined;
+  nowrap?: boolean | undefined;
 }
 
 export interface DataTableSort {
@@ -353,19 +355,13 @@ function Value({
   if (format.kind === "badge") {
     const tone = format.tones?.[textValue(value)] ?? "neutral";
     return (
-      <span
-        className={cn(
-          "inline-flex rounded-full px-2 py-0.5 text-xs font-medium",
-          tone === "neutral" && cn(field, "text-ink-2"),
-          tone === "success" &&
-            "bg-success-fill text-success dark:text-success",
-          tone === "warning" &&
-            "bg-attention-fill text-attention dark:text-attention",
-          tone === "danger" && "bg-error-fill text-error dark:text-error",
-        )}
-      >
+      <Badge variant={{
+        neutral: "outline", success: "passed", warning: "warning", danger: "failed",
+        phaseA: "phaseA", phaseB: "phaseB", phaseC: "phaseC",
+      }[tone] as "outline" | "passed" | "warning" | "failed" | "phaseA" | "phaseB" | "phaseC"}>
+        <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
         {textValue(value)}
-      </span>
+      </Badge>
     );
   }
 
@@ -523,6 +519,7 @@ export function DataTable({
   const cellClass = (column: DataTableColumn) =>
     cn(
       "text-ink-2 wrap-anywhere whitespace-pre-wrap px-4 py-2.5 align-top text-sm leading-5",
+      column.nowrap && "whitespace-nowrap wrap-normal font-medium text-ink",
       (column.align ?? (isNumeric(column.format) ? "end" : "start")) ===
         "end" && "text-end tabular-nums",
     );

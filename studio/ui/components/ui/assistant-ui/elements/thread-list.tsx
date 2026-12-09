@@ -50,7 +50,7 @@ export function ThreadList({
         const rowClassName = cn(
           "group relative flex w-full items-center rounded-xl text-sm transition-colors",
           active
-            ? field
+            ? "border-s-[3px] border-sidebar-primary bg-sidebar-accent font-semibold text-sidebar-accent-foreground"
             : onActiveIndexChange
               ? "hover:bg-foreground/[0.03]"
               : undefined,
@@ -69,11 +69,11 @@ export function ThreadList({
         const content = (
           <>
             {thread.icon}
-            <span title={thread.title} className="flex-1 truncate">{thread.title}</span>
+            <span title={thread.title} className="min-w-0 flex-1 break-words">{thread.title}</span>
             <span
               className={cn(
                 mono,
-                "text-muted-foreground flex items-center gap-1.5 tabular-nums",
+                "text-muted-foreground flex shrink-0 items-center gap-1.5 text-xs tabular-nums",
                 hasActions &&
                   onActiveIndexChange &&
                   "group-focus-within:hidden group-hover:hidden",

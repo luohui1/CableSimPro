@@ -5,12 +5,12 @@
 import { Progress as ProgressPrimitive } from "@base-ui/react/progress"
 import { cn } from "@/lib/utils"
 
-function Progress({ className, children, value, ...props }: ProgressPrimitive.Root.Props) {
+function Progress({ className, children, value, indicatorClassName, ...props }: ProgressPrimitive.Root.Props & { indicatorClassName?: string }) {
   return (
     <ProgressPrimitive.Root value={value} data-slot="progress" className={cn("flex flex-wrap gap-2", className)} {...props}>
       {children}
       <ProgressTrack>
-        <ProgressIndicator />
+        <ProgressIndicator className={indicatorClassName} />
       </ProgressTrack>
     </ProgressPrimitive.Root>
   )
@@ -30,7 +30,7 @@ function ProgressIndicator({ className, ...props }: ProgressPrimitive.Indicator.
   return (
     <ProgressPrimitive.Indicator
       data-slot="progress-indicator"
-      className={cn("h-full rounded-full bg-ink transition-all duration-std data-indeterminate:w-full data-indeterminate:animate-pulse data-indeterminate:bg-ink-3 motion-reduce:animate-none", className)}
+      className={cn("h-full rounded-full bg-primary transition-all duration-std data-indeterminate:w-full data-indeterminate:animate-pulse data-indeterminate:bg-ink-3 motion-reduce:animate-none", className)}
       {...props}
     />
   )

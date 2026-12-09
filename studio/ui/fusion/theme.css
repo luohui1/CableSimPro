@@ -1,0 +1,238 @@
+@import '../styles/app.css';
+
+/* 8100 embedded Agent palette. The frozen Studio entry does not import this file. */
+:root {
+  --ground: oklch(0.964 0.006 250);
+  --background: oklch(1.000 0.000 0);
+  --foreground: oklch(0.185 0.016 252);
+  --card: oklch(1.000 0.000 0);
+  --card-foreground: oklch(0.185 0.016 252);
+  --popover: oklch(1.000 0.000 0);
+  --popover-foreground: oklch(0.185 0.016 252);
+  --primary: oklch(0.480 0.160 254);
+  --primary-foreground: oklch(0.990 0.004 254);
+  --primary-soft: oklch(0.945 0.026 254);
+  --copper: oklch(0.525 0.135 52);
+  --on-copper: oklch(0.990 0.008 60);
+  --secondary: oklch(0.952 0.008 250);
+  --secondary-foreground: oklch(0.240 0.020 252);
+  --muted: oklch(0.956 0.007 250);
+  --muted-foreground: oklch(0.475 0.018 252);
+  --accent: oklch(0.936 0.018 252);
+  --accent-foreground: oklch(0.220 0.030 254);
+  --destructive: oklch(0.510 0.190 26);
+  --destructive-foreground: oklch(0.990 0.005 26);
+  --border: oklch(0.895 0.010 250);
+  --input: oklch(0.830 0.014 250);
+  --ring: oklch(0.540 0.155 254);
+  --sidebar: oklch(0.950 0.008 250);
+  --sidebar-foreground: oklch(0.250 0.018 252);
+  --sidebar-primary: oklch(0.480 0.160 254);
+  --sidebar-primary-foreground: oklch(0.990 0.004 254);
+  --sidebar-accent: oklch(0.918 0.030 254);
+  --sidebar-accent-foreground: oklch(0.340 0.125 254);
+  --sidebar-border: oklch(0.885 0.012 250);
+  --sidebar-ring: oklch(0.540 0.155 254);
+  --chart-1: oklch(0.500 0.160 254);
+  --chart-2: oklch(0.575 0.140 50);
+  --chart-3: oklch(0.555 0.125 198);
+  --chart-4: oklch(0.545 0.140 152);
+  --chart-5: oklch(0.550 0.155 302);
+  --panel: var(--card);
+  --fill: var(--muted);
+  --text: var(--foreground);
+  --text-secondary: var(--muted-foreground);
+  --line: var(--border);
+  --hover: var(--accent);
+  --control-border: var(--input);
+  --focus: var(--ring);
+  --state-success-ink: oklch(0.43 0.13 152);
+  --state-success-fill: oklch(0.955 0.032 152);
+  --state-success-line: oklch(0.84 0.070 152);
+  --state-current-ink: oklch(0.42 0.145 254);
+  --state-current-fill: oklch(0.948 0.028 254);
+  --state-current-line: oklch(0.83 0.065 254);
+  --state-warning-ink: oklch(0.46 0.13 72);
+  --state-warning-fill: oklch(0.960 0.038 80);
+  --state-warning-line: oklch(0.85 0.085 78);
+  --state-danger-ink: oklch(0.46 0.18 26);
+  --state-danger-fill: oklch(0.955 0.030 24);
+  --state-danger-line: oklch(0.84 0.075 25);
+  --state-stale-ink: oklch(0.45 0.085 58);
+  --state-stale-fill: oklch(0.946 0.020 62);
+  --state-stale-line: oklch(0.82 0.045 60);
+  --state-trial-ink: oklch(0.43 0.115 202);
+  --state-trial-fill: oklch(0.952 0.028 202);
+  --state-trial-line: oklch(0.76 0.080 202);
+  --phase-a: oklch(0.64 0.148 84);
+  --phase-b: oklch(0.54 0.148 152);
+  --phase-c: oklch(0.55 0.185 26);
+  --phase-a-ink: oklch(0.45 0.125 80);
+  --phase-b-ink: oklch(0.42 0.130 152);
+  --phase-c-ink: oklch(0.45 0.175 26);
+  --phase-a-fill: oklch(0.962 0.040 86);
+  --phase-b-fill: oklch(0.955 0.034 152);
+  --phase-c-fill: oklch(0.955 0.032 25);
+  /* The canvas ramp consumes sRGB bytes. These six values are the 8-bit sRGB equivalents of Carbon's OKLCH stops. */
+  --temperature-1: #f7ecd1;
+  --temperature-2: #f3c788;
+  --temperature-3: #ed8c3f;
+  --temperature-4: #d34b25;
+  --temperature-5: #9b1626;
+  --temperature-6: #52071a;
+  --temperature-warning: oklch(0.62 0.15 72);
+}
+
+[data-agent-section] [data-chip$='-A'] { --chip-phase: var(--phase-a); }
+[data-agent-section] [data-chip$='-B'] { --chip-phase: var(--phase-b); }
+[data-agent-section] [data-chip$='-C'] { --chip-phase: var(--phase-c); }
+[data-agent-section] [data-chip] {
+  box-shadow: inset 3px 0 var(--chip-phase, transparent);
+}
+[data-agent-section] [data-chip].bg-ink {
+  background: var(--state-success-fill);
+  color: var(--state-success-ink);
+}
+[data-agent-section='warning'] [data-chip].bg-ink {
+  background: var(--state-warning-fill);
+  color: var(--state-warning-ink);
+}
+[data-agent-section='failed'] [data-chip].bg-ink {
+  background: var(--state-danger-fill);
+  color: var(--state-danger-ink);
+}
+:root[data-theme='dark'] {
+  --ground: oklch(0.155 0.012 252);
+  --background: oklch(0.195 0.014 252);
+  --foreground: oklch(0.945 0.006 250);
+  --card: oklch(0.215 0.015 252);
+  --card-foreground: oklch(0.945 0.006 250);
+  --popover: oklch(0.240 0.016 252);
+  --popover-foreground: oklch(0.945 0.006 250);
+  --primary: oklch(0.680 0.150 252);
+  --primary-foreground: oklch(0.155 0.020 254);
+  --primary-soft: oklch(0.285 0.050 254);
+  --copper: oklch(0.720 0.135 55);
+  --on-copper: oklch(0.170 0.025 50);
+  --secondary: oklch(0.255 0.016 252);
+  --secondary-foreground: oklch(0.920 0.008 250);
+  --muted: oklch(0.250 0.015 252);
+  --muted-foreground: oklch(0.700 0.015 250);
+  --accent: oklch(0.280 0.028 254);
+  --accent-foreground: oklch(0.950 0.008 250);
+  --destructive: oklch(0.660 0.175 25);
+  --destructive-foreground: oklch(0.160 0.020 25);
+  --border: oklch(0.300 0.016 252);
+  --input: oklch(0.360 0.020 252);
+  --ring: oklch(0.680 0.150 252);
+  --sidebar: oklch(0.170 0.013 252);
+  --sidebar-foreground: oklch(0.880 0.010 250);
+  --sidebar-primary: oklch(0.680 0.150 252);
+  --sidebar-primary-foreground: oklch(0.155 0.020 254);
+  --sidebar-accent: oklch(0.285 0.048 254);
+  --sidebar-accent-foreground: oklch(0.860 0.080 252);
+  --sidebar-border: oklch(0.275 0.015 252);
+  --sidebar-ring: oklch(0.680 0.150 252);
+  --chart-1: oklch(0.690 0.150 252);
+  --chart-2: oklch(0.730 0.135 55);
+  --chart-3: oklch(0.720 0.120 198);
+  --chart-4: oklch(0.710 0.140 152);
+  --chart-5: oklch(0.710 0.150 302);
+  --state-success-ink: oklch(0.78 0.13 152);
+  --state-success-fill: oklch(0.27 0.06 152);
+  --state-success-line: oklch(0.40 0.09 152);
+  --state-current-ink: oklch(0.80 0.10 254);
+  --state-current-fill: oklch(0.28 0.05 254);
+  --state-current-line: oklch(0.42 0.09 254);
+  --state-warning-ink: oklch(0.82 0.12 76);
+  --state-warning-fill: oklch(0.28 0.06 76);
+  --state-warning-line: oklch(0.43 0.09 76);
+  --state-danger-ink: oklch(0.80 0.12 25);
+  --state-danger-fill: oklch(0.28 0.07 25);
+  --state-danger-line: oklch(0.44 0.10 25);
+  --state-stale-ink: oklch(0.78 0.08 58);
+  --state-stale-fill: oklch(0.28 0.035 62);
+  --state-stale-line: oklch(0.43 0.055 60);
+  --state-trial-ink: oklch(0.80 0.10 202);
+  --state-trial-fill: oklch(0.28 0.05 202);
+  --state-trial-line: oklch(0.43 0.08 202);
+  --phase-a: oklch(0.78 0.145 86);
+  --phase-b: oklch(0.70 0.140 152);
+  --phase-c: oklch(0.69 0.170 25);
+  --phase-a-ink: oklch(0.85 0.12 86);
+  --phase-b-ink: oklch(0.82 0.11 152);
+  --phase-c-ink: oklch(0.82 0.11 25);
+  --phase-a-fill: oklch(0.28 0.06 86);
+  --phase-b-fill: oklch(0.27 0.06 152);
+  --phase-c-fill: oklch(0.28 0.07 25);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-phase-a: var(--phase-a);
+  --color-phase-b: var(--phase-b);
+  --color-phase-c: var(--phase-c);
+  --color-phase-a-ink: var(--phase-a-ink);
+  --color-phase-b-ink: var(--phase-b-ink);
+  --color-phase-c-ink: var(--phase-c-ink);
+  --color-phase-a-fill: var(--phase-a-fill);
+  --color-phase-b-fill: var(--phase-b-fill);
+  --color-phase-c-fill: var(--phase-c-fill);
+  --color-temperature-1: var(--temperature-1);
+  --color-temperature-2: var(--temperature-2);
+  --color-temperature-3: var(--temperature-3);
+  --color-temperature-4: var(--temperature-4);
+  --color-temperature-5: var(--temperature-5);
+  --color-temperature-6: var(--temperature-6);
+  --color-temperature-warning: var(--temperature-warning);
+  --color-state-success-ink: var(--state-success-ink);
+  --color-state-success-fill: var(--state-success-fill);
+  --color-state-success-line: var(--state-success-line);
+  --color-state-current-ink: var(--state-current-ink);
+  --color-state-current-fill: var(--state-current-fill);
+  --color-state-current-line: var(--state-current-line);
+  --color-state-warning-ink: var(--state-warning-ink);
+  --color-state-warning-fill: var(--state-warning-fill);
+  --color-state-warning-line: var(--state-warning-line);
+  --color-state-danger-ink: var(--state-danger-ink);
+  --color-state-danger-fill: var(--state-danger-fill);
+  --color-state-danger-line: var(--state-danger-line);
+  --color-state-stale-ink: var(--state-stale-ink);
+  --color-state-stale-fill: var(--state-stale-fill);
+  --color-state-stale-line: var(--state-stale-line);
+  --color-state-trial-ink: var(--state-trial-ink);
+  --color-state-trial-fill: var(--state-trial-fill);
+  --color-state-trial-line: var(--state-trial-line);
+}

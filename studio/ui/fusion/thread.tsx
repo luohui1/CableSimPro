@@ -70,11 +70,15 @@ function planForTurn(parts: readonly {type: string}[]) {
   const requirements = declaration.input?.goals as {id:string; requires:Requirement[]}[] | undefined;
   const completed = steps.filter(p => p.status === 'done' && (!p.proposal || p.proposal.status === 'accepted')
     && p.input?.workspace_id === declaration.input?.workspace_id && p.input?.type_id === declaration.input?.type_id);
-  return {goals:declaration.activity.goals.map(goal => {
+  const goals = new Map<string, { id: string; label: string; satisfied: boolean }>();
+  for (const goal of declaration.activity.goals) {
     const required = requirements?.find(row => row.id === goal.id)?.requires;
-    return {...goal,satisfied:goal.satisfied || Boolean(required?.length && required.every(r =>
-      completed.some(s => s.tool === r.tool && containsInput(s.input,r.arguments))))};
-  })};
+    const satisfied = goal.satisfied || Boolean(required?.length && required.every(r =>
+      completed.some(s => s.tool === r.tool && containsInput(s.input,r.arguments))));
+    const previous = goals.get(goal.id);
+    goals.set(goal.id, {...goal,satisfied:satisfied || Boolean(previous?.satisfied)});
+  }
+  return {goals:[...goals.values()]};
 }
 
 export function Thread({ notice, compact = false, sessionId }: { notice?: ReactNode; compact?: boolean; sessionId?: string }) {
@@ -96,7 +100,7 @@ export function Thread({ notice, compact = false, sessionId }: { notice?: ReactN
   const names = [...new Set(view.data?.items.flatMap(item => item.parts.flatMap(part => part.type === 'step' ? [part.tool] : [])))];
   return <><ToolRegistry names={names} /><ConversationThread compact={compact} message={ThreadMessage}
     pinned={plan && <ThreadColumn className="max-h-36 shrink-0 overflow-auto">
-      <Disclosure key={String(plan.goals.every(g => g.satisfied))} title="执行计划" aside={plan.goals.filter(g => g.satisfied).length + ' / ' + plan.goals.length} defaultOpen={!plan.goals.every(g => g.satisfied)}>
+      <Disclosure key={String(plan.goals.every(g => g.satisfied))} title="执行计划" aside={<Badge variant={plan.goals.every(g => g.satisfied) ? 'passed' : 'current'}>完成 {plan.goals.filter(g => g.satisfied).length} / {plan.goals.length} 项</Badge>} defaultOpen={!plan.goals.every(g => g.satisfied)}>
         <AgentPlan className="px-4 pb-2 [&>div:first-child]:sr-only" title="任务进度" steps={plan.goals} activeIndex={plan.goals.filter(g => g.satisfied).length} />
       </Disclosure></ThreadColumn>}
     welcome={empty && <EmptyState className="mx-auto w-full max-w-3xl items-stretch gap-3 px-5 py-4">
@@ -138,6 +142,7 @@ function ComposerDraft({ identity }: { identity: string }) {
 }
 
 function Composer({ placeholder, compact }: { placeholder: string; compact: boolean }) {
+  const [picking,setPicking] = useState(false);
   return <ComposerPrimitive.Root>
     <Field>
       <ComposerPrimitive.AttachmentDropzone render={<ComposerFrame />}>
@@ -145,9 +150,13 @@ function Composer({ placeholder, compact }: { placeholder: string; compact: bool
           <ComposerPrimitive.Attachments>{() => <ComposerChip />}</ComposerPrimitive.Attachments>
         </InputGroupAddon>
         <ComposerPrimitive.Input render={<InputGroupTextarea variant="composer" className="px-2 text-prose" />}
-          placeholder={placeholder} rows={1} autoFocus enterKeyHint="send" aria-label="给 Agent 的消息" />
+          onKeyDown={event => {
+            if (!compact && event.key === '@' && !event.nativeEvent.isComposing && (event.currentTarget.selectionStart === 0 || /\s/.test(event.currentTarget.value[event.currentTarget.selectionStart-1]))) {
+              event.preventDefault(); setPicking(true);
+            }
+          }} placeholder={placeholder} rows={1} autoFocus enterKeyHint="send" aria-label="给 Agent 的消息" />
         <InputGroupAddon align="block-end" className="justify-between gap-2 px-1 pt-1">
-          <ItemActions className="min-w-0"><ContextPicker locked={compact} /><ComposerPrimitive.AddAttachment render={<ComposerAttach />} /></ItemActions>
+          <ItemActions className="min-w-0"><ContextPicker locked={compact} open={picking} setOpen={setPicking} /><ComposerPrimitive.AddAttachment render={<ComposerAttach />} /></ItemActions>
           <ItemActions>
             <AuiIf condition={state => state.thread.isRunning && state.thread.capabilities.cancel}><ComposerPrimitive.Cancel render={<ComposerStop />} /></AuiIf>
             <ComposerPrimitive.Send render={<ComposerSend />} />

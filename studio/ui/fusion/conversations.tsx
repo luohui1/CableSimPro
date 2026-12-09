@@ -1,6 +1,6 @@
 import { ThreadListPrimitive, useAui } from '@assistant-ui/react';
 import { useSidebar } from './session-sidebar';
-import { Folder, Cable, FlaskConical, MessageSquare } from 'lucide-react';
+import { MessageSquare } from 'lucide-react';
 import { ThreadList } from '@/components/ui/assistant-ui/elements/thread-list';
 import { ErrorState } from '@/components/ui/assistant-ui/elements/error-state';
 import { ItemDescription } from '@/components/ui/item';
@@ -8,6 +8,17 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { SidebarContent, SidebarHeader } from '@/components/ui/sidebar';
 import { NewChatButton } from '@/kit/chat/sidebar';
 import { useChats } from '@/state/queries';
+import { ObjectGlyph } from './object-glyph';
+import { Skeleton } from '@/components/ui/skeleton';
+
+function updatedAt(value: string) {
+  const date = new Date(value);
+  const today = new Date();
+  if (date.toDateString() === today.toDateString()) return '今天';
+  today.setDate(today.getDate()-1);
+  if (date.toDateString() === today.toDateString()) return '昨天';
+  return new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric'}).format(date);
+}
 
 export function ConversationList({ sessionId, onSwitch }: { sessionId?: string; onSwitch?: () => void }) {
   const chats = useChats();
@@ -23,9 +34,9 @@ export function ConversationList({ sessionId, onSwitch }: { sessionId?: string; 
           onActiveIndexChange={i => { close(); void aui.threads().switchToThread(rows[i].id); }}
           threads={rows.map(row => {
             const meta = row as typeof row & { objectKind?: string; failed?: boolean };
-            const Icon = meta.objectKind === 'study' ? FlaskConical : meta.objectKind === 'type' ? Cable : meta.objectKind === 'project' ? Folder : MessageSquare;
-            return { id: row.id, title: row.title, icon: <Icon size={16} />, time: row.running ? '运行中' : meta.failed ? '失败' : new Date(row.updated).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' }) };
-          })} /> : <ItemDescription className="px-3 py-3 text-xs">{chats.isPending ? '正在读取会话' : '尚无会话'}</ItemDescription>}
+            return { id: row.id, title: row.title, icon: meta.objectKind ? <ObjectGlyph kind={meta.objectKind} /> : <MessageSquare className="size-4 shrink-0 text-muted-foreground" />,
+              time: row.running ? '运行中' : meta.failed ? '失败' : updatedAt(row.updated) };
+          })} /> : chats.isPending ? <Skeleton aria-label="正在读取会话" className="m-2 h-9 rounded-lg" /> : <ItemDescription className="px-3 py-3 text-xs">尚无会话</ItemDescription>}
     </ScrollArea></SidebarContent>
   </ThreadListPrimitive.Root>;
 }

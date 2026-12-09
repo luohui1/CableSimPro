@@ -1,4 +1,5 @@
 import { savedMethodVersion } from './method-version.ts';
+import { caseName, conditionName, entityName, quantityName, quantityText } from '../shared/fusion-presentation.ts';
 
 export type Activity =
   | { kind: 'plan'; goals: { id: string; label: string; satisfied: boolean }[] }
@@ -8,7 +9,7 @@ export type Activity =
   | { kind: 'preview'; rows: { label: string; value: string }[] }
   | { kind: 'comparison'; names: string[]; quantities: ComparedQuantity[]; conditions?: {name: string; input: string; parameters: string; method: string}[]; crosschecks?: ComparedQuantity[]; interpretation: string };
 
-export interface ComparedQuantity { name?: string; label: string; unit: string; baseline: number; value: number; difference: number }
+export interface ComparedQuantity { name?: string; label: string; quantity?: string; scope?: string; unit: string; baseline: number; value: number; difference: number }
 
 export function comparedActivity(comparison: Record<string,any>, requested:string[]): Extract<Activity,{kind:'comparison'}> | undefined {
   const sources = comparison.sources, diffs = comparison.differences;
@@ -18,8 +19,12 @@ export function comparedActivity(comparison: Record<string,any>, requested:strin
       !diffs.every((d,i)=>d.baseline_run_id === requested[0] && d.run_id === requested[i+1])) return;
   const names = sources.map(s=>[s.snapshot.definition.title,s.created && new Date(s.created).toLocaleString('zh-CN')].filter(Boolean).join(' · '));
   const quantities = (list:any[]|undefined,name:string) => (list ?? []).filter(q=>q.unit &&
-    [q.baseline,q.value,q.difference].every(Number.isFinite)).map(q=>({name,label:[q.title || q.key,q.case_id,q.entity,q.condition,q.method?.plugin_id].filter(Boolean).join(' · '),
-    unit:q.unit,baseline:q.baseline,value:q.value,difference:q.difference}));
+    [q.baseline,q.value,q.difference].every(Number.isFinite)).map(q=>{
+    const quantity = quantityName(q.key, q.title);
+    const scope = [caseName(q.case_id, q.case_label), entityName(q.entity, q.entity_label), conditionName(q.condition)].filter(Boolean).join(' · ');
+    return {name, quantity, scope, label: [quantity, scope].filter(Boolean).join(' · '),
+      unit:q.unit,baseline:q.baseline,value:q.value,difference:q.difference};
+  });
   const same = (v:boolean)=>v ? '相同' : '不同';
   return {kind:'comparison',names,interpretation:comparison.interpretation ?? '',
     quantities:diffs.flatMap((d,i)=>quantities(d.quantities,names[i+1])),
@@ -31,11 +36,11 @@ export function activityFor(name: string, data: Record<string, any>): Activity |
   if (name === 'fem_comparison_read' && Array.isArray(data.comparisons)) {
     const rows = (data.limitations ?? []).map((value: string) => ({ label: '适用限制', value }));
     for (const comparison of data.comparisons) {
-      if (comparison.reason || comparison.conclusion) rows.push({ label: comparison.case_id || '工况', value: comparison.reason || comparison.conclusion });
+      if (comparison.reason || comparison.conclusion) rows.push({ label: caseName(comparison.case_id) || '工况', value: comparison.reason || comparison.conclusion });
       const converged = comparison.status === 'converged' || data.convergence?.status === 'converged';
       if (!converged || !savedMethodVersion(data.method)) continue;
       for (const item of comparison.results ?? []) if (Number.isFinite(item.value) && item.unit)
-        rows.push({ label: [comparison.case_id, item.method, item.entity, item.condition, item.key].filter(Boolean).join(' · '), value: item.value + ' ' + item.unit });
+        rows.push({ label: [quantityName(item.key, item.title), caseName(comparison.case_id), entityName(item.entity), conditionName(item.condition)].filter(Boolean).join(' · '), value: quantityText(item.value, item.unit) });
     }
     return { kind: 'sheet', title: '有限元复核记录', rows };
   }
@@ -54,5 +59,5 @@ export function activityFor(name: string, data: Record<string, any>): Activity |
   const preview = name === 'study_preview' && data.preview === true ? data : data.receipt?.kind === 'preview' ? data.receipt : undefined;
   if (preview?.persisted === false && preview.status === 'succeeded')
     return { kind: 'preview', rows: (preview.headlines ?? []).filter((h: any) => Number.isFinite(h.display_value) && typeof h.display_unit === 'string' && h.display_unit).map((h: any) => ({
-      label: [h.title || h.key, h.condition, h.entity].filter(Boolean).join(' · '), value: (['A','°C','K'].includes(h.display_unit) ? h.display_value.toFixed(1) : h.display_value) + ' ' + h.display_unit })) };
+      label: [quantityName(h.key, h.title), conditionName(h.condition), entityName(h.entity)].filter(Boolean).join(' · '), value: quantityText(h.display_value, h.display_unit) })) };
 }

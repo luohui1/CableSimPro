@@ -9,6 +9,9 @@ import { type HostActiveContext } from './open';
 import { TEMPERATURE_FIELD, type TemperatureField, type DomainDocument } from '@shared/types';
 import { modelFromField } from '@/canvas/field-model';
 import { MetricGroup, Metric } from '@/kit/metric';
+import { Progress } from '@/components/ui/progress';
+import { caseName, conditionName, engineeringRow, entityName, quantityName, quantityText, quantityValue } from '@shared/fusion-presentation';
+import { Activity, Flame, Thermometer, Zap } from 'lucide-react';
 import { DataTable } from '@/components/ui/assistant-ui/elements/data-table';
 import { Disclosure } from '@/kit/disclosure';
 import { CardContent } from '@/components/ui/card';
@@ -102,19 +105,17 @@ export async function currentRun(context: HostActiveContext, signal: AbortSignal
     document = frozen.input;
   }
   if (usable && version && run.integrity === 'verified' && run.status === 'succeeded' && selected?.status === 'succeeded') {
-    const display = (value: number, unit: string) => value.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + ' ' + unit;
-    const condition = (value?: string) => ({ operating: '运行工况', rating: '单回路能力', 'rating-simultaneous': '全回路共同能力' })[value ?? ''] || value;
     const entity = (id?: string) => {
       const circuit = document?.circuits?.find(c => c.cables.some(cable => cable.id === id));
       const phase = circuit?.cables.find(c => c.id === id)?.phase;
-      return phase ? [circuit?.label, phase + ' 相'].filter(Boolean).join(' · ') : run.saved_case_labels?.[selected.case_id]?.entities[id || ''] || id;
+      return phase ? [entityName('circuit/'+circuit?.id,circuit?.label), phase + ' 相'].filter(Boolean).join(' · ') : entityName(id,run.saved_case_labels?.[selected.case_id]?.entities[id || '']);
     };
     for (const h of headlines ?? []) if (h.case_id === selected.case_id && Number.isFinite(h.display_value) && h.display_unit)
-      rows.push({ label: [h.title || h.label || h.key, entity(h.entity), condition(h.condition)].filter(Boolean).join(' · '), value: ['A','°C'].includes(h.display_unit) ? Number(h.display_value!.toFixed(1))+' '+h.display_unit : display(h.display_value!, h.display_unit), emphasis: h.key === 'ampacity' });
+      rows.push({ label: [quantityName(h.key,h.title || h.label), entity(h.entity), conditionName(h.condition)].filter(Boolean).join(' · '), value: h.display_value + ' ' + h.display_unit, emphasis: h.key === 'ampacity' });
     for (const q of selected.results ?? []) if ((q.key === 'temperature_margin' && q.unit === 'K' || q.key === 'losses.total' && q.unit === 'W/m') && q.status === 'available' && Number.isFinite(q.value))
-      rows.push({ label: [q.key === 'losses.total' ? '总损耗' : q.key === 'temperature_margin' ? '温度余量' : q.key, entity(q.entity), condition(q.case)].filter(Boolean).join(' · '), value: display(q.value!, q.unit!) });
+      rows.push({ label: [quantityName(q.key), entity(q.entity), conditionName(q.case)].filter(Boolean).join(' · '), value: quantityText(q.value,q.unit) });
     for (const goal of trace?.goal_checks ?? []) if (goal.key === 'conductor_temperature' && goal.unit === 'K' && Number.isFinite(goal.margin))
-      rows.push({ label: ['温度余量', entity(goal.entity), condition(goal.condition)].filter(Boolean).join(' · '), value: display(goal.margin, 'K') });
+      rows.push({ label: ['温度余量', entity(goal.entity), conditionName(goal.condition)].filter(Boolean).join(' · '), value: goal.margin + ' K' });
   }
   const scene = document && savedScene(document, usable && run.status === 'succeeded' && selected?.status === 'succeeded' ? trace : undefined);
   const artifact = selected?.artifacts?.[TEMPERATURE_FIELD] as TemperatureField | undefined;
@@ -122,9 +123,9 @@ export async function currentRun(context: HostActiveContext, signal: AbortSignal
     ? modelFromField(artifact, scene.ambient, scene.cables.flatMap(c=>c.state ?? [])) : null;
   const rating = rows.length ? headlines.find(h => h.case_id === selected?.case_id && h.key === 'ampacity' && h.display_unit === 'A') : undefined;
   const phaseRows = scene?.cables.flatMap(cable => cable.state ? [{
-    phase: cable.name, temperature: format(cable.state.conductor_c), margin: format(cable.state.margin_k),
-    loss: format(cable.state.losses_w_m.total), t1: format(cable.state.thermal_k_m_w.t1),
-    t3: format(cable.state.thermal_k_m_w.t3), t4: format(cable.state.thermal_k_m_w.t4_soil),
+    phase: `${cable.state.phase} 相`, name: cable.name, temperature: quantityValue(cable.state.conductor_c,'°C'), margin: quantityValue(cable.state.margin_k,'K'),
+    loss: quantityValue(cable.state.losses_w_m.total,'W/m'), t1: quantityValue(cable.state.thermal_k_m_w.t1),
+    t3: quantityValue(cable.state.thermal_k_m_w.t3), t4: quantityValue(cable.state.thermal_k_m_w.t4_soil),
   }] : []) ?? [];
   const common = usable && version && run.integrity === 'verified' && selected?.status === 'succeeded'
     ? selected.results?.filter(q => q.key === 'ampacity' && q.case === 'rating-simultaneous' && q.unit === 'A'
@@ -139,8 +140,11 @@ export function useCurrentRun(context: HostActiveContext) {
     enabled: Boolean(context.workspaceId), queryFn: ({ signal }) => currentRun(context, signal) });
 }
 
-const format = (value: number) => value.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 type Saved = NonNullable<Awaited<ReturnType<typeof currentRun>>>;
+
+function delta(value: number, unit: string) {
+  return (value > 0 ? '+' : '') + quantityText(value,unit);
+}
 
 function RunResults({saved}: {saved: NonNullable<Awaited<ReturnType<typeof currentRun>>>}) {
   const {run} = saved;
@@ -167,17 +171,31 @@ function RunResult({saved, expanded, interactive, selectCase}: {saved: Saved; ex
   const supportsPreview = document && selected && document.sections?.[0]?.kind === 'ground'
     && run.snapshot.definition.method.plugin_id === 'cablesim.iec60287' && run.snapshot.definition.method.capability === 'steady-rating';
   const current = preview ? preview.current : verdict.current;
+  const savedPeak = saved.scene?.cables.reduce<number | undefined>((peak,cable) =>
+    cable.state ? Math.max(peak ?? -Infinity,cable.state.conductor_c) : peak,undefined);
+  const currentDelta = preview && current !== undefined && verdict.current !== undefined ? current - verdict.current : undefined;
+  const temperatureDelta = preview && state && savedPeak !== undefined ? state.conductor_c - savedPeak : undefined;
+  const temperaturePercent = state && state.limit_c > 0 ? 100 * state.conductor_c / state.limit_c : undefined;
+  const temperatureTone = temperaturePercent !== undefined && temperaturePercent > 100 ? 'error'
+    : temperaturePercent !== undefined && temperaturePercent > 75 ? 'attention' : 'success';
   return <CardContent aria-label="保存运行结果" className="min-w-0 space-y-3 p-2">
-    <Badge variant={preview ? 'agent' : 'secondary'}>{preview ? '试算未保存' : '保存运行 #' + saved.ordinal}</Badge>
+    <Badge variant={preview ? 'trial' : 'current'}><span aria-hidden className="size-1.5 rounded-full bg-current" />{preview ? '试算未保存' : '保存运行 #' + saved.ordinal}</Badge>
     {cases.length > 1 && <Select value={selected?.case_id ?? null} onValueChange={id => id && selectCase(id)}>
-      <SelectTrigger aria-label="展示保存工况"><SelectValue placeholder="选择工况">{selected?.label || selected?.case_id}</SelectValue></SelectTrigger>
-      <SelectContent>{cases.map((kase,i) => <SelectItem key={kase.case_id} value={kase.case_id}>{kase.label || '工况 ' + (i+1)}</SelectItem>)}</SelectContent>
+      <SelectTrigger aria-label="展示保存工况"><SelectValue placeholder="选择工况">{selected && caseName(selected.case_id,selected.label)}</SelectValue></SelectTrigger>
+      <SelectContent>{cases.map(kase => <SelectItem key={kase.case_id} value={kase.case_id}>{caseName(kase.case_id,kase.label)}</SelectItem>)}</SelectContent>
     </Select>}
-    {selected && <MetricGroup className="grid grid-cols-2 gap-3 rounded-none border-0 p-0 lg:grid-cols-4">
-      <Metric label="允许电流" value={current?.toFixed(1) ?? '—'} unit="A" detail={verdict.basis} />
-      <Metric label="最高导体温度" value={state?.conductor_c.toFixed(1) ?? '—'} unit="°C" />
-      <Metric label="温度余量" value={state?.margin_k.toFixed(1) ?? '—'} unit="K" />
-      <Metric label="限制相损耗" value={state?.losses_w_m.total.toFixed(2) ?? '—'} unit="W/m" />
+    {selected && (Number.isFinite(current) || state) && <MetricGroup className="grid grid-cols-2 gap-3 rounded-lg border-0 p-0 sm:grid-cols-4">
+      {Number.isFinite(current) && <Metric className="rounded-lg border border-line border-t-2 border-t-primary bg-primary-soft/40 p-2" size="sm"
+        label={<><Zap className="inline size-3.5 text-primary" /> 允许电流</>} value={quantityValue(current,'A')} unit="A"
+        detail={currentDelta === undefined ? verdict.basis : <Badge variant={currentDelta < 0 ? 'warning' : 'current'}>{delta(currentDelta,'A')}{verdict.current ? ` (${currentDelta > 0 ? '+' : ''}${(100*currentDelta/verdict.current).toFixed(1)}%)` : ''}</Badge>} />}
+      {state && <><Metric className="rounded-lg border border-line bg-card p-2" size="sm" tone={temperatureTone}
+        label={<><Thermometer className="inline size-3.5" /> 最高导体温度</>} value={quantityValue(state.conductor_c,'°C')} unit="°C"
+        detail={<>{temperatureDelta !== undefined && <Badge variant="trial">{delta(temperatureDelta,'°C')}</Badge>}
+          {temperatureTone !== 'success' && <Badge variant={temperatureTone === 'error' ? 'failed' : 'warning'}>{temperatureTone === 'error' ? '已超温限' : '余量偏紧'}</Badge>}
+          {temperaturePercent !== undefined && <Progress className="w-full" value={Math.max(0,Math.min(100,temperaturePercent))} aria-label={`导体温限 ${quantityText(state.limit_c,'°C')}`}
+            indicatorClassName={temperatureTone === 'error' ? 'bg-destructive' : temperatureTone === 'attention' ? 'bg-temperature-warning' : 'bg-chart-4'} />}</>} />
+      <Metric className="rounded-lg border border-line bg-card p-2" size="sm" label={<><Activity className="inline size-3.5 text-chart-3" /> 温度余量</>} value={quantityValue(state.margin_k,'K')} unit="K" />
+      <Metric className="rounded-lg border border-line bg-card p-2" size="sm" label={<><Flame className="inline size-3.5 text-chart-2" /> 限制相损耗</>} value={quantityValue(state.losses_w_m.total,'W/m')} unit="W/m" /></>}
     </MetricGroup>}
     {(interactive || expanded) && supportsPreview && <WhatIf document={document} workspace={run.workspace} study={run.study} module={run.snapshot.module}
       studyTitle={run.snapshot.definition.title} baseline={saved.ordinal} onPreviewChange={setPreview} workspaceRevision={run.snapshot.workspace_revision} studyRevision={run.snapshot.study_revision}
@@ -187,9 +205,10 @@ function RunResult({saved, expanded, interactive, selectCase}: {saved: Saved; ex
     <RunResults saved={saved} />
     {expanded && <>
       {saved.phaseRows.length > 0 && <Disclosure title="分相温度与热阻"><DataTable locale="zh-CN" rows={saved.phaseRows} columns={[
-        {key:'phase',label:'相别'}, {key:'temperature',label:'导体 °C'}, {key:'margin',label:'余量 K'}, {key:'loss',label:'损耗 W/m'},
-        {key:'t1',label:'T1 K·m/W'}, {key:'t3',label:'T3 K·m/W'}, {key:'t4',label:'T4 K·m/W'}]} /></Disclosure>}
-      <Disclosure title="保存量值与来源"><SpecSheet title={run.snapshot.definition.title} rows={saved.rows} visibleCount={saved.rows.length} /></Disclosure>
+        {key:'phase',label:'相别',format:{kind:'badge',tones:{'A 相':'phaseA','B 相':'phaseB','C 相':'phaseC'}}},
+        {key:'temperature',label:'导体 °C',nowrap:true}, {key:'margin',label:'余量 K',nowrap:true}, {key:'loss',label:'损耗 W/m',nowrap:true},
+        {key:'t1',label:'T1 K·m/W',nowrap:true}, {key:'t3',label:'T3 K·m/W',nowrap:true}, {key:'t4',label:'T4 K·m/W',nowrap:true}]} /></Disclosure>}
+      <Disclosure title="保存量值与来源"><SpecSheet title={run.snapshot.definition.title} rows={saved.rows.map(engineeringRow)} visibleCount={saved.rows.length} /></Disclosure>
       <ComparePicker workspace={run.workspace} run={run.id} />
       {run.integrity === 'verified' && run.output_digest && <Disclosure title="计算书"><FormalExport kind="calculation" workspace={run.workspace} pin={{run_id:run.id,input_digest:run.input_digest,output_digest:run.output_digest}} /></Disclosure>}
     </>}

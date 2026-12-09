@@ -2,6 +2,7 @@
 // A card draws what the sidecar read from the run record; it computes nothing and fills nothing the record did not give.
 import type { CardRef, ChatStep } from '@shared/types';
 import type { SavedRunView } from '@shared/fusion-types';
+import { engineeringRow } from '@shared/fusion-presentation';
 import { DocumentReference } from '@/components/ui/assistant-ui/elements/document-reference';
 import { ItemActions, ItemTitle, ItemDescription } from '@/components/ui/item';
 import { CurrentObject } from './current-object';
@@ -100,11 +101,11 @@ function SavedType({ card }: { card: Extract<CardRef, { kind: 'saved_type' }> })
 function ActivityResult({ activity }: { activity: Activity }) {
   const show = useContext(ShowInStage);
   if (activity.kind === 'document') return <DocumentReference title={activity.title} anchors={activity.quote ? [{page:activity.page,quote:activity.quote}] : []} activePage={activity.page} />;
-  if (activity.kind === 'sheet') return <SpecSheet title={activity.title} rows={activity.rows} visibleCount={activity.rows.length} />;
+  if (activity.kind === 'sheet') return <SpecSheet title={activity.title} rows={activity.rows.map(engineeringRow)} visibleCount={activity.rows.length} />;
   if (activity.kind === 'jobs' && !activity.jobs.length) return <ItemDescription>此研究没有保存的超算作业。</ItemDescription>;
   if (activity.kind === 'plan') return null;
   if (activity.kind === 'jobs') return <>{activity.jobs.map(job=><JobProgress key={job.job_id} title="Slurm 有限元复核" recordedStatus={job.job_status + ' · 已记录 ' + job.completed_levels + ' 级'} stages={[]} stageIndex={0} stageProgress={0} eta="" />)}</>;
-  if (activity.kind === 'preview') return <SpecSheet title="试算预览（未保存）" rows={activity.rows} visibleCount={activity.rows.length} />;
+  if (activity.kind === 'preview') return <SpecSheet title="试算预览（未保存）" rows={activity.rows.map(engineeringRow)} visibleCount={activity.rows.length} />;
   return <><ComparedRuns activity={activity} /><CardAction icon="action/compare" onClick={() => show({kind:'comparison',activity})}>打开对比表</CardAction></>;
 }
 export function StepCards({ step }: { step: ChatStep }) {

@@ -51,7 +51,7 @@ export function AgentPlan({
         aria-valuetext={`已完成 ${completed} / ${total} 步`}
         className="bg-foreground/[0.06] inset-ring-border h-1 w-full overflow-hidden rounded-full inset-ring forced-colors:outline"
       >
-        <progress aria-hidden max={100} value={progress} className="block h-full w-full" />
+        <progress aria-hidden max={100} value={progress} className="block h-full w-full accent-primary" />
       </div>
       <ul className="flex flex-col gap-2.5">
         {steps.map((step, i) => {
@@ -71,7 +71,7 @@ export function AgentPlan({
                 {done ? (
                   <CheckIcon
                     aria-hidden
-                    className="text-muted-foreground size-3.5"
+                    className="text-state-success-ink size-3.5"
                   />
                 ) : active ? (
                   <Loader2Icon

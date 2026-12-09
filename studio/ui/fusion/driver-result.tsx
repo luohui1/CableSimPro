@@ -4,6 +4,7 @@ import { ItemContent, ItemTitle, ItemDescription } from '@/components/ui/item';
 import { TargetBar } from '@/kit/workbench/chart';
 import { ScanPlot } from './scan-plot';
 import { downloadBlob } from './formal-export';
+import { caseName, entityName, parameterField, parameterSummary, quantityValue, runStatusNames } from '@shared/fusion-presentation';
 
 export interface DriverInputs {
   definition: {driver?: {kind: string; target_key?: string; target_unit?: string; minimum?: number; target_entity?: string;
@@ -27,7 +28,7 @@ export function DriverResult({snapshot,output,recommended,runId,inputDigest,outp
       const match = /^case-(\d+)$/.exec(a.case_id);
       const candidate = match && snapshot.candidate_snapshots?.[Number(match[1])]?.payload;
       const area = candidate?.cable_type?.cores[0]?.conductor.nominal_area ?? candidate?.specification?.area_m2;
-      return {id:a.case_id,name:candidate?.name || a.case_id,area:typeof area === 'number' ? Number((area*1e6).toPrecision(12)) : null,
+      return {id:a.case_id,name:candidate?.name || caseName(a.case_id),area:typeof area === 'number' ? Number((area*1e6).toPrecision(12)) : null,
         capacity:a.value,margin:a.margin,verdict:verdicts[a.status] || a.status,reason:a.reason?.message,basis:a.rating_basis_name};
     });
     const satisfying = rows.filter(r=>r.verdict === verdicts.satisfied && Number.isFinite(r.area));
@@ -38,7 +39,8 @@ export function DriverResult({snapshot,output,recommended,runId,inputDigest,outp
     return <ItemContent><ItemTitle>{choice ? (partial ? '已核算候选中的最小满足截面 · ' : '最小满足截面 · ')+choice.name : '候选截面核算'}</ItemTitle>
       <ItemDescription>目标 {target} A</ItemDescription>
       {choice && <TargetBar value={choice.capacity} target={target} max={Math.max(target,...rows.map(r=>r.capacity ?? 0))} tone="chosen" />}
-      <DataTable locale="zh-CN" rowKey="id" columns={[{key:'name',label:'型号'},{key:'area',label:'截面 mm²'},{key:'capacity',label:'允许电流 A'},{key:'margin',label:'余量 A'},{key:'basis',label:'口径'},{key:'verdict',label:'判定'},{key:'reason',label:'原因'}]} rows={rows} /></ItemContent>;
+      <DataTable locale="zh-CN" rowKey="id" columns={[{key:'name',label:'型号'},{key:'area',label:'截面 mm²'},{key:'capacity',label:'允许电流 A',nowrap:true},{key:'margin',label:'余量 A',nowrap:true},{key:'basis',label:'口径'},{key:'verdict',label:'判定',format:{kind:'badge',tones:{满足:'success',不满足:'danger',失败:'danger'}}},{key:'reason',label:'原因'}]}
+        rows={rows.map(row=>({...row,capacity:quantityValue(row.capacity,'A'),margin:quantityValue(row.margin,'A')}))} /></ItemContent>;
   }
   if (!driver || !['sweep','batch'].includes(driver.kind)) return null;
   const batch = driver.kind === 'batch';
@@ -66,9 +68,15 @@ export function DriverResult({snapshot,output,recommended,runId,inputDigest,outp
   };
   const trace = rows.filter(row=>row.entity === (entities.includes(driver.target_entity ?? '') ? driver.target_entity : entities[0]));
   const plot = trace.length && trace.every(row=>row.axis && row.axis === trace[0].axis && Number.isFinite(row.x));
+  const field = parameterField(trace[0]?.axis || '');
+  const axis = field.label + (field.unit ? ' (' + field.unit + ')' : '');
+  const table = rows.map(row => ({...row,
+    label:row.x !== null && !batch ? parameterSummary(row.axis,row.x) : caseName(row.case_id,row.label),
+    entity:entityName(row.entity), status:runStatusNames[row.status] ?? '状态待核对',
+    common:quantityValue(row.common,'A'), individual:quantityValue(row.individual,'A'),
+  }));
   return <ItemContent><ItemTitle>{batch ? '批量工况' : '双口径参数扫描'}</ItemTitle>
-    {Boolean(plot) && <ItemDescription>实线为共同能力，虚线为条件上限 · {trace[0].entity}</ItemDescription>}
-    {Boolean(plot) && <ScanPlot rows={trace} axis={trace[0].axis} />}
-    <DataTable locale="zh-CN" columns={[{key:'label',label:'采样点'},{key:'entity',label:'回路'},{key:'common',label:'共同能力 A'},{key:'individual',label:'条件上限 A'},{key:'status',label:'状态'},{key:'reason',label:'原因'}]} rows={rows} />
+    {Boolean(plot) && <ScanPlot rows={trace.map(row=>({...row,x:row.x!+(field.offset ?? 0)}))} axis={axis} entity={entityName(trace[0].entity)} />}
+    <DataTable locale="zh-CN" columns={[{key:'label',label:'采样点'},{key:'entity',label:'回路'},{key:'common',label:'共同能力 A',nowrap:true},{key:'individual',label:'条件上限 A',nowrap:true},{key:'status',label:'状态',format:{kind:'badge',tones:{已完成:'success',失败:'danger',部分完成:'warning'}}},{key:'reason',label:'原因'}]} rows={table} />
     <Button variant="outline" onClick={exportCsv}>下载溯源 CSV</Button></ItemContent>;
 }

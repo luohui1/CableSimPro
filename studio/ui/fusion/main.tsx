@@ -3,7 +3,7 @@
 import 'virtual:design-tokens.css';
 import '@fontsource-variable/noto-sans-sc';
 import '@fontsource/ibm-plex-mono/400.css';
-import '../styles/app.css';
+import './theme.css';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createHashHistory, createRootRoute, createRoute, createRouter, RouterProvider, useRouterState } from '@tanstack/react-router';
 import { createRoot } from 'react-dom/client';

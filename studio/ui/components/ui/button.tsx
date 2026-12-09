@@ -9,7 +9,7 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-copper text-on-copper hover:bg-copper-strong",
+        default: "bg-primary text-primary-foreground hover:bg-primary/85",
         outline:
           "border-line-strong bg-surface text-ink hover:bg-subtle aria-expanded:bg-subtle",
         secondary:
@@ -18,7 +18,7 @@ const buttonVariants = cva(
           "text-ink-2 hover:bg-hover hover:text-ink aria-expanded:bg-hover aria-expanded:text-ink aria-pressed:bg-hover aria-pressed:text-ink",
         destructive:
           "bg-error-fill text-error hover:bg-error hover:text-surface",
-        link: "rounded-sm px-0 text-copper underline-offset-4 hover:underline",
+        link: "rounded-sm px-0 text-primary underline-offset-4 hover:underline",
       },
       size: {
         default:
