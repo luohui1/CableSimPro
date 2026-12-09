@@ -47,6 +47,12 @@ def preview(research, wid, sid, body, *, max_timeout_s=None):
     result = local.run(plugin.manifest.id, capability.id, [case],
                        timeout_s=timeout_s, expected_manifest=plugin.manifest)
     cases = [asdict(value) for value in result.cases]
+    field_type = 'x-cablesim.temperature-field'
+    field_reason = None
+    if body.temperature_field and len(cases) == 1 and field_type not in (cases[0].get('artifacts') or {}):
+        from .catalogue_core.methods import soil_field_unavailable
+        field_reason = soil_field_unavailable((cases[0].get('artifacts') or {}).get('x-cablesim.iec60287-trace') or {},
+                                              cases[0].get('error') or {})
     statuses = {value['status'] for value in cases}
     headline_specs=[value.model_dump(mode='json') for value in capability.headlines]
     # A preview evaluates one fixed input, never reruns candidate selection. Keep
@@ -73,6 +79,6 @@ def preview(research, wid, sid, body, *, max_timeout_s=None):
             'status': 'succeeded' if statuses == {'succeeded'} else 'partial' if 'succeeded' in statuses else 'failed',
             'execution_id': result.run_id, 'method': definition['method'],
             'input_digest': fingerprint({'input': document, 'parameters': parameters}),
-            'elapsed_ms': (perf_counter() - started) * 1000, 'cases': cases,
+            'elapsed_ms': (perf_counter() - started) * 1000, 'cases': cases, 'field_reason': field_reason,
             'artifact_status': statuses_by_artifact, 'snapshot': snapshot,
             'headlines': project(snapshot, output, statuses_by_artifact)}

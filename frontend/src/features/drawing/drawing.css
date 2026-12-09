@@ -39,6 +39,18 @@
 .drawing-soil-layer:nth-of-type(even){fill:var(--panel)}
 .drawing-region{fill:var(--fill);stroke:var(--text-secondary);stroke-width:1;stroke-dasharray:5 4}
 .drawing-region.is-selected{stroke:var(--text);stroke-width:1.5}
+.drawing-soil-layer{stroke:var(--cad-ground);fill:color-mix(in srgb,var(--cad-ground) 12%,var(--panel))}
+.drawing-object[data-section-object^="backfill/"]>.drawing-region{stroke:var(--cad-soil);fill:color-mix(in srgb,var(--cad-soil) 18%,var(--panel))}
+.drawing-object[data-section-object^="enclosure/"]>.drawing-duct-outer{stroke:var(--agent);fill:color-mix(in srgb,var(--agent) 15%,var(--panel))}
+.drawing-phase{fill:none;stroke:var(--primary);stroke-width:2;pointer-events:none}
+.drawing-phase:is([data-phase="A"],[data-phase="L1"]){stroke:var(--phase-a)}
+.drawing-phase:is([data-phase="B"],[data-phase="L2"]){stroke:var(--phase-b)}
+.drawing-phase:is([data-phase="C"],[data-phase="L3"]){stroke:var(--phase-c)}
+.drawing-object-enclosure{color:var(--agent)}
+.drawing-object-soil{color:var(--cad-ground)}
+.drawing-object-backfill{color:var(--cad-soil)}
+.drawing-edit-notice{color:var(--attention);margin:var(--space-1) var(--space-2)}
+.what-if-status.is-unsaved{color:var(--attention)}
 .drawing-duct-outer{fill:var(--fill);stroke:var(--text-secondary);stroke-width:1}
 .drawing-duct-inner{fill:var(--panel);stroke:var(--text-secondary);stroke-width:.75}
 .drawing-object{outline:none;cursor:pointer}

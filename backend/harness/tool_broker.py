@@ -294,7 +294,7 @@ class ToolBroker:
             return read(self.research,task,args)
         if name=='propose_type_changes':
             type_id=args.get('type_id',wid)
-            public=self.proposals.type_changes(task,type_id,args['changes'],args['reason'])
+            public=self.proposals.type_changes(task,type_id,args.get('changes', []),args['reason'],args.get('layer_ops', []))
             from backend.index import get_index
             return ToolResult(status='ok',summary='型号字段方案已生成，等待人工保存；未改变型号输入或发布。',
                 data={'proposal':public,'object':get_index(self.research).snapshot().cards.get(('type',type_id))},

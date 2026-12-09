@@ -46,7 +46,7 @@ def parts(path):
     return [part.replace('~1','/').replace('~0','~') for part in path[1:].split('/')]
 
 
-def target(document,path,*,stable):
+def target(document,path,*,stable,allow_missing=False):
     tokens=parts(path);current=document
     for token in tokens[:-1]:
         if isinstance(current,list):
@@ -67,7 +67,7 @@ def target(document,path,*,stable):
             if not re.fullmatch(r'0|[1-9][0-9]*',key):raise ValueError('index')
             key=int(key);current[key]
         except (ValueError,IndexError):raise HTTPException(422,'参数数组下标不存在。') from None
-    elif not isinstance(current,dict) or key not in current:
+    elif not isinstance(current,dict) or key not in current and not allow_missing:
         raise HTTPException(422,{'code':'FIELD_NOT_FOUND','message':'只允许修改现有字段。','path':path})
     return current,key
 

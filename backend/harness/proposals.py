@@ -103,16 +103,16 @@ class Proposals:
         self.persist(task,proposal)
         return proposal['public']
 
-    def type_changes(self,task,type_id,changes,reason):
+    def type_changes(self,task,type_id,changes,reason,layer_ops=()):
         from .type_design import candidate
         if type_id != task['workspace_id']:
             raise HTTPException(422,{'code':'SCOPE_VIOLATION','path':'/type_id',
                 'message':'修改型号须在该型号工作区建立会话；只读查找不授予跨工程修改权限。'})
         _,state,_=self.source(task)
         with self.workspace.db() as db:self.workspace.assert_mutable(db,type_id)
-        pid=str(uuid4());document,edits,differences=candidate(state,changes,pid)
+        pid=str(uuid4());document,edits,differences=candidate(state,changes,pid,layer_ops=layer_ops)
         proposal={'id':pid,'kind':'type','type_id':type_id,'workspace_revision':task['workspace_revision'],
-            'study_id':None,'changes':deepcopy(changes),'edits':edits,'candidate_digest':fingerprint(document),'expires':time()+3600,
+            'study_id':None,'changes':deepcopy(changes),'layer_ops':deepcopy(layer_ops),'edits':edits,'candidate_digest':fingerprint(document),'expires':time()+3600,
             'public':{'id':pid,'kind':'type','type_id':type_id,'base_revision':task['workspace_revision'],
                 'title':'型号结构调整 · '+reason,'changes':differences,'checks':[
                     '普通型号编辑器的结构、引用、单位、范围与字段锁校验通过。',
@@ -282,6 +282,14 @@ class Proposals:
             with self.workspace.db(True) as db:
                 db.execute('UPDATE agent_tasks SET active_turn=NULL,updated=? WHERE active_turn=?',(stamp(),marker))
 
+    def save_draft_document(self, db, row, state, document, wid, revision):
+        if state['domain']['schema_version'] in ('cablesim.type-draft/1', 'cablesim.type-draft/2'):
+            from backend.kernel.type_versions import commit_type_document
+            commit_type_document(self.workspace, db, row, state, document)
+            return self.workspace.snapshot(wid, db)['revision']
+        return save_domain(self.workspace, wid, SaveDomain(
+            expected_revision=revision, document=DraftDomainDocument.model_validate(document)), db)['revision']
+
     def apply_decision(self,pid,decision,marker,selected_items=None):
         with self.workspace.db(True) as db:
             task,proposal,previous=self.tasks.proposal(db,pid)
@@ -294,7 +302,11 @@ class Proposals:
                 row,state=self.workspace.load(db,task['workspace_id'],proposal['workspace_revision'],allow_domain=True)
                 self.workspace.assert_mutable(db,task['workspace_id'])
                 if proposal['kind']=='draft_workflow':
-                    document=resolve_edit(state,DraftDomainDocument.model_validate(proposal['document']))
+                    if proposal['public'].get('type_id'):
+                        from .type_design import resolve_type_edit
+                        document = resolve_type_edit(state, proposal['document'])
+                    else:
+                        document=resolve_edit(state,DraftDomainDocument.model_validate(proposal['document']))
                     if fingerprint(document)!=proposal['candidate_digest']:
                         raise HTTPException(409,'草稿输入或派生规则已变化，请重新生成审核方案。')
                     planned=proposal.get('simulation')
@@ -309,9 +321,7 @@ class Proposals:
                         validate_case(cap,{'input':document,'parameters':planned['definition']['parameters']})
                     revision=proposal['workspace_revision']
                     if fingerprint(document)!=fingerprint(state['domain']):
-                        saved=save_domain(self.workspace,task['workspace_id'],SaveDomain(
-                            expected_revision=revision,document=DraftDomainDocument.model_validate(document)),db)
-                        revision=saved['revision']
+                        revision=self.save_draft_document(db,row,state,document,task['workspace_id'],revision)
                     receipt={'workspace_revision':revision, 'workspace_id':task['workspace_id'],
                              'selected_items':selected_items or [item['id'] for item in proposal['public'].get('items', [])],
                              'input_digest':fingerprint(document), 'engineering_approval':False}
@@ -322,12 +332,11 @@ class Proposals:
                 elif proposal['kind']=='type':
                     from .type_design import candidate
                     if proposal['type_id']!=task['workspace_id']:raise HTTPException(409,'型号方案归属已变化。')
-                    document,_,_=candidate(state,proposal['changes'],pid)
+                    document,_,_=candidate(state,proposal['changes'],pid,layer_ops=proposal.get('layer_ops', []))
                     if fingerprint(document)!=proposal['candidate_digest']:
                         raise HTTPException(409,'型号校验或派生规则已变化，请重新生成方案。')
-                    saved=save_domain(self.workspace,task['workspace_id'],SaveDomain(
-                        expected_revision=proposal['workspace_revision'],document=DraftDomainDocument.model_validate(document)),db)
-                    receipt={'type_id':proposal['type_id'],'workspace_revision':saved['revision']}
+                    revision=self.save_draft_document(db,row,state,document,task['workspace_id'],proposal['workspace_revision'])
+                    receipt={'type_id':proposal['type_id'],'workspace_revision':revision}
                 elif proposal['kind']=='domain':
                     document=deepcopy(state['domain'])
                     for change in proposal['edits']:

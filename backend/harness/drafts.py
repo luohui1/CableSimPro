@@ -12,6 +12,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from backend.domain.editing import DraftDomainDocument, resolve_edit
+from backend.domain.section_ops import apply_section_ops
 from backend.kernel.contracts import CreateStudy, Method
 from backend.kernel.host_api import GeometryPreview
 from backend.kernel.scenarios import LayoutPreview
@@ -34,6 +35,11 @@ def review_changes(before, after, type_workspace=False):
     def walk(old, new, tokens):
         if old == new:
             return
+        if type_workspace and len(tokens) > 1 and tokens[-2] in ('layers', 'common_layers'):
+            if old is None and isinstance(new, dict):
+                old = {}
+            elif new is None and isinstance(old, dict):
+                new = {}
         if isinstance(old, dict) and isinstance(new, dict):
             for key in sorted(old.keys() | new.keys()):
                 if key != 'provenance':
@@ -100,10 +106,17 @@ class Drafts:
         draft = self.load(task, args['draft_id']) if args.get('draft_id') else None
         document = deepcopy(draft['document'] if draft else state['domain'])
         # Validate with the original saved locks and dependent-coordinate rules.
-        document = resolve_edit(state, DraftDomainDocument.model_validate(document))
+        document = self.resolve_document(task, state, document)
         if draft and fingerprint(document) != draft['input_digest']:
             raise HTTPException(409, {'code': 'DRAFT_RULES_CHANGED', 'message': '输入校验或派生规则已变化，请重新生成草稿。'})
         return state, document, draft
+
+    @staticmethod
+    def resolve_document(task, state, document):
+        if is_type(task):
+            from .type_design import resolve_type_edit
+            return resolve_type_edit(state, document)
+        return resolve_edit(state, DraftDomainDocument.model_validate(document))
 
     def read(self, task, args):
         view=args.get('view','input')
@@ -184,13 +197,30 @@ class Drafts:
         state, document, previous = self.document(task, args)
         identifier = str(uuid4())
         changes = args.get('changes') or []
-        if bool(changes) == bool(args.get('template')):
-            reject('DRAFT_OPERATION_REQUIRED', '一次修改须选择字段变更或显式敷设模板。', '/changes')
-        if changes:
-            if is_type(task):
-                from .type_design import candidate
-                document, _, _ = candidate({**state, 'domain': document}, changes, identifier)
-            else:
+        section_ops = args.get('section_ops') or []
+        layer_ops = args.get('layer_ops') or []
+        template = args.get('template')
+        if not (changes or template or section_ops or layer_ops):
+            reject('DRAFT_OPERATION_REQUIRED', '请提供字段变更、模板或对象操作。', '/changes')
+        if is_type(task):
+            if template or section_ops:
+                reject('TYPE_TOOL_NOT_APPLICABLE', '型号会话不能修改工程敷设。', '/section_ops')
+            from .type_design import candidate
+            document, _, _ = candidate({**state, 'domain': document}, changes, identifier, layer_ops=layer_ops)
+        else:
+            if layer_ops:
+                reject('TYPE_WORKSPACE_REQUIRED', '增删结构层需要型号会话。', '/layer_ops')
+            if template:
+                if template.get('unit') != 'm':
+                    reject('DISPLAY_UNIT_MISMATCH', '模板埋深和间距须明确使用 m。', '/template/unit')
+                request = LayoutPreview.model_validate({'expected_revision': task['workspace_revision'],
+                    'document': document, **{k: v for k, v in template.items() if k != 'unit'}})
+                route = next(r for r in self.broker.platform.app.routes
+                    if getattr(r, 'path', None) == '/api/design/workspaces/{wid}/section-template')
+                document = route.endpoint(task['workspace_id'], request)
+            if section_ops:
+                document = apply_section_ops(document, section_ops)
+            if changes:
                 check_edits(changes)
                 for change in changes:
                     parent, key = target(document, change['path'], stable=True)
@@ -203,20 +233,7 @@ class Drafts:
                         raise HTTPException(error.status_code, {**error.detail, 'path': change['path']}) from None
                     document.setdefault('provenance', {})[change['path']] = {
                         'kind': 'user', 'reviewed': False, 'reference': 'Agent 草稿 '+identifier+'；未批准的设计输入。'}
-        else:
-            if is_type(task):
-                reject('TYPE_TOOL_NOT_APPLICABLE', '型号会话不能应用工程敷设模板。', '/template')
-            template = args['template']
-            if template.get('unit') != 'm':
-                reject('DISPLAY_UNIT_MISMATCH', '模板埋深和间距须明确使用 m。', '/template/unit')
-            request = LayoutPreview.model_validate({'expected_revision': task['workspace_revision'],
-                'document': document, **{k: v for k, v in template.items() if k != 'unit'}})
-            # This ordinary endpoint checks template applicability and saved locks;
-            # it returns a document and never saves it or executes a solver.
-            route = next(r for r in self.broker.platform.app.routes
-                if getattr(r, 'path', None) == '/api/design/workspaces/{wid}/section-template')
-            document = route.endpoint(task['workspace_id'], request)
-        document = resolve_edit(state, DraftDomainDocument.model_validate(document))
+        document = self.resolve_document(task, state, document)
         if fingerprint(document) == fingerprint(previous['document'] if previous else state['domain']):
             reject('DRAFT_NO_CHANGE', '草稿没有实际变化。')
         draft = {'kind': 'draft', 'id': identifier, 'workspace_revision': task['workspace_revision'],

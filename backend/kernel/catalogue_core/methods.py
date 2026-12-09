@@ -9,6 +9,15 @@ from . import runner
 
 IEC = 'cablesim.iec60287'
 STEADY = 'steady-rating'
+
+
+def soil_field_unavailable(trace, error):
+    reason = (trace.get('soil_view') or {}).get('reason') or error.get('message')
+    if reason and '接触品字形' in reason:
+        return reason + ' 保留原布置时，可在有限元研究中计算温度场，需确认边界与网格后提交超算。'
+    return reason or '当前方法未输出可校验的温度场。'
+
+
 TIERS = {
     'deliverable': {'label': '可交付', 'meaning': '本敷设形式有公开算例的整链对照，结果可用于交付；输入数据的出处仍须由工程师确认。'},
     'reference': {'label': '参考', 'meaning': '本敷设形式只有手算或解析自洽检查，没有公开算例的整链对照；结果供比较与初判，交付前应另行核对。'},

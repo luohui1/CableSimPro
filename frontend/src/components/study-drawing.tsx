@@ -121,6 +121,8 @@ export function StudyDrawing({
   const [templateDepth, setTemplateDepth] = useState<number | null>(0.8);
   const [templateSpacing, setTemplateSpacing] = useState<number | null>(null);
   const spacingInput = useRef<HTMLInputElement | null>(null);
+  const clearanceInput = useRef<HTMLInputElement | null>(null);
+  const [clearanceRatio, setClearanceRatio] = useState<number | null>(1.5);
   const [templateBusy, setTemplateBusy] = useState(false), [templateError, setTemplateError] = useState('');
   const templatePending = useRef(false);
   const templateDepthInput = useRef<HTMLInputElement | null>(null);
@@ -200,12 +202,13 @@ export function StudyDrawing({
   const centerDepth = section?.placements.length
     ? Math.abs(section.placements.reduce((sum, placement) => sum + placement.z, 0) / section.placements.length) : 0.8;
   const revision = context.domainDraft?.revision ?? numeric(context.workspace.revision)!;
-  async function templateDocument(id: typeof templates[number]['id'], depth: number, spacing?: number, keepSoil = false, signal?: AbortSignal) {
+  async function templateDocument(id: typeof templates[number]['id'], depth: number, spacing?: number, keepSoil = false, signal?: AbortSignal, ratio?: number) {
     const result = record(await responseData(api.POST('/api/design/workspaces/{wid}/section-template', {
       params: {path:{wid:context.study.workspace}}, body:{
         expected_revision: revision,
         document: context.domainDraft ? commitFields(context.domainDraft) : document,
         kind: id, depth, preserve_soil_layers: keepSoil, ...(spacing === undefined ? {} : { spacing }),
+        duct_clearance_ratio: ratio,
       }, signal,
     })), '敷设模板');
     if (result.schema_version !== 'cablesim.domain/1') throw new ApiError(502, '模板缺少领域输入');
@@ -220,11 +223,11 @@ export function StudyDrawing({
     },
     retry: false,
   });
-  async function applyTemplate(id: string, depth = centerDepth, spacing?: number) {
+  async function applyTemplate(id: string, depth = centerDepth, spacing?: number, ratio?: number) {
     if (!editable) throw new ApiError(409, '当前敷设只读');
     const option = templates.find(item => item.id === id);
     if (!option || !Number.isFinite(depth) || depth <= 0) throw new ApiError(422, '请选择敷设模板并填写正的中心埋深');
-    const result = await templateDocument(option.id, depth, spacing, preserveSoil);
+    const result = await templateDocument(option.id, depth, spacing, preserveSoil, undefined, ratio);
     editDocument(result, 'section', [pointer('sections'), pointer('circuits'), pointer('load_cases')]);
     selectSection(null);
   }
@@ -240,10 +243,29 @@ export function StudyDrawing({
     if (spacing !== undefined && (!Number.isFinite(spacing) || spacing <= 0)) {
       setTemplateError('中心距须为正数，单位 m。'); spacingInput.current?.focus(); return;
     }
+    const ratio = clearanceInput.current ? Number(clearanceInput.current.value.trim()) : undefined;
+    if (ratio !== undefined && (!Number.isFinite(ratio) || ratio <= 1)) {
+      setTemplateError('管内径与电缆外径之比须大于 1。'); clearanceInput.current?.focus(); return;
+    }
     templatePending.current = true; setTemplateBusy(true); setTemplateError('');
-    try { await applyTemplate(templateId, depth, spacing); setTemplateOpen(false); }
+    try { await applyTemplate(templateId, depth, spacing, ratio); setTemplateOpen(false); }
     catch (error) { setTemplateError(message(error)); }
     finally { templatePending.current = false; setTemplateBusy(false); }
+  }
+  async function editCircuit(command: 'duplicate' | 'delete', cableId: string) {
+    const context = current.current;
+    const draft = context.domainDraft ? commitFields(context.domainDraft) : document;
+    const circuit = draft.circuits.find(item => item.cables.some(instance => instance.id === cableId));
+    if (!section || !circuit || !editable) throw new ApiError(409, '该敷设回路当前不可修改。');
+    const result = record(await responseData(api.POST('/api/design/workspaces/{wid}/section-ops', {
+      params: { path: { wid: context.study.workspace } },
+      body: { expected_revision: revision, document: draft, section_ops: [{
+        op: command === 'duplicate' ? 'duplicate_circuit' : 'remove_circuit', section_id: section.id, circuit_id: circuit.id,
+      }] },
+    })), '敷设回路') as DomainDocument;
+    if (current.current.domainDraft !== context.domainDraft) throw new ApiError(409, '草稿在操作期间已变更，请重试。');
+    editDocument(result, 'section', [pointer('sections'), pointer('circuits'), pointer('load_cases')]);
+    return command === 'duplicate' ? '已复制回路及其负荷' : '已删除回路及其负荷行';
   }
   return (
     <div
@@ -257,7 +279,7 @@ export function StudyDrawing({
       }
     >
       {kind !== 'cable' && editable && <div className="study-template-action"><Button size="compact" variant="ghost" onClick={() => {
-        setTemplateId(templates[0]?.id || ''); setTemplateDepth(centerDepth); setTemplateSpacing(null); setTemplateError(''); setTemplateOpen(true);
+        setTemplateId(templates[0]?.id || ''); setTemplateDepth(centerDepth); setTemplateSpacing(null); setClearanceRatio(1.5); setTemplateError(''); setTemplateOpen(true);
       }}>敷设模板</Button></div>}
       <Dialog open={templateOpen} onOpenChange={open => {if(!templatePending.current) setTemplateOpen(open);}} title="敷设模板" description={context.study.definition.input_source === 'study' ? '应用到本研究草稿，核对截面后保存。' : '应用到工程共用模型草稿，保存后供本工程各研究使用。'} initialFocus="form"
         actions={<Button variant="primary" loading={templateBusy} onClick={() => void confirmTemplate()}>应用模板</Button>}>
@@ -286,6 +308,9 @@ export function StudyDrawing({
         {templateId !== 'three_core_buried_single' && <NumberField label="相邻中心距（留空用模板值）" unit="m"
           value={templateSpacing} min={0} minExclusive precision={3} onCommit={setTemplateSpacing}
           inputRef={spacingInput} disabled={templateBusy} submitOnEnter />}
+        {templateId.includes('duct') && <NumberField label="管内径 / 电缆外径" unit="倍" value={clearanceRatio}
+          min={1} minExclusive required precision={2} onCommit={setClearanceRatio}
+          inputRef={clearanceInput} disabled={templateBusy} submitOnEnter />}
         {templateError && <StudyErrorState title="敷设模板未应用" description={templateError} />}
       </Dialog>
       {(kind === "cable" ? document.cable_types : document.sections).length >
@@ -368,7 +393,8 @@ export function StudyDrawing({
           canUndo={context.canUndo}
           canRedo={context.canRedo}
           objectTools={(currentSection, _trial, commit) => <SectionObjectDialog document={document} section={currentSection} commit={commit} />}
-          onArrange={(currentSection, command, target) => arrangeSection(document, currentSection, command, target)}
+          onArrange={(currentSection, command, target, selected) => arrangeSection(document, currentSection, command, target, selected)}
+          onCircuitCommand={editCircuit}
           isLocked={(field) => {
             if (!section) return true;
             const path = sectionPath(section, field), locks = context.workspace.locks;

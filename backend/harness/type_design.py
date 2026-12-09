@@ -2,20 +2,23 @@
 from copy import deepcopy
 import json
 from math import isfinite
+from typing import Literal
 
 from fastapi import HTTPException
 from fastapi.exceptions import RequestValidationError
-from pydantic import ValidationError
+from pydantic import Field, TypeAdapter, ValidationError
 
 from backend.domain.editing import DraftDomainDocument, resolve_edit
-from backend.domain.guards import describe_locks, pointer, value_at
-from backend.kernel.type_versions import Types, check_results
+from backend.domain.guards import check_locks, describe_locks, pointer, value_at
+from backend.domain.models import Layer
+from backend.kernel.type_versions import Types, check_results, checked_type_document
 from backend.kernel.workspace import fingerprint
 from backend.index import get_index
+from backend.schemas import StrictModel
 
 from .contracts import ToolResult
 from .context_builder import fits
-from .fields import check_edits, domain_metadata, displayed, stored, target, changed_domain
+from .fields import check_edits, domain_metadata, displayed, stored, target
 
 
 def reject(code, path, message):
@@ -48,18 +51,71 @@ def diagnostic_path(error, document, fallback):
     return pointer(*tokens) if tokens else fallback
 
 
-def candidate(state, changes, proposal_id):
-    check_edits(changes); validate_type(state)
-    if state['domain'].get('schema_version')!='cablesim.domain/1':
-        reject('TYPE_DRAFT_INCOMPLETE',changes[0]['path'],
-            '此型号仍是不完整草稿；请先在型号工作台补齐必填结构、额定要求及来源，再提出可保存的型号改动方案。')
+class LayerOperation(StrictModel):
+    op: Literal['insert_layer', 'remove_layer']
+    core_id: str | None = None
+    role: str
+    before_role: str | None = None
+    material: str | None = None
+    thickness: float | None = Field(default=None, gt=0)
+    unit: Literal['mm'] | None = None
+
+
+def apply_layer_ops(document, cable, raw, source):
+    operations = TypeAdapter(list[LayerOperation]).validate_python(raw)
+    for operation in operations:
+        core = next((core for core in cable['cores'] if core['id'] == operation.core_id), None)
+        if operation.core_id and not core:
+            reject('TYPE_CORE_NOT_FOUND', '/layer_ops', '请选择此型号内的既有线芯。')
+        layers = core['layers'] if core else cable['common_layers']
+        root = (('cores', core['id'], 'layers') if core else ('common_layers',))
+        path = pointer('cable_types', cable['id'], *root, operation.role)
+        existing = next((item for item in layers if item['role'] == operation.role), None)
+        if operation.op == 'remove_layer':
+            if not existing:
+                reject('TYPE_LAYER_NOT_FOUND', path, '该结构层不存在。')
+            layers.remove(existing)
+            document['provenance'] = {key: value for key, value in document['provenance'].items()
+                                      if key != path and not key.startswith(path + '/')}
+            continue
+        if existing:
+            reject('TYPE_LAYER_EXISTS', path, '同一线芯或公共结构中已有此层。')
+        if operation.unit != 'mm' or operation.thickness is None or operation.material not in {m['id'] for m in document['materials']}:
+            reject('TYPE_LAYER_INPUT_REQUIRED', path, '添加层需要已有材料 ID 和带 mm 单位的厚度。')
+        before = next((item for item in layers if item['role'] == operation.before_role), None)
+        if operation.before_role and not before:
+            reject('TYPE_LAYER_NOT_FOUND', path, '指定的插入位置不存在。')
+        layer = Layer(role=operation.role, material=operation.material, thickness=operation.thickness/1000)
+        layers.insert(layers.index(before) if before else len(layers), layer.model_dump(mode='json', exclude_none=True))
+        document['provenance'][path] = source
+
+
+def resolve_type_edit(state, document):
+    if state['domain']['schema_version'] in ('cablesim.type-draft/1', 'cablesim.type-draft/2'):
+        check_locks(state, document)
+        return checked_type_document(document)
+    return resolve_edit(state, DraftDomainDocument.model_validate(document))
+
+
+def candidate(state, changes, proposal_id, *, layer_ops=()):
+    if changes or not layer_ops:
+        check_edits(changes)
+    validate_type(state)
+    incomplete = state['domain']['schema_version'] in ('cablesim.type-draft/1', 'cablesim.type-draft/2')
+    fallback_path = changes[0]['path'] if changes else '/layer_ops'
     document = deepcopy(state['domain']); edits = []
     cable = document['cable_types'][0]; prefix = pointer('cable_types', cable['id'])
+    source = {'kind': 'user', 'reviewed': False,
+              'reference': 'Agent 型号方案 ' + proposal_id + '；设计输入，未自动标为厂家实测或标准符合。'}
+    try:
+        apply_layer_ops(document, cable, layer_ops, source)
+    except ValidationError as error:
+        reject('TYPE_LAYER_INVALID', '/layer_ops', str(error.errors()[0]['msg']))
     for change in changes:
         path = change['path']
         if not path.startswith(prefix + '/'):
             reject('TYPE_FIELD_NOT_EDITABLE', path, '型号方案只修改本型号结构与额定要求；不能替换材料物性、来源、工程或整组对象。')
-        parent, key = target(document, path, stable=True)
+        parent, key = target(document, path, stable=True, allow_missing=incomplete)
         unit = metadata(path)['x-unit']; value = change['value']
         if unit['si'] and (type(value) not in (int, float) or not isfinite(value) or change.get('unit') is None):
             reject('TYPE_UNIT_REQUIRED', path, '工程量必须给有限数值和明确单位：' + str(unit['display']) + '。')
@@ -69,24 +125,22 @@ def candidate(state, changes, proposal_id):
         if key == 'material' and value not in {m['id'] for m in document['materials']}:
             reject('TYPE_MATERIAL_NOT_FOUND', path, '材料引用必须来自此型号文档中已有的明确材料；请先在型号工作台导入并核对所需材料版本。')
         parent[key] = value; edits.append({'path': path, 'value': value})
-        document.setdefault('provenance', {})[path] = {'kind': 'user', 'reviewed': False,
-            'reference': 'Agent 型号方案 ' + proposal_id + '；设计输入，未自动标为厂家实测或标准符合。'}
-    try: resolved = resolve_edit(state, DraftDomainDocument.model_validate(document))
+        document.setdefault('provenance', {})[path] = source
+    try: resolved = resolve_type_edit(state, document)
     except (ValidationError, RequestValidationError) as error:
-        reject('TYPE_INPUT_INVALID', diagnostic_path(error, document, changes[0]['path']), str(error.errors()[0]['msg']))
+        reject('TYPE_INPUT_INVALID', diagnostic_path(error, document, fallback_path), str(error.errors()[0]['msg']))
     except HTTPException as error:
-        path = changes[0]['path']
+        if error.status_code == 422 and isinstance(error.detail, dict):
+            raise
+        path = fallback_path
         for lock in describe_locks(state):
             if lock['path'] in str(error.detail):
                 path = next((p for p in lock['targets'] if value_at(state['domain'], p) != value_at(document, p)),
                     next(iter(lock['targets']),path))
         reject('TYPE_FIELD_LOCKED', path, str(error.detail))
-    differences = changed_domain(state['domain'], resolved)
-    for difference in differences:
-        if difference['unit'] == 'm':
-            difference.update(before=displayed(difference['before'], {'scale':1000,'offset':0}),
-                after=displayed(difference['after'], {'scale':1000,'offset':0}), unit='mm')
-    if not differences: reject('TYPE_NO_CHANGE', changes[0]['path'], '方案没有实际字段变化。')
+    from .drafts import review_changes
+    differences = review_changes(state['domain'], resolved, type_workspace=True)
+    if not differences: reject('TYPE_NO_CHANGE', fallback_path, '方案没有实际字段变化。')
     return resolved, edits, differences
 
 
@@ -190,7 +244,7 @@ def read(research, task, args):
                 except HTTPException: return  # No guessed unit for unregistered fields.
                 if view == 'review' and tokens[-1] not in ('thickness','material','u0','u','um'): return
                 if item is None:
-                    if document.get('schema_version')=='cablesim.type-draft/1':
+                    if document.get('schema_version') in ('cablesim.type-draft/1','cablesim.type-draft/2'):
                         add('checks',id=path,path=path,label=spec['title'],message='草稿字段尚未填写；请在型号工作台核对所需输入及来源。',blocking=True,source=source)
                     return
                 add('structure', path=path, label=spec['title'], value=displayed(item, spec['x-unit']), unit=spec['x-unit']['display'],

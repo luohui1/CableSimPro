@@ -185,7 +185,8 @@ function InputTable({
       render: (row) => {
         const icon = { cable: 'object/cable', enclosure: 'tool/select', soil: 'object/conditions', backfill: 'object/section' }[row.sectionObject?.kind || 'soil'];
         const phaseColor = { A: 'text-chart-1', B: 'text-chart-2', C: 'text-chart-3', L1: 'text-chart-1', L2: 'text-chart-2', L3: 'text-chart-3' }[row.phase || ''];
-        return <span className="flex items-center gap-2 font-medium" title={row.label}><Icon name={icon} className={phaseColor || 'text-primary'} width={14} height={14} />{row.label}</span>;
+        const objectColor = { cable: 'text-primary', enclosure: 'text-chart-2', soil: 'text-chart-4', backfill: 'text-chart-5' }[row.sectionObject?.kind || 'soil'];
+        return <span className="flex items-center gap-2 font-medium" title={row.label}><Icon name={icon} className={phaseColor || objectColor} width={14} height={14} />{row.label}</span>;
       },
     },
     ...Array.from(dimensions.values(), spec => ({

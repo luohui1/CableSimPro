@@ -14,7 +14,7 @@ import { Badge } from './ui/badge';
 
 /** 宿主从插件声明的关键结论里投影出的答案（值来自已校验工件，带显示单位）。 */
 export type Headline = { key: string; title: string; value: number; unit: string; display_unit?: string | null; display_value: number; entity?: string; condition?: string | null; case_id?: string };
-type PreviewResult = { status: string; elapsed_ms: number; headlines: Headline[]; input_digest: string; cases: Record<string, unknown>[]; view: Record<string,unknown> };
+type PreviewResult = { status: string; elapsed_ms: number; headlines: Headline[]; input_digest: string; cases: Record<string, unknown>[]; view: Record<string,unknown>; fieldReason: string };
 
 const headlinesOf = (value: unknown): Headline[] => (Array.isArray(value) ? value : []).map(optionalRecord)
   .filter((row) => numeric(row.display_value) !== null && !!text(row.key))
@@ -43,7 +43,7 @@ export function useStudyPreview({ module, available }: { module: string; availab
   // 每个试算只属于当时草稿；撤销、恢复或继续编辑后先清除旧值，不能冒充当前结果。
   useEffect(()=>{controller.current?.abort();setResult(null);setError('');setRunning(false);},[inputKey]);
 
-  const requestPreview = useCallback(async (signal: AbortSignal, geometry?: DomainDocument) => {
+  const requestPreview = useCallback(async (signal: AbortSignal, geometry?: DomainDocument, temperatureField = false) => {
     if (!available) throw Error('当前方法不支持本机试算。');
     const saved = moduleConfiguration(study.definition, module) || study.definition;
     const edited = draft ? commitParameters(draft.definition || study.definition, draft.parameterFields || {}) : study.definition;
@@ -72,6 +72,7 @@ export function useStudyPreview({ module, available }: { module: string; availab
         ...(saved.input_source === 'domain' && domain ? { domain } : {}),
         ...(methodInput ? { method_input: methodInput } : {}),
         parameters: configuration.parameters,
+        temperature_field: temperatureField,
       }),
     });
     const body = await response.json().catch(() => ({}));
@@ -81,16 +82,16 @@ export function useStudyPreview({ module, available }: { module: string; availab
     return value;
   }, [available, domainDraft, draft?.definition, draft?.parameterFields, module, study.definition, study.id, study.revision, study.workspace, workspace.revision]);
 
-  const run = useCallback(async () => {
+  const run = useCallback(async (temperatureField = false) => {
     if (!available) return;
     controller.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
     setRunning(true); setError("");
     try {
-      const value = await requestPreview(abort.signal);
+      const value = await requestPreview(abort.signal, undefined, temperatureField);
       if(abort.signal.aborted)return;
-      const result = { status: text(value.status), elapsed_ms: numeric(value.elapsed_ms) ?? 0, headlines: headlinesOf(value.headlines), input_digest: text(value.input_digest), cases: (Array.isArray(value.cases) ? value.cases : []).map(optionalRecord),
+      const result = { status: text(value.status), elapsed_ms: numeric(value.elapsed_ms) ?? 0, headlines: headlinesOf(value.headlines), input_digest: text(value.input_digest), cases: (Array.isArray(value.cases) ? value.cases : []).map(optionalRecord), fieldReason: text(value.field_reason),
         view:{id:value.execution_id,status:value.status,integrity:'verified',snapshot:value.snapshot,artifact_status:value.artifact_status,headlines:value.headlines,output:{cases:value.cases},preview:true} };
       setResult(result);
       return result;

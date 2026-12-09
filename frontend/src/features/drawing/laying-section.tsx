@@ -1,5 +1,7 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import { Button, IconButton } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { BoxesIcon, CableIcon, CircleIcon, Copy, GitCompareIcon, MoveHorizontal, SquareIcon, Trash2 } from 'lucide-react';
 import { Select } from '@/components/ui/select';
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from '@/components/ui/context-menu';
 import { EmptyState, ErrorState, LoadingState, StaleBanner } from '@/components/states';
@@ -28,7 +30,11 @@ import type { DrawingView, LayingSectionProps, Section, SectionEdit, TemplateOpt
 import './drawing.css';
 import { CanvasToolbar } from './canvas-toolbar';
 import { contourLevels, contourSegments } from '../field/contours';
-import type { SectionCommand } from './types';
+import type { SectionCommand, SectionSelection } from './types';
+
+const commandLabels = { duplicate: '复制', delete: '删除', parallel: '平排', trefoil: '品字', align: '对齐' };
+const commandIcons = { duplicate: Copy, delete: Trash2, parallel: MoveHorizontal, trefoil: BoxesIcon, align: GitCompareIcon };
+const objectIcons = { cable: CableIcon, enclosure: CircleIcon, backfill: SquareIcon, soil: BoxesIcon };
 
 const defaultTemplates: readonly TemplateOption[] = [
   { id: 'single', label: '单回' }, { id: 'double', label: '双回' }, { id: 'duct', label: '排管' },
@@ -51,6 +57,11 @@ export function LayingSection(input: LayingSectionProps) {
   const clipId = useId();
   const [template, setTemplate] = useState((props.templates || defaultTemplates)[0]?.id || 'single');
   const [problem, setProblem] = useState('');
+  const [notice, setNotice] = useState('');
+  const [multi, setMulti] = useState<{ anchor: string; items: NonNullable<SectionSelection>[] } | null>(null);
+  const selected = props.selectedObject || null;
+  const selectionKey = selected ? `${props.sectionId}/${selected.kind}/${selected.id}` : '';
+  const additional = multi?.anchor === selectionKey ? multi.items : [];
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<SectionDimension | null>(null);
   const pending = useRef(false);
@@ -79,7 +90,16 @@ export function LayingSection(input: LayingSectionProps) {
     try { await props.onChange?.(next, edit); }
     finally { pending.current = false; setBusy(false); }
   }
-  const gesture = useSectionGesture({ props, section, view: camera, objectView: objectCamera, size, snap, followEnclosure, tool, editable,
+  function selectObject(next: SectionSelection, additive = false) {
+    if (!additive || !next || !props.selectedObject || props.selectedObject.kind !== next.kind || (next.kind !== 'cable' && next.kind !== 'enclosure')) {
+      setMulti(null);
+      props.onSelectionChange?.(next);
+    } else if (next.id !== props.selectedObject.id) {
+      setMulti({ anchor: selectionKey, items: additional.some(item => item.id === next.id)
+        ? additional.filter(item => item.id !== next.id) : [...additional, next] });
+    }
+  }
+  const gesture = useSectionGesture({ props: { ...props, onSelectionChange: selectObject }, section, view: camera, objectView: objectCamera, size, snap, followEnclosure, tool, editable,
     setView, commit, report });
   const displayed = gesture.preview || section;
   const currentGeometry = useMemo(() => {
@@ -96,14 +116,23 @@ export function LayingSection(input: LayingSectionProps) {
   const availableAnnotations = trial.enabled ? thermal ? Object.fromEntries(thermal.conductors.map(c => [c.id, { label: `${c.value.toFixed(1)} °C`, limiting: c.hottest }])) : undefined : props.annotations;
   const annotations = showResults ? availableAnnotations : undefined;
   const projector = useMemo(() => ({ project: (x: number, _y: number, z: number) => worldToScreen({ x: x / 1000, z: z / 1000 }, objectCamera, size) }), [objectCamera.x, objectCamera.z, objectCamera.widthM, size.width, size.height]);
-  const selected = props.selectedObject || null;
+  const selectedObjects = selected ? [selected, ...additional.filter(item => item.kind === selected.kind && item.id !== selected.id)] : [];
   async function objectCommand(command: SectionCommand) {
     if (!selected || !section || !editable) return;
     if (!props.onArrange) { props.onObjectCommand?.(command, selected); return; }
     try {
-      const next = props.onArrange(section, command, selected);
+      if (selected.kind === 'cable' && (command === 'duplicate' || command === 'delete') && !trial.enabled && props.onCircuitCommand) {
+        if (pending.current) return;
+        pending.current = true; setBusy(true); setProblem(''); setNotice('');
+        try { setNotice(await props.onCircuitCommand(command, selected.id)); }
+        finally { pending.current = false; setBusy(false); }
+        selectObject(null);
+        focusCanvas();
+        return;
+      }
+      const next = props.onArrange(section, command, selected, selectedObjects);
       await commit(next.section, { gestureId: crypto.randomUUID(), kind: command === 'delete' ? 'delete' : 'arrange', selection: selected, fields: next.fields });
-      if (command === 'delete') props.onSelectionChange?.(null);
+      if (command === 'delete') selectObject(null);
       focusCanvas();
     } catch (failure) { report(failure); }
   }
@@ -123,7 +152,7 @@ export function LayingSection(input: LayingSectionProps) {
         {label && <text x={label.x} y={label.y - 3}>{formatNumber(level, 1)} °C</text>}</g>;
     })}</g>;
   }
-  const commands: SectionCommand[] = selected?.kind === 'cable' ? ['parallel', 'trefoil', 'align']
+  const commands: SectionCommand[] = selected?.kind === 'cable' ? [...(!trial.enabled && props.onCircuitCommand ? ['duplicate', 'delete'] as const : []), 'parallel', 'trefoil', 'align']
     : selected?.kind === 'enclosure' ? ['duplicate', 'delete', 'align'] : ['delete'];
   const selectedName = selected?.kind==='cable' ? currentGeometry?.cables.find(c=>c.id===selected.id)?.label : selected?.kind==='enclosure' ? '排管 '+((section?.enclosures?.findIndex(e=>e.id===selected.id)??0)+1) : selected?.kind==='soil' ? section?.soil_layers?.find(s=>s.id===selected.id)?.label : '回填区';
   function editSelected(selection=selected) { if(!editable||!selection||!currentGeometry||!displayed)return;const d=sectionDimensions(displayed,currentGeometry,selection,objectCamera,size,true).find(d=>d.field==='depth')||sectionDimensions(displayed,currentGeometry,selection,objectCamera,size,true)[0];if(d)setEditing(d); }
@@ -148,8 +177,8 @@ export function LayingSection(input: LayingSectionProps) {
   function keyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (drawingShortcut(event, state === 'historical' ? undefined : props.onCommand)) return;
     if ((event.target as HTMLElement).closest('input,textarea,[role=combobox]')) return;
-    if (event.key === 'Escape') { event.preventDefault(); gesture.cancel(); if (editing) dismiss(); else props.onSelectionChange?.(null); }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd' && selected?.kind === 'enclosure' && props.onArrange && editable) {
+    if (event.key === 'Escape') { event.preventDefault(); gesture.cancel(); if (editing) dismiss(); else selectObject(null); }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd' && commands.includes('duplicate') && props.onArrange && editable) {
       event.preventDefault(); void objectCommand('duplicate'); return;
     }
     if (event.ctrlKey || event.metaKey) return;
@@ -183,15 +212,16 @@ export function LayingSection(input: LayingSectionProps) {
       <span className="spacer" />
       {/* 对象操作只在选中对象且宿主提供命令时出现，避免一排灰按钮占位 */}
       {selected && (props.onArrange || props.onObjectCommand && (!props.objectCommands || props.objectCommands.length > 0)) && <div className="drawing-object-tools" role="toolbar" aria-label="所选敷设对象操作">
-        <span className="drawing-selected-label">{selectedName}</span>
-        {(props.onArrange ? commands : ['duplicate', 'delete', 'parallel', 'trefoil', 'align'] as const).map(command => <Button key={command} size="compact"
+        <Badge variant="outline" className={`drawing-selected-label drawing-object-${selected.kind}`}>{(() => { const Icon = objectIcons[selected.kind]; return <Icon />; })()}{selectedObjects.length > 1 ? `已选 ${selectedObjects.length} 个对象` : selectedName}</Badge>
+        {(props.onArrange ? commands : ['duplicate', 'delete', 'parallel', 'trefoil', 'align'] as const).map(command => { const Icon = commandIcons[command]; return <Button key={command} size="compact"
           disabled={!editable || !!props.objectCommands && !props.objectCommands.includes(command)
             || ['parallel', 'trefoil'].includes(command) && selected.kind !== 'cable'}
-          onClick={() => void objectCommand(command)}>{({ duplicate: '复制', delete: '删除', parallel: '平排', trefoil: '品字', align: '对齐' })[command]}</Button>)}
+          onClick={() => void objectCommand(command)}><Icon />{commandLabels[command]}</Button>; })}
       </div>}
     </CanvasToolbar>
     {trial.enabled && section && <div className="what-if-dimension-slot"><WhatIfDimensions section={section} selected={selected} commit={(next, edit) => trial.commit(next, edit, input.isLocked)} /></div>}
     {problem && <div className="drawing-error" role="alert">{problem}</div>}
+    {notice && <Badge variant="outline" className="drawing-edit-notice" role="status"><span aria-hidden="true">●</span>{notice}</Badge>}
     <ContextMenu><ContextMenuTrigger asChild><div ref={host} className="drawing-stage" data-tool={tool} data-dragging={gesture.dragging} onContextMenuCapture={event=>{const target=(event.target as Element).closest('[data-section-object]');const identity=target?.getAttribute('data-section-object');if(identity){const slash=identity.indexOf('/');props.onSelectionChange?.({kind:identity.slice(0,slash) as NonNullable<typeof selected>['kind'],id:identity.slice(slash+1)});}}}>
       {thermal && !detail && <TemperatureSlice thermal={thermal} controller={projector} projectionKey={objectCamera} width={size.width} height={size.height} visible={!gesture.dragging} showHotspot={false} showLegend={false} legendSide="left" onSelect={id => props.onSelectionChange?.({ kind: 'cable', id })} />}
       {state === 'loading' && !currentGeometry ? <LoadingState title="正在读取敷设截面" />
@@ -210,7 +240,7 @@ export function LayingSection(input: LayingSectionProps) {
                 }}>
                 <SectionGrid view={camera} size={size} />
                 <SectionObjects section={displayed} geometry={currentGeometry} view={camera} size={size} selected={selected}
-                  onSelect={detail ? undefined : props.onSelectionChange} onPointer={detail ? undefined : gesture.begin} editable={!detail && editable} miniature={!!detail} showLabels={false} colors={temperatureColors} />
+                  additional={additional} onSelect={detail ? undefined : selectObject} onPointer={detail ? undefined : gesture.begin} editable={!detail && editable} miniature={!!detail} showLabels={false} colors={temperatureColors} />
                 {!detail && isotherms()}
                 {detail && composition && <>
                   <rect className="drawing-detail-frame" x={detail.rect.x} y={detail.rect.y} width={detail.rect.width} height={detail.rect.height} />
@@ -221,7 +251,7 @@ export function LayingSection(input: LayingSectionProps) {
                       <TemperatureSlice thermal={thermal} controller={projector} projectionKey={objectCamera} width={size.width} height={size.height} visible={!gesture.dragging} showHotspot={false} showLegend={false} onSelect={id => props.onSelectionChange?.({ kind: 'cable', id })} />
                     </div></foreignObject>}
                     <SectionObjects section={displayed} geometry={currentGeometry} view={objectCamera} size={size} selected={selected} showLabels={false}
-                      onSelect={props.onSelectionChange} onPointer={gesture.begin} editable={editable} colors={temperatureColors} />
+                      additional={additional} onSelect={selectObject} onPointer={gesture.begin} editable={editable} colors={temperatureColors} />
                     {isotherms()}
                     {props.document && <SectionLabels document={props.document} section={displayed} geometry={currentGeometry} view={objectCamera} size={size} rect={detail.plot} annotations={annotations} />}
                   </g>

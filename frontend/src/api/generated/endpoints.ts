@@ -610,6 +610,9 @@ export const endpoints = {
   "/api/design/workspaces/{wid}/section-template": [
     "post"
   ],
+  "/api/design/workspaces/{wid}/section-ops": [
+    "post"
+  ],
   "/api/design/study-workspaces": [
     "post"
   ],
@@ -713,9 +716,6 @@ export const endpoints = {
     "get"
   ],
   "/api/presets": [
-    "get"
-  ],
-  "/": [
     "get"
   ]
 } as const;

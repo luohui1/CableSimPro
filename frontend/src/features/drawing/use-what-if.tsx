@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import { previewThermal } from '../cad/preview-thermal';
 import type { CadThermal } from '../cad/types';
 import { geometryChanges, PreviewQueue, replaceSection, type WhatIfProps } from './what-if';
@@ -63,7 +64,7 @@ export function useWhatIf(document: DomainDocument | null, sectionId: string, pr
       queue.current?.cancel(); setEnabled(v => !v); setDraft(document); setResult({ status: 'idle' }); setProposalError(''); history.current = []; future.current = [];
     }}>试算模式</Button>
     {active && <>
-      <span className="what-if-status" role="status" title={result.error || proposalError}>{result.status === 'pending' ? '试算中' : result.status === 'error' ? result.error : result.status === 'success' ? baseline ? '未保存 · 未批准' : '未保存 · 无保存温度可对照' : '拖动对象或编辑尺寸'}{proposalError && ` · ${proposalError}`}</span>
+      <Badge variant="outline" className={`what-if-status ${result.status === 'error' || proposalError ? 'text-destructive' : 'is-unsaved'}`} role="status" title={result.error || proposalError}><span aria-hidden="true">●</span>{result.status === 'pending' ? '试算中' : result.status === 'error' ? result.error : result.status === 'success' ? baseline ? '未保存 · 未批准' : '未保存 · 无保存温度可对照' : '拖动对象或编辑尺寸'}{proposalError && ` · ${proposalError}`}</Badge>
       {!!deltas.length && <span className="what-if-deltas" aria-label="相对保存结果温差">{deltas.map(d => <span key={d.id} data-what-if-delta={d.id}>{d.label} {d.value >= 0 ? '+' : ''}{d.value.toFixed(1)} K</span>)}</span>}
       {result.status === 'error' && <Button size="compact" onClick={() => { if (current.current) queue.current?.retry(current.current); }}>重试试算</Button>}
       {props.onPropose && <Button size="compact" disabled={!changes.length || proposing} loading={proposing} onClick={() => void propose()}>把这个布置写成方案</Button>}

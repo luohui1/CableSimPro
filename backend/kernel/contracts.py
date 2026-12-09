@@ -234,6 +234,7 @@ class PreviewStudy(StrictModel):
     domain: dict | None = Field(default=None, description='Unsaved SI domain draft. Never saved or approved by this operation.')
     parameters: dict | None = None
     method_input: dict | None = None
+    temperature_field: bool = Field(default=False, description='Request a non-persisted soil field with the registered local method where supported.')
 
 
 class UpgradeStudyMethods(StrictModel):

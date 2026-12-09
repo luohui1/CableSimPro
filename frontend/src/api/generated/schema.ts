@@ -3404,6 +3404,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/design/workspaces/{wid}/section-ops": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Section Ops */
+        post: operations["section_ops_api_design_workspaces__wid__section_ops_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/design/study-workspaces": {
         parameters: {
             query?: never;
@@ -3971,27 +3988,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Home */
-        get: operations["home__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AddBackfill */
+        AddBackfill: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "add_backfill";
+            /** Section Id */
+            section_id: string;
+            /**
+             * Unit
+             * @constant
+             */
+            unit: "m";
+            value: components["schemas"]["Backfill"];
+        };
+        /** AddDuct */
+        AddDuct: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "add_duct";
+            /** Section Id */
+            section_id: string;
+            /**
+             * Unit
+             * @constant
+             */
+            unit: "m";
+            value: components["schemas"]["Enclosure"];
+        };
+        /** AddSoilLayer */
+        AddSoilLayer: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "add_soil_layer";
+            /** Section Id */
+            section_id: string;
+            /**
+             * Unit
+             * @constant
+             */
+            unit: "m";
+            value: components["schemas"]["SoilLayer"];
+        };
         /** Adopt */
         Adopt: {
             /** Expected Revision */
@@ -5373,6 +5421,18 @@ export interface components {
             cables: components["schemas"]["CableInstance"][];
             bonding: components["schemas"]["Bonding"];
             electrical_topology?: components["schemas"]["PhaseTopology"] | null;
+        };
+        /** CircuitOperation */
+        CircuitOperation: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "duplicate_circuit" | "remove_circuit";
+            /** Section Id */
+            section_id: string;
+            /** Circuit Id */
+            circuit_id: string;
         };
         /** CircularLayer */
         CircularLayer: {
@@ -7691,9 +7751,15 @@ export interface components {
             spacing?: number | null;
             /**
              * Preserve Soil Layers
-             * @default false
+             * @default true
              */
             preserve_soil_layers?: boolean;
+            /**
+             * Duct Clearance Ratio
+             * @description Duct bore / cable outside diameter.
+             * @default 1.5
+             */
+            duct_clearance_ratio?: number;
         };
         /** Load */
         Load: {
@@ -8545,6 +8611,12 @@ export interface components {
             method_input?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Temperature Field
+             * @description Request a non-persisted soil field with the registered local method where supported.
+             * @default false
+             */
+            temperature_field?: boolean;
         };
         /** PreviewStudyTemplate */
         PreviewStudyTemplate: {
@@ -9249,6 +9321,18 @@ export interface components {
             updated?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /** RemoveObject */
+        RemoveObject: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "remove_backfill" | "remove_duct" | "remove_soil_layer";
+            /** Section Id */
+            section_id: string;
+            /** Object Id */
+            object_id: string;
         };
         /** ResistivityLaw */
         ResistivityLaw: {
@@ -10066,6 +10150,14 @@ export interface components {
             backfill?: components["schemas"]["Backfill"] | null;
             /** Soil Layers */
             soil_layers?: components["schemas"]["SoilLayer"][];
+        };
+        /** SectionOpsPreview */
+        SectionOpsPreview: {
+            /** Expected Revision */
+            expected_revision: number;
+            document: components["schemas"]["DomainDocument-Input"];
+            /** Section Ops */
+            section_ops: (components["schemas"]["CircuitOperation"] | components["schemas"]["RemoveObject"] | components["schemas"]["AddBackfill"] | components["schemas"]["AddSoilLayer"] | components["schemas"]["AddDuct"])[];
         };
         /**
          * SectionReportImage
@@ -20237,6 +20329,41 @@ export interface operations {
             };
         };
     };
+    section_ops_api_design_workspaces__wid__section_ops_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SectionOpsPreview"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_api_design_study_workspaces_post: {
         parameters: {
             query?: never;
@@ -21420,26 +21547,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-        };
-    };
-    home__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
         };

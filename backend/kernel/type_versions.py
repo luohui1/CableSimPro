@@ -335,6 +335,14 @@ def checked_type_document(document):
     return DomainDocument.model_validate(document).model_dump(mode='json')
 
 
+def commit_type_document(store, db, row, state, document):
+    if document['cable_types'][0]['id'] != state['domain']['cable_types'][0]['id']:
+        raise HTTPException(422, '不能更换型号身份。')
+    state['domain'] = document
+    state['scenario']['name'] = document['name']
+    return store.commit(db, row, state, '保存新建型号草稿')
+
+
 def source_identity(source):
     """Structured saved identity only; a display name is never a resource key."""
     try:
@@ -817,11 +825,7 @@ class Types:
             if not state.get('type_creation'):
                 raise HTTPException(422, '既有型号请使用完整领域文档保存接口。')
             document = checked_type_document(body.document)
-            if document['cable_types'][0]['id'] != state['domain']['cable_types'][0]['id']:
-                raise HTTPException(422, '不能更换型号身份。')
-            state['domain'] = document
-            state['scenario']['name'] = document['name']
-            self.store.commit(db, row, state, '保存新建型号草稿')
+            commit_type_document(self.store, db, row, state, document)
             result = self.store.snapshot(wid, db)
             self._remember(db, wid, body, result)
             return result

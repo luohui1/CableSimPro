@@ -4,8 +4,7 @@ from time import perf_counter
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException
-from backend.domain.guards import pointer
+from backend.domain.guards import pointer, value_at
 from backend.harness.session_scope import TYPE_TOOLS
 from backend.harness.recipe_compiler import compile_calls
 from test_type_versions import client,workspace
@@ -72,6 +71,13 @@ def test_type_session_catalog_context_host_review_and_default_type_proposal(clie
     assert record['messages'][-1]['object_refs'][0]['id']==blank.json()['id']
     cable=blank.json()['domain']['cable_types'][0]
     incomplete_path=pointer('cable_types',cable['id'],'cores',cable['cores'][0]['id'],'conductor','diameter')
-    with pytest.raises(HTTPException) as error:
-        h.proposals.type_changes(record,blank.json()['id'],[{'path':incomplete_path,'value':20,'unit':'mm'}],'填写草稿尺寸')
-    assert error.value.detail['code']=='TYPE_DRAFT_INCOMPLETE' and error.value.detail['path']==incomplete_path
+    proposal = h.proposals.type_changes(record, blank.json()['id'],
+        [{'path': incomplete_path, 'value': 20, 'unit': 'mm'}], '填写草稿尺寸')
+    change = next(row for row in proposal['changes'] if row['path'] == incomplete_path)
+    assert (change['before'], change['after'], change['unit']) == (None, 20, 'mm')
+    assert value_at(client.app.state.workspace_store.snapshot(blank.json()['id'])['domain'], incomplete_path) is None
+    approved = client.post('/api/agent/proposals/' + proposal['id'] + '/approve')
+    assert approved.status_code == 200, approved.text
+    updated = client.app.state.workspace_store.snapshot(blank.json()['id'])['domain']
+    assert value_at(updated, incomplete_path) == pytest.approx(.02)
+    assert updated['schema_version'] == blank.json()['domain']['schema_version']

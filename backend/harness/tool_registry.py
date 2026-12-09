@@ -64,12 +64,20 @@ class Tool:
                 # The recipe-specific alternatives are inspected on demand;
                 # don't replay every workflow's parameters in every request.
                 definition['function']['parameters'].pop('oneOf',None)
+            if self.name=='draft_update':
+                properties=definition['function']['parameters']['properties']
+                for field in ('section_ops','layer_ops','template'):
+                    properties[field]={'type':'object'} if field=='template' else {'type':'array','items':{'type':'object'}}
+            if self.name=='propose_type_changes':
+                definition['function']['parameters']['properties']['layer_ops']={'type':'array','items':{'type':'object'}}
             # Keep a complete purpose clause. Repeated authority/usage prose is
             # in the system prompt; the full descriptions remain in /tools.
             authority={'read':'只读','propose':'人工批准','run':'宿主许可'}[self.kind]
             definition['function']['description']=self.title+' · '+authority
             if self.name=='recipe_execute':
                 definition['function']['description']+='；参数见platform_capabilities。'
+            if self.name in ('draft_update','propose_type_changes'):
+                definition['function']['description']+='；结构参数见 platform_capabilities。'
         if self.plugin_id and len(json.dumps(definition,ensure_ascii=False).encode())>4096:
             definition['function']['parameters']=object_schema({**STUDY,'parameters':{
                 'type':'object','description':'按 plugin_inspect 读取的封签参数契约提供SI值；可用 schema_path 分字段读取。'},'title':TEXT})
@@ -130,20 +138,26 @@ def prune_definitions(schema):
 
 
 def host_tools():
+    from backend.domain.section_ops import SECTION_OPS
     from backend.kernel.scenarios import LayoutPreview
     from backend.kernel.contracts import Method
+    from .type_design import LayerOperation
     method_schema=Method.model_json_schema()
+    layout_schema=LayoutPreview.model_json_schema()['properties']
+    layer_ops={'type':'array','minItems':1,'maxItems':12,'items':LayerOperation.model_json_schema()}
     specs=[
         ('draft_read','读取或比较输入草稿','read','input读取固定输入或准确draft_id；catalog分页找本会话草稿/分析配置，保留过期原因；changes比较指定草稿与保存基准或compare_to草稿，只比较输入，不推算工程影响。',object_schema({
             'draft_id':TEXT,'view':{'enum':['input','catalog','changes']},'compare_to':TEXT,
             'offset':{'type':'integer','minimum':0},'limit':{'type':'integer','minimum':1,'maximum':20},
             'expected_catalog_revision':{'type':'integer','minimum':0},
             'paths':{'type':'array','maxItems':8,'items':{'type':'string','maxLength':500}}})),
-        ('draft_update','编辑输入草稿','propose','只修改草稿，不保存。changes 为现有标量字段：型号长度mm、工程长度m。template 明确选择宿主模板和埋深/间距m，会重排截面并保留演示来源；不可暗中替用户采用模板假设。',object_schema({
-            'draft_id':TEXT,'changes':PATCH,'template':object_schema({
-                'kind':LayoutPreview.model_json_schema()['properties']['kind'],
+        ('draft_update','编辑输入草稿','propose','只修改草稿。工程模板及 section_ops 的长度用 m；型号长度用 mm，layer_ops 通过芯 ID 或公共层增删，允许补齐明确的型号缺项。',object_schema({
+            'draft_id':TEXT,'changes':PATCH,'section_ops':nested_schema(SECTION_OPS.json_schema(), 'section_ops'),
+            'layer_ops':layer_ops,'template':object_schema({
+                'kind':layout_schema['kind'],
                 'depth':{'type':'number','exclusiveMinimum':0},'spacing':{'type':'number','exclusiveMinimum':0},
-                'unit':{'const':'m'}},['kind','depth','spacing','unit'])})),
+                'preserve_soil_layers':layout_schema['preserve_soil_layers'],'duct_clearance_ratio':layout_schema['duct_clearance_ratio'],
+                'unit':{'const':'m'}},['kind','depth','unit'])})),
         ('draft_geometry','检查草稿几何','run','复用普通几何预览：只允许本机geometry/domain能力，parameters按plugin_inspect准确契约填写。实际生成同源工件，返回有界量值；不保存、不提交超算，显示工件没有分析网格资格。',object_schema({
             'draft_id':TEXT,'method':method_schema,'parameters':{'type':'object'}},['method','parameters'])),
         ('simulation_prepare','准备草稿分析研究','propose','按封签方法与参数核对草稿，生成仿真配置；不会预检、建网格或求解。与草稿绑定，输入变化须重建配置。预算待批准保存后从研究estimate读取，不猜数值。',object_schema({
@@ -181,7 +195,8 @@ def host_tools():
             'type_id':TEXT,'changes':{'type':'array','minItems':1,'maxItems':12,'items':object_schema({
                 'path':{'type':'string','minLength':1,'maxLength':500},'value':{'type':['number','string','boolean','null']},
                 'unit':{'type':['string','null'],'maxLength':40}},['path','value'])},
-            'reason':{'type':'string','minLength':1,'maxLength':500}},['type_id','changes','reason'])),
+            'layer_ops':layer_ops,
+            'reason':{'type':'string','minLength':1,'maxLength':500}},['type_id','reason'])),
         ('object_find','查找对象','read','按统一索引查对象名片；validation保留保存偏差、状态、收敛和出处，限制说明按整条省略，total_limitations/omitted_limitations与detail_ref标明全文位置。declared仅为声明。next_offset 非空时继续分页。用户给出对象名称时，exact_matches 中名称完全一致的对象优先；没有完全一致、有多个同名或相近名称、或与对话中刚处理的对象不是同一个时，先向用户确认，不按最近操作的对象猜测。',object_schema({
             'kind':{'enum':list(get_args(Kind))},'q':{'type':'string','maxLength':200},
             'limit':{'type':'integer','minimum':1,'maximum':20},'offset':{'type':'integer','minimum':0}})),
@@ -226,13 +241,13 @@ def host_tools():
     return [Tool(*spec) for spec in specs]
 
 
-def nested_schema(schema):
+def nested_schema(schema, property_name='parameters'):
     """Keep the manifest's schema and rebase local references inside the tool envelope."""
     value=deepcopy(schema)
     def visit(node):
         if isinstance(node,dict):
             if isinstance(node.get('$ref'),str) and node['$ref'].startswith('#/'):
-                node['$ref']='#/properties/parameters'+node['$ref'][1:]
+                node['$ref']='#/properties/'+property_name+node['$ref'][1:]
             for child in node.values():visit(child)
         elif isinstance(node,list):
             for child in node:visit(child)

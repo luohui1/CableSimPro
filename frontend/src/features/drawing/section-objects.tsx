@@ -8,9 +8,10 @@ import type { DrawingView, PixelSize, Section, SectionSelection } from './types'
 export type ObjectPointer = (event: ReactPointerEvent<SVGElement>, selection: NonNullable<SectionSelection>, operation?: 'move' | 'width' | 'height') => void;
 const matches = (selection: SectionSelection, kind: string, id: string) => selection?.kind === kind && selection.id === id;
 
-export function SectionObjects({ section, geometry, view, size, selected, onSelect, onPointer, editable = false, miniature = false, colors, compactLabels = false, showLabels = true }: {
+export function SectionObjects({ section, geometry, view, size, selected, additional = [], onSelect, onPointer, editable = false, miniature = false, colors, compactLabels = false, showLabels = true }: {
   section: Section; geometry: SectionGeometry; view: DrawingView; size: PixelSize; selected: SectionSelection;
-  onSelect?: (selection: SectionSelection) => void; onPointer?: ObjectPointer; editable?: boolean; miniature?: boolean;
+  additional?: readonly NonNullable<SectionSelection>[];
+  onSelect?: (selection: SectionSelection, additive?: boolean) => void; onPointer?: ObjectPointer; editable?: boolean; miniature?: boolean;
   colors?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   compactLabels?: boolean;
   showLabels?: boolean;
@@ -18,16 +19,22 @@ export function SectionObjects({ section, geometry, view, size, selected, onSele
   const scale = size.width / view.widthM;
   const ground = worldToScreen({ x: 0, z: 0 }, view, size).y;
   const crowded = (point: { x: number; z: number }, others: readonly { x: number; z: number }[]) => compactLabels && others.some(other => other !== point && Math.abs(other.x - point.x) * scale < 64 && Math.abs(other.z - point.z) * scale < 32);
+  const isSelected = (kind: string, id: string) => matches(selected, kind, id) || additional.some(item => matches(item, kind, id));
   const behavior = (kind: NonNullable<SectionSelection>['kind'], id: string) => {
     const selection = { kind, id };
     return { role: onSelect ? 'button' : undefined, tabIndex: onSelect ? 0 : undefined,
       'aria-label': onSelect ? `选择${kind === 'cable' ? '电缆' : kind === 'enclosure' ? '构筑物' : kind === 'soil' ? '土壤层' : '回填区'} ${displayName(id)}` : undefined,
-      'aria-pressed': onSelect ? matches(selected, kind, id) : undefined,
-      onClick: onSelect ? (event: React.MouseEvent<SVGElement>) => { event.stopPropagation(); onSelect(selection); } : undefined,
+      'aria-pressed': onSelect ? isSelected(kind, id) : undefined,
+      onClick: onSelect ? (event: React.MouseEvent<SVGElement>) => {
+        event.stopPropagation(); onSelect(selection, event.shiftKey || event.ctrlKey || event.metaKey);
+      } : undefined,
       onKeyDown: onSelect ? (event: React.KeyboardEvent<SVGElement>) => {
         if (['Enter', ' '].includes(event.key)) { event.preventDefault(); event.stopPropagation(); onSelect(selection); }
       } : undefined,
-      onPointerDown: onPointer ? (event: ReactPointerEvent<SVGElement>) => onPointer(event, selection) : undefined };
+      onPointerDown: onPointer ? (event: ReactPointerEvent<SVGElement>) => {
+        if (event.shiftKey || event.ctrlKey || event.metaKey) { event.stopPropagation(); return; }
+        onPointer(event, selection);
+      } : undefined };
   };
   const region = section.backfill;
   const rectangle = (x: number, z: number, width: number, height: number) => {
@@ -61,7 +68,7 @@ export function SectionObjects({ section, geometry, view, size, selected, onSele
     </g>}
     {(section.enclosures || []).map(enclosure => {
       const point = worldToScreen(enclosure, view, size);
-      const selectedHere = matches(selected, 'enclosure', enclosure.id);
+      const selectedHere = isSelected('enclosure', enclosure.id);
       return <g key={enclosure.id} className="drawing-object" data-section-object={`enclosure/${enclosure.id}`} {...behavior('enclosure', enclosure.id)}>
         <title>{displayName(enclosure.id)}</title>
         {enclosure.type === 'duct' ? <>
@@ -82,7 +89,8 @@ export function SectionObjects({ section, geometry, view, size, selected, onSele
         <CableShapes shape={cable.shape} center={cable} view={view} size={size} mini={miniature} colors={colors?.[cable.id]} />
         {/* Hit target expands interaction only; the drawn geometry stays to scale. */}
         {onSelect && <circle className="drawing-hit-area" cx={point.x} cy={point.y} r={Math.max(radius, 8)} />}
-        {matches(selected, 'cable', cable.id) && <circle className="drawing-selection" cx={point.x} cy={point.y} r={radius + 3} />}
+        <circle className="drawing-phase" data-phase={cable.phase} cx={point.x} cy={point.y} r={radius + 1} />
+        {isSelected('cable', cable.id) && <circle className="drawing-selection" cx={point.x} cy={point.y} r={radius + 3} />}
         {!miniature && showLabels && !crowded(cable, geometry.cables) && <text className="drawing-text" x={point.x} y={point.y + radius + 20} textAnchor="middle">{cable.label}</text>}
       </g>;
     })}

@@ -759,7 +759,7 @@ export function StudyWorkspace(): ReactElement {
   // A saved URL may request a field absent from this candidate/run. Keep its
   // saved geometry visible; never replace the complete canvas with a notice.
   const trialTrace = optionalRecord(optionalRecord(preview.result?.cases[0]?.artifacts)['x-cablesim.iec60287-trace']);
-  const fieldTrialError = preview.error || text(optionalRecord(trialTrace.soil_view).reason) || text(optionalRecord(preview.result?.cases[0]?.error).message);
+  const fieldTrialError = preview.error || preview.result?.fieldReason || text(optionalRecord(trialTrace.soil_view).reason) || text(optionalRecord(preview.result?.cases[0]?.error).message);
   const canvasView = requestedCanvasView;
   const drawingCase = fieldCase;
   const needsDrawingInput = ['three', 'section'].includes(canvasView) || savedCandidateDrawing && canvasView === 'cable';
@@ -1415,14 +1415,14 @@ export function StudyWorkspace(): ReactElement {
           // IEC 解析场只有土壤区域，导体温限画在色标上没有意义
           limit={conductorLimit === undefined || fieldView.kind === "iec" ? undefined : { value: conductorLimit, label: `${conductorLimit.toFixed(0)} 限值` }}
         />
-        {fieldView === previewFieldView && <Badge variant="outline" className="field-basis">试算 · 未保存</Badge>}
+        {fieldView === previewFieldView && <Badge variant="outline" className="field-basis text-chart-4"><span aria-hidden="true">●</span>试算 · 未保存</Badge>}
         {fieldView.kind === "iec" && <FieldDescription className="field-basis" title={fieldView.limitations.join("；")}>{fieldLoadLabel(fieldView.case)} · 额定温升需按允许电流另行运行</FieldDescription>}
         </div>
       ) : canvasView === 'field' && needsFieldProjection && fieldProjection.isPending ? <LoadingState title="正在读取保存场图" />
         : canvasView === 'field' && fieldProjection.error ? <ErrorState title="场图读取失败" description={message(fieldProjection.error)} action={<Button onClick={() => void fieldProjection.refetch()}>重新读取</Button>} />
         : canvasView === 'field' ? <EmptyState title={preview.running ? '正在生成温度场' : '该工况没有温度场'}
           description={fieldTrialError || (preview.result ? '当前试算没有返回可用土壤场。' : preview.available ? '按当前工况生成土壤温度场。' : '当前研究方法或输入范围不支持本机温度场试算。')}
-          action={preview.available && <Button size="compact" loading={preview.running} onClick={() => void preview.run()}>生成温度场（试算不保存）</Button>} />
+          action={preview.available && <Button size="compact" loading={preview.running} onClick={() => void preview.run(true)}>生成温度场（试算不保存）</Button>} />
         : useSavedCanvasInput && savedCaseResolution.status === "loading" ? <LoadingState title="正在读取该工况保存输入" />
         : useSavedCanvasInput && savedCaseResolution.status === "unavailable" ? <ErrorState title="该工况输入未取得" description="保存工况输入缺失或未通过摘要核验，不能显示基础模型作为替代。" action={historicalCaseInputEnabled ? <Button onClick={() => void historicalCaseInput.refetch()}>重新读取</Button> : undefined} />
         : needsDrawingInput && drawingInput.isFetching && !drawingInput.data ? <LoadingState title="正在读取保存工况的模型输入" />

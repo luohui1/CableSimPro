@@ -67,7 +67,8 @@ export interface LayingSectionProps extends WhatIfProps {
   onChange?: (section: Section, edit: SectionEdit) => void | Promise<void>;
   onPreview?: (section: Section | null, edit: SectionEdit) => void;
   objectTools?: (section: Section, trial: boolean, commit: (section: Section, edit: SectionEdit) => Promise<void>) => React.ReactNode;
-  onArrange?: (section: Section, command: SectionCommand, selection: NonNullable<SectionSelection>) => { section: Section; fields: string[] };
+  onArrange?: (section: Section, command: SectionCommand, selection: NonNullable<SectionSelection>, selected: readonly NonNullable<SectionSelection>[]) => { section: Section; fields: string[] };
+  onCircuitCommand?: (command: 'duplicate' | 'delete', cable: string) => Promise<string>;
   onTemplateRequest?: (templateId: string) => void | Promise<void>;
   templates?: readonly TemplateOption[];
   onObjectCommand?: (command: SectionCommand, selection: SectionSelection) => void;

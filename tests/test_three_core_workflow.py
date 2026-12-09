@@ -58,6 +58,83 @@ def test_single_core_duct_bank_uses_requested_pitch_on_both_axes():
     assert invalid.value.status_code == 422
 
 
+def test_large_single_core_template_scales_duct_and_keeps_soil_profile():
+    from fastapi import HTTPException
+    from backend.domain.migration import convert
+    from backend.domain.models import CableType
+    from backend.kernel.presets import presets
+    from backend.kernel.scenarios import system_models
+
+    document = convert(presets()[0]['scenario'])['document']
+    payload = deepcopy(system_models()[2]['payload'])
+    cable = payload['cable_type']
+    cable['id'] = document['cable_types'][0]['id']
+    document['cable_types'] = [cable]
+    document['materials'] = list({m['id']: m for m in document['materials'] + payload['materials']}.values())
+    soil = next(m['id'] for m in document['materials'] if m['category'] == 'soil')
+    document['sections'][0]['soil_layers'] = [{'id': 'region/soil-test', 'label': '现有土层', 'material': soil, 'top_z': 0, 'bottom_z': -2}]
+    diameter = 2 * CableType.model_validate(cable).radius()
+    assert diameter > .064
+    ducted = apply_layout(document, 'ducts', 1.2, preserve_soil_layers=True, duct_clearance_ratio=1.7)
+    section = ducted['sections'][0]
+    assert section['soil_layers'][0]['id'] == 'region/soil-test'
+    assert all(e['inner_diameter'] == pytest.approx(1.7 * diameter) for e in section['enclosures'])
+    for kind in ('tray', 'tunnel'):
+        air = apply_layout(document, kind)
+        assert air['sections'][0]['enclosures'][0]['width'] >= 2 * .15 + diameter
+    with pytest.raises(HTTPException, match='建议至少'):
+        apply_layout(document, 'ducts', 1.2, spacing=diameter)
+
+
+def test_section_operations_keep_placements_and_loads_in_sync():
+    from backend.domain.section_ops import apply_section_ops
+
+    original = apply_layout(design(), 'three_core_ducts_horizontal', 1.2)
+    circuit = original['circuits'][0]
+    cable = circuit['cables'][0]['id']
+    load = original['load_cases'][0]
+    load['currents'][cable] = 415.0
+    section = original['sections'][0]
+    sid = section['id']
+    copy = apply_section_ops(original, [{'op': 'duplicate_circuit', 'section_id': sid, 'circuit_id': circuit['id']}])
+    clone = copy['circuits'][-1]
+    clone_cable = clone['cables'][0]['id']
+    assert copy['load_cases'][0]['currents'][clone_cable] == 415.0
+    assert copy['load_cases'][0]['currents'][clone['id']] == load['currents'][circuit['id']]
+    place = copy['sections'][0]['placements'][-1]
+    assert place['cable'] == clone_cable
+    assert copy['sections'][0]['enclosures'][-1]['contains'] == [clone_cable]
+    DomainDocument.model_validate(copy)
+    result = apply_section_ops(copy, [{'op': 'remove_circuit', 'section_id': sid, 'circuit_id': clone['id']}])
+    assert result['load_cases'] == original['load_cases']
+    assert result['sections'][0]['placements'] == section['placements']
+    assert result['sections'][0]['enclosures'][-1]['contains'] == []
+    DomainDocument.model_validate(result)
+
+
+def test_section_operations_add_remove_environment_objects():
+    from backend.domain.section_ops import apply_section_ops
+
+    original = design()
+    sid = original['sections'][0]['id']
+    soil = next(m['id'] for m in original['materials'] if m['category'] == 'soil')
+    duct = next(m['id'] for m in original['materials'] if m['category'] == 'duct')
+    operations = [
+        {'op': 'add_soil_layer', 'section_id': sid, 'unit': 'm',
+         'value': {'id': 'region/layer-test', 'label': '测试土层', 'material': soil, 'top_z': 0, 'bottom_z': -.3}},
+        {'op': 'add_backfill', 'section_id': sid, 'unit': 'm',
+         'value': {'id': 'region/backfill-test', 'label': '测试回填', 'material': soil, 'x': 2, 'z': -1, 'width': 1, 'height': 1}},
+        {'op': 'add_duct', 'section_id': sid, 'unit': 'm',
+         'value': {'id': 'enclosure/duct-test', 'type': 'duct', 'material': duct, 'x': 3, 'z': -1,
+                   'inner_diameter': .18, 'outer_diameter': .2, 'contains': []}},
+    ]
+    result = apply_section_ops(original, operations)
+    DomainDocument.model_validate(result)
+    remove = [{'op': edit['op'].replace('add', 'remove', 1), 'section_id': sid,
+               'object_id': edit['value']['id']} for edit in operations]
+    assert apply_section_ops(result, remove) == original
+
+
 @pytest.mark.parametrize('kind,count,ducts',[
     ('three_core_buried_single',1,0),('three_core_buried_horizontal',3,0),
     ('three_core_ducts_horizontal',3,3),('three_core_ducts_2x3',6,6),('three_core_ducts_3x3',9,9)])
