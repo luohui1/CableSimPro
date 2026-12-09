@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type SetStateAction } from 'react';
+import { createContext, useContext, useRef, useState, type ReactNode, type SetStateAction } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBlocker } from '@tanstack/react-router';
 import { ApiError, message, optionalRecord } from '@/api/client';

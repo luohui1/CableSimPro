@@ -3,7 +3,9 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { cableModels } from "@/api/documents";
 import { message, numeric, optionalRecord, text } from "@/api/client";
-import { CatalogShell, usePageTheme } from "@/components/catalog-shell";
+import { usePageTheme } from "@/components/catalog-shell";
+import { DirectoryCard, WorkbenchPage } from '@/components/workbench-page';
+import { Disclosure } from '@/components/ui/disclosure';
 import { DataTable } from "@/components/data-table";
 import { PropertyPanel } from "@/components/property-panel";
 import { RelationPanel } from "@/components/relation-panel";
@@ -100,11 +102,11 @@ export function CableVersionsPage() {
   const filtered = !!query || origin !== 'all';
   const clearFilters = () => { setQuery(''); setOrigin('all'); };
   return (
-    <CatalogShell
+    <WorkbenchPage path="型号管理" closeDetail={() => setSelected('')} detailTitle="固定版本详情"
       title="电缆型号版本"
       status={<FieldDescription>{all.length} 项 · 研究按版本引用</FieldDescription>}
       actions={<><Button variant="outline" size="compact" onClick={openPdfImport}>提取厂家 PDF</Button><Button variant={starting ? 'outline' : 'primary'} size="compact" onClick={openImport}>导入厂家结构表</Button></>}
-      property={teachingCard ? (
+      detail={teachingCard ? (
         <PropertyPanel
           collapsed={false}
           title={teachingCard.name}
@@ -153,7 +155,7 @@ export function CableVersionsPage() {
       {models.isPending ? <LoadingState title="正在读取电缆型号版本" />
         : models.error ? <ErrorState description={message(models.error)} action={<Button onClick={() => models.refetch()}>重新读取</Button>} />
         : <>
-          <Toolbar label="型号版本筛选">
+          <DirectoryCard label="型号版本目录" toolbar={<Toolbar label="型号版本筛选">
             <Field className="search-field">
               <FieldLabel className="sr-only">检索型号版本</FieldLabel>
               <InputGroup>
@@ -163,8 +165,8 @@ export function CableVersionsPage() {
             </Field>
             {!!origins.length && <Select label="来源" value={origin} onChange={setOrigin} options={[{ value: "all", label: "全部", group: "筛选范围" }, ...origins.map((kind) => ({ value: kind, label: SOURCE[kind].label, group: "来源类别" }))]} />}
             {filtered && <Button size="compact" onClick={clearFilters}>清除型号筛选</Button>}
-          </Toolbar>
-          <div data-page="cable-versions" data-state={visible.length ? "success" : "empty"}>
+          </Toolbar>}>
+          <Field data-page="cable-versions" data-state={visible.length ? "success" : "empty"}>
             {!visible.length ? <InlineEmpty title={filtered ? '没有匹配的型号版本' : '还没有厂家或设计型号版本，可导入 Excel / CSV 厂家结构表或提取 PDF 资料。'} action={filtered ? <Button size="compact" onClick={clearFilters}>清除型号筛选</Button> : <Button size="compact" onClick={openImport}>导入厂家结构表</Button>} /> : (
               <DataTable<Version>
                 label="电缆型号版本"
@@ -182,9 +184,10 @@ export function CableVersionsPage() {
                 ]}
               />
             )}
-          </div>
-          {!!visibleTeaching.length && <section className="object-section" aria-label="系统教学示例">
-            <header><h2>系统教学示例</h2><FieldDescription>{visibleTeaching.length} 项 · 演示结构与规格书用，不是厂家实测，不能作为工程型号引用</FieldDescription></header>
+          </Field>
+          </DirectoryCard>
+          {!!visibleTeaching.length && <Disclosure title={`系统教学示例 · ${visibleTeaching.length} 项`}>
+            <FieldDescription>供演示结构与规格书使用。</FieldDescription>
             <DataTable<ObjectCard & { id: string }>
               label="系统教学示例"
               showGroups={false}
@@ -198,8 +201,8 @@ export function CableVersionsPage() {
                 { id: "status", label: "状态", render: (row) => <StatusMark kind="draft" label={row.status.label} /> },
               ]}
             />
-          </section>}
+          </Disclosure>}
         </>}
-    </CatalogShell>
+    </WorkbenchPage>
   );
 }

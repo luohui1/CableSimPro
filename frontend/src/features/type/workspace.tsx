@@ -7,19 +7,18 @@ import { nominalNumber } from './design-summary';
 import { message, optionalRecord, text } from '@/api/client';
 import { moduleMethods } from './api';
 import { fixedTypeEvidenceOptions } from './evidence-query';
-import { AppShell } from '@/components/app-shell';
-import { Icon } from '@/components/icon';
+import { WorkbenchPage } from '@/components/workbench-page';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { ItemActions } from '@/components/ui/item';
 import { PropertyPanel, type PropertyGroup } from '@/components/property-panel';
 import { StatusMark, type StatusKind } from '@/components/status-mark';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button, IconButton } from '@/components/ui/button';
-import { Field, FieldLabel } from '@/components/ui/field';
+import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Select } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { Dialog } from '@/components/ui/dialog';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { PageHeader } from '@/components/page-layout';
-import { WorkspaceSidebarGroup, WorkspaceSidebarRow, WorkspaceSidebarRowContent, WorkspaceSidebarStatus } from '@/components/workspace-sidebar';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
 import { fieldSource, pointer } from '@/lib/domain-fields';
 import { sourceKind } from '@/lib/selection-view';
@@ -30,7 +29,6 @@ import { deferredView } from '@/components/deferred-view';
 const TypeStructure=deferredView(()=>import('./structure').then(m=>({default:m.TypeStructure})));
 const TypeNumericField=deferredView(()=>import('./structure').then(m=>({default:m.TypeNumericField})));
 const TypeCanvas=deferredView(()=>import('./structure').then(m=>({default:m.TypeCanvas})));
-const LayerTable=deferredView(()=>import('./structure').then(m=>({default:m.LayerTable})));
 const MaterialComparison = deferredView(() => import('./material-comparison').then(module => ({ default: module.MaterialComparison })));
 import { layerRows, nominalArea } from './layers';
 import { useTypeWorkspace } from './provider';
@@ -48,10 +46,9 @@ const AgentPanel = deferredView(() => import('@/features/agent/agent-panel').the
 const TypeStudyDialog = deferredView(() => import('./study-dialog').then(module => ({ default: module.TypeStudyDialog })));
 
 import { typeModules } from "./module-definitions";
-import { WorkbenchSplitter } from "@/components/workbench-splitter";
 export { typeModules } from "./module-definitions";
 export function TypeWorkspace() {
-  const state = useTypeWorkspace(), { location, navigate, onTheme } = useTypeNavigation();
+  const state = useTypeWorkspace(), { location, navigate } = useTypeNavigation();
   const evidence = useTypeEvidence();
   const queries = useQueryClient(), fixedRun = !!location.run;
   const fixed = useQuery({ ...fixedTypeEvidenceOptions(queries, location.wid || '', location.run || '', location.module),
@@ -66,7 +63,7 @@ export function TypeWorkspace() {
     : module?.tabs[0][0] || location.tab;
   const activeTab = module?.tabs.some(([id]) => id === location.tab) ? location.tab : fallbackTab;
   const [cableId, setCableId] = useState(''), [selected, setSelected] = useState<LayerTarget | null>(null), [collapsed, setCollapsed] = useState(false), [info, setInfo] = useState('');
-  const [view, setView] = useState<'section' | 'three'>(location.tab === 'three' ? 'three' : 'section'), [dockMax, setDockMax] = useState(location.module !== 'structure' || ['quantities', 'materials'].includes(location.tab));
+  const [detailOpen, setDetailOpen] = useState(false);
   const [resultProperty, setResultProperty] = useState<{ title: string; groups: PropertyGroup[]; extra?: ReactNode } | null>(null);
   const [primaryAction, setPrimaryAction] = useState<CommandAction | null>(null);
   // 电气参数、短路容量的方法参数属于“改输入”，放在右侧方法页；数据区只留结果
@@ -78,7 +75,7 @@ export function TypeWorkspace() {
   useEffect(() => { if (inspectorView === 'agent') setAgentOpened(true); }, [inspectorView]);
   // 地址指向方法参数页签（如结果空状态里的“在方法页填写参数”）时打开右侧方法页
   useEffect(() => { if (methodModule && location.tab === 'parameters') setInspectorView('method'); }, [methodModule, location.tab]);
-  const showProperty = useCallback((title: string, groups: PropertyGroup[], extra?: ReactNode) => { setResultProperty({ title, groups, extra }); setCollapsed(false); }, []);
+  const showProperty = useCallback((title: string, groups: PropertyGroup[], extra?: ReactNode) => { setResultProperty({ title, groups, extra }); setCollapsed(false); setDetailOpen(true); }, []);
   const clearProperty = useCallback(() => setResultProperty(null), []);
   const document = state.document, cable = document?.cable_types.find(cable => cable.id === cableId) || document?.cable_types[0] || null;
   const planName = text(optionalRecord(state.workspace?.raw.type_lifecycle).name);
@@ -116,11 +113,6 @@ export function TypeWorkspace() {
     if (id === 'structure' && !state.inputDirty && !selectedEvidence.data?.some(item=>optionalRecord(optionalRecord(item.study.definition).method).plugin_id==='cablesim.cable-geometry' && ['succeeded','partial'].includes(text(item.run.status))) && rows.some(row => row.outerM !== null)) return {kind:'current' as const,label:'当前',reason:'参数截面对应当前输入；外径与用料尚未运行。'};
     return moduleResultStatus(selectedEvidence.data, id, state.workspace?.revision, state.inputDirty || !!state.methodDrafts[id] || id === 'rating-table' && !!state.ratingDraft, methods.data);
   }
-  function resultMark(id: string) {
-    const value = resultStatus(id);
-    const kind = value.kind === 'current' ? 'current' : value.kind === 'historical' ? 'stale' : value.kind === 'unknown' ? 'idle' : value.kind;
-    return <WorkspaceSidebarStatus kind={kind} label={value.label} reason={value.reason} />;
-  }
   const choose = useCallback((target: LayerTarget | null) => { setSelected(target); if (target) setCollapsed(false); }, []);
   const go = (module: string, tab: string) => navigate(typePath(location.wid!, module, tab, location.theme) + (location.revision ? '&revision=' + location.revision : '') + (location.run && module === location.module ? '&run=' + encodeURIComponent(location.run) : ''));
   useEffect(() => {
@@ -150,25 +142,30 @@ export function TypeWorkspace() {
     return()=>window.removeEventListener('keydown',fallback);
   },[state]);
   useEffect(() => { setInfo(''); setResultProperty(null); setCollapsed(false); }, [location.module, location.tab, selected]);
-  // 文档型模块（规格书、要求清单、方案对比）默认放大下方面板
-  useEffect(() => { setDockMax(location.module !== 'structure' || ['quantities', 'materials'].includes(location.tab)); }, [location.module, location.tab]);
+  useEffect(() => { setDetailOpen(location.module === 'structure' && Boolean(location.field)); }, [location.module, location.tab, location.layer, location.field]);
   useEffect(() => { if (location.module === 'structure' && location.layer) { const row = rows.find(row => row.id === location.layer); if (row) { setSelected(row.target); setCollapsed(false); } } }, [location.module, location.layer, cable?.id]);
   useEffect(() => {
-    if (location.module !== 'structure' || !location.field) return;
+    if (location.module !== 'structure' || !location.field || !detailOpen) return;
     if (location.layer && !sourceCable && row?.id !== location.layer) return;
     setInspectorView('input');
     if (sourceCable) { setCableId(sourceCable.id); setSelected(null); setCollapsed(false); }
-    const frame = requestAnimationFrame(() => {
-      const node = [...window.document.querySelectorAll<HTMLElement>('.type-property-fields [data-field-path]')].find(node => node.dataset.fieldPath === location.field);
-      if (!node) return;
+    const focusField = () => {
+      const node = [...window.document.querySelectorAll<HTMLElement>('.wb-detail [data-field-path]')].find(node => node.dataset.fieldPath === location.field);
+      if (!node) return false;
       for (let parent = node.parentElement; parent; parent = parent.parentElement) {
         if (parent instanceof HTMLDetailsElement) parent.open = true;
         if (parent.dataset.slot === 'disclosure' && parent.dataset.state === 'closed') parent.querySelector<HTMLElement>('[data-slot="collapsible-trigger"]')?.click();
       }
-      node.querySelector<HTMLElement>('input,textarea,[role=combobox]')?.focus(); node.scrollIntoView({ block: 'nearest' });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [location.module, location.field, location.layer, row?.id, sourceCable?.id, cable?.id, selected]);
+      const input = node.querySelector<HTMLElement>('input,textarea,[role=combobox]');
+      if (!input || !input.getClientRects().length) return false;
+      input.focus(); node.scrollIntoView({ block: 'nearest' });
+      return true;
+    };
+    const observer = new MutationObserver(() => { if (focusField()) observer.disconnect(); });
+    observer.observe(window.document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'data-state'] });
+    const frame = requestAnimationFrame(() => { if (focusField()) observer.disconnect(); });
+    return () => { cancelAnimationFrame(frame); observer.disconnect(); };
+  }, [detailOpen, location.module, location.field, location.layer, row?.id, sourceCable?.id, cable?.id, selected]);
   useEffect(()=>{
     if(!methodModule||!location.field)return;
     const focus=()=>{
@@ -186,40 +183,22 @@ export function TypeWorkspace() {
     const frame=requestAnimationFrame(()=>{if(focus())observer.disconnect();});
     return()=>{cancelAnimationFrame(frame);observer.disconnect();};
   },[methodModule,location.field,location.tab,methods.data]);
-  const property = location.module === 'structure' && activeTab !== 'quantities' && document && row ? <div className="type-property-wrapper">
+  const property = location.module === 'structure' && activeTab !== 'quantities' && document && row ? <FieldGroup className="type-property-wrapper">
     <PropertyPanel title={row.label} collapsed={collapsed} onToggle={() => setCollapsed(value => !value)} groups={[{ label: '结构输入', items: [
       { label: '材料', value: materialLabel(cleanLabel(row.material.label)), source: sourceKind(fieldSource(document, row.materialPath)), sourceDetail: text(fieldSource(document, row.materialPath).reference) || undefined },
       ...(row.target.role === 'conductor' ? [{ label: '标称截面', value: nominalNumber(nominalArea(document, row) === null ? null : nominalArea(document, row)! * 1e6), unit: 'mm²', source: sourceKind(fieldSource(document, row.path.replace(/diameter$/, 'nominal_area'))) }] : []),
       { label: '绘图外径', value: formatNumber(row.outerM === null ? null : row.outerM * 2000, 2), unit: 'mm', source: row.outerM === null ? undefined : 'derived', sourceDetail: '参数截面尺寸，原始实体结果见外径与用料页签' },
     ] }]} />
-    {!collapsed && <div className="type-property-fields"><TypeNumericField row={row} />
-      <div className="type-material-reference" title={materialLabel(cleanLabel(row.material.label))}><Select label="材料引用" value={row.material.id} disabled={state.busy || state.locked(row.materialPath)} options={document.materials.filter(item => item.category === row.material.category).map(item => ({ value: item.id, label: materialLabel(cleanLabel(item.label)), group: '同类别材料' }))} onChange={material => state.edit(row.materialPath, material)} /></div>
+    {!collapsed && <FieldGroup className="type-property-fields"><TypeNumericField row={row} />
+      <Field className="type-material-reference" title={materialLabel(cleanLabel(row.material.label))}><Select label="材料引用" value={row.material.id} disabled={state.busy || state.locked(row.materialPath)} options={document.materials.filter(item => item.category === row.material.category).map(item => ({ value: item.id, label: materialLabel(cleanLabel(item.label)), group: '同类别材料' }))} onChange={material => state.edit(row.materialPath, material)} /></Field>
       <ResourceBindings materialId={row.material.id} />
-      {!sourceKind(source) && source.kind !== 'demo' && <span className="type-field-source" title="此尺寸未提供来源；编辑后请补充工程依据。">来源未提供</span>}<StructurePropertyInputs row={row} /></div>}
-  </div> : location.module === 'structure' && activeTab !== 'quantities' ? document && state.workspace ? <DesignCard document={document} raw={state.workspace.raw} extra={state.workspace.raw.type_creation ? <TypeRatingInputs /> : undefined} /> : null
+      {!sourceKind(source) && source.kind !== 'demo' && <FieldDescription className="type-field-source" title="此尺寸未提供来源；编辑后请补充工程依据。">来源未提供</FieldDescription>}<StructurePropertyInputs row={row} /></FieldGroup>}
+  </FieldGroup> : location.module === 'structure' && activeTab !== 'quantities' ? document && state.workspace ? <DesignCard document={document} raw={state.workspace.raw} extra={state.workspace.raw.type_creation ? <TypeRatingInputs /> : undefined} /> : null
     : resultProperty ? <PropertyPanel title={resultProperty.title} groups={resultProperty.groups} extra={resultProperty.extra} collapsed={collapsed} onToggle={() => setCollapsed(value => !value)} />
       : document && state.workspace ? <DesignCard document={document} raw={state.workspace.raw} extra={location.module === 'structure' && state.workspace.raw.type_creation ? <TypeRatingInputs /> : undefined} /> : null;
-  // 型号工作窗口：画布 = 电缆截面 / 三维剥切；下方停靠栏 = 当前模块的页签；右侧 = 型号名称 + 所选结构层或结果
-  const dockTabs = module?.id === 'structure' ? module.tabs.filter(([id]) => id === 'table' || id === 'materials' || id === 'quantities') : module?.tabs || [];
-  const dockTab = module?.id === 'structure' ? (location.tab === 'quantities' ? 'quantities' : location.tab === 'materials' ? 'materials' : 'table') : activeTab;
-  const groups: [string, string[]][] = [['结构', ['structure']], ['要求', ['requirements', 'standard-check']], ['分析', ['electrical', 'short-circuit', 'rating-table', 'comparison']], ['交付', ['specification']]];
-  // 型号浏览器：侧栏右侧第二层。分组标题无重复图标，子项统一按 [16px 图标 | 标题 | 右对齐状态] 三列对齐
-  const explorer = <nav className="project-explorer" aria-label="型号浏览器">
-    <header><span className="explorer-kicker"><Icon name="nav/cable-type" />型号设计</span></header>
-    {groups.map(([label, ids]) => <WorkspaceSidebarGroup key={label} title={label}>
-        {label === '结构' && document ? document.cable_types.map(item => {
-          const detail = `${item.cores.length} 芯 · ${item.common_layers.length + item.cores.reduce((n, core) => n + core.layers.length + 1, 0)} 层`;
-          return <WorkspaceSidebarRow key={item.id} twoLine className="explorer-item type-module-item" title={`结构 · ${detail}`} aria-current={location.module === 'structure' && cable?.id === item.id ? 'page' : undefined} onClick={() => { setCableId(item.id); choose(null); go('structure', 'table'); }}>
-            <WorkspaceSidebarRowContent icon="object/cable" title="结构" subtitle={detail} status={resultMark('structure')} />
-          </WorkspaceSidebarRow>;
-        }) : ids.map(id => {
-          const item = typeModules.find(entry => entry.id === id)!;
-          return <WorkspaceSidebarRow key={id} className="explorer-item type-module-item" title={item.label} aria-current={location.module === id ? 'page' : undefined} onClick={() => go(id, item.tabs[0][0])}>
-            <WorkspaceSidebarRowContent icon={item.icon} title={item.label} status={resultMark(id)} />
-          </WorkspaceSidebarRow>;
-        })}
-    </WorkspaceSidebarGroup>)}
-  </nav>;
+  const dockTab = activeTab;
+  const dockTabs = module?.tabs || [];
+  const moduleOptions = typeModules.map(entry => ({ value: entry.id, label: entry.label, group: resultStatus(entry.id).label }));
   // 命令栏与研究工作台一致：模型（保存 / 撤销）、交付（规格书）；分析在各模块里运行
   const specification = typeModules.find(entry => entry.id === 'specification');
   const savePrimary = state.dirty && !state.readOnly && !state.loading && !!state.workspace && !!document;
@@ -237,50 +216,37 @@ export function TypeWorkspace() {
     ...(specification&&location.module!=='specification'?[{id:'specification',label:'规格书',icon:'result/report',priority:20,disabledReason:state.dirty?'请先保存修改':undefined,onSelect:()=>go('specification',specification.tabs[0][0])}]:[]),
   ]} />;
   const inspectorInputTabLabel = location.module === 'structure' && activeTab !== 'quantities' && row ? '层属性' : resultProperty ? '详情' : '型号名片';
-  const inspector = <div className="type-property-wrapper">
-    <header className="inspector-header"><div className="inspector-switch" role="tablist" aria-label="属性分页">
-      <Button type="button" size="compact" variant="ghost" role="tab" aria-selected={inspectorView === 'input' || inspectorView === 'method' && !methodModule} onClick={() => setInspectorView('input')}><Icon name="object/conditions" />{inspectorInputTabLabel}</Button>
-      {methodModule && <Button type="button" size="compact" variant="ghost" role="tab" aria-selected={inspectorView === 'method'} onClick={() => setInspectorView('method')}><Icon name="nav/plugin" />方法</Button>}
-      <Button type="button" size="compact" variant="ghost" role="tab" aria-selected={inspectorView === 'agent'} onClick={() => setInspectorView('agent')}><Icon name="agent/agent" />Agent</Button>
-    </div></header>
-    {methodModule && inspectorView === 'method' ? <div className="inspector-method"><Button onClick={() => go(location.module, 'parameters')}>打开方法参数</Button></div> : inspectorView !== 'agent' && <>
-    {document && document.cable_types.length > 1 && <section className="inspector-block" aria-label="型号">
+  const inspector = <CardContent className="type-property-wrapper">
+    <Tabs value={inspectorView} onValueChange={v => setInspectorView(v as typeof inspectorView)}>
+      <TabsList aria-label="属性分页"><TabsTrigger value="input">{inspectorInputTabLabel}</TabsTrigger>
+        {methodModule && <TabsTrigger value="method">方法</TabsTrigger>}
+        <TabsTrigger value="agent">Agent</TabsTrigger></TabsList>
+    </Tabs>
+    {methodModule && inspectorView === 'method' ? <ItemActions className="inspector-method"><Button onClick={() => go(location.module, 'parameters')}>打开方法参数</Button></ItemActions> : inspectorView !== 'agent' && <>
+    {document && document.cable_types.length > 1 && <FieldGroup className="inspector-block" aria-label="型号">
       <Select label="电缆结构" value={cable?.id} disabled={state.busy} options={document.cable_types.map(item => ({ value: item.id, label: cleanLabel(item.label), group: '电缆结构' }))} onChange={value => { setCableId(value); choose(null); }} />
-    </section>}
+    </FieldGroup>}
     {location.module === 'standard-check' && !resultProperty && document && state.workspace && <StandardSection document={document} revision={state.workspace.revision} />}
     {property}{location.module === 'structure' && cable && <StructureSourceInput cableId={cable.id} />}</>}
-    {agentOpened && state.workspace && <div className="type-agent-panel" hidden={inspectorView !== 'agent'}><AgentPanel key={state.workspace.id} workspaceId={state.workspace.id} context={cleanLabel(document?.name || '型号设计')} objectKind="type" objectTitle={cleanLabel(document?.name || '型号设计')} /></div>}
-  </div>;
+    {agentOpened && state.workspace && <CardContent className="type-agent-panel" hidden={inspectorView !== 'agent'}><AgentPanel key={state.workspace.id} workspaceId={state.workspace.id} context={cleanLabel(document?.name || '型号设计')} objectKind="type" objectTitle={cleanLabel(document?.name || '型号设计')} /></CardContent>}
+  </CardContent>;
   const workspaceState = state.loading ? <LoadingState title="正在读取型号输入" />
     : !document && state.error ? <ErrorState title="型号读取失败" description={state.error} action={<Button onClick={state.reload}>重新读取</Button>} />
       : !document ? <EmptyState title="尚无型号输入" description="从型号列表选择型号。" action={<Button variant="primary" onClick={() => navigate('/types?theme=' + location.theme)}>选择型号</Button>} /> : null;
-  const isParameterInputPage =
-    (location.module === 'electrical' ||
-      location.module === 'short-circuit' ||
-      location.module === 'rating-table') &&
-    activeTab === 'parameters';
-  return <TypeCommandSlot.Provider value={setPrimaryAction}><TypeInspectorContext.Provider value={{ show: showProperty, clear: clearProperty }}><Tabs className="type-root" data-save-validation={state.fieldError ? 'error' : undefined} value={dockTab} onValueChange={tab => go(location.module, tab)} onKeyDown={shortcut}><AppShell title={title} status={<StatusMark kind={status} label={statusLabel + (demo ? ' · 演示' : '')} detail={state.error || (demo ? '型号基准含演示来源，请核对各字段工程依据。' : state.readOnly ? '所选输入快照只读；基准版本与来源见型号名片。' : state.dirty ? '保存后更新型号输入；原运行结果保留并标为过期。' : '当前编辑已保存；各模块保存结果的状态见型号浏览器。')} />}
-    activeNavigation="型号" theme={location.theme} onTheme={onTheme} onUnavailable={name => setInfo(name + '入口尚未接入')}
-    actions={<><IconButton icon="action/edit" label="修改型号名称" disabled={state.busy || state.readOnly || !document} onClick={() => { setNewName(document?.name || ''); setRenaming(true); }} /></>}
-    property={isParameterInputPage && inspectorView !== 'agent' ? undefined : inspector}>
-    {commandBar}
-    <div className="workbench-frame">{explorer}
-    <div className="workbench" data-dock={dockMax ? 'max' : undefined}>
-      <section className="workbench-canvas type-canvas" aria-label="电缆模型">
-        <div className="workbench-views" role="group" data-slot="toggle-group" aria-label="模型视图">
-          {([['section', 'object/cable', '电缆截面'], ['three', 'result/field', '三维剥切']] as const).map(([value, icon, label]) => <Button key={value} type="button" size="compact" variant="ghost" aria-pressed={view === value} onClick={() => setView(value)}><Icon name={icon} />{label}</Button>)}
-        </div>
-        {!dockMax && (workspaceState || <TypeCanvas view={view} cable={cable} selected={selected} onSelect={choose} />)}
-        {structureError && <Alert variant="destructive" role="alert" className="type-notice-alert"><AlertDescription>{structureError}</AlertDescription></Alert>}
-      </section>
-      <WorkbenchSplitter kind="type" />
-      <section className="workbench-dock" aria-label={module?.label || '型号模块'}>
-        <div className="workbench-dock-bar">
-          {dockTabs.length > 1 ? <TabsList aria-label={(module?.label || '') + '页签'}>{dockTabs.map(([id, label]) => <TabsTrigger key={id} value={id}>{label}</TabsTrigger>)}</TabsList> : <span className="workbench-dock-title">{module?.label}</span>}
-          <Button variant="ghost" size="compact" onClick={() => setDockMax(!dockMax)}><Icon name={dockMax ? 'action/chevron-down' : 'action/chevron-up'} />{dockMax ? '显示模型' : '展开结果'}</Button>
-        </div>
-        <TabsContent asChild value={dockTab}><div className="type-page workbench-dock-body" aria-label={module?.label || '型号模块'} aria-busy={state.loading || undefined} data-type-page={location.module} data-type-state={state.loading ? 'loading' : !document && state.error ? 'error' : !document || !document.cable_types.length ? 'empty' : state.workspace?.raw.historical ? 'historical' : 'success'}>
-          {dockMax && workspaceState}
+  return <TypeCommandSlot.Provider value={setPrimaryAction}><TypeInspectorContext.Provider value={{ show: showProperty, clear: clearProperty }}><Tabs className="type-root wb-type-root" data-save-validation={state.fieldError ? 'error' : undefined} value={dockTab} onValueChange={tab => go(location.module, tab)} onKeyDown={shortcut}><WorkbenchPage title={title} path={<Button size="compact" variant="link" onClick={() => navigate("/types?theme=" + location.theme)}>型号设计</Button>} status={<StatusMark kind={status} label={statusLabel + (demo ? ' · 演示' : '')} detail={state.error || (demo ? '型号基准含演示来源，请核对各字段工程依据。' : state.readOnly ? '所选输入快照只读；基准版本与来源见型号名片。' : state.dirty ? '保存后更新型号输入；原运行结果保留并标为过期。' : '当前编辑已保存；各模块的保存状态见型号模块选择器。')} />}
+    actions={<><IconButton icon="action/edit" label="修改型号名称" disabled={state.busy || state.readOnly || !document} onClick={() => { setNewName(document?.name || ''); setRenaming(true); }} />
+      <Button size="compact" onClick={() => setDetailOpen(true)}>{inspectorInputTabLabel}</Button></>}
+    detailTitle={resultProperty?.title || inspectorInputTabLabel} detail={detailOpen && inspector} closeDetail={() => setDetailOpen(false)}>
+    <ItemActions className="wb-module-actions">
+      <Select label="型号模块" value={location.module} options={moduleOptions} onChange={id => { const entry = typeModules.find(item => item.id === id); if (entry) go(id, entry.tabs[0][0]); }} />
+      {document && document.cable_types.length > 1 && <Select label="当前电缆" value={cable?.id} options={document.cable_types.map(item => ({value:item.id,label:cleanLabel(item.label)}))} onChange={value => {setCableId(value); choose(null);}} />}
+      {commandBar}
+    </ItemActions>
+    <Card aria-label={module?.label || '型号模块'}>
+      {dockTabs.length > 1 && <CardHeader><TabsList aria-label={(module?.label || '') + '页签'}>{dockTabs.map(([id, label]) => <TabsTrigger key={id} value={id}>{label}</TabsTrigger>)}</TabsList></CardHeader>}
+      <TabsContent asChild value={dockTab}><CardContent className="type-page wb-stack" aria-label={module?.label || '型号模块'} aria-busy={state.loading || undefined} data-type-page={location.module} data-type-state={state.loading ? 'loading' : !document && state.error ? 'error' : !document || !document.cable_types.length ? 'empty' : state.workspace?.raw.historical ? 'historical' : 'success'}>
+          {workspaceState}
+          {structureError && location.module === 'structure' && <Alert variant="destructive"><AlertDescription>{structureError}</AlertDescription></Alert>}
           {state.error && document && <Alert variant="destructive" role="alert" className="type-notice-alert"><AlertDescription>{state.error}</AlertDescription></Alert>}
           {(info || state.notice) && <Alert role="status" className="type-notice-alert"><AlertDescription>{info || state.notice}</AlertDescription></Alert>}
           {location.run && location.module !== 'rating-table' && document && !state.loading && (evidence.isPending
@@ -288,21 +254,13 @@ export function TypeWorkspace() {
             : evidence.error ? <ErrorState title="保存运行目录不可用" description={message(evidence.error)} action={<Button onClick={() => void evidence.refetch()}>重新读取运行目录</Button>} /> : null)}
           {state.dirty && <Alert variant="warning" className="type-notice-alert"><AlertDescription>{state.changeCount} 处未保存 · {state.inputDirty ? evidence.data?.length ? '保存后重算受影响的结果。' : '保存后用于计算和交付。' : '保存方法条件后可运行。'}</AlertDescription></Alert>}
           {!document || state.loading ? null : !module ? <ErrorState title="型号模块不存在" description="此地址未注册为型号模块。" />
-            : location.module === 'structure' ? <>
-              <PageHeader
-                step="步骤 1 / 8 · 结构"
-                title="结构设计"
-                description="编辑线芯与公共护层尺寸、绑定固定材料版本，并推导成品外径与单位长度用料。"
-                nextStep={{ label: '下一步：要求与标准', onClick: () => go('requirements', 'list') }}
-              />
-              {dockTab === 'materials' ? <MaterialComparison /> : dockTab === 'quantities' ? <TypeStructure tab="quantities" cable={cable} selected={selected} onSelect={choose} /> : <LayerTable rows={rows} selected={selected} onSelect={choose} />}
-            </>
-              : <TypeModulePage module={location.module} tab={methodModule ? dockTab : activeTab} />}
-        </div></TabsContent>
-      </section>
-    </div>
-    </div>
+            : location.module === 'structure' ? dockTab === 'materials' ? <MaterialComparison />
+              : dockTab === 'section' || dockTab === 'three' ? <CardContent className="wb-type-canvas"><TypeCanvas view={dockTab} cable={cable} selected={selected} onSelect={choose} /></CardContent>
+              : <TypeStructure tab={dockTab} cable={cable} selected={selected} onSelect={choose} />
+            : <TypeModulePage module={location.module} tab={dockTab} />}
+      </CardContent></TabsContent>
+    </Card>
     <Dialog open={renaming} onOpenChange={setRenaming} title="修改型号名称" actions={<Button variant="primary" disabled={!newName.trim() || state.readOnly} onClick={() => { state.edit('/name', newName.trim()); setRenaming(false); }}>确认</Button>}><Field><FieldLabel htmlFor="type-rename-input">新的型号名称</FieldLabel><Input id="type-rename-input" aria-label="新的型号名称" value={newName} maxLength={200} onChange={event => setNewName(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && newName.trim()) { state.edit('/name', newName.trim()); setRenaming(false); } }} /></Field></Dialog>
     {state.workspace && studyOpen && <TypeStudyDialog open onOpenChange={setStudyOpen} />}
-  </AppShell></Tabs></TypeInspectorContext.Provider></TypeCommandSlot.Provider>;
+  </WorkbenchPage></Tabs></TypeInspectorContext.Provider></TypeCommandSlot.Provider>;
 }

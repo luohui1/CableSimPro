@@ -3,9 +3,11 @@ import { useState, useMemo } from "react";
 import { deliveries, delivery, deliveryFile, deliveryPdf, deliveryPreview, type DeliverySummary, type ReportAudience } from "@/api/delivery";
 import { workspaces, typeIndex } from "@/api/research";
 import { message, text, ApiError, optionalRecord } from "@/api/client";
-import { CatalogShell, usePageTheme } from "@/components/catalog-shell";
+import { usePageTheme } from "@/components/catalog-shell";
 import { Icon } from "@/components/icon";
-import { ListPageLayout, PageHeader } from "@/components/page-layout";
+import { DirectoryCard, WorkbenchPage } from '@/components/workbench-page';
+import { Badge } from '@/components/ui/badge';
+import { ItemActions } from '@/components/ui/item';
 import { DataTable } from "@/components/data-table";
 import { Toolbar } from "@/components/toolbar";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
@@ -72,14 +74,14 @@ export function DeliveriesPage() {
   const go = (workspace: string, next: string) => { download.reset(); setPreviewId(''); void navigate({ to: "/deliveries", search: { theme, workspace, delivery: next } }); };
   function emptyList() {
     if (!filter) return <EmptyState title="还没有交付" description="这里展示已有的交付档案。选择研究或型号，核对保存来源并生成所需文件。"
-      action={<div className="report-toolbar"><Button variant="primary" onClick={() => void navigate({ to: "/studies", search: { theme } })}>选择研究</Button>
-        <Button variant="outline" onClick={() => void navigate({ to: "/types", search: { theme } })}>选择型号</Button></div>} />;
+      action={<ItemActions><Button variant="primary" onClick={() => void navigate({ to: "/studies", search: { theme } })}>选择研究</Button>
+        <Button variant="outline" onClick={() => void navigate({ to: "/types", search: { theme } })}>选择型号</Button></ItemActions>} />;
     if (!filteredOwner) return <EmptyState title="筛选对象已不可用" description="当前目录中没有这个工程或型号。清除筛选后可重新选择。"
       action={<Button variant="primary" onClick={() => go('', '')}>清除筛选</Button>} />;
     if (ownerTypes.isPending || ownerTypes.isFetching) return <LoadingState title="正在确认交付所属对象" />;
     if (ownerTypes.error) return <ErrorState title="无法确认交付所属对象" description={message(ownerTypes.error)}
-      action={<div className="report-toolbar"><Button variant="primary" onClick={() => void ownerTypes.refetch()}>重新确认</Button>
-        <Button variant="outline" onClick={() => go('', '')}>清除筛选</Button></div>} />;
+      action={<ItemActions><Button variant="primary" onClick={() => void ownerTypes.refetch()}>重新确认</Button>
+        <Button variant="outline" onClick={() => go('', '')}>清除筛选</Button></ItemActions>} />;
     const model = ownerTypes.data?.some(item => text(item.id) === filter);
     return <EmptyState title={model ? "这个型号还没有交付" : "这个工程还没有交付"}
       description={model ? `打开“${filteredOwner.name}”的规格书，核对并保存文档后会出现在这里。` : `打开“${filteredOwner.name}”中的研究，查看保存运行并生成计算书。已有的交付档案会显示在这里。`}
@@ -87,35 +89,27 @@ export function DeliveriesPage() {
         ? { to: `/types/${filter}/specification/content`, search: { theme } }
         : { to: "/studies", search: { theme, workspace: filter } })}>{model ? '打开型号规格书' : '打开工程研究'}</Button>} />;
   }
-  return <CatalogShell title="交付" hideTopbar
-    property={selected ? <PropertyPanel collapsed={false} title={label(selected)} onToggle={() => go(filter, "")}
+  return <WorkbenchPage title="交付" path="工程档案" status={!pending && <Badge variant="secondary">{rows.length} 份存档</Badge>} detailTitle="交付凭据" closeDetail={() => go(filter, "")}
+    detail={selected ? <PropertyPanel collapsed={false} title={label(selected)} onToggle={() => go(filter, "")}
       groups={[{ label: "名片", items: [
         { label: "所属", value: selected.owner },
         { label: "生成时间", value: formatDateTime(selected.created) },
         { label: "来源", value: `${selected.sources.length} 个固定运行` },
       ] }]}
       extra={<>
+{selected && <Button variant="secondary" size="compact" disabled={!receipt.data || receipt.isError} loading={previewRequested && document.isPending} onClick={() => setPreviewId(previewRequested ? '' : selected.id)}>{previewRequested ? '收起预览' : '预览存档'}</Button>}
         <TraceDisclosure rows={[{ label: "存档校验码", value: selected.digest, mono: true }]} />
         <section aria-label="关联"><h3>关联</h3><RelationPanel kind="delivery" id={selected.id} /></section>
       </>} /> : undefined}>
-    <ListPageLayout
-      header={
-        <PageHeader
-          topbar
-          headingAs="h1"
-          title="交付"
-          description="全部工程与型号的计算书和规格书存档；下载使用已保存存档，不重新计算。"
-          count={pending ? "读取中" : `${rows.length} 份`}
-        />
-      }
+    <DirectoryCard label="存档目录"
       toolbar={
         <Toolbar label="交付筛选">
           <Select label="所属" value={filter || "all"} onChange={value => go(value === "all" ? "" : value, "")}
             options={[{ value: "all", label: "全部工程与型号", group: "筛选范围" }, ...owners.map(owner => ({ value: owner.wid, label: owner.name, group: "工程与型号" }))]} />
           {/* 没有交付时不显示下载版本选择 */}
           {!!rows.length && <Select label="PDF 版本" value={audience} disabled={download.isPending} onChange={value => setAudience(value as ReportAudience)} options={[{value:"customer",label:"客户版"},{value:"internal",label:"内部审核版"}]} />}
-          {selected && <Button variant="secondary" size="compact" disabled={!receipt.data || receipt.isError} loading={previewRequested && document.isPending} onClick={() => setPreviewId(previewRequested ? '' : selected.id)}>{previewRequested ? '收起预览' : '预览存档'}</Button>}
-          <div className="spacer" />
+
+
           <Button variant="outline" size="compact" onClick={() => { void spaces.refetch(); lists.forEach(list => void list.refetch()); }}>
             <Icon name="action/refresh" />
             刷新
@@ -143,9 +137,9 @@ export function DeliveriesPage() {
             {id:"created",label:"生成时间",render:row=>formatDateTime(row.created)},
             {id:"sources",label:"来源",numeric:true,render:row=>`${row.sources.length} 个固定运行`},
             {id:"state",label:"结果状态",render:row=><VersionNotice value={row} target={{wid:row.wid,runId:row.sources[0]?.run_id}} />},
-            {id:"download",label:"操作",render:row=><div className="report-toolbar"><Button size="compact" loading={download.isPending && download.variables?.row.id===row.id} disabled={download.isPending} onClick={event=>{event.stopPropagation();setRequested({row,format:"pdf"});}}>下载 PDF</Button><Button variant="ghost" size="compact" disabled={download.isPending} onClick={event=>{event.stopPropagation();setRequested({row,format:"html"});}}>HTML 存档</Button></div>},
+            {id:"download",label:"操作",render:row=><ItemActions><Button size="compact" loading={download.isPending && download.variables?.row.id===row.id} disabled={download.isPending} onClick={event=>{event.stopPropagation();setRequested({row,format:"pdf"});}}>下载 PDF</Button><Button variant="ghost" size="compact" disabled={download.isPending} onClick={event=>{event.stopPropagation();setRequested({row,format:"html"});}}>HTML 存档</Button></ItemActions>},
           ]} />}
-    </ListPageLayout>
+    </DirectoryCard>
     {previewRequested && selected && <Sheet open onOpenChange={open => { if (!open) setPreviewId(''); }}>
       <SheetContent className="sm:max-w-3xl"><SheetHeader><SheetTitle>{label(selected)}</SheetTitle>
         <SheetDescription>生成于 {formatDateTime(selected.created)} · {selected.sources.length} 个固定运行</SheetDescription></SheetHeader>
@@ -156,5 +150,5 @@ export function DeliveriesPage() {
     <Dialog open={!!requested} onOpenChange={open => { if (!open) setRequested(null); }} title="核对下载存档"
       description={requested ? label(requested.row) + ' · ' + (requested.format === 'pdf' ? (audience === 'customer' ? '客户版 PDF' : '内部审核版 PDF') : 'HTML 存档') : undefined}
       actions={<Button variant="primary" disabled={!requested || download.isPending} onClick={() => { if (requested) download.mutate(requested); setRequested(null); }}>确认下载</Button>} />
-  </CatalogShell>;
+  </WorkbenchPage>;
 }

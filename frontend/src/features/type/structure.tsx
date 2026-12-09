@@ -26,7 +26,9 @@ import { StructureIssue } from './structure-issue';
 import { DimensionGrid } from './dimension-grid';
 import { Toolbar } from '@/components/toolbar';
 import { Button } from '@/components/ui/button';
-import { KpiStrip } from '@/components/page-layout';
+import { Badge } from '@/components/ui/badge';
+import { ItemActions } from '@/components/ui/item';
+import { CardContent } from '@/components/ui/card';
 
 export function TypeNumericField({ row }: { row: LayerRow }) {
   const state = useTypeWorkspace(), doc = state.document!, provenance = fieldSource(doc, row.path);
@@ -46,11 +48,10 @@ export const LayerTable = memo(function LayerTable({ rows, selected, onSelect, c
     if (row) row.scrollIntoView({ block: row.getBoundingClientRect().bottom > window.innerHeight ? 'center' : 'nearest', inline: 'nearest' });
   }, [selectedId]);
   return <>{!compact && <>
-    <KpiStrip label="当前结构" items={[
-      { id: 'layers', label: '结构层', value: rows.length, unit: '层' },
-      { id: 'materials', label: '设计材料', value: materialIds.length, unit: '种' },
-      { id: 'cores', label: '线芯', value: new Set(rows.flatMap(row => row.target.scope === 'core' ? [row.target.coreId] : [])).size, unit: '芯' },
-    ]} />
+    <ItemActions aria-label="当前结构" className="flex-wrap">
+      <Badge variant="secondary">{rows.length} 层结构</Badge><Badge variant="outline">{materialIds.length} 种材料</Badge>
+      <Badge variant="outline">{new Set(rows.flatMap(row => row.target.scope === 'core' ? [row.target.coreId] : [])).size} 芯</Badge>
+    </ItemActions>
     <Toolbar label="结构批量操作"><Button size="compact" disabled={state.readOnly || state.busy} onClick={() => setBulk(true)}>批量编辑尺寸</Button><MaterialBatchBindings rows={rows} selectedIds={selectedMaterials} /><MaterialBatchDensity rows={rows} selectedIds={selectedMaterials} /></Toolbar>
     {bulk && <DimensionGrid rows={rows} close={() => setBulk(false)} />}
   </>}<DataTable label="型号分层" selectedId={selected ? targetId(selected) : undefined} onSelect={row => onSelect(row.target)} rowLabel={row => `${row.number} ${row.label}`} showGroups={false}
@@ -72,7 +73,7 @@ export function TypeStructure({ tab, cable, selected, onSelect }: { tab: string;
   let rows: LayerRow[];
   try { rows = layerRows(state.document, cable); } catch (error) { return <ErrorState title="结构不可绘制" description={error instanceof Error ? error.message : String(error)} />; }
   if (tab === 'quantities') return <TypeQuantities cable={cable} />;
-  if (tab === 'three') return <div className="type-canvas-frame"><StructureActions cable={cable} selected={selected} onSelect={onSelect} /><TypeGeometry cable={cable} selected={selected} onSelect={onSelect} /></div>;
+  if (tab === 'three') return <CardContent className="type-canvas-frame"><StructureActions cable={cable} selected={selected} onSelect={onSelect} /><TypeGeometry cable={cable} selected={selected} onSelect={onSelect} /></CardContent>;
   const incomplete = missingTypeInputs(state.document).some(item => !item.path.includes('/rating/'));
   let diagnostic = ''; if (!incomplete) { try { cableShape(cable, state.document.materials); } catch (error) { diagnostic = error instanceof Error ? error.message : String(error); } }
   const section = incomplete ? <InlineEmpty title="结构尺寸待补齐，请在分层表填写。" /> : diagnostic ? <StructureIssue cable={cable} diagnostic={diagnostic} /> : <CableSection cableType={cable} materials={displayMaterials} selectedObject={selected} onSelectionChange={onSelect}
@@ -100,11 +101,11 @@ export function TypeCanvas({ view, cable, selected, onSelect }: { view: 'section
   try { rows = layerRows(state.document, cable); } catch (error) { return <ErrorState title="结构不可绘制" description={error instanceof Error ? error.message : String(error)} />; }
   const incomplete = missingTypeInputs(state.document).some(item => !item.path.includes('/rating/'));
   let diagnostic = ''; if (!incomplete) { try { cableShape(cable, state.document.materials); } catch (error) { diagnostic = error instanceof Error ? error.message : String(error); } }
-  return <div className="type-canvas-frame">
+  return <CardContent className="type-canvas-frame">
     <StructureActions cable={cable} selected={selected} onSelect={onSelect} />
     {incomplete ? <InlineEmpty title="结构尺寸待补齐，请在分层表填写。" /> : view === 'three' ? <TypeGeometry cable={cable} selected={selected} onSelect={onSelect} /> : diagnostic ? <StructureIssue cable={cable} diagnostic={diagnostic} /> : <CableSection cableType={cable} materials={displayMaterials} selectedObject={selected} onSelectionChange={onSelect}
       state={state.workspace?.raw.historical ? 'historical' : 'success'} editable={!state.readOnly && !state.busy} selectedLayerOnly onCommand={command => { if (command === 'save') void state.save(); if (command === 'undo') void state.undo(); if (command === 'redo') void state.redo(); }}
       isLocked={target => { const row = rows.find(row => row.id === targetId(target)); return !row || state.locked(row.path); }}
       onDimensionChange={edit => { const row = rows.find(row => row.id === targetId(edit.target)); if (!row) throw new Error('所选结构层已不存在'); state.edit(row.path, edit.valueM); }} />}
-  </div>;
+  </CardContent>;
 }

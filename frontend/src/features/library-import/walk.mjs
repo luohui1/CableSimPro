@@ -297,6 +297,7 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 1920, height: 108
     await expect(page.getByRole('button', { name: '选择结构表文件', exact: true })).toBeEnabled();
     await expect(page.getByText('读取中', { exact: true })).toHaveCount(0);
     await capture('选择文件');
+    await page.getByRole('button', { name: '公开样本', exact: true }).click();
     const download = await afterAction(page.waitForEvent('download'),
       () => page.getByRole('link', { name: '下载人民电缆示例结构表', exact: true }).click());
     const samplePath = path.join(out, `people-mv-${viewport.width}.xlsx`);
@@ -357,9 +358,12 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 1920, height: 108
     const mapName = `人民公开表 ${viewport.width} ${stamp}`;
     await page.getByLabel('映射模板名称', { exact: true }).fill(mapName);
     await page.getByRole('button', { name: '保存列映射', exact: true }).click();
+    const mappingReview = page.getByRole('dialog', { name: '核对列映射模板' });
+    await expect(mappingReview.getByRole('table', {name: '模板对应列'})).toContainText('标称截面');
+    await mappingReview.getByRole('button', {name: '确认保存模板'}).click();
     await expect(page.getByRole('status').filter({ hasText: '已保存“' })).toBeVisible();
     await select('复用已保存映射', mapName);
-    await expect(page.getByRole('status').filter({ hasText: '已复用“' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: '已按原表列名匹配“' })).toBeVisible();
     await expect(page.getByRole('combobox', { name: '复用已保存映射', exact: true })).toHaveText(mapName);
     await page.getByRole('heading', { name: '确认列映射', exact: true }).evaluate(element => element.scrollIntoView({ block: 'start' }));
     await capture('映射保存与复用');
@@ -790,6 +794,8 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 1920, height: 108
     await page.getByRole('tab', { name: '导入结构表', exact: true }).click();
     const restart = page.getByRole('button', { name: '重新开始', exact: true });
     if (await restart.isVisible()) await restart.click();
+    const samples = page.getByRole('button', { name: '公开样本', exact: true });
+    if (await samples.getAttribute('aria-expanded') !== 'true') await samples.click();
     const bahraDownload = await afterAction(page.waitForEvent('download'),
       () => page.getByRole('link', { name: '下载 Bahra 示例结构性能表', exact: true }).click());
     assert.equal(bahraDownload.suggestedFilename(), 'bahra-mv.xlsx');

@@ -6,18 +6,19 @@ import { indexAll, type ObjectCard } from '@/api/object-index';
 import { message, optionalRecord } from '@/api/client';
 import type { StudyRow } from '@/api/research';
 import { projectStudiesQuery } from '@/lib/study-queries';
-import { CatalogShell, usePageTheme } from '@/components/catalog-shell';
+import { usePageTheme } from '@/components/catalog-shell';
 import { EngineeringGrid, type EngineeringColumn } from '@/components/engineering-grid';
 import { LazyCreateStudyDialog as CreateStudyDialog } from '@/components/lazy-create-study-dialog';
 import { headlineText } from '@/components/project-explorer';
 import { statusMark } from '@/components/object-link';
-import { ListPageLayout, PageHeader } from '@/components/page-layout';
+import { DirectoryCard, WorkbenchPage } from '@/components/workbench-page';
+import { Badge } from '@/components/ui/badge';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EmptyState, LoadingState, ErrorState } from '@/components/states';
 import { StatusMark } from '@/components/status-mark';
 import { Toolbar } from '@/components/toolbar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { VersionNotice } from '@/components/version-notice';
 import { formatDateTime } from '@/lib/format';
 import { statusLabel, taskName } from '@/lib/status-vocabulary';
@@ -73,12 +74,11 @@ export function ObjectListPage() {
   const pending = projects.isPending || studies.some(query => query.isPending);
   const refresh = () => { void projects.refetch(); studies.forEach(query => void query.refetch()); if (!projectView) void states.refetch(); };
   const title = search.kind === 'simulation' ? '电缆仿真研究' : search.kind === 'ampacity' ? '载流量研究' : '工程与研究';
-  return <CatalogShell title={title} hideTopbar>
-    <ListPageLayout header={<PageHeader topbar headingAs="h1" title={title} count={pending ? undefined : `${projectRows.length} 个工程 · ${rows.length} 项研究`}
-      actions={<>{projectView && <Button variant="primary" size="compact" onClick={() => setCreateProject(true)}>新建工程</Button>}
-        <Button variant={projectView ? 'outline' : 'primary'} size="compact" onClick={() => setCreate(true)}>新建研究</Button></>} />}
-      toolbar={<Toolbar label="工程与研究检索">
-        {!search.kind && <ToggleGroup type="single" value={view} onValueChange={value => value && setView(value)} aria-label="目录视图"><ToggleGroupItem value="projects">工程目录</ToggleGroupItem><ToggleGroupItem value="studies">研究列表</ToggleGroupItem></ToggleGroup>}
+  return <WorkbenchPage title={title} path="工程管理" status={pending ? undefined : <Badge variant="secondary">{projectRows.length} 个工程 · {rows.length} 项研究</Badge>}
+      actions={<>{projectView && <Button variant="primary" onClick={() => setCreateProject(true)}>新建工程</Button>}
+        <Button variant={projectView ? 'outline' : 'primary'} onClick={() => setCreate(true)}>新建研究</Button></>}>
+      {!search.kind && <Tabs value={view} onValueChange={setView}><TabsList aria-label="目录视图"><TabsTrigger value="projects">工程目录</TabsTrigger><TabsTrigger value="studies">研究列表</TabsTrigger></TabsList></Tabs>}
+      <DirectoryCard label={projectView ? '工程' : '研究'} toolbar={<Toolbar label="工程与研究检索">
         <Input aria-label="检索" type="search" className="search-field" value={filter} onChange={event => setFilter(event.target.value)} placeholder={projectView ? '工程名称或引用型号' : '研究、工程、型号或方法'} />
         <Button size="compact" variant="outline" onClick={refresh}>刷新</Button>
       </Toolbar>}>
@@ -90,9 +90,9 @@ export function ObjectListPage() {
           { id: 'revision', label: '模型修订', numeric: true, sortValue: row => row.revision, render: row => row.revision == null ? '—' : `第 ${row.revision} 版` },
           { id: 'updated', label: '更新时间', sortValue: row => row.updated, render: row => formatDateTime(row.updated || '') },
         ]} /> : !projectView && rows.length ? <EngineeringGrid label="研究列表" rows={rows} columns={columns} rowLabel={row => row.title} /> :
-        <EmptyState title={filter ? '没有匹配的记录' : projectView ? '尚无工程' : '尚无研究'} description={filter ? '可按名称或引用型号重新查找。' : '选择型号和任务，建立第一项工程研究。'} action={filter ? <Button onClick={() => setFilter('')}>清除筛选</Button> : <Button onClick={() => setCreate(true)}>建立工程与研究</Button>} />}
-    </ListPageLayout>
+        <EmptyState title={filter ? '没有匹配的记录' : projectView ? '尚无工程' : '尚无研究'} description={filter ? '可按名称或引用型号重新查找。' : '选择型号和任务，建立第一项工程研究。'} action={filter ? <Button onClick={() => setFilter('')}>清除筛选</Button> : <Button onClick={() => projectView ? setCreateProject(true) : setCreate(true)}>{projectView ? "新建工程" : "新建研究"}</Button>} />}
+    </DirectoryCard>
     {createProject && <CreateProjectDialog close={() => setCreateProject(false)} onCreated={workspace => void navigate({ to: '/studies', search: { theme, workspace } })} />}
     <CreateStudyDialog open={create} onOpenChange={setCreate} theme={theme} />
-  </CatalogShell>;
+  </WorkbenchPage>;
 }

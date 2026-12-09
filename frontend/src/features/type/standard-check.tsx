@@ -3,7 +3,9 @@ import { CommandAction } from './command-slot';
 import { api, ApiError, array, message, numeric, optionalRecord, record, responseData, text } from '@/api/client';
 import { DataTable } from '@/components/data-table';
 import { Icon } from '@/components/icon';
-import { KpiStrip, PageHeader, ResultPageLayout } from '@/components/page-layout';
+import { CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ItemActions } from '@/components/ui/item';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { InlineEmpty, ErrorState, LoadingState, StaleBanner } from '@/components/states';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -433,42 +435,15 @@ export function TypeStandardCheck() {
   const canMeasure = !entryDisabled && measuredEntries(checkItems).length > 0;
   const canEngineering = !entryDisabled && hasEngineeringInputs(checkItems);
   const command = <CommandAction><TypeRunControl channel="standard-check" label="执行标准核对" definition={definition} onBusy={setRunning} /></CommandAction>;
-  const toggleVerdictFilter = (verdict: string) =>
-    setFilter(previous => (previous === verdict ? 'all' : verdict));
-  const verdictTone: Record<string, 'success' | 'destructive' | 'warning' | 'muted'> = {
-    passed: 'success',
-    failed: 'destructive',
-    missing: 'warning',
-    uncovered: 'muted',
-  };
   const savedVerdictEntries = (Object.entries(verdicts) as [StandardVerdictKey, (typeof verdicts)[string]][])
     .filter(([key]) => savedCounts[key] !== undefined);
-  const kpiItems = saved ? savedVerdictEntries.map(([key, item], index) => {
-    const count = savedCounts[key]!;
-    return {
-      id: key,
-      label: item.label,
-      value: count,
-      unit: '项',
-      tone: verdictTone[key],
-      active: filter === key,
-      ariaLabel: `按${item.label}筛选，共 ${count} 项`,
-      source: filter === key ? '已筛选 · 再次点击显示全部' : index === 0 ? `共 ${totalRequirements} 项 · 点击筛选` : `点击仅看${item.label}`,
-      onClick: () => toggleVerdictFilter(key),
-    };
-  }) : [];
-
   return (
-    <div className="type-page" data-type-page="standard-check-results" data-type-layout="result" data-type-state={bodyState}>
-      <ResultPageLayout
-        header={
-          <PageHeader
-            step="步骤 3 / 8 · 要求"
-            title="标准核对"
-            description={standards.length ? `按已声明标准（${standards.join('、')}）逐条比对本型号结构尺寸、实测记录与工程输入。` : '逐条比对本型号结构尺寸、实测记录与工程输入，判定来自已保存标准核对工件。'}
-            picker={saved ? <SavedRunPicker schema="cablesim.standard-check/1" /> : undefined}
-            actions={
-              <>
+    <CardContent className="type-page wb-stack px-0" data-type-page="standard-check-results" data-type-layout="result" data-type-state={bodyState}>
+      <CardHeader className="px-0"><CardTitle>标准核对</CardTitle>
+        {standards.length > 0 && <CardDescription>{standards.join('、')}</CardDescription>}
+      </CardHeader>
+      <ItemActions className="flex-wrap">
+        {saved && <SavedRunPicker schema="cablesim.standard-check/1" />}
                 {command}
                 {saved && (
                   <DropdownMenu>
@@ -500,14 +475,12 @@ export function TypeStandardCheck() {
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
-              </>
-            }
-            nextStep={{ label: '下一步：电气参数', onClick: () => navigation.navigate(typePath(state.workspace!.id, 'electrical', 'results', navigation.location.theme)) }}
-          />
-        }
-        banner={saved && !current ? <StaleBanner description="输入或方法已变化；保留原要求与判定，人工批准保持关闭。" /> : undefined}
-        kpi={bodyState !== 'loading' && bodyState !== 'error' && saved ? <KpiStrip label="标准核对判定统计" items={kpiItems} /> : undefined}
-      >
+        <Button variant="link" size="compact" onClick={() => navigation.navigate(typePath(state.workspace!.id, 'electrical', 'results', navigation.location.theme))}>电气参数</Button>
+      </ItemActions>
+      {saved && !current && <StaleBanner description="输入或方法已变化，当前显示原运行的要求与判定。" />}
+      {bodyState !== 'loading' && bodyState !== 'error' && saved && <ToggleGroup aria-label="标准核对判定统计" type="single" value={filter === 'all' ? '' : filter} onValueChange={value => setFilter(value ? value as StandardVerdictKey : 'all')}>
+        {savedVerdictEntries.map(([key, item]) => <ToggleGroupItem key={key} value={key} aria-label={`按${item.label}筛选，共 ${savedCounts[key]} 项`}>{item.label} <Badge variant={item.variant}>{savedCounts[key]}</Badge></ToggleGroupItem>)}
+      </ToggleGroup>}
         {saved && <Toolbar label="检索标准要求"><Input type="search" aria-label="检索标准条款" className="search-field" placeholder="标准号、条款、线芯或核对项" value={search} onChange={event => setSearch(event.target.value)} /></Toolbar>}
         {bodyState === 'loading' ? (
           <LoadingState title="正在读取或核对型号要求" />
@@ -648,13 +621,13 @@ export function TypeStandardCheck() {
             ]}
           />
         )}
-      </ResultPageLayout>
+
       {saved && (
         <>
           <MeasurementEntry checks={checkItems} open={measurementOpen} onOpenChange={setMeasurementOpen} hideTrigger />
           <EngineeringInputEntry checks={checkItems} open={engineeringOpen} onOpenChange={setEngineeringOpen} hideTrigger />
         </>
       )}
-    </div>
+    </CardContent>
   );
 }
